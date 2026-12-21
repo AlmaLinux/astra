@@ -25,12 +25,11 @@ from core.account_invitation_reconcile import (
 from core.account_security import send_account_security_notice
 from core.auth_throttle import (
     RATE_LIMITED_ERROR_CODE,
-    canonical_login_uid,
+    charge_login_attempt,
     clear_account_block,
     emit_rate_limit_denial_log,
     freeipa_cost_budget_error,
     password_guess_rate_limit_error,
-    record_client_failure,
     record_password_failure,
     set_device_cookie,
 )
@@ -753,21 +752,18 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
             form.add_error(None, cost_error[1])
             return form_errors_response(form, status=cost_error[0])
 
-        username = canonical_login_uid(username)
-        if username is None:
-            record_client_failure(request)
-            form.add_error("current_password", "Current password is incorrect.")
-            return form_errors_response(form)
-
-        rate_limit_error = password_guess_rate_limit_error(
+        username, rate_limit_error = charge_login_attempt(
             request,
-            uid=username,
+            username,
             endpoint="password-expired",
             message="Too many password change attempts. Please try again later.",
         )
         if rate_limit_error is not None:
             form.add_error(None, rate_limit_error[1])
             return form_errors_response(form, status=rate_limit_error[0])
+        if username is None:
+            form.add_error("current_password", "Current password is incorrect.")
+            return form_errors_response(form)
 
         try:
             client = build_freeipa_client()
@@ -862,21 +858,18 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
             form.add_error(None, cost_error[1])
             return form_errors_response(form, status=cost_error[0])
 
-        username = canonical_login_uid(username)
-        if username is None:
-            record_client_failure(request)
-            form.add_error(None, "The username, password or token codes are not correct.")
-            return form_errors_response(form)
-
-        rate_limit_error = password_guess_rate_limit_error(
+        username, rate_limit_error = charge_login_attempt(
             request,
-            uid=username,
+            username,
             endpoint="otp-sync",
             message="Too many OTP sync attempts. Please try again later.",
         )
         if rate_limit_error is not None:
             form.add_error(None, rate_limit_error[1])
             return form_errors_response(form, status=rate_limit_error[0])
+        if username is None:
+            form.add_error(None, "The username, password or token codes are not correct.")
+            return form_errors_response(form)
 
         data = {
             "user": username,

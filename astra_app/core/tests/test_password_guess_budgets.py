@@ -174,8 +174,8 @@ class PasswordGuessBudgetTests(TestCase):
             self.assertEqual(self._login("alice"), 200)
         freeipa_login.assert_called_once()
 
-    def test_expired_password_and_service_errors_are_not_counted_as_guesses(self) -> None:
-        for error in (exceptions.PasswordExpired("expired", 401), exceptions.UserLocked("locked", 401)):
+    def test_an_expired_password_is_not_counted_as_a_guess(self) -> None:
+        for error in (exceptions.PasswordExpired("expired", 401),):
             with (
                 self.subTest(error=type(error).__name__),
                 patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True, side_effect=error),

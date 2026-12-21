@@ -16,7 +16,7 @@ class LoginUnknownIdentifierTests(TestCase):
 
     def test_unknown_identifier_and_wrong_password_give_the_same_message(self) -> None:
         with (
-            patch("core.forms_auth.time.sleep"),
+            patch("core.auth_throttle.time.sleep"),
             patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
         ):
             unknown_email = _post("nobody@example.invalid")
@@ -33,8 +33,8 @@ class LoginUnknownIdentifierTests(TestCase):
 
     def test_unknown_identifier_takes_at_least_the_fixed_minimum_time(self) -> None:
         with (
-            # The form starts timing, then reads the clock once more before answering.
-            patch("core.forms_auth.time", **{"monotonic.side_effect": [100.0, 100.1]}) as form_time,
+            # The attempt starts timing, then reads the clock once more before answering.
+            patch("core.auth_throttle.time", **{"monotonic.side_effect": [100.0, 100.1]}) as form_time,
             patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
         ):
             _post("nobody@example.invalid")

@@ -76,29 +76,32 @@ class FreeIPAAuthBackend(BaseBackend):
                 # lock before it checks the password. The login log carries the real reason.
                 request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
                 request._freeipa_auth_outcome = "account_locked"
+                request._freeipa_guess_failed = True
             return None
         except exceptions.KrbPrincipalExpired:
             logger.debug("authenticate: principal expired username=%s", username)
             if request is not None:
                 request._freeipa_auth_error = "Your account credentials have expired. Please contact support."
+                request._freeipa_guess_failed = True
             return None
         except exceptions.InvalidSessionPassword:
             logger.debug("authenticate: invalid session password username=%s", username)
             if request is not None:
                 request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
-                request._freeipa_password_rejected = True
+                request._freeipa_guess_failed = True
             return None
         except exceptions.Denied:
             logger.debug("authenticate: denied username=%s", username)
             if request is not None:
                 request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
                 request._freeipa_auth_outcome = "account_disabled"
+                request._freeipa_guess_failed = True
             return None
         except exceptions.Unauthorized:
             logger.debug("authenticate: unauthorized username=%s", username)
             if request is not None:
                 request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
-                request._freeipa_password_rejected = True
+                request._freeipa_guess_failed = True
             return None
         except exceptions.BadRequest as e:
             logger.warning("authenticate: bad request username=%s error=%s", username, e)

@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import logging
 import re
+import time
 import unicodedata
 from dataclasses import dataclass
 
@@ -45,6 +46,10 @@ RATE_LIMITED_ERROR_CODE = "rate_limited"
 _FREEIPA_UID_RE = re.compile(r"[a-z0-9_.][a-z0-9_.-]{0,252}[a-z0-9_.$-]?")
 
 
+def _normalized_identifier(identifier: object) -> str:
+    return unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
+
+
 def canonical_login_uid(identifier: object) -> str | None:
     """Return the FreeIPA uid a typed login identifier stands for, or None if it names no account.
 
@@ -54,7 +59,7 @@ def canonical_login_uid(identifier: object) -> str | None:
     email of record: principals are never passed through. The service account is no one's login:
     typing its name would let anyone lock it in FreeIPA, which stops every service call.
     """
-    value = unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
+    value = _normalized_identifier(identifier)
     if "@" in value:
         try:
             user = FreeIPAUser.find_by_email(value)
@@ -133,6 +138,36 @@ def password_guess_rate_limit_error(
         subject=uid,
     )
     return 429, message
+
+
+def charge_login_attempt(
+    request: HttpRequest,
+    identifier: object,
+    *,
+    endpoint: str,
+    message: str,
+) -> tuple[str | None, tuple[int, str] | None]:
+    """Resolve a typed identifier and charge the attempt as one password check; returns (uid, error).
+
+    Every endpoint that takes a username and a password goes through here. An identifier that names
+    no account (an email of nobody, a malformed name) is charged to a stable subject derived from
+    what was typed, exactly as a real uid is, so the attempt that gets throttled does not tell
+    whether an address is registered. It is never sent to FreeIPA.
+
+    `error` is the (status, message) to answer with when a budget is spent. Otherwise a None `uid`
+    means no account: the attempt is already counted as a wrong password and held back to the cost
+    of a real check, and the caller answers with its ordinary invalid-credentials error.
+    """
+    started = time.monotonic()
+    uid = canonical_login_uid(identifier)
+    subject = uid or f"unknown:{_hash(_normalized_identifier(identifier))}"
+    error = password_guess_rate_limit_error(request, uid=subject, endpoint=endpoint, message=message)
+    if error is not None:
+        return None, error
+    if uid is None:
+        record_password_failure(request, subject)
+        time.sleep(max(0.0, settings.AUTH_UNKNOWN_LOGIN_MIN_SECONDS - (time.monotonic() - started)))
+    return uid, None
 
 
 def client_budget_error(request: HttpRequest, *, endpoint: str, message: str) -> tuple[int, str] | None:
