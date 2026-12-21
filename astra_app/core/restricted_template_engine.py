@@ -16,8 +16,9 @@ from post_office.template.backends.post_office import PostOfficeTemplates
 # `include` and `debug` read files and dump the whole context. The rest allocate or repeat output
 # proportional to an argument the author controls (`lorem`, padding, `stringformat`, `wordwrap`),
 # or double a value per use (`add`, `cycle`, `widthratio`, `filter`), or turn a literal into a
-# sequence to loop over (`make_list`).
-_DROPPED_TAGS = frozenset({"include", "debug", "lorem", "widthratio", "filter", "cycle"})
+# sequence to loop over (`make_list`). `partialdef` / `partial` render a block again at every
+# reference, so nested ones grow the output exponentially with no loop for `loop_cost_error` to count.
+_DROPPED_TAGS = frozenset({"include", "debug", "lorem", "widthratio", "filter", "cycle", "partialdef", "partial"})
 _DROPPED_FILTERS = frozenset({"ljust", "rjust", "center", "stringformat", "add", "make_list", "wordwrap"})
 
 # Cost grows with the product of nested loop lengths, so source size does not bound it.

@@ -34,6 +34,9 @@ _RESTRICTED_SOURCES = {
     "widthratio tag": "{% widthratio 1 2 3 %}",
     "filter tag": "{% filter upper %}x{% endfilter %}",
     "cycle tag": '{% for c in items %}{% cycle "a" "b" %}{% endfor %}',
+    # Each reference renders the partial again, so output grows exponentially with no loop.
+    "partialdef tag": "{% partialdef a %}x{% endpartialdef %}{% partial a %}",
+    "inline partialdef tag": "{% partialdef a inline %}x{% endpartialdef %}",
     "loops nested three deep": (
         "{% for a in items %}{% for b in items %}{% for c in items %}{{ c }}{% endfor %}{% endfor %}{% endfor %}"
     ),
