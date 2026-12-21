@@ -240,8 +240,9 @@
         max_size 3MB
     }
 
-    # Everything else, including what anonymous clients can reach.
-    @small_bodies not path /api/v1/email-tools/send-mail/attachments /admin/* /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit /api/v1/email-tools/images/upload /api/v1/membership/invitations/upload /api/v1/email-tools/send-mail/recipients /api/v1/email-tools/send-mail/send /api/v1/email-tools/send-mail/render-preview
+    # Everything else, including what anonymous clients can reach. The Sentry tunnel has its own cap in its
+    # handle (session replays are larger than 1 MB), which this one would override as it runs first.
+    @small_bodies not path /_ci/envelope/ /api/v1/email-tools/send-mail/attachments /admin/* /api/v1/settings/avatar/upload /api/v1/organizations/create /api/v1/organizations/*/edit /api/v1/email-tools/images/upload /api/v1/membership/invitations/upload /api/v1/email-tools/send-mail/recipients /api/v1/email-tools/send-mail/send /api/v1/email-tools/send-mail/render-preview
     request_body @small_bodies {
         max_size 1MB
     }

@@ -295,3 +295,31 @@ class TestSettingsSentryInit(unittest.TestCase):
                 "user_agent": "attack-tool/1.0",
             },
         )
+
+    def test_client_error_responses_are_not_sentry_logs_but_server_errors_are(self) -> None:
+        # Django logs every 404, 403 and 429 as a django.request warning; scanners would fill Sentry Logs.
+        result = _run_with_sentry_settings(
+            """
+            import json
+            import logging
+
+            client = sentry_sdk.get_client()
+            sent_logs = []
+            client.transport.capture_envelope = lambda envelope: sent_logs.extend(
+                log["body"]
+                for item in envelope.items
+                if item.type == "log"
+                for log in item.payload.json["items"]
+            )
+            request_logger = logging.getLogger("django.request")
+            for status_code, message in ((404, "NOT-FOUND"), (429, "TOO-MANY"), (500, "SERVER-ERROR")):
+                log = request_logger.warning if status_code < 500 else request_logger.error
+                log(message, extra={"status_code": status_code})
+            logging.getLogger("core.example").warning("OTHER-WARNING")
+            client.flush()
+            print(json.dumps(sent_logs))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1]), ["SERVER-ERROR", "OTHER-WARNING"])

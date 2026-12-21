@@ -269,6 +269,14 @@ if _sentry_dsn:
 
         return event
 
+    def _sentry_before_send_log(log: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
+        # Django logs every 404, 403 and 429 as a django.request warning; scanners and throttled clients
+        # would bury real warnings in Sentry Logs. They stay in the journal; 5xx records still go.
+        attributes = log["attributes"]
+        if attributes.get("logger.name") == "django.request" and attributes.get("status_code", 500) < 500:
+            return None
+        return log
+
     sentry_sdk.init(
         dsn=_sentry_dsn,
         integrations=[
@@ -297,6 +305,7 @@ if _sentry_dsn:
         ),
         max_request_body_size="always",
         enable_logs=True,
+        before_send_log=_sentry_before_send_log,
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
         profile_session_sample_rate=SENTRY_PROFILES_SAMPLE_RATE,
         profile_lifecycle="trace",

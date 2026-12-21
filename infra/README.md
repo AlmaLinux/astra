@@ -92,7 +92,9 @@ clients (`infra/systemd/Caddyfile.j2`):
   no size limit of their own) and 22 MB on the staff mail attachment route (attachments total at most
   20 MB). Raise `ACCOUNT_INVITATION_MAX_UPLOAD_BYTES`, `SEND_MAIL_CSV_MAX_BYTES`, `IMAGE_UPLOAD_MAX_BYTES`
   or `MAIL_ATTACHMENTS_MAX_TOTAL_BYTES` and these caps must follow. A new route that takes a file needs
-  its own matcher in the Caddyfile, or it is limited to 1 MB.
+  its own matcher in the Caddyfile, or it is limited to 1 MB. The Sentry tunnel (`/_ci/envelope/`) is
+  excluded from the 1 MB default and capped at 5 MB in its own handle, because browser session replays
+  exceed 1 MB; it is streamed to Sentry, not buffered, so it adds nothing to Caddy's memory.
 - Caddy's container limit (`--memory=1g` in `astra-caddy.service`) is sized from the buffers: each
   in-flight body is held in memory until the app answers, so 1 GiB covers about 900 concurrent default
   requests at the 1 MB cap (the worst case for anonymous traffic), 150 image uploads or 40 attachment

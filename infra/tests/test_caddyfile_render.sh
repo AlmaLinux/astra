@@ -57,6 +57,7 @@ render production "{$proxies, $prod, \"caddy_origin_pull_required_value\": false
 render production-aop "{$proxies, $prod, \"caddy_origin_pull_required_value\": true}" && validate production-aop
 cert='"caddy_origin_certificate_file_value": "/src/cert.pem", "caddy_origin_certificate_key_file_value": "/src/key.pem"'
 render production-cert "{$proxies, $prod, \"caddy_origin_pull_required_value\": true, $cert}" && validate production-cert
+render production-sentry "{$proxies, $prod, \"caddy_origin_pull_required_value\": false, \"sentry_dsn_value\": \"https://key@o1.ingest.sentry.io/123\"}" && validate production-sentry
 render staging '{"caddy_tls_internal_value": true, "caddy_trusted_proxies_value": [], "caddy_cloudflare_only_value": false, "caddy_origin_pull_required_value": false}' && validate staging
 
 if [[ -f "$work/production-aop.Caddyfile" ]]; then
@@ -134,6 +135,22 @@ if [[ -f "$work/production.Caddyfile" ]]; then
     || fail "the last upstream route is not the 30s catch-all: $(sed -n "${last}p" <<<"$routes")"
   [[ -z "$writes" || "$writes" -lt "$last" ]] || fail "the writes route comes after the catch-all"
   echo "checked upstream route timeouts and order"
+fi
+
+# The site-wide 1 MB cap runs before the Sentry tunnel's handle, so the tunnel (session replays are
+# larger) must be excluded from it for its own 5 MB cap to apply.
+if [[ -f "$work/production-sentry.Caddyfile" ]]; then
+  caps=$(podman run --rm -v "$work/production-sentry.Caddyfile:/etc/caddy/Caddyfile:ro,z" "$CADDY_IMAGE" \
+    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
+    | jq -r '.. | objects | select(.handle? != null) | select(any(.handle[]?; .handler == "request_body"))
+        | [(.handle[] | select(.handler == "request_body") | .max_size),
+           ((.match // [{}])[0] | (.path // [] | join(",")) + "|" + (.not // [] | map(.path // []) | add // [] | join(",")))]
+        | join(";")')
+  default_cap=$(grep -m1 '^1000000;' <<<"$caps")
+  [[ -n "$default_cap" ]] || fail "no 1 MB default body cap found"
+  [[ "$default_cap" == *"/_ci/envelope/"* ]] || fail "the 1 MB default cap still applies to /_ci/envelope/: $default_cap"
+  grep -q '^5000000;' <<<"$caps" || fail "the tunnel has no 5 MB cap of its own"
+  echo "checked the Sentry tunnel body cap"
 fi
 
 exit "$failed"
