@@ -391,6 +391,7 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'config.urls'
+CSRF_FAILURE_VIEW = 'core.middleware.api_csrf_failure'
 # The app is served at the root. An empty string (not None) makes Django ignore any SCRIPT_NAME
 # a client smuggles in through a proxy header, which would otherwise prefix request.path and
 # every reverse()d or emailed URL.

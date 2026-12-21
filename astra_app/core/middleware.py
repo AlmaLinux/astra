@@ -16,6 +16,8 @@ from django.utils import timezone
 from django.utils.cache import patch_cache_control
 from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
+from django.views.csrf import csrf_failure
+from django.views.defaults import page_not_found
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
 from core.auth_throttle import release_password_guess_reservations
@@ -448,24 +450,41 @@ class LoginRequiredMiddleware:
         return redirect_to_login(request.get_full_path())
 
 
+def _api_error_response(message: str, *, status: int) -> HttpResponse:
+    response = json_error(message, status=status)
+    # The error skipped the view's own cache decorators; per-user errors must not be cached.
+    patch_cache_control(response, private=True, no_cache=True)
+    return response
+
+
 class ApiJsonErrorMiddleware(MiddlewareMixin):
     """Answer Http404/PermissionDenied raised by /api/ views with the JSON error body the Vue reads.
 
-    Django's default handlers render HTML, which shared/http.ts can't read.
+    Django's default handlers render HTML, which shared/http.ts can't read. Errors raised outside
+    a view (an unknown URL, a CSRF rejection) never reach `process_exception`; `api_page_not_found`
+    and `api_csrf_failure`, set as `handler404` and `CSRF_FAILURE_VIEW`, cover those.
     """
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
         if not request.path_info.startswith("/api/"):
             return None
         if isinstance(exception, Http404):
-            response = json_error("Not found.", status=404)
-        elif isinstance(exception, PermissionDenied):
-            response = json_error(str(exception) or "Permission denied.", status=403)
-        else:
-            return None
-        # The exception skipped the view's own cache decorators; per-user errors must not be cached.
-        patch_cache_control(response, private=True, no_cache=True)
-        return response
+            return _api_error_response("Not found.", status=404)
+        if isinstance(exception, PermissionDenied):
+            return _api_error_response(str(exception) or "Permission denied.", status=403)
+        return None
+
+
+def api_page_not_found(request: HttpRequest, exception: Exception) -> HttpResponse:
+    if request.path_info.startswith("/api/"):
+        return _api_error_response("Not found.", status=404)
+    return page_not_found(request, exception)
+
+
+def api_csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
+    if request.path_info.startswith("/api/"):
+        return _api_error_response("CSRF verification failed.", status=403)
+    return csrf_failure(request, reason=reason)
 
 
 class ContentSecurityPolicyMiddleware(DjangoContentSecurityPolicyMiddleware):

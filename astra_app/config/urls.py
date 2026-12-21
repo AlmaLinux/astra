@@ -8,6 +8,8 @@ from core.views_auth import FreeIPALoginView
 from core.views_ses_webhook import AstraSESEventWebhookView
 from core.views_utils import anonymous_shell_view
 
+handler404 = "core.middleware.api_page_not_found"
+
 urlpatterns = [
     path('ses/event-webhook/', AstraSESEventWebhookView.as_view(), name='event_webhook'),
     path('register/', include('core.urls_registration')),
