@@ -224,8 +224,7 @@
         - { src: "{{ caddy_origin_certificate_key_file_value }}", dest: origin-key.pem, mode: "0600" }
       when: caddy_origin_certificate_file_value | length > 0
       no_log: true
-      # A reload re-sends an unchanged Caddyfile, which Caddy skips, so a rotated certificate would stay unused.
-      notify: Restart Caddy
+      notify: Reload Caddy
 
     - name: Install Caddyfile
       ansible.builtin.template:

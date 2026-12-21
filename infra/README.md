@@ -130,7 +130,7 @@ Port 80 is only needed for ACME HTTP-01 and the redirect from `astra.almalinux.o
 certificate (`caddy_origin_certificate_file` and `caddy_origin_certificate_key_file`; create it in the
 Cloudflare dashboard under SSL/TLS > Origin Server for `accounts.almalinux.org` and
 `astra.almalinux.org`) replaces ACME on the app site and the redirect hostnames, so Caddy never needs
-port 80 and holds no API token. Installing or rotating the certificate files restarts Caddy (a reload with an unchanged Caddyfile would keep the old certificate in memory). Origin CA certificates are trusted by Cloudflare only (Full (strict)), so
+port 80 and holds no API token. Installing or rotating the certificate files reloads Caddy, which forces a full load even when the Caddyfile is unchanged, so connections are not dropped. Origin CA certificates are trusted by Cloudflare only (Full (strict)), so
 every hostname Caddy serves must be proxied (orange cloud). `astra.almalinux.org` is the SSH name and
 publishes the origin address while it is DNS-only: proxy it (it only redirects) or drop it from
 `caddy_redirect_hostnames`, and reach SSH by a name that is not in public DNS or by the instance's AWS

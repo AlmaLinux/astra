@@ -22,7 +22,9 @@ ExecStop=/usr/bin/podman stop -t 10 astra-caddy
 # Load the host's Caddyfile through the admin socket with no downtime. The admin API is not on
 # TCP, so other local users cannot reach it. Don't use `podman exec ... caddy reload`: the
 # single-file bind mount keeps pointing at the old file once Ansible replaces it.
-ExecReload=/usr/bin/curl -fsS --unix-socket /run/astra-caddy/admin.sock -H "Content-Type: text/caddyfile" --data-binary @/etc/astra/Caddyfile http://localhost/load
+# must-revalidate forces a full load even when the Caddyfile is unchanged, so a rotated certificate,
+# key or origin-pull CA file (read when the config loads) takes effect.
+ExecReload=/usr/bin/curl -fsS --unix-socket /run/astra-caddy/admin.sock -H "Content-Type: text/caddyfile" -H "Cache-Control: must-revalidate" --data-binary @/etc/astra/Caddyfile http://localhost/load
 Restart=always
 RestartSec=5
 User=root
