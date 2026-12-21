@@ -342,6 +342,90 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(resend_response.status_code, 200)
         self.assertEqual(queue_email_mock.call_count, 2)
 
+    def _register_from(self, address: str, index: int) -> int:
+        return self.client.post(
+            reverse("api-register"),
+            data={
+                "username": f"user-{index}-abc",
+                "first_name": "Alice",
+                "last_name": "User",
+                "email": f"user{index}@example.com",
+                "over_16": "on",
+            },
+            REMOTE_ADDR=address,
+        ).status_code
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=2,
+    )
+    def test_registration_is_capped_site_wide_and_the_trip_is_logged_once(self) -> None:
+        cache.clear()
+        ipa_client = SimpleNamespace(
+            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
+        )
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
+            self.assertLogs("core.views_registration", level="WARNING") as logs,
+        ):
+            statuses = [self._register_from(f"198.51.100.{index}", index) for index in range(1, 5)]
+
+        self.assertEqual(statuses, [200, 200, 429, 429])
+        self.assertEqual(ipa_client.stageuser_add.call_count, 2)
+        self.assertEqual(queue_email_mock.call_count, 2)
+        trips = [r for r in logs.records if r.event == "astra.security.registration.global_cap_exhausted"]
+        self.assertEqual(len(trips), 1)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=1,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=2,
+    )
+    def test_a_refused_client_does_not_spend_the_site_wide_cap(self) -> None:
+        cache.clear()
+        ipa_client = SimpleNamespace(
+            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
+        )
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            statuses = [self._register_from("198.51.100.1", index) for index in range(4)]
+            other = self._register_from("198.51.100.2", 9)
+
+        self.assertEqual(statuses, [200, 429, 429, 429])
+        self.assertEqual(other, 200)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=100,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=100,
+        AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=2,
+    )
+    def test_registration_draws_on_the_client_freeipa_budget(self) -> None:
+        cache.clear()
+        ipa_client = SimpleNamespace(
+            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
+        )
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            statuses = [self._register_from("198.51.100.1", index) for index in range(3)]
+
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(ipa_client.stageuser_add.call_count, 2)
+
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_register_post_dates_the_stage_user_for_cleanup(self) -> None:
         cache.clear()

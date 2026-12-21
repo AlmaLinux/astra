@@ -124,6 +124,8 @@ Actions:
 
 Many voters refused at login (HTTP 429 with "Too many login attempts") while the site is otherwise healthy means someone is spending the per-account failure budgets: the logs show a burst of `astra.security.auth.account_budget_exhausted` events and a client block (`astra.security.auth.client_budget_exhausted`, one per address block or, for IPv6, per /64 and per /48). An account block lasts one minute from the failure that spent its budget, and a client block 15 minutes. Voters holding a device cookie from an earlier login get through. If the guesses keep coming, block the source range in Cloudflare (an IPv6 attacker is limited per /48, so block the /48), then ask affected voters to retry.
 
+New members refused at registration (HTTP 429 with "Too many registration attempts") from many different addresses means the site-wide registration cap is spent: the logs show `astra.security.registration.global_cap_exhausted`, once per window, plus `astra.security.rate_limit.denied` events with `endpoint=register`. The cap is `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT` per `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS` (100 per hour). It protects the SES bounce rate and FreeIPA, at the price that registration stays closed for everyone until the window ends. Check the stage users created in that window (many made-up addresses is an attack; a real surge of sign-ups is not), block the source ranges in Cloudflare, or raise the limit for a legitimate surge.
+
 ### 8) Database loss or corruption (restore from backup)
 The production database is on Amazon RDS/Aurora, which keeps automated backups and supports point-in-time restore.
 

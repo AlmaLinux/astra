@@ -27,7 +27,7 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
-from core.rate_limit import allow_request, allow_validation_mail_to, clear_rate_limit, request_client_ip
+from core.rate_limit import allow_request, allow_validation_mail_to, claim_once, clear_rate_limit, request_client_ip
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
@@ -249,6 +249,14 @@ def register_api(request: HttpRequest) -> HttpResponse:
         )
         return form_errors_response(form, status=429)
 
+    # Before the form and every FreeIPA call it makes, like the other anonymous FreeIPA routes.
+    cost_error = freeipa_cost_budget_error(
+        request, endpoint="register", message="Too many registration attempts. Please try again later."
+    )
+    if cost_error is not None:
+        form.add_error(None, cost_error[1])
+        return form_errors_response(form, status=cost_error[0])
+
     if form.is_valid():
         username = form.cleaned_data["username"]
         first_name = form.cleaned_data["first_name"].strip()
@@ -268,6 +276,26 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
                 subject=username,
             )
+            return form_errors_response(form, status=429)
+
+        # Last and only for attempts that would create a stage user and send mail, so a client
+        # already refused above, or one sending invalid forms, cannot spend the site's budget.
+        # Bounds the mail (SES bounce rate) and FreeIPA writes that rotating addresses could buy.
+        global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
+        global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
+        if not allow_request(
+            scope="auth.registration_global", key_parts=[], limit=global_limit, window_seconds=global_window_seconds
+        ):
+            form.add_error(None, "Too many registration attempts. Please try again later.")
+            emit_rate_limit_denial_log(
+                request, endpoint="register", limit=global_limit, window_seconds=global_window_seconds, subject=""
+            )
+            # Once per window, so an attack does not flood the alert channel.
+            if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
+                logger.warning(
+                    "Site-wide registration cap reached",
+                    extra={"event": "astra.security.registration.global_cap_exhausted", "component": "registration"},
+                )
             return form_errors_response(form, status=429)
 
         freeipa_phase = "service_login"
