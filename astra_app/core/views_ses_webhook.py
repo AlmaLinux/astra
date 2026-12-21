@@ -32,7 +32,7 @@ class AstraSESEventWebhookView(SESEventWebhookView):
             return json_error("Too many requests.", status=429)
         try:
             body = json.loads(request.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             return json_error("Invalid JSON.", status=400)
         if not isinstance(body, dict):
             return json_error("Expected a JSON object.", status=400)
