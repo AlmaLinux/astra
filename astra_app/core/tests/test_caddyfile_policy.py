@@ -123,7 +123,7 @@ class CaddyBodyCapPolicyTests(SimpleTestCase):
     def test_buffers_match_the_body_caps_and_the_default_stays_small(self) -> None:
         caddyfile = _CADDYFILE.read_text(encoding="utf-8")
         caps = dict(re.findall(r"request_body (@\w+) \{\s*max_size (\d+MB)", caddyfile))
-        buffers = re.findall(r"^\s*import astra_upstream (\S+) (\d+MB) \d+s$", caddyfile, re.MULTILINE)
+        buffers = re.findall(r"^\s*import astra_upstream (\S+) (\d+MB) \d+s\b", caddyfile, re.MULTILINE)
         self.assertGreaterEqual(len(buffers), 2)
 
         default_buffer = None
