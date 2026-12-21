@@ -17,7 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 from post_office.models import Attachment, Email
 
-from core.account_invitations import _send_account_invitation_email
+from core.account_invitations import _send_account_invitation_email, invitation_resend_blocker
 from core.cache_tools import state_cache
 from core.elections_services.close_tally import CLOSED_BEFORE_DELIVERY_FAILURE
 from core.elections_services.emails import (
@@ -135,7 +135,7 @@ def _prepare_invitation_resend(run: MailRun, rows: Sequence[MailRunRecipient]) -
 
     def prepare(row: MailRunRecipient) -> None:
         invitation = invitations.get(row.recipient["invitation_id"])
-        if invitation is None:
+        if invitation is None or invitation_resend_blocker(invitation) is not None:
             raise MailRecipientSkipped
         result = _send_account_invitation_email(
             invitation=invitation,

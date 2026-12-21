@@ -72,7 +72,9 @@ def _send_account_invitation_email(
     cc: list[str] | None = None,
     bcc: list[str] | None = None,
     reply_to: list[str] | None = None,
+    reopen: bool = False,
 ) -> str:
+    """Queue the invitation email; `reopen` also undoes a dismissal, for an explicit new invitation."""
     effective_reply_to = reply_to if reply_to else [settings.MEMBERSHIP_COMMITTEE_EMAIL]
     try:
         email = queue_templated_email(
@@ -110,10 +112,13 @@ def _send_account_invitation_email(
         )
         return "failed"
 
-    invitation.dismissed_at = None
-    invitation.dismissed_by_username = ""
     invitation.email_template_name = template_name
-    invitation.save(update_fields=["dismissed_at", "dismissed_by_username", "email_template_name"])
+    update_fields = ["email_template_name"]
+    if reopen:
+        invitation.dismissed_at = None
+        invitation.dismissed_by_username = ""
+        update_fields += ["dismissed_at", "dismissed_by_username"]
+    invitation.save(update_fields=update_fields)
 
     AccountInvitationSend.objects.create(
         invitation=invitation,
@@ -171,8 +176,24 @@ def send_organization_claim_invitation(
         bcc=bcc,
         reply_to=reply_to,
         now=now,
+        reopen=True,
     )
     return result, invitation
+
+
+def invitation_resend_blocker(invitation: AccountInvitation) -> str | None:
+    """Why `invitation` must not be resent, or None.
+
+    A dismissal survives an organization claim (which only accepts open invitations), and a
+    removed representative's claim link would work again once the secret is rotated, so neither
+    a dismissed invitation nor one for an already claimed organization is sent again; the
+    committee sends a fresh claim invitation instead.
+    """
+    if invitation.dismissed_at is not None:
+        return "This invitation was dismissed."
+    if invitation.organization is not None and invitation.organization.status != Organization.Status.unclaimed:
+        return "This organization has already been claimed."
+    return None
 
 
 def resolve_invitation_template_selection(

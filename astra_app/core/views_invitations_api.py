@@ -23,6 +23,7 @@ from core.account_invitations import (
     classify_invitation_upload_rows,
     dismiss_account_invitations,
     find_account_invitation_matches,
+    invitation_resend_blocker,
     normalize_invitation_email,
     parse_invitation_csv,
     refresh_account_invitations,
@@ -315,6 +316,8 @@ def account_invitations_resend_api(request: HttpRequest, pk: int) -> JsonRespons
             )
         if invitation.accepted_at:
             return JsonResponse({"ok": True, "result": "accepted"})
+        if (blocker := invitation_resend_blocker(invitation)) is not None:
+            return json_error(blocker, status=400)
 
         allowed = allow_request(
             scope="account_invitation_resend",
