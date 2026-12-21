@@ -8,8 +8,10 @@ definition of what is removed; use it for any engine that renders operator-writt
 from collections.abc import Iterable
 from typing import Final, override
 
-from django.template import Library, Node, Template
-from django.template.defaulttags import ForNode
+from django.template import Context, Library, Node, Template
+from django.template.base import FilterExpression, Parser, Token
+from django.template.defaultfilters import join as django_join
+from django.template.defaulttags import ForNode, do_for
 from django.template.engine import Engine
 from post_office.template.backends.post_office import PostOfficeTemplates
 
@@ -25,11 +27,58 @@ _DROPPED_FILTERS = frozenset({"ljust", "rjust", "center", "stringformat", "add",
 MAX_LOOP_DEPTH: Final[int] = 2
 
 
+class _NonTextExpression(FilterExpression):
+    """A `{% for %}` sequence that refuses to be a string.
+
+    Iterating a string turns a short source into a long sequence (a literal, `{% with %}`, `default`,
+    `firstof`...), and a string is never a meaningful email loop. The refusal is at render time so it
+    covers every way of producing one.
+    """
+
+    @override
+    def resolve(self, context: Context, ignore_failures: bool = False) -> object:
+        value = super().resolve(context, ignore_failures)
+        if isinstance(value, str):
+            raise ValueError("Templates cannot loop over text.")
+        return value
+
+
+# Registered under Django's own names and flags: they replace the builtin `for` and `join`.
+_replacements = Library()
+
+
+@_replacements.tag("for")
+def _do_for_non_text(parser: Parser, token: Token) -> ForNode:
+    node = do_for(parser, token)
+    # Rebuilt from the source token: the node reads `sequence` only through `resolve`, and the
+    # voter-variable check reads its filters, both of which the subclass keeps.
+    node.sequence = _NonTextExpression(node.sequence.token, parser)
+    return node
+
+
+@_replacements.filter("join", is_safe=True, needs_autoescape=True)
+def _join_non_text(value: object, arg: str, autoescape: bool = True) -> str:
+    """`join` that leaves a string as it is instead of joining its characters, which multiplies its length.
+
+    Not an error, unlike `for`: previews fill every printed variable with a placeholder string, and
+    `{{ items|join:", " }}` must still render there.
+    """
+    if isinstance(value, str):
+        return value
+    return django_join(value, arg, autoescape)
+
+
 def _without_dropped(library: Library) -> Library:
     # Copy: the builtin libraries are process-wide, and the admin templates still need them.
     restricted = Library()
-    restricted.tags = {name: tag for name, tag in library.tags.items() if name not in _DROPPED_TAGS}
-    restricted.filters = {name: flt for name, flt in library.filters.items() if name not in _DROPPED_FILTERS}
+    restricted.tags = {
+        name: _replacements.tags.get(name, tag) for name, tag in library.tags.items() if name not in _DROPPED_TAGS
+    }
+    restricted.filters = {
+        name: _replacements.filters.get(name, flt)
+        for name, flt in library.filters.items()
+        if name not in _DROPPED_FILTERS
+    }
     return restricted
 
 
@@ -46,16 +95,13 @@ def restrict_engine(engine: Engine) -> Engine:
 def loop_cost_error(template: Template) -> str | None:
     """Why `template` could take unbounded time to render, or None.
 
-    Loops nested deeper than `MAX_LOOP_DEPTH`, or looping over a string literal (a way to make a
-    long sequence out of a short source), make render time exponential in the source size.
+    Loops nested deeper than `MAX_LOOP_DEPTH` make render time exponential in the source size.
     """
 
     def check(nodes: Iterable[Node], depth: int) -> str | None:
         for node in nodes:
             inner_depth = depth
             if isinstance(node, ForNode):
-                if isinstance(node.sequence.var, str):
-                    return "Templates cannot loop over a text literal."
                 inner_depth += 1
                 if inner_depth > MAX_LOOP_DEPTH:
                     return f"Templates cannot nest loops more than {MAX_LOOP_DEPTH} deep."

@@ -331,9 +331,9 @@ def bulk_run() -> Iterator[None]:
 
 
 @contextmanager
-def candidate_layout(html_content: str) -> Iterator[None]:
-    """Render emails that extend the shared layout with `html_content` as the layout, before it is saved."""
-    token = _bulk_run.set(_BulkRun(layouts={EMAIL_LAYOUT_TEMPLATE_NAME: html_content}))
+def candidate_template(name: str, html_content: str) -> Iterator[None]:
+    """Render emails that extend the template `name` with `html_content` as that template, before it is saved."""
+    token = _bulk_run.set(_BulkRun(layouts={name: html_content}))
     try:
         yield
     finally:
@@ -838,6 +838,10 @@ _VOTER_SPECIFIC_VARIABLES = (
     "credential_public_id",
     "vote_url_with_credential_fragment",
     "ballot_hash",
+    "nonce",
+    "weight",
+    "chain_hash",
+    "previous_chain_hash",
 )
 _VOTE_LINK_VARIABLE = "vote_url_with_credential_fragment"
 # Non-empty for every real voter (the others can be blank: failed lookup, names, withheld credentials),
@@ -852,13 +856,18 @@ def _voter_values(first_character: str) -> dict[str, str]:
 
 
 class _ElementCollector(HTMLParser):
-    """The tags (with attributes) and `<style>` text of rendered HTML."""
+    """The tags (with attributes), `<style>` text and comments of rendered HTML."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.elements: list[tuple[str, tuple[tuple[str, str], ...]]] = []
         self.style_text = ""
+        self.comments: list[str] = []
         self._in_style = False
+
+    @override
+    def handle_comment(self, data: str) -> None:
+        self.comments.append(data)
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -958,15 +967,29 @@ def _uses_voter_variable_beyond_output(nodes: Iterable[Node]) -> bool:
     return False
 
 
+def _template_with_parents(template: Template) -> Iterator[tuple[Template, str | None]]:
+    """The template, then each template it extends in turn, as (template, name of its parent)."""
+    extends = next((node for node in template.nodelist if isinstance(node, ExtendsNode)), None)
+    # A parent named by a variable is a voter-variable argument (caught by the caller) or unresolvable at render.
+    parent_name = None if extends is None or extends.parent_name.is_var else extends.parent_name.var
+    yield template, parent_name
+    if parent_name is not None:
+        yield from _template_with_parents(template.engine.get_template(parent_name))
+
+
 def _template_uses_voter_variable_beyond_output(template: Template) -> bool:
     """`_uses_voter_variable_beyond_output` for a template and the layouts it extends."""
-    if _uses_voter_variable_beyond_output(template.nodelist):
-        return True
-    extends = next((node for node in template.nodelist if isinstance(node, ExtendsNode)), None)
-    # A parent named by a variable is a voter-variable argument (caught above) or unresolvable at render.
-    if extends is None or extends.parent_name.is_var:
+    return any(_uses_voter_variable_beyond_output(layer.nodelist) for layer, _ in _template_with_parents(template))
+
+
+def extends_template(html_content: str, name: str) -> bool:
+    """Whether `html_content`, directly or through the templates it extends, extends the template `name`."""
+    try:
+        template = engines["post_office"].engine.from_string(html_content)
+        return any(parent_name == name for _, parent_name in _template_with_parents(template))
+    except (TemplateSyntaxError, TemplateDoesNotExist):
+        # Such a template cannot render, so it cannot reach a voter through `name`.
         return False
-    return _template_uses_voter_variable_beyond_output(template.engine.get_template(extends.parent_name.var))
 
 
 def _render_election_email_html(html_content: str, voter_values: Mapping[str, str]) -> _ElementCollector:
@@ -1019,8 +1042,11 @@ def _same_and_fetches_nothing(
     first: _ElementCollector, second: _ElementCollector, vote_links: tuple[str, str]
 ) -> bool:
     """Whether two renderings hold the same tags and attributes and fetch nothing but attached images."""
+    # Outlook reads the markup inside a conditional comment (`<!--[if mso]>...`), so a comment is a
+    # place a voter-specific value can load a resource even though the parser sees no tag there.
     if (
         first.style_text != second.style_text
+        or first.comments != second.comments
         or _CSS_FETCH_PATTERN.search(first.style_text)
         or [(tag, [name for name, _ in attrs]) for tag, attrs in first.elements]
         != [(tag, [name for name, _ in attrs]) for tag, attrs in second.elements]

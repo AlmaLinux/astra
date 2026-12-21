@@ -2217,10 +2217,15 @@ class MattermostWebhookRestrictedTemplateTests(TestCase):
             '{{ 1|stringformat:"2000000000d" }}',
             '{{ "a"|add:"b" }}',
             "{% for a in actor %}{% for b in actor %}{% for c in actor %}x{% endfor %}{% endfor %}{% endfor %}",
-            '{% for c in "abcdefghij" %}{{ c }}{% endfor %}',
         ):
             with self.subTest(template=template):
                 self.assertTrue(template_errors(template, ["election_opened"]))
+
+    def test_a_loop_over_text_falls_back_to_the_default_text(self) -> None:
+        for template in ('{% for c in "abcdefghij" %}{{ c }}{% endfor %}', "{% for c in actor %}{{ c }}{% endfor %}"):
+            with self.subTest(template=template), self.assertLogs("core.mattermost_webhooks", level="ERROR"):
+                payload = _build_payload(self._endpoint(text=template), "election_opened", {"actor": "a"})
+                self.assertEqual(payload["text"], "Election opened")
 
     def test_a_condition_cannot_probe_ballots(self) -> None:
         election = self._election_with_votes()

@@ -27,9 +27,9 @@ from core.permissions import (
 )
 from core.templated_email import (
     EMAIL_LAYOUT_CHILD_HTML,
-    EMAIL_LAYOUT_TEMPLATE_NAME,
-    candidate_layout,
+    candidate_template,
     configured_email_template_names,
+    extends_template,
     locked_email_template_names,
     placeholder_context_from_sources,
     render_templated_email_preview,
@@ -154,35 +154,36 @@ class EmailTemplateManageForm(StyledForm):
                 validate_election_email_html(cleaned_data["html_content"])
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        if cleaned_data["name"] == EMAIL_LAYOUT_TEMPLATE_NAME:
-            self._validate_election_emails_under_layout(cleaned_data["html_content"])
+        self._validate_election_emails_extending(cleaned_data["name"], cleaned_data["html_content"])
         return cleaned_data
 
     @staticmethod
-    def _validate_election_emails_under_layout(layout_html: str) -> None:
-        """Refuse a layout that would make an election email report who has opened it.
+    def _validate_election_emails_extending(name: str, html_content: str) -> None:
+        """Refuse a template that would make an election email report who has opened it.
 
-        Election emails extend the layout, and were checked only against the layout they had when saved
-        or started: a layout edited afterwards would reach every voter.
+        Election emails extend other templates, and were checked only against what those were when
+        saved or started: a parent edited afterwards would reach every voter.
         """
         extending = [
-            (f'the "{name}" template', html)
-            for name, html in EmailTemplate.objects.filter(name__in=_ELECTION_EMAIL_TEMPLATE_NAMES).values_list(
-                "name", "html_content"
-            )
+            (f'the "{template_name}" template', html)
+            for template_name, html in EmailTemplate.objects.filter(
+                name__in=_ELECTION_EMAIL_TEMPLATE_NAMES - {name}
+            ).values_list("name", "html_content")
         ]
         extending += [
-            (f'the email of the "{name}" election', html)
-            for name, html in Election.objects.filter(voting_email_html__icontains="extends").values_list(
+            (f'the email of the "{election_name}" election', html)
+            for election_name, html in Election.objects.filter(voting_email_html__icontains="extends").values_list(
                 "name", "voting_email_html"
             )
         ]
-        with candidate_layout(layout_html):
+        with candidate_template(name, html_content):
             for label, html in extending:
+                if not extends_template(html, name):
+                    continue
                 try:
                     validate_election_email_html(html)
                 except ValueError as exc:
-                    raise ValidationError(f"This layout would break {label}: {exc}") from exc
+                    raise ValidationError(f"This template would break {label}: {exc}") from exc
 
 
 @json_get_only
