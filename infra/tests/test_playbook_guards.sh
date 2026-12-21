@@ -38,3 +38,5 @@ check "accepts staging with its own certificate and no proxies" 0 "" validate '{
 # An undefined freeipa_verify_ssl must leave FREEIPA_VERIFY_SSL alone (the task is skipped).
 check "skips FREEIPA_VERIFY_SSL when freeipa_verify_ssl is undefined" 0 "skipping" freeipa_verify_ssl \
   '{"freeipa_host": "ipa.example.org"}'
+
+exit "$failed"
