@@ -11,6 +11,7 @@ from django.views.decorators.http import require_safe
 
 from core.agreements import missing_required_agreements_for_user_in_group, required_agreements_for_group
 from core.api_pagination import paginate
+from core.auth_throttle import freeipa_cost_budget_error
 from core.form_payloads import form_errors_response
 from core.forms_groups import GroupEditForm
 from core.freeipa.agreement import FreeIPAFASAgreement
@@ -27,6 +28,7 @@ from core.text import normalize_str
 from core.user_helpers import user_list_items_for_usernames
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
+    RequestThrottled,
     agreement_settings_url,
     chat_link_bootstrap_context,
     get_username,
@@ -166,10 +168,18 @@ def _serialize_group_leader_items(leader_entries: list[dict[str, str]]) -> list[
     ]
 
 
-def _group_or_404(name: str) -> FreeIPAGroup:
+def _group_or_404(request: HttpRequest, name: str) -> FreeIPAGroup:
     cn = normalize_freeipa_name(name)
     if not cn:
         raise Http404("Group not found")
+
+    # Any name in the URL is a FreeIPA lookup, so real lookups (not cached hits or misses) are charged.
+    if not FreeIPAGroup.is_cached(cn):
+        cost_error = freeipa_cost_budget_error(
+            request, endpoint="group", message="Too many requests. Please try again later."
+        )
+        if cost_error is not None:
+            raise RequestThrottled(cost_error[1])
 
     group = FreeIPAGroup.get(cn)
     if not group or not group.fas_group:
@@ -217,7 +227,7 @@ def groups(request: HttpRequest) -> HttpResponse:
 
 @require_safe
 def group_detail(request: HttpRequest, name: str) -> HttpResponse:
-    group = _group_or_404(name)
+    group = _group_or_404(request, name)
 
     return render(
         request,
@@ -236,7 +246,7 @@ def group_detail(request: HttpRequest, name: str) -> HttpResponse:
 
 @require_safe
 def group_edit(request: HttpRequest, name: str) -> HttpResponse:
-    group = _group_or_404(name)
+    group = _group_or_404(request, name)
     if not _viewer_is_group_sponsor(request, group):
         raise PermissionDenied("Only sponsors can edit group info.")
 
@@ -272,12 +282,12 @@ def groups_api(request: HttpRequest) -> JsonResponse:
 
 @json_get_only
 def group_detail_info_api(request: HttpRequest, name: str) -> JsonResponse:
-    return JsonResponse({"group": _group_info_payload(request, _group_or_404(name))})
+    return JsonResponse({"group": _group_info_payload(request, _group_or_404(request, name))})
 
 
 @json_get_only
 def group_detail_leaders_api(request: HttpRequest, name: str) -> JsonResponse:
-    group = _group_or_404(name)
+    group = _group_or_404(request, name)
     membership_ctx = _group_membership_context(request, group)
 
     leader_entries = [
@@ -302,7 +312,7 @@ def group_detail_leaders_api(request: HttpRequest, name: str) -> JsonResponse:
 
 @json_get_only
 def group_detail_members_api(request: HttpRequest, name: str) -> JsonResponse:
-    group = _group_or_404(name)
+    group = _group_or_404(request, name)
     membership_ctx = _group_membership_context(request, group)
     members_q = normalize_str(request.GET.get("q"))
 
@@ -338,7 +348,7 @@ def group_detail_members_api(request: HttpRequest, name: str) -> JsonResponse:
 
 @json_post_only
 def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
-    group = _group_or_404(name)
+    group = _group_or_404(request, name)
 
     if isinstance(request.user, DegradedFreeIPAUser) or freeipa_breaker.is_open():
         return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
@@ -484,7 +494,7 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
 
 @json_methods_only("GET", "PUT")
 def group_edit_api(request: HttpRequest, name: str) -> JsonResponse:
-    group = _group_or_404(name)
+    group = _group_or_404(request, name)
     if not _viewer_is_group_sponsor(request, group):
         return json_error("Only sponsors can edit group info.", status=403)
 

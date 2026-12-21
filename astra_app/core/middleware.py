@@ -37,7 +37,7 @@ from core.freeipa.utils import invalidate_user_cache
 from core.logging_extras import current_exception_log_fields, exception_log_fields, redact_url_secrets
 from core.rate_limit import request_client_ip
 from core.text import normalize_str
-from core.views_utils import get_username, json_error, try_get_username_from_user
+from core.views_utils import RequestThrottled, get_username, json_error, try_get_username_from_user
 
 logger = logging.getLogger(__name__)
 access_logger = logging.getLogger("astra.access")
@@ -467,6 +467,10 @@ class ApiJsonErrorMiddleware(MiddlewareMixin):
     """
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
+        if isinstance(exception, RequestThrottled):
+            if request.path_info.startswith("/api/"):
+                return _api_error_response(str(exception), status=429)
+            return HttpResponse(str(exception), status=429, content_type="text/plain")
         if not request.path_info.startswith("/api/"):
             return None
         if isinstance(exception, Http404):

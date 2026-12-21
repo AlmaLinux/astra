@@ -134,6 +134,10 @@ def json_error(message: str, *, status: int) -> JsonResponse:
     return JsonResponse({"ok": False, "error": message}, status=status)
 
 
+class RequestThrottled(Exception):
+    """Raised from deep inside a view when a client's budget is spent; `ApiJsonErrorMiddleware` answers 429."""
+
+
 def json_methods_only[**P](*methods: str) -> Callable[[Callable[P, HttpResponse]], Callable[P, HttpResponse]]:
     """Answer other methods to a JSON endpoint with a JSON 405.
 

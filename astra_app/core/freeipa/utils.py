@@ -239,6 +239,11 @@ def _group_cache_key(cn: str) -> str:
     return f'freeipa_group_{normalize_freeipa_name(cn)}'
 
 
+def _group_missing_cache_key(cn: str) -> str:
+    """Marks a group FreeIPA does not have; separate from the group's own key, which holds data only."""
+    return f'{_group_cache_key(cn)}_missing'
+
+
 def _users_list_cache_key() -> str:
     return 'freeipa_users_all'
 
@@ -279,7 +284,7 @@ def invalidate_user_cache(username: str) -> None:
 
 
 def invalidate_group_cache(cn: str) -> None:
-    cache.delete(_group_cache_key(cn))
+    cache.delete_many([_group_cache_key(cn), _group_missing_cache_key(cn)])
 
 
 def invalidate_agreement_cache(cn: str) -> None:
@@ -312,6 +317,7 @@ __all__ = [
     "_raise_if_freeipa_failed",
     "_user_cache_key",
     "_group_cache_key",
+    "_group_missing_cache_key",
     "_users_list_cache_key",
     "_users_snapshot_cache_key",
     "_groups_list_cache_key",

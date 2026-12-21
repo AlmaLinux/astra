@@ -17,6 +17,7 @@ from core.freeipa.utils import (
     _clean_str_list,
     _compact_repr,
     _group_cache_key,
+    _group_missing_cache_key,
     _groups_list_cache_key,
     _raise_if_freeipa_failed,
     first_attr_ci,
@@ -29,6 +30,9 @@ from core.ipa_user_attrs import _add_change, _add_change_list_setattr
 from core.logging_extras import current_exception_log_fields
 
 logger = logging.getLogger("core.backends")
+
+# Short, since only `create` and group writes drop a miss (groups made elsewhere appear after it).
+_MISSING_CACHE_SECONDS = 60
 
 
 def get_freeipa_group_for_elections(*, cn: str, require_fresh: bool = False) -> FreeIPAGroup:
@@ -256,15 +260,25 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             return []
 
     @classmethod
+    def is_cached(cls, cn: str) -> bool:
+        """Whether `get(cn)` would answer without calling FreeIPA, so callers can charge a budget for real lookups only."""
+        return cache.get(_group_cache_key(cn)) is not None or cache.get(_group_missing_cache_key(cn)) is not None
+
+    @classmethod
     def get(cls, cn):
         """
         Fetch a single group by cn.
+
+        A cn FreeIPA does not have is remembered for `_MISSING_CACHE_SECONDS`, so a made-up name
+        costs one lookup, not one per request. `create` and every group write drop the mark.
         """
         cache_key = _group_cache_key(cn)
         cached_data = cache.get(cache_key)
 
         if cached_data is not None:
             return cls(cn, cached_data)
+        if cache.get(_group_missing_cache_key(cn)) is not None:
+            return None
 
         # Failures propagate (the retry helper logs them): only an empty result means the group is missing.
         result = with_freeipa_service_client_retry(
@@ -275,6 +289,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             group_data = result['result'][0]
             cache.set(cache_key, group_data)
             return cls(cn, group_data)
+        cache.set(_group_missing_cache_key(cn), True, timeout=_MISSING_CACHE_SECONDS)
         return None
 
     @classmethod
@@ -296,6 +311,8 @@ class FreeIPAGroup(_FreeIPAClientMixin):
                 lambda client: client.group_add(cn, **kwargs),
             )
             invalidate_groups_list_cache()
+            # An earlier lookup may have marked the cn as missing.
+            invalidate_group_cache(cn)
             return cls.get(cn)
         except Exception:
             logger.exception(
