@@ -5,6 +5,7 @@ from django.conf import settings
 
 from core.email_context import user_email_context
 from core.logging_extras import current_exception_log_fields
+from core.rate_limit import allow_request
 from core.templated_email import queue_templated_email
 
 logger = logging.getLogger(__name__)
@@ -16,8 +17,18 @@ def send_account_security_notice(*, username: str, change: str, also_notify: Ite
     `change` is a full sentence for the email. The notice goes to the account's primary address and
     to `also_notify` (e.g. the address an email change replaced), one message per distinct address
     so recipients never see each other. Never raises: the change is already applied, and a mail
-    failure must not turn it into an error for the user.
+    failure must not turn it into an error for the user. An identical notice to the same user is
+    skipped for `ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS`; the text is part of the key, so
+    notices naming different values (such as address changes) are never merged.
     """
+    if not allow_request(
+        scope="mail.security_notice",
+        key_parts=[username, change],
+        limit=1,
+        window_seconds=settings.ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS,
+    ):
+        logger.info("Account security notice coalesced username=%s", username)
+        return
     try:
         context = {**user_email_context(username=username, respect_privacy=False), "change": change}
         recipients = {address.lower(): address for address in (context["email"], *also_notify) if address}

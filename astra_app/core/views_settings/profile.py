@@ -34,6 +34,7 @@ from core.text import normalize_str
 from core.views_settings._helpers import (
     _apply_attr_changes,
     _country_code_missing,
+    _freeipa_write_budget_error,
     _settings_user,
     _skipped_field_names,
     _update_failed_response,
@@ -401,6 +402,8 @@ def settings_profile_api(request: HttpRequest) -> JsonResponse:
     blocked = _country_code_missing({**data, country_attr: [new_country]} if new_country else data)
     if blocked is not None:
         return blocked
+    if (throttled := _freeipa_write_budget_error(username)) is not None:
+        return throttled
 
     try:
         skipped, applied = _update_user_attrs(
@@ -480,6 +483,10 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
 
     skipped: list[str] = []
     applied = False
+    if (direct_updates or setattrs or delattrs) and (
+        throttled := _freeipa_write_budget_error(username)
+    ) is not None:
+        return throttled
     try:
         if direct_updates or setattrs or delattrs:
             skipped, applied = _update_user_attrs(

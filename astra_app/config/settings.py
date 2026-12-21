@@ -716,6 +716,17 @@ AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS = _env_int(
     default=7 * 24 * 60 * 60,
 )
 
+# Settings writes per user that change FreeIPA (profile, keys, privacy, emails, OTP tokens). Each is
+# replicated to every server and most send a security notice.
+AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT = _env_int("AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT", default=30)
+AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_WINDOW_SECONDS",
+    default=60 * 60,
+)
+# An identical security notice to one user is sent at most once per this many seconds, so a burst of
+# the same change produces one email instead of filling the mail quota.
+ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS = _env_int("ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS", default=5 * 60)
+
 # Address-validation mails (registration, resend, profile email change) per target address, and
 # per user for email changes. The target is the sender's choice, so without this the site mails
 # arbitrary inboxes in bulk.

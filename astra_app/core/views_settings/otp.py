@@ -30,7 +30,7 @@ from core.freeipa.utils import first_attr_ci
 from core.ipa_utils import bool_from_ipa
 from core.logging_extras import exception_log_fields
 from core.text import normalize_str
-from core.views_settings._helpers import _country_code_missing, _reauthenticate
+from core.views_settings._helpers import _country_code_missing, _freeipa_write_budget_error, _reauthenticate
 from core.views_utils import advisory_xact_lock, get_username, json_error, json_post_only
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,8 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
     blocked = _otp_country_code_missing(request)
     if blocked is not None:
         return blocked
+    if (throttled := _freeipa_write_budget_error(get_username(request))) is not None:
+        return throttled
 
     # Single use: the secret is spent whether or not FreeIPA accepts the token.
     del request.session[_OTP_PENDING_SESSION_KEY]
@@ -138,6 +140,8 @@ def _otp_token_action_form[F: forms.Form](
     owned_token_ids = {normalize_str(first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens}
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
+    if (throttled := _freeipa_write_budget_error(get_username(request))) is not None:
+        return throttled
     if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
         return reauth_error
 

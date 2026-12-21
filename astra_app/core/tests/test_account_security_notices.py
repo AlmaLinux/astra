@@ -13,6 +13,7 @@ from django.urls import reverse
 from post_office.models import EmailTemplate
 from python_freeipa import exceptions
 
+from core.account_security import send_account_security_notice
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
 from core.templated_email import configured_email_template_names
@@ -200,6 +201,53 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
 
         self.assertEqual(response.status_code, 400)
         queued.assert_not_called()
+
+    def test_the_31st_key_change_in_an_hour_is_refused_before_any_freeipa_write(self) -> None:
+        fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": []})
+        with (
+            _captured_notices(),
+            patch_freeipa_users(fu),
+            patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)) as update,
+        ):
+            statuses = [
+                settings_keys_api(self._keys_request(f"ssh-ed25519 AAAA{index} alice@example")).status_code
+                for index in range(31)
+            ]
+
+        self.assertEqual(statuses, [200] * 30 + [429])
+        self.assertEqual(update.call_count, 30)
+
+    def test_otp_token_actions_draw_on_the_same_write_budget(self) -> None:
+        fu = _alice_with({"fasstatusnote": ["US"]})
+        with (
+            _captured_notices(),
+            patch_freeipa_users(fu),
+            override_settings(AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT=2),
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True) as get_client,
+            patch(
+                "core.freeipa.user.FreeIPAUser.otp_tokens",
+                autospec=True,
+                return_value=[{"ipatokenuniqueid": ["t1"]}, {"ipatokenuniqueid": ["t2"]}],
+            ),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True),
+        ):
+            statuses = [
+                settings_otp_delete_api(self._post({"token": "t1", "password": "pw"})).status_code for _ in range(3)
+            ]
+
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(get_client.call_count, 2)
+
+
+class NoticeCoalescingTests(TestCase):
+    def test_a_burst_of_identical_notices_sends_one_email(self) -> None:
+        with _captured_notices() as queued:
+            for _ in range(10):
+                send_account_security_notice(username="alice", change="A new OTP token was added to your account.")
+            send_account_security_notice(username="alice", change="An OTP token on your account was deleted.")
+            send_account_security_notice(username="bob", change="A new OTP token was added to your account.")
+
+        self.assertEqual(queued.call_count, 3)
 
 
 @override_settings(**FREEIPA_TEST_SETTINGS, SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)

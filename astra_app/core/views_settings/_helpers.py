@@ -70,6 +70,23 @@ def _skipped_field_names(form: forms.Form, skipped_attrs: list[str], *, country_
     return ["country_code" if attr == country_attr else field_names.get(attr.lower(), attr) for attr in skipped_attrs]
 
 
+def _freeipa_write_budget_error(username: str) -> JsonResponse | None:
+    """Charge one settings write to the user's budget; a 429 once spent.
+
+    Every write is replicated to all FreeIPA servers, so a signed-in user looping on one
+    could otherwise load the directory without limit.
+    """
+    if allow_request(
+        scope="settings.freeipa_write",
+        key_parts=[username],
+        limit=settings.AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_WINDOW_SECONDS,
+    ):
+        return None
+    logger.warning("Settings write throttled username=%s", username)
+    return json_error("Too many changes. Please try again later.", status=429)
+
+
 def _apply_attr_changes(
     *,
     username: str,
@@ -89,6 +106,8 @@ def _apply_attr_changes(
         return JsonResponse({"ok": True, "changed": False, "skipped_fields": []})
     if gate_user_data is not None and (blocked := _country_code_missing(gate_user_data)) is not None:
         return blocked
+    if (throttled := _freeipa_write_budget_error(username)) is not None:
+        return throttled
     try:
         skipped, applied = _update_user_attrs(username, addattrs=addattrs, setattrs=setattrs, delattrs=delattrs)
     except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error
