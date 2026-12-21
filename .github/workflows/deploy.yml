@@ -71,8 +71,9 @@ jobs:
           docker run --rm -v "$PWD:/app" -w /app/astra_app \
             -e DEBUG=0 -e SECRET_KEY=ci-only-secret-key-0123456789-0123456789-0123456789 \
             -e ALLOWED_HOSTS=example.com -e PUBLIC_BASE_URL=https://example.com \
-            -e FREEIPA_SERVICE_PASSWORD=ci -e AWS_STORAGE_BUCKET_NAME=ci -e AWS_S3_DOMAIN=http://localhost:9000 \
+            -e FREEIPA_HOST=ipa.example.com -e FREEIPA_SERVICE_USER=ci -e FREEIPA_SERVICE_PASSWORD=ci -e AWS_STORAGE_BUCKET_NAME=ci -e AWS_S3_DOMAIN=http://localhost:9000 \
             -e DATABASE_URL=postgres://ci:ci@127.0.0.1:1/ci \
+            -e AWS_SNS_EVENT_TRUSTED_TOPIC_ARNS=arn:aws:sns:us-east-1:111111111111:ci \
             astra-dev python manage.py check --deploy --tag security
 
       - name: Check for missing migrations
