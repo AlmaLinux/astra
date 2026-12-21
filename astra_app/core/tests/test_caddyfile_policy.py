@@ -61,6 +61,50 @@ class CaddyfileScannerBlockPolicyTests(SimpleTestCase):
             self.assertEqual(paths.strip(), _SCANNER_PATHS)
 
 
+class CaddyOriginExposurePolicyTests(SimpleTestCase):
+    """The app site is for Cloudflare only; the DNS-only redirect hostnames must stay reachable by browsers."""
+
+    @staticmethod
+    def _sites() -> tuple[list[str], dict[str, list[str]]]:
+        """Return the app site's body and the redirect hostname blocks' bodies."""
+        blocks = _site_blocks(_CADDYFILE.read_text(encoding="utf-8"))
+        redirects = {h: b for h, b in blocks.items() if "redirect_hostname" in h}
+        app = [b for h, b in blocks.items() if "site_addrs" in h]
+        assert len(redirects) == 1
+        assert len(app) == 1
+        return app[0], redirects
+
+    def test_app_site_drops_peers_outside_the_trusted_proxies_and_loopback(self) -> None:
+        app, _ = self._sites()
+
+        self.assertIn(
+            "@not_cloudflare not remote_ip {{ caddy_trusted_proxies_value | join(' ') }} 127.0.0.0/8 ::1",
+            app,
+        )
+        self.assertIn("abort @not_cloudflare", app)
+
+    def test_filter_runs_before_the_routes_that_answer(self) -> None:
+        caddyfile = _CADDYFILE.read_text(encoding="utf-8")
+
+        # `handle` blocks (the Sentry tunnel) sort before `abort` unless abort is ordered first.
+        match = re.search(r"\{% if caddy_cloudflare_only_value %\}[^{]*\n    order abort first\n\{% endif %\}", caddyfile)
+        self.assertIsNotNone(match)
+
+    def test_redirect_hostnames_never_get_the_filter_or_the_client_certificate(self) -> None:
+        app, redirects = self._sites()
+
+        for header, body in redirects.items():
+            with self.subTest(site=header):
+                self.assertFalse([line for line in body if "not_cloudflare" in line or "origin_pull_auth" in line])
+                self.assertFalse([line for line in body if line.startswith("tls")])
+        self.assertIn("import origin_pull_auth", app)
+
+    def test_origin_pull_is_imported_only_in_the_app_site(self) -> None:
+        caddyfile = _CADDYFILE.read_text(encoding="utf-8")
+
+        self.assertEqual(len(re.findall(r"^\s*import origin_pull_auth$", caddyfile, re.MULTILINE)), 1)
+
+
 class CaddyBodyCapPolicyTests(SimpleTestCase):
     """Caddy holds each request body in memory (request_buffers), so every cap is a memory cost."""
 

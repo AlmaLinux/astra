@@ -9,6 +9,9 @@
     caddy_tls_internal_value: "{{ caddy_tls_internal | default(false) | bool }}"
     # CIDRs allowed to name the client IP (the CDN in front of production); empty when Caddy faces clients directly.
     caddy_trusted_proxies_value: "{{ caddy_trusted_proxies | default([]) }}"
+    # When true, the app site drops every TCP peer outside caddy_trusted_proxies (and loopback), so the
+    # origin answers only the CDN. The redirect hostnames are not affected.
+    caddy_cloudflare_only_value: "{{ caddy_cloudflare_only | default(false) | bool }}"
     # Authenticated Origin Pulls: when true, Caddy refuses TLS clients without the origin-pull certificate
     # (production behind Cloudflare, once AOP is on in the zone; see infra/README.md). Leave false on staging.
     caddy_origin_pull_required_value: "{{ caddy_origin_pull_required | default(false) | bool }}"
@@ -75,6 +78,15 @@
         fail_msg: >-
           caddy_trusted_proxies is empty: set the CDN's CIDRs (see vars.example.yml), or set
           caddy_tls_internal for a staging host that is not behind a CDN.
+      tags: validate
+
+    # An empty list would leave only loopback allowed and take the site down.
+    - name: Require trusted proxies for caddy_cloudflare_only
+      ansible.builtin.assert:
+        that: not caddy_cloudflare_only_value or caddy_trusted_proxies_value | length > 0
+        fail_msg: >-
+          caddy_cloudflare_only needs caddy_trusted_proxies (the CDN's CIDRs, see vars.example.yml);
+          with none, every client would be dropped.
       tags: validate
 
     - name: Read EC2 instance metadata (public hostname and IPv4)

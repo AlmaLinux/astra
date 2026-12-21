@@ -19,6 +19,11 @@
     # host network, where localhost:2019 is reachable by every local process). The socket lives
     # in a root-only host directory; see ExecReload in astra-caddy.service.
     admin unix//run/caddy/admin.sock
+{% if caddy_cloudflare_only_value %}
+    # A dropped connection must never reach a handler first (by default `handle` blocks, such as the
+    # Sentry tunnel, run before `abort`).
+    order abort first
+{% endif %}
     servers {
         # Caddy buffers each whole request body before an app thread sees it (request_buffers below), so
         # a slow sender only ever holds a Caddy connection, and these bound how long that may last.
@@ -43,9 +48,11 @@
 {% if caddy_origin_pull_required_value %}
 # Authenticated Origin Pulls: the TLS handshake fails unless the client presents a certificate signed
 # by this CA (the one Cloudflare presents when it connects to the origin). Imported into every site
-# that serves TLS, the redirect-only hostnames included. It does not touch port 80, so ACME HTTP-01
-# and the HTTP-to-HTTPS redirect keep working; only TLS on 443 needs the certificate. Caddy's
-# Caddyfile has no server-wide client_auth, hence one `tls` block per site.
+# that serves the app. The redirect-only hostnames are DNS-only (browsers reach them directly, with no
+# Cloudflare certificate), so they get no `tls` block: Caddy scopes client_auth to the site's own SNI
+# and serves every other name with a policy that asks for no certificate. It does not touch port 80, so
+# ACME HTTP-01 and the HTTP-to-HTTPS redirect keep working. Caddy's Caddyfile has no server-wide
+# client_auth, hence the `tls` block in the app site.
 (origin_pull_auth) {
     client_auth {
         mode require_and_verify
@@ -126,11 +133,6 @@
 {% endif %}
 {% for redirect_hostname in caddy_redirect_hostnames_value %}
 {{ redirect_hostname }} {
-{% if caddy_origin_pull_required_value %}
-    tls {
-        import origin_pull_auth
-    }
-{% endif %}
     import access_log
     redir https://{{ public_hostname }}{uri} permanent
 }
@@ -151,6 +153,14 @@
 {% endif %}
     import access_log
 
+{% if caddy_cloudflare_only_value %}
+    # Only Cloudflare may reach this site; a direct connection is dropped. remote_ip is the TCP peer's
+    # address, which forwarded headers cannot change. Same ranges as trusted_proxies, plus loopback.
+    # The redirect hostnames are DNS-only (they point straight at this host), so they stay open.
+    @not_cloudflare not remote_ip {{ caddy_trusted_proxies_value | join(' ') }} 127.0.0.0/8 ::1
+    abort @not_cloudflare
+
+{% endif %}
     # Health endpoints are for the host's own probes; they would leak DB errors and let anyone open DB connections.
     @blocked_health {
         path /healthz /readyz

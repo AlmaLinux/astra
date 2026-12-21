@@ -35,6 +35,10 @@ check "refuses an empty caddy_trusted_proxies" 1 "caddy_trusted_proxies" validat
 check "accepts trusted proxies" 0 "" validate "{$proxies}"
 check "accepts staging with its own certificate and no proxies" 0 "" validate '{"caddy_tls_internal": true}'
 
+check "refuses caddy_cloudflare_only without trusted proxies" 1 "caddy_cloudflare_only" validate \
+  '{"caddy_tls_internal": true, "caddy_cloudflare_only": true}'
+check "accepts caddy_cloudflare_only with trusted proxies" 0 "" validate "{$proxies, \"caddy_cloudflare_only\": true}"
+
 # An undefined freeipa_verify_ssl must leave FREEIPA_VERIFY_SSL alone (the task is skipped).
 check "skips FREEIPA_VERIFY_SSL when freeipa_verify_ssl is undefined" 0 "skipping" freeipa_verify_ssl \
   '{"freeipa_host": "ipa.example.org"}'
