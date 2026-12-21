@@ -92,7 +92,7 @@ RUN python -m compileall -q astra_app
 FROM base AS rds-ca
 ARG RDS_CA_URL=https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
 ARG RDS_CA_SHA256=90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b
-RUN python -c "import hashlib, sys, urllib.request; data = urllib.request.urlopen(sys.argv[1], timeout=60).read(); digest = hashlib.sha256(data).hexdigest(); assert digest == sys.argv[2], f'RDS CA bundle checksum {digest} does not match RDS_CA_SHA256'; open('/rds-global-bundle.pem', 'wb').write(data)" "$RDS_CA_URL" "$RDS_CA_SHA256"
+RUN mkdir -m 0755 /etc/ssl/rds && python -c "import hashlib, sys, urllib.request; data = urllib.request.urlopen(sys.argv[1], timeout=60).read(); digest = hashlib.sha256(data).hexdigest(); assert digest == sys.argv[2], f'RDS CA bundle checksum {digest} does not match RDS_CA_SHA256'; open('/etc/ssl/rds/global-bundle.pem', 'wb').write(data)" "$RDS_CA_URL" "$RDS_CA_SHA256" && chmod 0644 /etc/ssl/rds/global-bundle.pem
 
 FROM base AS runtime
 
@@ -108,8 +108,9 @@ ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app/astra_app
 
 COPY --from=builder /opt/venv /opt/venv
-# Root-owned and read-only for the unprivileged `astra` user.
-COPY --from=rds-ca --chmod=0644 /rds-global-bundle.pem /etc/ssl/rds/global-bundle.pem
+# Root-owned and read-only for the unprivileged `astra` user. No --chmod: it would also apply to
+# the directory and strip the execute bit the user needs to reach the file.
+COPY --from=rds-ca /etc/ssl/rds /etc/ssl/rds
 COPY --from=builder /app/astra_app/astra_app astra_app
 COPY --from=builder /app/astra_app/frontend/dist frontend/dist
 # Served by core.views_static from BASE_DIR.parent/docs.

@@ -125,6 +125,11 @@ jobs:
           uid=$(docker run --rm --entrypoint id astra-runtime -u)
           test "$uid" != 0
 
+      # The app user must reach the RDS CA bundle (sslmode=verify-full), which a COPY --chmod can hide
+      # by stripping the execute bit from the directory it creates.
+      - name: Runtime user can read the RDS CA bundle
+        run: docker run --rm --entrypoint sh astra-runtime -c 'grep -q "BEGIN CERTIFICATE" /etc/ssl/rds/global-bundle.pem'
+
   build:
     needs: test
     # The host accepts any signed digest, so only the release branches may produce one
