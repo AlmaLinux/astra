@@ -160,6 +160,14 @@
 {% endif %}
     import access_log
 
+    # The uptime monitor's page checks, whatever their status: same rule as config.logging_filters.HetrixAccessFilter.
+    @hetrix_checks {
+        method GET HEAD
+        path / /login /login/
+        header User-Agent "HetrixTools Uptime Monitoring Bot. https://hetrix.tools/uptime-monitoring-bot.html"
+    }
+    log_skip @hetrix_checks
+
 {% if caddy_cloudflare_only_value %}
     # Only Cloudflare may reach this site; a direct connection is dropped. remote_ip is the TCP peer's
     # address, which forwarded headers cannot change. Same ranges as trusted_proxies, plus loopback.

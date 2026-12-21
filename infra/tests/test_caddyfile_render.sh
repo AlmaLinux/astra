@@ -137,6 +137,23 @@ if [[ -f "$work/production.Caddyfile" ]]; then
   echo "checked upstream route timeouts and order"
 fi
 
+# HetrixTools' page checks stay out of Caddy's log, the same requests config.logging_filters.HetrixAccessFilter
+# keeps out of the app's. One line per log_skip route: "<methods>;<paths>;<User-Agent>".
+if [[ -f "$work/production.Caddyfile" ]]; then
+  hetrix_ua=$(sed -n 's/^_HETRIX_USER_AGENT = "\(.*\)"$/\1/p' "$script_dir/../../astra_app/config/logging_filters.py")
+  skips=$(podman run --rm -v "$work/production.Caddyfile:/etc/caddy/Caddyfile:ro,z" "$CADDY_IMAGE" \
+    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
+    | jq -r '.. | objects | select(.handle? != null) | select(any(.handle[]?; .handler == "vars" and .log_skip == true))
+        | (.match // [{}])[0] as $m
+        | [($m.method // [] | join(",")), ($m.path // [] | join(",")), ($m.header["User-Agent"] // [] | join(","))]
+        | join(";")')
+  if [[ -n "$hetrix_ua" ]] && grep -qxF "GET,HEAD;/,/login,/login/;$hetrix_ua" <<<"$skips"; then
+    echo "ok: HetrixTools page checks are skipped in the access log"
+  else
+    fail "no log_skip route for HetrixTools page checks; log_skip routes: ${skips:-none}"
+  fi
+fi
+
 # The site-wide 1 MB cap runs before the Sentry tunnel's handle, so the tunnel (session replays are
 # larger) must be excluded from it for its own 5 MB cap to apply.
 if [[ -f "$work/production-sentry.Caddyfile" ]]; then

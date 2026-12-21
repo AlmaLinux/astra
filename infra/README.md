@@ -304,6 +304,8 @@ Cloudflare-resolved address), method, host, URI, status, duration and size.
   (`core.tests.test_caddyfile_policy`); change it only together with `redact_url_secrets`.
 - `/_ci/envelope/` (the Sentry browser tunnel, one POST per page view) is left out: it would dominate the log
   and carries no Astra request. Failures of the tunnel still appear in Caddy's runtime log.
+- HetrixTools' uptime checks (`GET`/`HEAD` on `/`, `/login`, `/login/` with its User-Agent) are left out too,
+  matching `HetrixAccessFilter` in the app's log; `infra/tests/test_caddyfile_render.sh` checks the two agree.
 - Nothing ships the journal off the host yet; journald keeps only the current boot.
 
 ## Database TLS
