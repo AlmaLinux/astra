@@ -9,6 +9,7 @@ from core.views_ses_webhook import AstraSESEventWebhookView
 from core.views_utils import anonymous_shell_view
 
 handler404 = "core.middleware.api_page_not_found"
+handler500 = "core.middleware.api_server_error"
 
 urlpatterns = [
     path('ses/event-webhook/', AstraSESEventWebhookView.as_view(), name='event_webhook'),

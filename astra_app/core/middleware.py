@@ -17,7 +17,7 @@ from django.utils.cache import patch_cache_control
 from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
 from django.views.csrf import csrf_failure
-from django.views.defaults import page_not_found
+from django.views.defaults import page_not_found, server_error
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
 from core.auth_throttle import release_password_guess_reservations
@@ -478,7 +478,8 @@ class ApiJsonErrorMiddleware(MiddlewareMixin):
 
     Django's default handlers render HTML, which shared/http.ts can't read. Errors raised outside
     a view (an unknown URL, a CSRF rejection) never reach `process_exception`; `api_page_not_found`
-    and `api_csrf_failure`, set as `handler404` and `CSRF_FAILURE_VIEW`, cover those.
+    and `api_csrf_failure`, set as `handler404` and `CSRF_FAILURE_VIEW`, cover those. An unexpected
+    exception is answered by `api_server_error` (`handler500`), after Django has logged it.
     """
 
     def process_exception(self, request: HttpRequest, exception: Exception) -> HttpResponse | None:
@@ -499,6 +500,14 @@ def api_page_not_found(request: HttpRequest, exception: Exception) -> HttpRespon
     if request.path_info.startswith("/api/"):
         return _api_error_response("Not found.", status=404)
     return page_not_found(request, exception)
+
+
+def api_server_error(request: HttpRequest) -> HttpResponse:
+    # Django logs the exception and fires got_request_exception (Sentry) before it calls
+    # handler500, so only the response body changes here.
+    if request.path_info.startswith("/api/"):
+        return _api_error_response("Internal server error.", status=500)
+    return server_error(request)
 
 
 def api_csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:

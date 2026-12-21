@@ -198,7 +198,8 @@ def request_data(request: HttpRequest) -> Mapping[str, object]:
         return request.POST
     try:
         data = json.loads(request.body or b"{}")
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):
+        # ValueError covers bad UTF-8, bad JSON and integers past Python's digit limit.
         # RecursionError: nesting deeper than the parser allows, which fits well under the body cap.
         return {}
     return data if isinstance(data, dict) else {}

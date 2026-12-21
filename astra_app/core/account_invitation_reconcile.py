@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timedelta
 
 from django.conf import settings
@@ -11,6 +12,9 @@ from core.models import AccountInvitation, AccountInvitationSend
 from core.signals import send_on_commit
 from core.text import normalize_str
 
+# The alphabet and length of the signed tokens `make_account_invitation_token` issues.
+_INVITATION_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_:.\-]{1,512}")
+
 
 def load_account_invitation_from_token(invitation_token: str) -> AccountInvitation | None:
     """Look up a pending invitation by its stored token (the bearer secret).
@@ -21,7 +25,9 @@ def load_account_invitation_from_token(invitation_token: str) -> AccountInvitati
     (or after creation, if none was recorded), so a resend renews them.
     """
     normalized_token = normalize_str(invitation_token)
-    if not normalized_token:
+    # Every reader (login, registration, the session) comes through here, so a malformed
+    # query value never reaches the ORM, which refuses NUL bytes with ValueError.
+    if not _INVITATION_TOKEN_SHAPE.fullmatch(normalized_token):
         return None
 
     cutoff = timezone.now() - timedelta(seconds=settings.ACCOUNT_INVITATION_TOKEN_TTL_SECONDS)
