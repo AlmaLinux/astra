@@ -46,6 +46,9 @@ case "$1 $2" in
   "run "*)
     if [[ "$*" == *showmigrations* ]]; then
       [[ -f "$STUB_STATE/showmigrations_rc" ]] && exit "$(cat "$STUB_STATE/showmigrations_rc")"
+      # Like Django: system checks run unless skipped, and this throwaway container lacks the
+      # app units' mounts, so file-based checks warn on stderr.
+      [[ "$*" == *--skip-checks* ]] || echo "System check identified some issues:" >&2
       cat "$STUB_STATE/migrations_applied"
     elif [[ "$*" == *migrate.sh* ]]; then
       exit "$(cat "$STUB_STATE/migrate_rc" 2>/dev/null || echo 0)"
@@ -78,7 +81,8 @@ restart_order() { grep -o 'astra-app@[0-9]' "$stub_state/systemctl.log" | tr '\n
 echo "# deploy of a new image"
 reset
 before=$(env_before)
-"$files_dir/deploy-prod.sh" >/dev/null 2>&1 || fail "deploy exited non-zero"
+deploy_stderr=$("$files_dir/deploy-prod.sh" 2>&1 >/dev/null) || fail "deploy exited non-zero"
+[[ "$deploy_stderr" == *"System check"* ]] && fail "deploy printed system check warnings from the migration snapshot"
 expect_eq "astra.env untouched" "$(env_before)" "$before"
 expect_eq "deployed digest" "$(file_value app-image.env)" "APP_IMAGE=ghcr.io/example/astra@sha256:bbb"
 expect_eq "rollback marker" "$(file_value last_app_image)" "ghcr.io/example/astra@sha256:aaa"

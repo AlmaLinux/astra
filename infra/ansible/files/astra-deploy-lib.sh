@@ -53,7 +53,8 @@ set_deployed_image() {
 # Sorted "app.migration" names applied in the database, as seen by the given image.
 # Run before migrating with the new image, and before rollback with the running one:
 # either image lists every migration it knows, and [X] marks those applied in the DB.
+# --skip-checks: this container lacks the app units' mounts, so file-based checks would warn falsely.
 applied_migrations() {
   podman run --rm --env-file "$ENV_FILE" -e DJANGO_AUTO_MIGRATE=0 "$1" \
-    python manage.py showmigrations --plan | sed -n 's/^\[X\] *//p' | sort
+    python manage.py showmigrations --plan --skip-checks | sed -n 's/^\[X\] *//p' | sort
 }
