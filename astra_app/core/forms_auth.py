@@ -1,7 +1,9 @@
 import logging
+import time
 from typing import override
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.models import User
 
@@ -21,6 +23,7 @@ from core.forms_security import (
     make_password_confirmation_field,
     make_password_field,
 )
+from core.freeipa.auth_backend import INVALID_CREDENTIALS_MESSAGE
 from core.freeipa.user import FreeIPAUser
 from core.text import normalize_str
 
@@ -38,11 +41,15 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
 
     otp = make_otp_field()
 
+    # Django's default text would tell an unknown identifier apart from a wrong password.
+    error_messages = {**AuthenticationForm.error_messages, "invalid_login": INVALID_CREDENTIALS_MESSAGE}
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._apply_css_classes()
 
     def clean(self):
+        started = time.monotonic()
         typed_username = self.cleaned_data.get("username")
         password = (self.cleaned_data.get("password") or "")
         if not typed_username or not password:
@@ -62,6 +69,9 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
         if uid is None:
             # No account this identifier could stand for: never send it to FreeIPA.
             record_client_failure(self.request)
+            # Pad to the cost of a real FreeIPA password check, so the answer's speed does not
+            # reveal that no account exists.
+            time.sleep(max(0.0, settings.AUTH_UNKNOWN_LOGIN_MIN_SECONDS - (time.monotonic() - started)))
             raise self.get_invalid_login_error()
         self.cleaned_data["username"] = uid
 

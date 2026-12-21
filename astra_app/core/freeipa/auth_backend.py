@@ -13,7 +13,10 @@ from core.password_reset import normalize_last_password_change
 
 logger = logging.getLogger("core.backends")
 
-SESSION_USERNAME_KEY = "_freeipa_username"
+# The one answer for a login that fails on credentials, whether or not the identifier names an account.
+INVALID_CREDENTIALS_MESSAGE = "Invalid username or password."
+
+SESSION_USERNAME_KEY ="_freeipa_username"
 SESSION_CREDENTIAL_FINGERPRINT_KEY = "_freeipa_credential_fingerprint"
 
 
@@ -75,7 +78,7 @@ class FreeIPAAuthBackend(BaseBackend):
         except exceptions.InvalidSessionPassword:
             logger.debug("authenticate: invalid session password username=%s", username)
             if request is not None:
-                request._freeipa_auth_error = "Invalid username or password."
+                request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
                 request._freeipa_password_rejected = True
             return None
         except exceptions.Denied:
@@ -86,7 +89,7 @@ class FreeIPAAuthBackend(BaseBackend):
         except exceptions.Unauthorized:
             logger.debug("authenticate: unauthorized username=%s", username)
             if request is not None:
-                request._freeipa_auth_error = "Invalid username or password."
+                request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
                 request._freeipa_password_rejected = True
             return None
         except exceptions.BadRequest as e:

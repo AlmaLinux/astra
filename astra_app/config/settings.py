@@ -623,6 +623,10 @@ GEOCODING_TIMEOUT = _env_int("GEOCODING_TIMEOUT", default=10)  # seconds
 # which overwrites X-Forwarded-For. Set to 0 when the app is reached without a proxy.
 TRUSTED_PROXY_HOPS = _env_int("TRUSTED_PROXY_HOPS", default=1)
 
+# A login naming no account never reaches FreeIPA, so it is held until this long has passed (about
+# what a real password check takes) to keep its speed from telling it apart.
+AUTH_UNKNOWN_LOGIN_MIN_SECONDS = _env_float("AUTH_UNKNOWN_LOGIN_MIN_SECONDS", default=0.4)
+
 # Password checks (login, expired-password change, OTP sync) per client and username. Keep it below
 # FreeIPA's lockout threshold (krbPwdMaxFailure, 6 by default) so one client can't lock an account.
 AUTH_RATE_LIMIT_LOGIN_LIMIT = _env_int(

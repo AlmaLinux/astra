@@ -33,6 +33,7 @@ from core.auth_throttle import (
     set_device_cookie,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors, form_errors_response, form_field_payload, form_payload
+from core.freeipa.auth_backend import INVALID_CREDENTIALS_MESSAGE
 from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.client import (
     build_freeipa_client,
@@ -363,7 +364,7 @@ class FreeIPALoginView(auth_views.LoginView):
 
         msg = getattr(request, "_freeipa_auth_error", None)
         if msg:
-            outcome = "invalid_credentials" if msg == "Invalid username or password." else "backend_auth_error"
+            outcome = "invalid_credentials" if msg == INVALID_CREDENTIALS_MESSAGE else "backend_auth_error"
             logger.warning(
                 "Login failed username=%s reason=%s",
                 submitted_username,
