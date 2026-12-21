@@ -16,7 +16,9 @@ function scrubValue(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(scrubValue);
   }
-  if (value !== null && typeof value === "object") {
+  // Event payloads are plain JSON-shaped data. Class instances are SDK state (transaction events
+  // carry the live, cyclic Scope objects), which must pass through by reference.
+  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
     return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, scrubValue(entry)]));
   }
   return value;

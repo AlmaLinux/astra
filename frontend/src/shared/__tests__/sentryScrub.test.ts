@@ -33,6 +33,23 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed).toContain('"http.query":"receipt=[redacted]"');
   });
 
+  it("passes SDK objects through untouched", () => {
+    // Transaction events carry the SDK's live Scope objects, whose client graph is cyclic.
+    class SdkScope {
+      client = { scope: this };
+    }
+    const scope = new SdkScope();
+    const event = {
+      transaction: "/organizations/claim/CLAIM-SECRET/",
+      sdkProcessingMetadata: { capturedSpanScope: scope },
+    };
+
+    const scrubbed = scrubSentryEvent(event);
+
+    expect(scrubbed.transaction).toBe("/organizations/claim/[redacted]/");
+    expect(scrubbed.sdkProcessingMetadata.capturedSpanScope).toBe(scope);
+  });
+
   it("leaves unrelated strings alone", () => {
     const event = { message: "tokenizer failed", request: { url: "https://x.example/groups/?q=invited" } };
 
