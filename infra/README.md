@@ -130,6 +130,9 @@ HTTP happens, so Caddy's body caps and the app never see it.
   or an ACME response; neither reaches the app.
 - With client auth on, Caddy also insists that the TLS server name matches the `Host` header (421
   otherwise). Cloudflare sends the zone hostname as SNI unless an Origin Rule overrides it.
+- The check applies to every site, the `caddy_redirect_hostnames` included, so every one of them must be
+  proxied by Cloudflare. A DNS-only hostname (grey cloud, pointing straight at the origin) fails the
+  handshake for every visitor.
 - Staging (`caddy_tls_internal: true`) leaves `caddy_origin_pull_required` false; it is not behind Cloudflare.
 - The CA lives at `/etc/astra/caddy-tls/origin-pull-ca.pem` (Ansible installs it from
   `caddy_origin_pull_ca_file`; default `infra/systemd/cloudflare-origin-pull-ca.pem`, Cloudflare's shared
@@ -147,12 +150,13 @@ which the repo cannot assume, so the shared CA is the default and the per-zone s
 **Order of operations** (each step is safe on its own; the site goes down only if step 5 happens before 3):
 
 1. Cloudflare SSL/TLS mode must be "Full (strict)" (AOP needs Cloudflare to connect over TLS). Check it.
-2. Deploy the repo Caddyfile and unit with `caddy_origin_pull_required` unset or false (the prod hand-written
-   Caddyfile: `agent-output/prod-Caddyfile-stopgap`; its AOP lines stay commented). This installs the CA,
+2. Deploy the repo Caddyfile and unit with `caddy_origin_pull_required` unset or false. This installs the CA,
    mounts it, and restarts Caddy once because the unit changed. Check that the site still works and that
    `journalctl -u astra-caddy` shows JSON access lines.
-3. Turn AOP on in the Cloudflare zone (SSL/TLS > Origin Server > Authenticated Origin Pulls). Cloudflare now
-   presents its certificate; the origin does not ask for it yet, so nothing changes. Verify the site.
+3. Turn AOP on in the Cloudflare zone: SSL/TLS > Origin Server > Authenticated Origin Pulls > **Global**.
+   A zone-level or per-hostname AOP certificate, if one is uploaded, takes precedence over the global
+   one and is not signed by Cloudflare's shared CA. Cloudflare now presents its certificate; the origin
+   does not ask for it yet, so nothing changes. Verify the site.
    *Per-zone variant, instead of the shared certificate* (do this before 5; verify the Cloudflare API calls
    against their current docs, they were not run from the repo):
    ```
@@ -176,7 +180,9 @@ which the repo cannot assume, so the shared CA is the default and the per-zone s
    works through Cloudflare. Port 80 still redirects.
 
 **Rollback:** set `caddy_origin_pull_required: false` and rerun Ansible (reload), before touching Cloudflare.
-If the site is down because Cloudflare's AOP was switched off first, the same fix applies.
+If the site is down because Cloudflare's AOP was switched off first, the same fix applies. If Cloudflare
+answers 520 right after step 5, it is not presenting a certificate the origin trusts: AOP is still off
+for the zone, or a zone-level or per-hostname certificate overrides the global one. Roll back, then check step 3.
 
 **Residual risks.** The security group still allows 80/443 from anywhere, and the origin IP can leak, so
 an attacker can still open a TCP connection and fail a handshake (cheap for Caddy; no app thread involved).
@@ -278,22 +284,23 @@ run `deploy-prod.sh`.
 
 ## Image signatures
 
-CI signs every pushed image digest with cosign (`.github/workflows/deploy.yml`), and podman on the host
+CI signs every pushed image with cosign (`.github/workflows/deploy.yml`), and podman on the host
 refuses to pull `ghcr.io/almalinux/astra` unless a valid signature exists, so a tampered or unbuilt
-image can't be deployed. It uses a key pair rather than keyless signing: podman's `policy.json` can only
-match a Fulcio identity by e-mail address, and a GitHub Actions identity is a workflow URL. cosign 3 has
-to be told to write the layout podman reads (a `sha256-<digest>.sig` tag); the workflow sets those flags.
-The whole chain (cosign 3 signing, `policy.json`, `registries.d`) was checked against a local registry
-with `skopeo copy`: the signed image copied, an unsigned one was rejected.
+image can't be deployed. CI signs the multi-arch index and each platform manifest (`--recursive`).
+The deploy scripts record and later pull the linux/amd64 digest (`app-image.env`, `last_app_image`,
+`deploy-prod-sha.sh`), and podman checks the signature of the digest it pulls. A CI step fails the
+publish unless both the index and the linux/amd64 digest verify.
 
-One-time setup, in this order (the first publish after the workflow change fails at the signing step
-until the secrets exist, and a host with the policy rejects every unsigned image):
+It uses a key pair rather than keyless signing: podman's `policy.json` can only match a Fulcio identity
+by e-mail address, and a GitHub Actions identity is a workflow URL. cosign 3 has to be told to write
+the layout podman reads (a `sha256-<digest>.sig` tag); the workflow sets those flags. The private key
+and its password are the repository secrets `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`; the public key
+is `infra/cosign.pub`.
 
-1. Generate the key pair on a trusted machine: `cosign generate-key-pair` (set a password).
-2. Add the repository secrets `COSIGN_PRIVATE_KEY` (the contents of `cosign.key`) and `COSIGN_PASSWORD`.
-   Keep `cosign.key` out of the repo; commit `cosign.pub` as `infra/cosign.pub`.
-3. Let CI publish one image (the `sha256-<digest>.sig` tag appears next to it in GHCR).
-4. On the host, install the key and the policy. Keep the existing entries of `/etc/containers/policy.json`
+Setting up a host (the image it runs must already be signed, or the next pull of that digest, for
+example a rollback, is refused):
+
+1. Install the key and the policy. Keep the existing entries of `/etc/containers/policy.json`
    (the Red Hat registries) and add one for the app image under `transports.docker`:
 
    ```bash
@@ -315,13 +322,20 @@ until the secrets exist, and a host with the policy rejects every unsigned image
    ]
    ```
 
-5. `sudo podman pull ghcr.io/almalinux/astra:latest` must now succeed for a signed image, and
-   `sudo podman pull ghcr.io/almalinux/astra:<an older, unsigned tag>` must fail with "A signature was
-   required, but no signature exists". `deploy-prod.sh` and `deploy-prod-sha.sh` pull through podman, so they
-   are covered; so is the migration container and `astra-manage.sh`, which use the already pulled image.
+2. `sudo podman pull ghcr.io/almalinux/astra:latest` and
+   `sudo podman pull "$(cut -d= -f2- /etc/astra/app-image.env)"` must succeed, and
+   `sudo podman pull ghcr.io/almalinux/astra:2d0f67c` (unsigned) must fail with "A signature was
+   required, but no signature exists". `deploy-prod.sh`, `deploy-prod-sha.sh` and `rollback-prod.sh` pull
+   through podman, so they are covered; so are the migration container and `astra-manage.sh`, which use the
+   already pulled image.
 
-To rotate the key, generate a new pair, update the secrets and `/etc/containers/astra-cosign.pub`, and re-sign
-the image you want to keep (`cosign sign` with the same flags as the workflow) before pulling again.
+An image whose platform manifest has no signature can't be pulled while the policy is on. To roll back to
+one, remove the `ghcr.io/almalinux/astra` entry for the pull and put it back afterwards.
+
+To rotate the key, generate a new pair (`cosign generate-key-pair`), update the secrets, `infra/cosign.pub`
+and `/etc/containers/astra-cosign.pub`, and re-sign the images you want to keep (`cosign sign` with the
+same flags as the workflow, `--recursive` included) before pulling again.
+
 ## FreeIPA connection and service account
 
 Outside `DEBUG`, Astra stops at startup unless `FREEIPA_HOST` is set (no default) and
@@ -329,6 +343,15 @@ Outside `DEBUG`, Astra stops at startup unless `FREEIPA_HOST` is set (no default
 the service-account password to the wrong place. `FREEIPA_CA_BUNDLE`, if set, must point at an existing
 file. `manage.py migrate`, `collectstatic` and similar commands skip these checks, like the other
 runtime secrets.
+
+`FREEIPA_HOST` is an ordered, comma-separated list of FreeIPA servers (production:
+`ipa02.awsuseast1.ipa.almalinux.org,ipa01.awsuseast1.ipa.almalinux.org`, the two replicas in this host's
+FreeIPA location). Astra uses the first host that accepts a connection and stays on it for that login
+session. It moves to the next host only when a connection can't be made or at login, never after a
+request has reached a server, because the replicas copy changes with some lag and a retried write could
+be applied twice. Every dead host costs `FREEIPA_CONNECT_TIMEOUT_SECONDS` before the next is tried, so
+keep the list short. The first host also names the OTP issuer shown in authenticator apps; don't reorder
+the list without checking that. The FreeIPA circuit breaker opens only when every host fails.
 
 TLS verification is a choice, not a startup requirement: `FREEIPA_VERIFY_SSL=false` is accepted (and
 urllib3's `InsecureRequestWarning` stays silenced), but then anyone who can intercept traffic to FreeIPA
@@ -347,33 +370,37 @@ below.
 ### Turning on TLS verification (operator step)
 
 FreeIPA runs its own CA, so verify against it with `FREEIPA_CA_BUNDLE`; the bundle replaces
-`FREEIPA_VERIFY_SSL`. Nothing in a deploy depends on this. `astra-app@.service` always mounts the
-directory `/etc/astra/ipa` (read-only, created by the unit and by `astra_ec2.yml`), so the file can be
-added to a running host at any time. Run as root on the Astra host:
+`FREEIPA_VERIFY_SSL`. `astra-app@.service` mounts the host's `/etc/ipa` read-only, without relabelling
+(sssd and certmonger use it, and its files already carry the `etc_t` label the containers can read). On
+a host enrolled in FreeIPA (production is) the CA is already at `/etc/ipa/ca.crt`, so nothing needs
+copying, and when FreeIPA's CA is renewed `ipa-certupdate` replaces the file and a rolling restart picks
+it up. The unit creates an empty `/etc/ipa` on a host that isn't enrolled, so the mount source always
+exists; an empty directory doesn't make `ipa-client-install` treat the host as enrolled. Run as root on
+the Astra host:
 
-1. Get FreeIPA's CA certificate onto the host and check it signs FreeIPA's web certificate:
+1. Check that `/etc/ipa/ca.crt` signs the web certificate of every host in `FREEIPA_HOST`. On a host that
+   isn't enrolled, first copy the CA from a FreeIPA server's `/etc/ipa/ca.crt` to `/etc/ipa/ca.crt`
+   (`sudo install -m 0644 -o root -g root /tmp/ipa_ca.crt /etc/ipa/ca.crt`).
 
    ```bash
-   scp <ipa-host>:/etc/ipa/ca.crt ipa_ca.crt
-   scp ipa_ca.crt <astra-host>:/tmp/ipa_ca.crt
-   # on the Astra host:
-   sudo install -d -m 0755 /etc/astra/ipa
-   sudo install -m 0644 -o root -g root /tmp/ipa_ca.crt /etc/astra/ipa/ca.crt
-   # must print "Verification: OK" (use the FREEIPA_HOST value):
-   echo | openssl s_client -connect <FREEIPA_HOST>:443 -servername <FREEIPA_HOST> \
-     -CAfile /etc/astra/ipa/ca.crt -verify_return_error 2>&1 | grep -E 'Verif|error'
+   # must print "Verification: OK" for each host in FREEIPA_HOST:
+   for h in ipa02.awsuseast1.ipa.almalinux.org ipa01.awsuseast1.ipa.almalinux.org; do
+     echo | openssl s_client -connect "$h":443 -servername "$h" -verify_hostname "$h" \
+       -CAfile /etc/ipa/ca.crt -no-CApath -no-CAstore -verify_return_error 2>&1 | grep -E 'Verif|error'
+   done
    ```
 
-   If this fails, FreeIPA's web certificate is not signed by that CA (an externally issued one):
-   use the CA that did sign it instead.
+   `-no-CApath -no-CAstore` make openssl trust only that file. Enrolment adds FreeIPA's CA to the host's
+   own trust store, so without them the check passes whatever the file holds. The app containers don't
+   use the host's store. If the check fails, FreeIPA's web certificate is not signed by that CA (for
+   example, an externally issued one): use the CA that did sign it instead. Check the CA's expiry with
+   `openssl x509 -in /etc/ipa/ca.crt -noout -enddate`.
 
-2. Edit `/etc/astra/astra.env`: add `FREEIPA_CA_BUNDLE=/etc/astra/ipa/ca.crt` and delete the
+2. Edit `/etc/astra/astra.env`: add `FREEIPA_CA_BUNDLE=/etc/ipa/ca.crt` and delete the
    `FREEIPA_VERIFY_SSL` line (the bundle wins anyway, so the line is harmless).
 
-3. Install the current `astra-app@.service` if the host still has one without the `/etc/astra/ipa`
-   mount (rerun `astra_ec2.yml`), then restart the instances one at a time:
-   `sudo /usr/local/bin/astra-rolling-restart.sh`. A wrong path stops the app at startup with
-   "FREEIPA_CA_BUNDLE is not a file".
+3. Restart the instances one at a time: `sudo /usr/local/bin/astra-rolling-restart.sh`. A wrong path
+   stops the app at startup with "FREEIPA_CA_BUNDLE is not a file".
 
 Alternatively pass `freeipa_ca_cert_file` (a path to the CA file on the machine running Ansible) to
 `astra_ec2.yml`; it installs the file, sets `FREEIPA_CA_BUNDLE` and restarts the apps.
@@ -515,94 +542,3 @@ its attachments are deleted after `MAIL_RETENTION_DAYS` (default 500), together 
 
 The daily operations job includes FreeIPA membership reconciliation in report mode by default and alerts members
 of the configured `FREEIPA_ADMIN_GROUP` when drift or failures are detected.
-
-## Upgrading the current production host
-
-One-time steps for the host that runs an older release than master. Do them before or right after the first
-deploy that includes the matching change, then delete this whole section: a host built by Ansible from
-scratch needs none of it.
-
-### Hardened units and image
-
-Before the first deploy that has them, or the app can't read its mounts and Caddy can't write `/data`:
-
-```bash
-# The app runs as uid 10001 and reads these through bind mounts.
-sudo chown root:10001 /etc/astra/rekor-signing-key.pem && sudo chmod 0640 /etc/astra/rekor-signing-key.pem
-sudo chown root:10001 /etc/astra/invoices /etc/astra/invoices/payment-details.txt
-sudo chmod 0750 /etc/astra/invoices && sudo chmod 0640 /etc/astra/invoices/payment-details.txt
-# Caddy keeps root but drops DAC_OVERRIDE, so root must own its data directory (older Ansible
-# runs gave it to uid 1000).
-sudo chown -R root:root /var/lib/caddy
-sudo systemctl daemon-reload
-```
-
-The production units mount `payment-details.txt` directly instead of the `invoices/` directory; give
-whichever path the unit mounts the same owner and mode. Then restart (`astra-rolling-restart.sh`, and
-`sudo systemctl restart astra-caddy.service`). Check afterwards: `sudo podman exec astra-app-1 id -u`
-prints 10001, `sudo podman exec astra-app-1 python manage.py check` lists no `core.W002`, and
-`sudo podman logs astra-caddy` shows no permission errors.
-
-### Shared `/tmp`
-
-Before the first deploy with the new unit; a missing directory makes podman fail to start the app:
-
-```bash
-sudo install -d -m 0700 -o 10001 -g 10001 /var/lib/astra-tmp
-echo 'd /var/lib/astra-tmp 0700 10001 10001 1d' | sudo tee /etc/tmpfiles.d/astra-app.conf
-sudo systemctl daemon-reload
-```
-
-Then restart with `astra-rolling-restart.sh` and run the checks in "Shared `/tmp`".
-
-### Quoted values in `astra.env`
-
-Before deploying an image that has the quote check, or the app won't start:
-
-```bash
-sudo cp -p /etc/astra/astra.env /etc/astra/astra.env.bak
-sudoedit /etc/astra/astra.env   # or the sed below
-sudo sed -i -E "s/^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)='(.*)'$/\1=\2/" /etc/astra/astra.env
-grep -nE "^[A-Za-z_]+=(['\"]).*\1$" /etc/astra/astra.env   # must print nothing; fix any other hit by hand
-grep -E '^(FREEIPA_FILTERED_USERNAMES|MEMBERSHIP_EMBARGOED_COUNTRY_CODES)=' /etc/astra/astra.env
-```
-
-The embargo line should read `MEMBERSHIP_EMBARGOED_COUNTRY_CODES=CU,IR,KP,MM,RU,VE` (add `SY` if it is
-missing; the app's default list is `CU,IR,KP,MM,RU,SY,VE`). Then restart one instance at a time
-(`sudo systemctl restart astra-app@1.service`, wait for `/readyz`, then `@2`). Afterwards confirm in the
-container: `sudo podman exec astra-app-1 env | grep -E 'EMBARGOED|FILTERED'` shows no quotes. Once the
-setting is fixed, re-run the embargoed-members report, which emails the membership committee
-(`sudo /usr/local/bin/astra-manage.sh membership_embargoed_members --force`; `--force` because the
-digest may already have gone out today), and review any new hits, since Cuba and Venezuela were not
-embargoed while the list was broken.
-
-### From cron to timers
-
-The production host has root crontab entries and a hand-installed `astra-send-queued-mail.timer`/`.service`.
-Once Ansible (or the manual copy below) has installed the new units, remove the old schedulers, or the
-jobs run twice. Run this from a checkout of the repo, or copy the files over first:
-
-```bash
-sudo install -m 0755 infra/ansible/files/astra-manage.sh /usr/local/bin/astra-manage.sh
-sudo install -m 0644 infra/systemd/astra-manage@.service infra/systemd/astra-manage-failed@.service \
-  infra/systemd/astra-operations-{hourly,daily,weekly}.timer infra/systemd/astra-send-queued-mail.timer \
-  infra/systemd/astra-process-mail-runs.timer /etc/systemd/system/
-sudo systemctl disable --now astra-send-queued-mail.timer   # stops the hand-made timer first
-sudo rm -f /etc/systemd/system/astra-send-queued-mail.service
-sudo crontab -e   # delete every astra line (operations_hourly/daily/weekly and send_queued_mail)
-sudo systemctl daemon-reload
-sudo systemctl enable --now astra-operations-{hourly,daily,weekly}.timer astra-send-queued-mail.timer \
-  astra-process-mail-runs.timer
-sudo /usr/local/bin/astra-manage.sh clearsessions   # first run clears the 1,900+ session backlog
-systemctl list-timers 'astra-*'
-```
-
-The first `operations_daily` after this deletes any sent mail older than 500 days.
-
-### Elections held under algorithm 1.0
-
-The first release with Algorithm 2.0 needs a one-time step for the two elections held under 1.0 (chain
-version 1): their stored `public-ballots.json` files use the 1.0 format, which the current
-`verify-ballot-chain.py` rejects. After the deploy, copy the two stored files aside, then run
-`astra-manage.sh regenerate_election_artifacts 1 2`. The ballots are the same; the files gain the election
-number and chain details. See "Publish" in `docs/runbooks/meek-stv-elections.md`.
