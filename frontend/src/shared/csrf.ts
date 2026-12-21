@@ -1,11 +1,15 @@
+// Production serves the cookie as `__Host-csrftoken` (Secure); the plain-http dev stack as `csrftoken`.
+const CSRF_COOKIE_NAMES = ["__Host-csrftoken", "csrftoken"];
+
 /**
- * Read the Django CSRF token from the `csrftoken` cookie.
+ * Read the Django CSRF token from its cookie.
  */
 export function readCsrfToken(): string {
-  for (const cookie of document.cookie.split(";")) {
-    const trimmed = cookie.trim();
-    if (trimmed.startsWith("csrftoken=")) {
-      return decodeURIComponent(trimmed.slice("csrftoken=".length));
+  const cookies = document.cookie.split(";").map((cookie) => cookie.trim());
+  for (const name of CSRF_COOKIE_NAMES) {
+    const match = cookies.find((cookie) => cookie.startsWith(`${name}=`));
+    if (match !== undefined) {
+      return decodeURIComponent(match.slice(name.length + 1));
     }
   }
   return "";

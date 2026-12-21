@@ -1082,6 +1082,15 @@ USE_TZ = True
 # Security
 # Keep these production-oriented but configurable; many deployments sit behind
 # a TLS-terminating proxy/load balancer.
+def _cookie_name(name: str, *, secure: bool) -> str:
+    """Prefix a Secure cookie with `__Host-`, so a sibling `*.almalinux.org` host can't set it for this site.
+
+    Browsers drop a `__Host-` cookie that is not Secure, so plain-http stacks keep the plain name.
+    The prefix also requires Path=/ and no Domain, which these cookies already have.
+    """
+    return f"__Host-{name}" if secure else name
+
+
 if not DEBUG:
     # If you're behind a reverse proxy that sets X-Forwarded-Proto.
     if _env_bool("SECURE_PROXY_SSL", default=True):
@@ -1090,6 +1099,9 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", default=False)
     SESSION_COOKIE_SECURE = _env_bool("SESSION_COOKIE_SECURE", default=True)
     CSRF_COOKIE_SECURE = _env_bool("CSRF_COOKIE_SECURE", default=True)
+    # shared/csrf.ts reads the CSRF cookie under either name.
+    SESSION_COOKIE_NAME = _cookie_name("sessionid", secure=SESSION_COOKIE_SECURE)
+    CSRF_COOKIE_NAME = _cookie_name("csrftoken", secure=CSRF_COOKIE_SECURE)
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_REFERRER_POLICY = _env_str("SECURE_REFERRER_POLICY", default="same-origin")
 
