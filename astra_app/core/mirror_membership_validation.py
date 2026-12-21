@@ -1,8 +1,11 @@
+import contextlib
 import datetime
 import hashlib
 import json
 import logging
 import re
+import socket
+import threading
 from dataclasses import dataclass
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
@@ -31,6 +34,12 @@ from core.public_address import (
 from core.text import normalize_str
 
 _HTTP_TIMEOUT_SECONDS = 5
+# Wall-clock limit for one fetch of a mirror applicant's server, whatever its pace; the timeout
+# above only bounds each socket operation.
+_FETCH_DEADLINE_SECONDS = 15
+# Time the hourly command spends on validations before leaving the rest for the next run, so a
+# queue of slow servers cannot keep election automation (which runs after it) waiting.
+RUN_BUDGET_SECONDS = 300
 _MAX_ATTEMPTS = 3
 _CLAIM_LEASE = datetime.timedelta(minutes=5)
 _MIRROR_STALE_AFTER = datetime.timedelta(hours=24)
@@ -126,18 +135,65 @@ class GitHubValidationWrongRepoError(MirrorValidationError):
     pass
 
 
+class _FetchDeadline:
+    """Bounds one fetch (connect, headers and body) in wall-clock time.
+
+    urllib3's timeout limits each socket operation, so a server sending one byte every few seconds
+    never trips it. When the deadline passes, the fetch's sockets are shut down, which makes the
+    blocked read fail as a connection error.
+    """
+
+    def __init__(self, seconds: float) -> None:
+        self.expired = False
+        self._connections: list[urllib3.connection.HTTPConnection] = []
+        self._timer = threading.Timer(seconds, self._expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def track(self, pool: urllib3.connectionpool.HTTPConnectionPool) -> None:
+        """Remember the connections `pool` opens, so expiry can reach their sockets."""
+        open_connection = pool._new_conn
+
+        def tracked_new_conn() -> urllib3.connection.HTTPConnection:
+            connection = open_connection()
+            self._connections.append(connection)
+            return connection
+
+        pool._new_conn = tracked_new_conn  # type: ignore[method-assign]  # urllib3 has no hook for this
+
+    def _expire(self) -> None:
+        self.expired = True
+        for connection in self._connections:
+            if connection.sock is not None:
+                with contextlib.suppress(OSError):
+                    connection.sock.shutdown(socket.SHUT_RDWR)
+
+    def cancel(self) -> None:
+        self._timer.cancel()
+
+    def timeout_error(self, exc: Exception) -> requests.exceptions.RequestException:
+        """`exc` as the retryable error it is when the deadline caused it."""
+        if self.expired:
+            return requests.exceptions.Timeout("fetch deadline exceeded")
+        return _coerce_transport_exception(exc)
+
+
 class _BoundHTTPResponse:
     def __init__(
         self,
         *,
         response: urllib3.response.BaseHTTPResponse,
         pool: urllib3.connectionpool.HTTPConnectionPool,
+        deadline: _FetchDeadline | None = None,
     ) -> None:
         self._response = response
         self._pool = pool
+        self._deadline = deadline
         self.status_code = int(response.status)
 
     def close(self) -> None:
+        if self._deadline is not None:
+            self._deadline.cancel()
         try:
             self._response.close()
         finally:
@@ -145,10 +201,16 @@ class _BoundHTTPResponse:
 
     def read(self, amt: int | None = None, decode_content: bool = False) -> bytes:
         try:
-            return self._response.read(amt, decode_content=decode_content)
+            data = self._response.read(amt, decode_content=decode_content)
+            if self._deadline is not None and self._deadline.expired:
+                # A shut-down socket can end the body early without an error; the data is partial.
+                raise self._deadline.timeout_error(OSError("fetch deadline exceeded"))
+            return data
         except (urllib3.exceptions.HTTPError, OSError) as exc:
             # The mirror controls the body, so a bogus Content-Encoding or a stalled read
             # must surface as a retryable request error, not escape the validation run.
+            if self._deadline is not None:
+                raise self._deadline.timeout_error(exc) from exc
             raise _coerce_transport_exception(exc) from exc
 
 
@@ -1135,6 +1197,8 @@ def _bound_http_get(url: str) -> _BoundHTTPResponse:
     addresses = _resolve_mirror_addresses(url)
     connect_host = addresses[0]
     pool = _build_bound_connection_pool(split=split, connect_host=connect_host)
+    deadline = _FetchDeadline(_FETCH_DEADLINE_SECONDS)
+    deadline.track(pool)
     try:
         response = pool.urlopen(
             "GET",
@@ -1145,13 +1209,13 @@ def _bound_http_get(url: str) -> _BoundHTTPResponse:
             timeout=_HTTP_TIMEOUT_SECONDS,
             retries=False,
         )
-    except requests.exceptions.RequestException:
-        pool.close()
-        raise
     except Exception as exc:
+        deadline.cancel()
         pool.close()
-        raise _coerce_transport_exception(exc) from exc
-    return _BoundHTTPResponse(response=response, pool=pool)
+        if isinstance(exc, requests.exceptions.RequestException) and not deadline.expired:
+            raise
+        raise deadline.timeout_error(exc) from exc
+    return _BoundHTTPResponse(response=response, pool=pool, deadline=deadline)
 
 
 def _build_bound_connection_pool(

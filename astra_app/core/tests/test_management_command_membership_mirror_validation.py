@@ -55,6 +55,29 @@ class MembershipMirrorValidationCommandTests(TestCase):
             should_retry=False,
         )
 
+    def test_a_run_stops_claiming_rows_once_its_time_budget_is_spent(self) -> None:
+        for username in ("alice", "bobby"):
+            MirrorMembershipValidation.objects.create(
+                membership_request=self._create_mirror_request(username=username),
+                status=MirrorMembershipValidation.Status.pending,
+                answer_fingerprint=username,
+                next_run_at=timezone.now() - datetime.timedelta(hours=1),
+            )
+
+        with (
+            patch("core.management.commands.membership_mirror_validation.RUN_BUDGET_SECONDS", 0),
+            patch(
+                "core.management.commands.membership_mirror_validation.run_validation",
+                autospec=True,
+                return_value=self._fake_validation_outcome(),
+            ) as run_validation,
+        ):
+            call_command("membership_mirror_validation")
+
+        # One row always gets done, so a budget of zero still makes progress.
+        self.assertEqual(run_validation.call_count, 1)
+        self.assertEqual(MirrorMembershipValidation.objects.filter(status="pending").count(), 1)
+
     def test_dry_run_reports_open_mirror_requests_missing_validation_row(self) -> None:
         membership_request = self._create_mirror_request(username="alice")
         self.assertFalse(MirrorMembershipValidation.objects.filter(membership_request=membership_request).exists())

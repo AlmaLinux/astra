@@ -1,4 +1,5 @@
 import logging
+import time
 from typing import override
 
 from django.core.management.base import BaseCommand, CommandError
@@ -7,6 +8,7 @@ from django.utils import timezone
 from core.membership_constants import MembershipCategoryCode
 from core.mirror_membership_validation import (
     _CLOSED_MEMBERSHIP_REQUEST_STATUSES,
+    RUN_BUDGET_SECONDS,
     ValidationOutcome,
     build_validation_debug_lines,
     build_validation_note_content,
@@ -99,7 +101,12 @@ class Command(BaseCommand):
             return
 
         processed = 0
+        run_started = time.monotonic()
         while True:
+            # Checked after the first row, so a slow queue still makes progress every run.
+            if processed and time.monotonic() - run_started >= RUN_BUDGET_SECONDS:
+                logger.warning("mirror_validation.budget_spent: %s row(s) done, the rest wait for the next run", processed)
+                break
             claimed = claim_next_validation(now=timezone.now(), force=force)
             if claimed is None:
                 break
