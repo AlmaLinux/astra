@@ -277,6 +277,18 @@ class EmailTemplateHardeningTests(TestCase):
 
         self.assertEqual(preview.status_code, 200)
 
+    def test_looping_over_a_variable_that_the_preview_fills_with_a_placeholder_is_accepted(self) -> None:
+        # `{{ groups|length }}` makes the preview fill `groups` with a placeholder string, which
+        # must not turn the real loop over the list into a refusal.
+        source = "{{ groups|length }} groups: {% for g in groups %}{{ g }}{% endfor %}"
+        data = {"name": "looping-groups", "subject": "S", "text_content": "T", "html_content": source}
+
+        preview = self._post_as(self._template_admin(), reverse("api-email-template-render-preview"), data)
+        save = self._post_as(self._template_admin(), reverse("api-email-template-create"), data)
+
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(save.status_code, 200, save.content)
+
     def test_join_does_not_multiply_the_length_of_a_string(self) -> None:
         # Joining characters would turn "ab" into 1 MB after ten joins; previews also fill printed
         # variables with placeholder strings, so a join on one must render, unchanged.

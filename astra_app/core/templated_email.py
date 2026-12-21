@@ -33,7 +33,7 @@ from post_office.utils import create_attachments
 from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
 from core.rate_limit import allow_request
-from core.restricted_template_engine import loop_cost_error
+from core.restricted_template_engine import TemplatePlaceholder, loop_cost_error
 from core.text import normalize_str
 from core.views_utils import json_error
 
@@ -723,7 +723,7 @@ def placeholder_context_from_sources(*sources: str) -> dict[str, str]:
     for s in sources:
         for m in _VAR_PATTERN.finditer(s):
             names.add(m.group(1))
-    return {name: f"-{name}-" for name in sorted(names)}
+    return {name: TemplatePlaceholder(f"-{name}-") for name in sorted(names)}
 
 
 class EmailTemplateLoader(Loader):
@@ -764,10 +764,10 @@ def placeholderize_empty_values(context: Mapping[str, object]) -> dict[str, obje
     out: dict[str, object] = dict(context)
     for key, value in list(out.items()):
         if value is None:
-            out[key] = f"-{key}-"
+            out[key] = TemplatePlaceholder(f"-{key}-")
             continue
         if isinstance(value, str) and not value.strip():
-            out[key] = f"-{key}-"
+            out[key] = TemplatePlaceholder(f"-{key}-")
     return out
 
 

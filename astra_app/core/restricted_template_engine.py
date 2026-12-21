@@ -27,6 +27,13 @@ _DROPPED_FILTERS = frozenset({"ljust", "rjust", "center", "stringformat", "add",
 MAX_LOOP_DEPTH: Final[int] = 2
 
 
+class TemplatePlaceholder(str):
+    """The `-name-` text a preview prints for a variable it has no value for.
+
+    The variable may really be a list, so a loop over it is not an error: it loops zero times.
+    """
+
+
 class _NonTextExpression(FilterExpression):
     """A `{% for %}` sequence that refuses to be a string.
 
@@ -38,6 +45,8 @@ class _NonTextExpression(FilterExpression):
     @override
     def resolve(self, context: Context, ignore_failures: bool = False) -> object:
         value = super().resolve(context, ignore_failures)
+        if isinstance(value, TemplatePlaceholder):
+            return []
         if isinstance(value, str):
             raise ValueError("Templates cannot loop over text.")
         return value

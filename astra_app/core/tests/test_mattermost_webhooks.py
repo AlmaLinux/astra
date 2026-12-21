@@ -2221,6 +2221,16 @@ class MattermostWebhookRestrictedTemplateTests(TestCase):
             with self.subTest(template=template):
                 self.assertTrue(template_errors(template, ["election_opened"]))
 
+    def test_a_loop_over_a_list_that_is_also_counted_is_accepted_and_renders(self) -> None:
+        template = "{{ election_winners|length }} winners: {% for w in election_winners %}{{ w }};{% endfor %}"
+        election = Election(pk=9, name="Board 2026", tally_result={"elected": ["alice", "bob"]})
+
+        self.assertEqual(template_errors(template, ["election_tallied"]), [])
+        payload = _build_payload(
+            self._endpoint(text=template), "election_tallied", {"election": election, "actor": "alice"}
+        )
+        self.assertEqual(payload["text"], "2 winners: alice;bob;")
+
     def test_a_loop_over_text_falls_back_to_the_default_text(self) -> None:
         for template in ('{% for c in "abcdefghij" %}{{ c }}{% endfor %}', "{% for c in actor %}{{ c }}{% endfor %}"):
             with self.subTest(template=template), self.assertLogs("core.mattermost_webhooks", level="ERROR"):
