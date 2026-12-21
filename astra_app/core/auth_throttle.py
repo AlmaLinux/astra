@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-import ipaddress
 import logging
 import re
 import unicodedata
@@ -18,6 +17,7 @@ from core.rate_limit import (
     allow_request,
     claim_once,
     count_request,
+    ipv6_network,
     is_claimed,
     refund_request,
     request_client_ip,
@@ -224,12 +224,8 @@ def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
         "alert_event": "astra.security.auth.client_budget_exhausted",
     }
     budgets = [_FailureBudget(_CLIENT_SCOPE, client_ip, limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT, **common)]
-    try:
-        address = ipaddress.ip_address(client_ip)
-    except ValueError:
-        return budgets
-    if address.version == 6:
-        site = str(ipaddress.ip_network(f"{address}/48", strict=False))
+    site = ipv6_network(client_ip, 48)
+    if site is not None:
         budgets.append(
             _FailureBudget(
                 f"{_CLIENT_SCOPE}_network",

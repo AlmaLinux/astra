@@ -30,16 +30,21 @@ def request_client_ip(request: HttpRequest) -> str:
     return normalize_str(request.META.get("REMOTE_ADDR"))
 
 
-def _throttle_key_part(part: str) -> str:
-    # One IPv6 subscriber is handed a whole /64, so the interface bits are the client's to rotate;
-    # bucket the network, or every fresh address would bring a fresh limit.
+def ipv6_network(part: str, prefix: int) -> str | None:
+    """The `prefix`-bit network `part` belongs to if it is an IPv6 address, else None."""
     try:
         address = ipaddress.ip_address(part)
     except ValueError:
-        return part
-    if address.version == 6:
-        return str(ipaddress.ip_network(f"{address}/64", strict=False))
-    return part
+        return None
+    if address.version != 6:
+        return None
+    return str(ipaddress.ip_network(f"{address}/{prefix}", strict=False))
+
+
+def _throttle_key_part(part: str) -> str:
+    # One IPv6 subscriber is handed a whole /64, so the interface bits are the client's to rotate;
+    # bucket the network, or every fresh address would bring a fresh limit.
+    return ipv6_network(part, 64) or part
 
 
 def _ipv6_network_parts(key_parts: list[str]) -> list[str] | None:
@@ -48,20 +53,10 @@ def _ipv6_network_parts(key_parts: list[str]) -> list[str] | None:
     A /48 holds 65,536 /64s, so a client with a tunnel-broker prefix could otherwise
     take a fresh per-/64 budget for every request.
     """
-    found = False
-    parts = []
-    for part in key_parts:
-        try:
-            address = ipaddress.ip_address(str(part).strip())
-        except ValueError:
-            parts.append(part)
-            continue
-        if address.version == 6:
-            found = True
-            parts.append(str(ipaddress.ip_network(f"{address}/48", strict=False)))
-        else:
-            parts.append(part)
-    return parts if found else None
+    networks = [ipv6_network(str(part).strip(), 48) for part in key_parts]
+    if not any(networks):
+        return None
+    return [network or part for network, part in zip(networks, key_parts, strict=True)]
 
 
 def _normalized_key_parts(scope: str, key_parts: list[str]) -> list[str]:
