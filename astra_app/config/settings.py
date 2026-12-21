@@ -156,11 +156,7 @@ SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE = _env_float("SENTRY_REPLAY_ON_ERROR_SAMPLE_R
 if _sentry_dsn:
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
-    from sentry_sdk.integrations.logging import (
-        LoggingIntegration,
-        ignore_logger,
-        ignore_logger_for_sentry_logs,
-    )
+    from sentry_sdk.integrations.logging import LoggingIntegration
     from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
     from core.logging_extras import redact_url_secrets
@@ -273,11 +269,6 @@ if _sentry_dsn:
 
         return event
 
-    # Access lines carry user ids, client IPs and request paths; keep them out of Sentry as
-    # breadcrumbs and as Sentry Logs.
-    ignore_logger("astra.access")
-    ignore_logger_for_sentry_logs("astra.access")
-
     sentry_sdk.init(
         dsn=_sentry_dsn,
         integrations=[
@@ -287,7 +278,10 @@ if _sentry_dsn:
                 cache_spans=True,
             ),
             LoggingIntegration(
-                sentry_logs_level=logging.WARNING,
+                # INFO ships the access lines (user, client IP, path, query, user agent), which
+                # are needed to spot and trace attacks. URL secrets, ballot receipts included,
+                # are redacted where the lines are built (core.middleware).
+                sentry_logs_level=logging.INFO,
                 level=logging.INFO,
                 event_level=logging.ERROR,
             ),

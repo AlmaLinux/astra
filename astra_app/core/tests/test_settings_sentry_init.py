@@ -245,8 +245,9 @@ class TestSettingsSentryInit(unittest.TestCase):
         output = result.stdout.strip().splitlines()[-1]
         self.assertNotIn("RECEIPT-SECRET", output)
 
-    def test_only_warnings_become_sentry_logs_and_access_lines_never_do(self) -> None:
-        # INFO lines carry usernames, IPs and request paths; they must stay local.
+    def test_access_lines_reach_sentry_logs_with_their_structured_fields(self) -> None:
+        # The access fields (user, client IP, path, query, user agent) are how attacks get
+        # identified, so they must be searchable in Sentry Logs.
         result = _run_with_sentry_settings(
             """
             import json
@@ -255,22 +256,42 @@ class TestSettingsSentryInit(unittest.TestCase):
             client = sentry_sdk.get_client()
             sent_logs = []
             client.transport.capture_envelope = lambda envelope: sent_logs.extend(
-                log["body"]
+                log
                 for item in envelope.items
                 if item.type == "log"
                 for log in item.payload.json["items"]
             )
             access_logger = logging.getLogger("astra.access")
-            other_logger = logging.getLogger("core.example")
-            for logger in (access_logger, other_logger):
-                logger.setLevel(logging.INFO)
-            access_logger.warning("ACCESS-WARNING")
-            other_logger.info("OTHER-INFO")
-            other_logger.warning("OTHER-WARNING")
+            access_logger.setLevel(logging.INFO)
+            access_logger.info(
+                "ACCESS-INFO",
+                extra={
+                    "user_id": "alice",
+                    "client_ip": "198.51.100.7",
+                    "request_path": "/elections/ballot/verify/",
+                    "request_query": "receipt=[redacted]",
+                    "user_agent": "attack-tool/1.0",
+                },
+            )
             client.flush()
             print(json.dumps(sent_logs))
             """
         )
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1]), ["OTHER-WARNING"])
+        sent_logs = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual([log["body"] for log in sent_logs], ["ACCESS-INFO"])
+        attributes = {name: attribute["value"] for name, attribute in sent_logs[0]["attributes"].items()}
+        self.assertEqual(
+            {
+                name: attributes.get(name)
+                for name in ("user_id", "client_ip", "request_path", "request_query", "user_agent")
+            },
+            {
+                "user_id": "alice",
+                "client_ip": "198.51.100.7",
+                "request_path": "/elections/ballot/verify/",
+                "request_query": "receipt=[redacted]",
+                "user_agent": "attack-tool/1.0",
+            },
+        )
