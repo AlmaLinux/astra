@@ -1,9 +1,11 @@
 
 import re
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import requests
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import cache
@@ -15,7 +17,11 @@ from django.utils import timezone
 from django.utils.functional import SimpleLazyObject
 
 from config.logging_context import get_request_log_context
-from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, SESSION_USERNAME_KEY
+from core.freeipa.auth_backend import (
+    SESSION_CHECKED_AT_KEY,
+    SESSION_CREDENTIAL_FINGERPRINT_KEY,
+    SESSION_USERNAME_KEY,
+)
 from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
@@ -41,6 +47,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
     def _login_session(self, request, username: str, *, fingerprint: str | None = "") -> None:
         """Leave the session as a login would; `fingerprint=None` models a session from before fingerprints."""
         request.session[SESSION_USERNAME_KEY] = username
+        request.session[SESSION_CHECKED_AT_KEY] = int(time.time())
         if fingerprint is not None:
             request.session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = fingerprint
         request.session.save()
@@ -318,6 +325,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request = factory.get("/")
         self._add_session(request)
         request.session["_freeipa_username"] = "alice"
+        request.session[SESSION_CHECKED_AT_KEY] = int(time.time())
         request.session.save()
 
         freeipa_breaker.open()
@@ -333,6 +341,48 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertIsInstance(user, DegradedFreeIPAUser)
         mocked_get.assert_not_called()
         freeipa_breaker.reset()
+
+    def test_outage_accepts_only_sessions_that_passed_a_check_within_the_freshness_window(self):
+        for checked_at, expect_degraded in (
+            (int(time.time()), True),
+            (int(time.time()) - settings.SESSION_FRESHNESS_SECONDS - 60, False),
+            (None, False),
+        ):
+            with self.subTest(checked_at=checked_at):
+                request = self._add_session(RequestFactory().get("/"))
+                self._login_session(request, "alice")
+                if checked_at is None:
+                    del request.session[SESSION_CHECKED_AT_KEY]
+                else:
+                    request.session[SESSION_CHECKED_AT_KEY] = checked_at
+                request.session.save()
+
+                for outage in ("breaker open", "lookup fails"):
+                    # A fresh middleware pass for each way the outage shows up.
+                    request.__dict__.pop("user", None)
+                    if outage == "breaker open":
+                        freeipa_breaker.open()
+                        user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+                        freeipa_breaker.reset()
+                    else:
+                        with patch(
+                            "core.middleware.FreeIPAUser.get", autospec=True, side_effect=FreeIPAUnavailableError("down")
+                        ):
+                            user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+                    self.assertEqual(isinstance(user, DegradedFreeIPAUser), expect_degraded, outage)
+                    self.assertEqual(user.is_authenticated, expect_degraded, outage)
+
+    def test_a_passed_check_renews_the_stamp_once_it_is_half_a_window_old(self):
+        stale = int(time.time()) - settings.SESSION_FRESHNESS_SECONDS // 2 - 5
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice")
+        request.session[SESSION_CHECKED_AT_KEY] = stale
+        request.session.save()
+
+        self._restore(request, FreeIPAUser("alice", {"uid": ["alice"]}))
+
+        self.assertGreater(request.session[SESSION_CHECKED_AT_KEY], stale)
 
     def test_freeipa_unavailable_middleware_returns_503(self):
         factory = RequestFactory()
@@ -364,6 +414,7 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         request = factory.get("/")
         self._add_session(request)
         request.session["_freeipa_username"] = "alice"
+        request.session[SESSION_CHECKED_AT_KEY] = int(time.time())
         request.session.save()
 
         request.user = SimpleLazyObject(

@@ -79,6 +79,8 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
     # The new password date ends every other session; this one keeps working under the new fingerprint.
     # The directory list is dropped so it cannot re-seed the per-user entry with the old date.
     invalidate_users_list_cache()
+    # A new key, so a copy of this browser's old session cookie dies with the old password.
+    request.session.cycle_key()
     stamp_freeipa_session(request.session, username)
     send_account_security_notice(username=username, change="Your password was changed.")
     return JsonResponse({"ok": True})

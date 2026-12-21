@@ -49,13 +49,14 @@ def get_account_deletion_blockers(username: str) -> tuple[list[str], list[str]]:
     return blocker_codes, warnings
 
 
-def invalidate_sessions_for_freeipa_username(username: str) -> int:
+def invalidate_sessions_for_freeipa_username(username: str, *, keep_session_key: str | None = None) -> int:
+    """Delete the user's sessions, except `keep_session_key` (the one making the request)."""
     if not username:
         return 0
     normalized_username = username.casefold()
 
     invalidated = 0
-    for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator():
+    for session in Session.objects.filter(expire_date__gte=timezone.now()).exclude(session_key=keep_session_key).iterator():
         try:
             decoded_session = session.get_decoded()
         except Exception:  # noqa: BLE001  one undecodable session must not stop the sweep; logged below

@@ -1,4 +1,5 @@
 import logging
+import time
 
 from django.contrib.auth.backends import BaseBackend
 from django.contrib.sessions.backends.base import SessionBase
@@ -18,6 +19,8 @@ INVALID_CREDENTIALS_MESSAGE = "Invalid username or password."
 
 SESSION_USERNAME_KEY ="_freeipa_username"
 SESSION_CREDENTIAL_FINGERPRINT_KEY = "_freeipa_credential_fingerprint"
+# When the session last passed the credential check against FreeIPA; an outage only trusts recent ones.
+SESSION_CHECKED_AT_KEY = "_freeipa_session_checked_at"
 
 
 def credential_fingerprint(user: FreeIPAUser) -> str:
@@ -39,6 +42,7 @@ def stamp_freeipa_session(session: SessionBase, username: str) -> None:
     user = FreeIPAUser.get(username, respect_privacy=False)
     session[SESSION_USERNAME_KEY] = username
     session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = credential_fingerprint(user)
+    session[SESSION_CHECKED_AT_KEY] = int(time.time())
 
 
 class FreeIPAAuthBackend(BaseBackend):

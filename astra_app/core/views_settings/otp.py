@@ -14,6 +14,7 @@ from django.conf import settings
 from django.http import HttpRequest, JsonResponse
 from python_freeipa import exceptions
 
+from core.account_deletion import invalidate_sessions_for_freeipa_username
 from core.account_security import send_account_security_notice
 from core.form_payloads import form_errors_response
 from core.forms_selfservice import (
@@ -120,6 +121,7 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
             return json_error(f"Cannot create the token (debug): {error}", status=502)
         return json_error("Cannot create the token.", status=502)
 
+    _rotate_session(request, end_others=False)
     send_account_security_notice(username=get_username(request), change="A new OTP token was added to your account.")
     return JsonResponse({"ok": True})
 
@@ -157,6 +159,17 @@ def _otp_token_action_form[F: forms.Form](
     return form
 
 
+def _rotate_session(request: HttpRequest, *, end_others: bool) -> None:
+    """Give this browser a new session key after a token change, so a copied cookie stops working.
+
+    A token that stops counting for login (deleted, disabled) may be removed because a session was
+    stolen: then the user's other sessions end too and only this browser stays signed in.
+    """
+    request.session.cycle_key()
+    if end_others:
+        invalidate_sessions_for_freeipa_username(get_username(request), keep_session_key=request.session.session_key)
+
+
 def _otp_last_token_lock(request: HttpRequest) -> AbstractContextManager[None]:
     """Serialise a user's token changes, so the last-token check and the write it guards cannot interleave."""
     return advisory_xact_lock(f"otp_token:{get_username(request)}")
@@ -179,6 +192,7 @@ def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
             )
         except exceptions.FreeIPAError as error:
             return json_error(f"Cannot {'disable' if disable else 'enable'} the token. {error}", status=502)
+    _rotate_session(request, end_others=disable)
     send_account_security_notice(
         username=get_username(request),
         change=f"An OTP token on your account was {'disabled' if disable else 'enabled'}.",
@@ -210,6 +224,7 @@ def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
             )
         except exceptions.FreeIPAError:
             return json_error("Cannot delete the token.", status=502)
+    _rotate_session(request, end_others=True)
     send_account_security_notice(username=get_username(request), change="An OTP token on your account was deleted.")
     return JsonResponse({"ok": True})
 

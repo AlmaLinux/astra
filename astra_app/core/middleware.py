@@ -22,6 +22,7 @@ from django.views.defaults import page_not_found
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
 from core.auth_throttle import release_password_guess_reservations
 from core.freeipa.auth_backend import (
+    SESSION_CHECKED_AT_KEY,
     SESSION_CREDENTIAL_FINGERPRINT_KEY,
     SESSION_USERNAME_KEY,
     credential_fingerprint,
@@ -107,6 +108,17 @@ def _wants_json_response(request) -> bool:
     )
 
 
+def _degraded_session_user(request: HttpRequest, username: str) -> DegradedFreeIPAUser | AnonymousUser:
+    """The session's user while FreeIPA cannot be asked, if the session passed a check recently.
+
+    Degraded mode skips the password and active-state checks, so a session that was revoked
+    meanwhile (password changed, account disabled) must not get back in just because FreeIPA is down.
+    """
+    if time.time() - request.session.get(SESSION_CHECKED_AT_KEY, 0) > settings.SESSION_FRESHNESS_SECONDS:
+        return AnonymousUser()
+    return DegradedFreeIPAUser(username)
+
+
 def _get_freeipa_or_default_user(request):
     # Prefer Django's standard session-based user restoration first.
     user = django_get_user(request)
@@ -131,7 +143,7 @@ def _get_freeipa_or_default_user(request):
             freeipa_user = FreeIPAUser.get(username)
         except Exception as exc:
             if is_freeipa_availability_error(exc):
-                return DegradedFreeIPAUser(username)
+                return _degraded_session_user(request, username)
             raise
         if freeipa_user is None:
             return AnonymousUser()
@@ -142,6 +154,10 @@ def _get_freeipa_or_default_user(request):
         ):
             request.session.flush()
             return AnonymousUser()
+        # Renewed at half the window so a session in regular use is always inside it, without a write per request.
+        now = int(time.time())
+        if now - request.session.get(SESSION_CHECKED_AT_KEY, 0) >= settings.SESSION_FRESHNESS_SECONDS // 2:
+            request.session[SESSION_CHECKED_AT_KEY] = now
         return freeipa_user
 
     return user
@@ -176,7 +192,7 @@ class FreeIPAAuthenticationMiddleware:
 
         if not upstream_is_authenticated:
             if session_username and freeipa_breaker.is_open():
-                request.user = DegradedFreeIPAUser(session_username)
+                request.user = _degraded_session_user(request, session_username)
             else:
                 request.user = SimpleLazyObject(lambda: _get_freeipa_or_default_user(request))
 
@@ -200,7 +216,7 @@ class FreeIPAAuthenticationMiddleware:
                 user = request.user
             except Exception as exc:
                 if session_username and is_freeipa_availability_error(exc):
-                    user = DegradedFreeIPAUser(session_username)
+                    user = _degraded_session_user(request, session_username)
                     request.user = user
                 else:
                     raise

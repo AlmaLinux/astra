@@ -1,5 +1,6 @@
 import datetime
 import re
+import time
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -20,7 +21,11 @@ from post_office.models import Email, EmailTemplate
 from python_freeipa import exceptions
 
 from core import mail_runs
-from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY, SESSION_USERNAME_KEY
+from core.freeipa.auth_backend import (
+    SESSION_CHECKED_AT_KEY,
+    SESSION_CREDENTIAL_FINGERPRINT_KEY,
+    SESSION_USERNAME_KEY,
+)
 from core.freeipa.exceptions import FreeIPAMisconfiguredError
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -64,6 +69,7 @@ def login_as_freeipa(client: Client, username: str, *, fingerprint: str = "") ->
     session = client.session
     session[SESSION_USERNAME_KEY] = username
     session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = fingerprint
+    session[SESSION_CHECKED_AT_KEY] = int(time.time())
     session.save()
 
 
