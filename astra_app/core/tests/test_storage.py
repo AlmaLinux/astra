@@ -29,6 +29,13 @@ class ObjectCacheControlTests(SimpleTestCase):
         key = avatar_path_handler(instance=SimpleNamespace(user=SimpleNamespace(username="alice")), ext="png")
         self.assertEqual(self._upload_extra_args(key)["CacheControl"], "no-cache")
 
+    def test_election_artifacts_download_under_their_file_name(self) -> None:
+        extra_args = self._upload_extra_args("elections/7/public-ballots.json")
+        self.assertEqual(extra_args["ContentDisposition"], 'attachment; filename="public-ballots.json"')
+
+    def test_other_uploads_open_inline(self) -> None:
+        self.assertNotIn("ContentDisposition", self._upload_extra_args(f"{MAIL_ATTACHMENTS_UPLOAD_DIR}/token/report.pdf"))
+
     def test_uploads_under_unique_keys_stay_cacheable(self) -> None:
         extra_args = self._upload_extra_args(f"{MAIL_ATTACHMENTS_UPLOAD_DIR}/token/report.pdf")
         self.assertNotIn("CacheControl", extra_args)

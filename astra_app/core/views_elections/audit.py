@@ -8,6 +8,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import TruncDate
 from django.http import Http404, HttpRequest, JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.http import content_disposition_header
 from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_GET
 
@@ -19,6 +20,7 @@ from core.elections_timestamping import ATTESTED_EVENT_TYPES
 from core.models import AuditLogEntry, Ballot, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.views_elections._helpers import (
+    _candidate_id_rows,
     _candidate_ids,
     _elected_candidate_display,
     _get_active_election,
@@ -57,7 +59,8 @@ def election_public_ballots(request, election_id: int):
         cache.get_or_set(
             f"public-ballots-export:{election.id}",
             lambda: exports.build_public_ballots_export(election=election),
-        )
+        ),
+        headers={"Content-Disposition": content_disposition_header(True, exports.PUBLIC_BALLOTS_FILE_NAME)},
     )
 
 
@@ -68,7 +71,10 @@ def election_public_audit(request, election_id: int):
         election_id,
         fields=["id", "status", "number_of_seats", "quorum", "tally_result", "chain_version", "config_manifest"],
     )
-    return JsonResponse(exports.cached_public_audit_export(election=election))
+    return JsonResponse(
+        exports.cached_public_audit_export(election=election),
+        headers={"Content-Disposition": content_disposition_header(True, exports.PUBLIC_AUDIT_FILE_NAME)},
+    )
 
 
 def _serialize_audit_log_payload_for_api(
@@ -341,6 +347,8 @@ def _audit_summary(election: Election) -> dict[str, object]:
         "sankey_flows": sankey_flows,
         "sankey_elected_nodes": sankey_elected_nodes,
         "sankey_eliminated_nodes": sankey_eliminated_nodes,
+        # For the copy/paste constants of verify-ballot-hash.py, as on the ballot verification page.
+        "candidates": _candidate_id_rows(candidate_username_by_id),
     }
 
 

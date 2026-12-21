@@ -57,8 +57,11 @@ def build_info(_request) -> dict[str, object]:
         sentry_trace = sentry_sdk.get_traceparent() or ""
         sentry_baggage = sentry_sdk.get_baggage() or ""
 
+    build_sha = get_build_sha()
     return {
-        "build_sha": get_build_sha(),
+        "build_sha": build_sha,
+        # Repository root at the commit this site runs, for links to the verification scripts and runbooks.
+        "source_url": f"https://github.com/AlmaLinux/astra/blob/{build_sha or 'master'}/",
         "default_from_email_address": parseaddr(settings.DEFAULT_FROM_EMAIL)[1].strip(),
         "sentry_browser_bundle_src": sentry_browser_bundle_src,
         "sentry_browser_config": sentry_browser_config,

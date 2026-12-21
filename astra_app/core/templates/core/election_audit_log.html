@@ -48,6 +48,8 @@
     data-election-audit-number-of-seats="{{ number_of_seats }}"
     data-election-audit-algorithm-name="{{ algorithm.name }}"
     data-election-audit-algorithm-version="{{ algorithm.version }}"
+    data-election-audit-election-id="{{ election.id }}"
+    {% include 'core/_verification_script_attrs.html' %}
   ></div>
 {% endblock %}
 

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 
-import { buildVerificationSnippet, type BallotVerifyBootstrap, type BallotVerifyResponse } from "./types";
+import type { BallotVerifyBootstrap, BallotVerifyResponse } from "./types";
 import FormField from "../shared/components/FormField.vue";
+import { buildVerificationSnippet } from "../shared/electionVerification";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { postJson } from "../shared/http";
 import { readRouteParams } from "../shared/routeQuery";

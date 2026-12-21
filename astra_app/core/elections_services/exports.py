@@ -16,6 +16,10 @@ from core.elections_services.manifest import candidate_username_by_id_map, elect
 from core.elections_timestamping import get_public_payload
 from core.models import AuditLogEntry, Ballot, Election
 
+# The names verify-ballot-chain.py and verify-tally.py read the downloads under.
+PUBLIC_BALLOTS_FILE_NAME = "public-ballots.json"
+PUBLIC_AUDIT_FILE_NAME = "public-audit.json"
+
 
 def build_public_ballots_export(*, election: Election) -> dict[str, object]:
     candidate_name_by_id = candidate_username_by_id_map(election=election)
@@ -177,7 +181,7 @@ def persist_public_ballots_file(*, election: Election) -> None:
             "utf-8"
         )
     )
-    election.public_ballots_file.save("public-ballots.json", content, save=False)
+    election.public_ballots_file.save(PUBLIC_BALLOTS_FILE_NAME, content, save=False)
     election.artifacts_generated_at = timezone.now()
     election.save(update_fields=["public_ballots_file", "artifacts_generated_at"])
 

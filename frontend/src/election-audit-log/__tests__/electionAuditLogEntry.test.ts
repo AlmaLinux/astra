@@ -16,7 +16,7 @@ describe("mountElectionAuditLogPage", () => {
         if (String(url).includes("audit-summary")) {
           return new Response(
             JSON.stringify({
-              summary: { ballots_cast: 0, votes_cast: 0, quota: null, empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [] },
+              summary: { ballots_cast: 0, votes_cast: 0, quota: null, empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [], candidates: [] },
             }),
           );
         }
@@ -42,6 +42,12 @@ describe("mountElectionAuditLogPage", () => {
       "data-election-audit-number-of-seats": "2",
       "data-election-audit-algorithm-name": "Meek STV",
       "data-election-audit-algorithm-version": "1.0",
+      "data-election-audit-election-id": "1",
+      "data-verification-source-url": "https://github.com/AlmaLinux/astra/blob/abc123/",
+      "data-verification-ballot-hash-url": "/static/verify-ballot-hash.py",
+      "data-verification-ballot-chain-url": "/static/verify-ballot-chain.py",
+      "data-verification-audit-log-url": "/static/verify-audit-log.py",
+      "data-verification-tally-url": "/static/verify-tally.py",
     });
 
     const app = mountElectionAuditLogPage(root);

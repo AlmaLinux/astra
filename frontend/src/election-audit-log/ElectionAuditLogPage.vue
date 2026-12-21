@@ -14,6 +14,8 @@ import {
 } from "./types";
 import { getChartConstructor } from "../shared/browserGlobals";
 import { copyToClipboard } from "../shared/clipboard";
+import VerificationScripts from "../shared/components/VerificationScripts.vue";
+import { buildVerificationSnippet } from "../shared/electionVerification";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { useRouteState } from "../shared/composables/useRoutedList";
 import { formatUtcDate, formatUtcDateTime, parseDate } from "../shared/dateFormatting";
@@ -278,8 +280,6 @@ onBeforeUnmount(() => {
             <hr class="my-3">
 
             <a class="btn btn-outline-primary w-100" :href="bootstrap.detailUrl" title="Return to election details">Back to election page</a>
-            <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicBallotsUrl" title="Download ballots (JSON)">Download ballots (JSON)</a>
-            <a class="btn btn-outline-secondary w-100 mt-2" :href="bootstrap.publicAuditUrl" title="Download audit log (JSON)">Download audit log (JSON)</a>
           </div>
         </div>
 
@@ -298,6 +298,33 @@ onBeforeUnmount(() => {
               <p v-if="summary.empty_seats > 0"><strong>Empty seats:</strong> {{ summary.empty_seats }}</p>
             </template>
             <p v-else class="mb-0">No elected list was recorded.</p>
+          </div>
+        </div>
+
+        <div class="card card-outline card-secondary" data-election-audit-verification>
+          <div class="card-header">
+            <h3 class="card-title">Verify this election</h3>
+          </div>
+          <div class="card-body">
+            <p>
+              The scripts read <code>public-ballots.json</code> and <code>public-audit.json</code> from the folder they run in: keep these downloads there.
+            </p>
+            <a class="btn btn-outline-secondary w-100" :href="bootstrap.publicBallotsUrl" title="Download ballots (JSON)">Download ballots (JSON)</a>
+            <a class="btn btn-outline-secondary w-100 mt-2 mb-3" :href="bootstrap.publicAuditUrl" title="Download audit log (JSON)">Download audit log (JSON)</a>
+
+            <h5>Verification scripts</h5>
+            <VerificationScripts :urls="bootstrap" />
+
+            <template v-if="summary">
+              <h5>Copy/paste constants for local verification</h5>
+              <p class="text-muted">
+                Copy/paste the block below into <code>verify-ballot-hash.py</code>. You still need to enter your own vote choices and the details from your receipt email.
+              </p>
+              <pre class="bg-body-tertiary text-body p-3"><code>{{ buildVerificationSnippet({ id: bootstrap.electionId, name: bootstrap.name }, summary.candidates) }}</code></pre>
+              <p class="text-muted mb-0">
+                For <code>verify-ballot-chain.py</code>, set <code>election_id</code> to the same value and enter your own ranking and the weight from your receipt email.
+              </p>
+            </template>
           </div>
         </div>
       </div>

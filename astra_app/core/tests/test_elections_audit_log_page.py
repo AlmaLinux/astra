@@ -253,6 +253,21 @@ class ElectionAuditLogPageTests(TestCase):
         self.assertEqual(summary_resp.status_code, 200)
         self.assertEqual(summary_resp.json()["summary"]["tally_elected_users"], [{"username": "alice", "full_name": "Alice Candidate"}])
 
+    def test_summary_lists_the_candidate_ids_verify_ballot_hash_needs(self) -> None:
+        login_as_freeipa(self.client, "viewer")
+        election = self._closed_election(status=Election.Status.closed)
+        bob = seed_row(Candidate, election=election, freeipa_username="bob", nominated_by="nominator")
+        alice = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+
+        with patch_freeipa_users(make_freeipa_user("viewer")):
+            resp = self.client.get(reverse("api-election-audit-summary", args=[election.id]), HTTP_ACCEPT="application/json")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp.json()["summary"]["candidates"],
+            [{"id": alice.id, "username": "alice"}, {"id": bob.id, "username": "bob"}],
+        )
+
     def test_tally_round_keeps_previous_round_elected_candidate_marked_elected(self) -> None:
         login_as_freeipa(self.client, "viewer")
 

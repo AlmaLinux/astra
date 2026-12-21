@@ -1030,6 +1030,27 @@ class ElectionPublicExportTests(TestCase):
         self.assertIsInstance(ts, str)
         self.assertTrue(re.fullmatch(r"\d{4}-\d{2}-\d{2}", ts))
 
+    def test_public_exports_download_under_the_file_names_the_scripts_read(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Download names election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=10),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.closed,
+        )
+
+        # No stored ballots file: the route serves the live export itself.
+        for route, file_name in (
+            ("election-public-ballots", "public-ballots.json"),
+            ("election-public-audit", "public-audit.json"),
+        ):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route, args=[election.id]))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Disposition"], f'attachment; filename="{file_name}"')
+
     def test_public_audit_export_strips_actor_from_payload(self) -> None:
         now = timezone.now()
         election = Election.objects.create(

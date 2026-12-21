@@ -42,6 +42,12 @@ const bootstrap: ElectionAuditBootstrap = {
   numberOfSeats: 2,
   algorithmName: "Meek STV",
   algorithmVersion: "1.0",
+  electionId: 1,
+  sourceUrl: "https://github.com/AlmaLinux/astra/blob/abc123/",
+  verifyBallotHashUrl: "/static/verify-ballot-hash.py",
+  verifyBallotChainUrl: "/static/verify-ballot-chain.py",
+  verifyAuditLogUrl: "/static/verify-audit-log.py",
+  verifyTallyUrl: "/static/verify-tally.py",
 };
 
 describe("ElectionAuditLogPage", () => {
@@ -68,7 +74,7 @@ describe("ElectionAuditLogPage", () => {
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [],
                 sankey_elected_nodes: [],
-                sankey_eliminated_nodes: [],
+                sankey_eliminated_nodes: [], candidates: [],
               },
             }),
           );
@@ -129,6 +135,54 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.text()).toContain("12 ballots submitted.");
     expect(wrapper.find('a[href="/elections/1/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/user/alice/"]').exists()).toBe(true);
+  });
+
+  it("gives what is needed to verify the election: scripts, exports and the candidate IDs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes("audit-summary")) {
+          return new Response(
+            JSON.stringify({
+              summary: {
+                ballots_cast: 2,
+                votes_cast: 2,
+                quota: "1",
+                empty_seats: 0,
+                tally_elected_users: [],
+                sankey_flows: [],
+                sankey_elected_nodes: [],
+                sankey_eliminated_nodes: [],
+                candidates: [
+                  { id: 7, username: "alice" },
+                  { id: 3, username: "bob" },
+                ],
+              },
+            }),
+          );
+        }
+        return new Response(
+          JSON.stringify({ audit_log: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 60 } } }),
+        );
+      }),
+    );
+
+    const wrapper = mount(ElectionAuditLogPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    await flushPromises();
+
+    const box = wrapper.find("[data-election-audit-verification]");
+    expect(box.exists()).toBe(true);
+    for (const script of ["verify-ballot-hash.py", "verify-ballot-chain.py", "verify-audit-log.py", "verify-tally.py"]) {
+      expect(box.find(`a[href="https://github.com/AlmaLinux/astra/blob/abc123/astra_app/core/static/${script}"]`).exists()).toBe(true);
+      expect(box.find(`a[href="/static/${script}"]`).exists()).toBe(true);
+    }
+    expect(box.find('a[href="/elections/1/public/ballots.json"]').exists()).toBe(true);
+    expect(box.find('a[href="/elections/1/public/audit.json"]').exists()).toBe(true);
+    const snippet = box.find("pre").text();
+    expect(snippet).toContain("election_id = 1");
+    expect(snippet).toContain("'Your voting credential for Board election'");
+    expect(snippet).toContain('    "alice": 7,\n    "bob": 3,');
   });
 
   it("renders the timeline before the summary request finishes", async () => {
@@ -193,7 +247,7 @@ describe("ElectionAuditLogPage", () => {
                 tally_elected_users: [],
                 sankey_flows: [],
                 sankey_elected_nodes: [],
-                sankey_eliminated_nodes: [],
+                sankey_eliminated_nodes: [], candidates: [],
               },
             }),
           );
@@ -289,7 +343,7 @@ describe("ElectionAuditLogPage", () => {
       "fetch",
       vi.fn(async (url: string | URL | Request) => {
         if (String(url).includes("audit-summary")) {
-          return new Response(JSON.stringify({ summary: { ballots_cast: 0, votes_cast: 0, quota: null, empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [] } }));
+          return new Response(JSON.stringify({ summary: { ballots_cast: 0, votes_cast: 0, quota: null, empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [], candidates: [] } }));
         }
         return new Response(
           JSON.stringify({
@@ -343,7 +397,7 @@ describe("ElectionAuditLogPage", () => {
       "fetch",
       vi.fn(async (url: string | URL | Request) => {
         if (String(url).includes("audit-summary")) {
-          return new Response(JSON.stringify({ summary: { ballots_cast: 8, votes_cast: 8, quota: "2.6666666666666666666666666667", empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [] } }));
+          return new Response(JSON.stringify({ summary: { ballots_cast: 8, votes_cast: 8, quota: "2.6666666666666666666666666667", empty_seats: 0, tally_elected_users: [], sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [], candidates: [] } }));
         }
         return new Response(
           JSON.stringify({
@@ -387,7 +441,7 @@ describe("ElectionAuditLogPage", () => {
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
                 sankey_elected_nodes: ["Round 1 · alice"],
-                sankey_eliminated_nodes: [],
+                sankey_eliminated_nodes: [], candidates: [],
               },
             }),
           );
@@ -465,7 +519,7 @@ describe("ElectionAuditLogPage", () => {
                   tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                   sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
                   sankey_elected_nodes: ["Round 1 · alice"],
-                  sankey_eliminated_nodes: [],
+                  sankey_eliminated_nodes: [], candidates: [],
                 },
               }),
             ),
@@ -530,7 +584,7 @@ describe("ElectionAuditLogPage", () => {
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
                 sankey_elected_nodes: ["Round 1 · alice"],
-                sankey_eliminated_nodes: [],
+                sankey_eliminated_nodes: [], candidates: [],
               },
             }),
           );
@@ -588,7 +642,7 @@ describe("ElectionAuditLogPage", () => {
                 tally_elected_users: [],
                 sankey_flows: [],
                 sankey_elected_nodes: [],
-                sankey_eliminated_nodes: [],
+                sankey_eliminated_nodes: [], candidates: [],
               },
             }),
           );
@@ -654,7 +708,7 @@ describe("ElectionAuditLogPage", () => {
                 tally_elected_users: [{ username: "alice", full_name: "Alice Example" }],
                 sankey_flows: [{ from: "Voters", to: "Round 1 · alice", flow: 3 }],
                 sankey_elected_nodes: ["Round 1 · alice"],
-                sankey_eliminated_nodes: [],
+                sankey_eliminated_nodes: [], candidates: [],
               },
             }),
           } as Response;

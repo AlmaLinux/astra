@@ -27,6 +27,7 @@ from core.membership_log_side_effects import apply_membership_log_side_effects
 from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind, MembershipTargetMixin
 from core.public_address import PublicAddressError, resolve_public_ip_addresses
 from core.signals import CANONICAL_SIGNALS
+from core.storage import ELECTION_ARTIFACT_STORAGE_DIR
 from core.tokens import make_account_invitation_token
 
 if TYPE_CHECKING:
@@ -1378,7 +1379,7 @@ class AccountDeletionRequest(PrivacyReasonText):
 def election_artifact_upload_to(election: Election, filename: str) -> str:
     if not election.pk:
         raise ValueError("Election must be saved before writing artifacts")
-    return f"elections/{election.pk}/{filename}"
+    return f"{ELECTION_ARTIFACT_STORAGE_DIR}/{election.pk}/{filename}"
 
 
 class ElectionQuerySet(models.QuerySet):

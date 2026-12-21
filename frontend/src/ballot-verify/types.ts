@@ -1,4 +1,5 @@
 import { readDatasetString } from "../shared/dataset";
+import type { VerificationCandidate } from "../shared/electionVerification";
 
 export interface BallotVerifyBootstrap {
   apiUrl: string;
@@ -19,11 +20,6 @@ export interface BallotVerifyElection {
   algorithm_version: string;
 }
 
-export interface BallotVerifyCandidate {
-  id: number;
-  username: string;
-}
-
 export interface BallotVerifyResponse {
   is_valid_receipt: boolean;
   found: boolean;
@@ -33,7 +29,7 @@ export interface BallotVerifyResponse {
   // null while the election is open: a replaced receipt must not show that its voter voted again.
   is_superseded: boolean | null;
   // Sorted by username; empty unless the ballot was found.
-  candidates: BallotVerifyCandidate[];
+  candidates: VerificationCandidate[];
 }
 
 export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootstrap | null {
@@ -69,16 +65,4 @@ export function readBallotVerifyBootstrap(root: HTMLElement): BallotVerifyBootst
     auditLogUrlTemplate,
     publicBallotsUrlTemplate,
   };
-}
-
-/** The constants a voter pastes into verify-ballot-hash.py to recompute their ballot hash. */
-export function buildVerificationSnippet(election: BallotVerifyElection, candidates: BallotVerifyCandidate[]): string {
-  return [
-    "# Copy/paste these values into verify-ballot-hash.py",
-    `election_id = ${election.id}`,
-    `# Locate your voting credential in the first email you received, titled 'Your voting credential for ${election.name}'.`,
-    "candidate_ids_by_username = {",
-    ...candidates.map((candidate) => `    "${candidate.username}": ${candidate.id},`),
-    "}",
-  ].join("\n");
 }

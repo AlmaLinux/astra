@@ -1,8 +1,14 @@
-import { readDatasetString } from "../shared/dataset";
+import { readDatasetPositiveInt, readDatasetString } from "../shared/dataset";
+import {
+  readVerificationScriptUrls,
+  type VerificationCandidate,
+  type VerificationScriptUrls,
+} from "../shared/electionVerification";
 import type { PaginationPayload } from "../shared/pagination";
 import type { UserSummary } from "../shared/types";
 
-export interface ElectionAuditBootstrap {
+export interface ElectionAuditBootstrap extends VerificationScriptUrls {
+  electionId: number;
   apiUrl: string;
   summaryApiUrl: string;
   detailUrl: string;
@@ -168,6 +174,8 @@ export interface ElectionAuditSummaryResponse {
     sankey_flows: unknown[];
     sankey_elected_nodes: string[];
     sankey_eliminated_nodes: string[];
+    // Sorted by username.
+    candidates: VerificationCandidate[];
   };
 }
 
@@ -185,12 +193,26 @@ export function readElectionAuditBootstrap(root: HTMLElement): ElectionAuditBoot
   const algorithmName = readDatasetString(root.dataset.electionAuditAlgorithmName);
   const algorithmVersion = readDatasetString(root.dataset.electionAuditAlgorithmVersion);
   const numberOfSeats = Number.parseInt(String(root.dataset.electionAuditNumberOfSeats || "0"), 10);
+  const electionId = readDatasetPositiveInt(root.dataset.electionAuditElectionId);
+  const scriptUrls = readVerificationScriptUrls(root);
 
-  if (!apiUrl || !summaryApiUrl || !detailUrl || !algorithmUrl || !publicBallotsUrl || !publicAuditUrl || !name) {
+  if (
+    !apiUrl
+    || !summaryApiUrl
+    || !detailUrl
+    || !algorithmUrl
+    || !publicBallotsUrl
+    || !publicAuditUrl
+    || !name
+    || electionId === null
+    || !scriptUrls
+  ) {
     return null;
   }
 
   return {
+    ...scriptUrls,
+    electionId,
     apiUrl,
     summaryApiUrl,
     detailUrl,

@@ -259,6 +259,14 @@ def _load_candidate_users(usernames: set[str]) -> dict[str, FreeIPAUser]:
     }
 
 
+def _candidate_id_rows(candidate_username_by_id: Mapping[int, str]) -> list[dict[str, object]]:
+    """The username-to-ID mapping voters paste into verify-ballot-hash.py, sorted by username."""
+    return [
+        {"id": candidate_id, "username": username}
+        for candidate_id, username in sorted(candidate_username_by_id.items(), key=lambda row: row[1].lower())
+    ]
+
+
 def _candidate_usernames(
     candidates: Iterable[Candidate], *, include_nominators: bool = False,
 ) -> set[str]:

@@ -11,6 +11,7 @@ from core.elections_services.manifest import candidate_username_by_id_map, elect
 from core.models import Ballot, Election
 from core.rate_limit import allow_request, request_client_ip
 from core.text import normalize_str
+from core.views_elections._helpers import _candidate_id_rows
 from core.views_utils import json_error, json_post_only, request_data, url_template
 
 _RECEIPT_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -93,12 +94,7 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
                     if election.status in {Election.Status.closed, Election.Status.tallied}
                     else None
                 ),
-                "candidates": [
-                    {"id": candidate_id, "username": username}
-                    for candidate_id, username in sorted(
-                        candidate_username_by_id_map(election=election).items(), key=lambda row: row[1].lower()
-                    )
-                ],
+                "candidates": _candidate_id_rows(candidate_username_by_id_map(election=election)),
             }
         )
 
