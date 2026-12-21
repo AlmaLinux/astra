@@ -30,6 +30,11 @@ before touching the password, is not possible with FreeIPA.
   The user then requests a new link, which works again.
 - Every confirm POST is throttled per client IP and per account (`AUTH_RATE_LIMIT_PASSWORD_RESET_*`, 5 per
   5 minutes by default). The keys survive link regeneration, so a new link does not reset them.
+- Reset requests are throttled per client, and mail to one account is capped at 10 per 24 hours
+  (`AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_*`) on top of the short window. A capped request is answered
+  like any other, with no mail sent. Every per-client limit also counts per IPv6 /48, at
+  `AUTH_RATE_LIMIT_NETWORK_MULTIPLIER` (5) times the per-/64 limit, so rotating addresses inside one prefix
+  does not buy fresh budgets.
 - When the account has OTP, each confirm POST also draws on the shared password-guess budget
   (`core.auth_throttle.password_guess_rate_limit_error`), and a wrong OTP is recorded as a failed password
   attempt. The account budget (5 per 60 seconds by default) stays below FreeIPA's lockout threshold of 6 failed

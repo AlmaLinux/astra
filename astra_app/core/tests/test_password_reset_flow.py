@@ -7,6 +7,7 @@ from urllib.parse import quote, unquote
 from django.conf import settings
 from django.contrib.messages import get_messages
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -1626,3 +1627,38 @@ class PasswordResetRequestThrottleTests(TestCase):
         self.assertEqual(responses[-1].json(), unknown.json())
         last_messages = [m.message for m in get_messages(responses[-1].wsgi_request)]
         self.assertIn("If an account exists for that username/email, a password reset email has been sent.", last_messages)
+
+
+@override_settings(
+    AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=100,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT=10,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS=24 * 60 * 60,
+    DEFAULT_FROM_EMAIL="noreply@example.com",
+)
+class PasswordResetTargetDailyCapTests(TestCase):
+    def test_reset_mail_to_one_account_is_capped_per_day_and_the_cap_survives_a_purge(self) -> None:
+        alice = _user("alice")
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=alice),
+            patch("core.views_auth.send_password_reset_email", autospec=True) as send_mock,
+        ):
+            responses = [
+                self.client.post(
+                    reverse("api-password-reset-request"),
+                    data={"username_or_email": "alice"},
+                    REMOTE_ADDR=f"198.51.100.{index + 1}",
+                )
+                for index in range(11)
+            ]
+            # The hourly purge must not drop a counter whose day is still running.
+            call_command("purge_rate_limit_counters")
+            after_purge = self.client.post(
+                reverse("api-password-reset-request"),
+                data={"username_or_email": "alice"},
+                REMOTE_ADDR="198.51.100.200",
+            )
+
+        self.assertEqual(send_mock.call_count, 10)
+        self.assertEqual([r.status_code for r in responses], [200] * 11)
+        self.assertEqual(responses[-1].json(), {"ok": True})
+        self.assertEqual(after_purge.json(), {"ok": True})

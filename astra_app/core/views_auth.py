@@ -176,10 +176,18 @@ def _password_reset_budget_spent(
     scope: str,
     key_parts: list[str],
     subject: str = "",
+    daily: bool = False,
 ) -> bool:
-    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent."""
-    limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
+    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent.
+
+    `daily` selects the day-long budget instead of the short-window one.
+    """
+    if daily:
+        limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT
+        window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS
+    else:
+        limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
+        window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
     if allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
         return False
 
@@ -435,13 +443,22 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
             )
             if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is None:
                 pending_invitation_token = ""
-            # Per account, whatever name or address reached it. When spent, skip the mail but answer
-            # as usual: a 429 here would tell the sender the account exists.
-            if username and email and not _password_reset_budget_spent(
-                request,
-                scope="auth.password_reset_target",
-                key_parts=[username],
-                subject=username,
+            # Per account, whatever name or address reached it, in a short and a day-long window.
+            # When spent, skip the mail but answer as usual: a 429 here would tell the sender the
+            # account exists.
+            if (
+                username
+                and email
+                and not _password_reset_budget_spent(
+                    request, scope="auth.password_reset_target", key_parts=[username], subject=username
+                )
+                and not _password_reset_budget_spent(
+                    request,
+                    scope="auth.password_reset_target_daily",
+                    key_parts=[username],
+                    subject=username,
+                    daily=True,
+                )
             ):
                 try:
                     send_password_reset_email(

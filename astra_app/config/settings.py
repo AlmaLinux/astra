@@ -660,6 +660,9 @@ AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS = _env_int(
 # The same failures per IPv6 /48 (same window). One /48 holds 65,536 /64s, each with its own client
 # budget above, so a single site could otherwise keep thousands of accounts blocked at once.
 AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT", default=100)
+# Every other per-client limit (`allow_request`) also counts per IPv6 /48 in the same window, at
+# this multiple of the per-/64 limit. IPv4 clients have no such second budget.
+AUTH_RATE_LIMIT_NETWORK_MULTIPLIER = _env_int("AUTH_RATE_LIMIT_NETWORK_MULTIPLIER", default=5)
 # Password checks per account from all clients together. Each is charged before it is sent to
 # FreeIPA and refunded unless the password was wrong, so checks in flight together cannot overshoot.
 # FreeIPA's global password policy (the only one in production) locks an account for 600 s at
@@ -682,6 +685,16 @@ AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT = _env_int(
 AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS",
     default=5 * 60,
+)
+# Reset mail to one account over a day, on top of the short window above, so no one can keep
+# a user's inbox flooded by pacing requests just inside it.
+AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT = _env_int(
+    "AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT",
+    default=10,
+)
+AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS",
+    default=24 * 60 * 60,
 )
 
 AUTH_RATE_LIMIT_REGISTRATION_LIMIT = _env_int(

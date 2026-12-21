@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from core.models import RateLimitCounter
@@ -78,6 +78,30 @@ class RateLimitCounterTests(TestCase):
             list(RateLimitCounter.objects.values_list("key", flat=True)),
             [_rate_limit_cache_key("auth.login", ["live"])],
         )
+
+    @override_settings(AUTH_RATE_LIMIT_NETWORK_MULTIPLIER=5)
+    def test_ipv6_clients_of_one_48_share_a_larger_budget(self) -> None:
+        def hit(ip: str) -> bool:
+            return allow_request(scope="registration", key_parts=[ip], limit=1, window_seconds=60)
+
+        # Each /64 is within its own limit; the /48 holds five times one /64's limit.
+        results = [hit(f"2001:db8:1:{index}::1") for index in range(1, 7)]
+        self.assertEqual(results, [True] * 5 + [False])
+        self.assertTrue(hit("2001:db8:2:1::1"))
+
+    @override_settings(AUTH_RATE_LIMIT_NETWORK_MULTIPLIER=5)
+    def test_ipv4_clients_have_no_network_budget(self) -> None:
+        results = [
+            allow_request(scope="registration", key_parts=[f"198.51.100.{index}"], limit=1, window_seconds=60)
+            for index in range(1, 9)
+        ]
+        self.assertEqual(results, [True] * 8)
+
+    @override_settings(AUTH_RATE_LIMIT_NETWORK_MULTIPLIER=5)
+    def test_a_client_refused_by_its_own_budget_does_not_spend_the_network_budget(self) -> None:
+        for _ in range(10):
+            allow_request(scope="registration", key_parts=["2001:db8:1:1::1"], limit=1, window_seconds=60)
+        self.assertTrue(allow_request(scope="registration", key_parts=["2001:db8:1:2::1"], limit=1, window_seconds=60))
 
 
 class RateLimitConcurrencyTests(TransactionTestCase):

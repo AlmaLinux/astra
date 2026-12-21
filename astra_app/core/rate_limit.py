@@ -42,6 +42,28 @@ def _throttle_key_part(part: str) -> str:
     return part
 
 
+def _ipv6_network_parts(key_parts: list[str]) -> list[str] | None:
+    """`key_parts` with each IPv6 address replaced by its /48, or None when none is IPv6.
+
+    A /48 holds 65,536 /64s, so a client with a tunnel-broker prefix could otherwise
+    take a fresh per-/64 budget for every request.
+    """
+    found = False
+    parts = []
+    for part in key_parts:
+        try:
+            address = ipaddress.ip_address(str(part).strip())
+        except ValueError:
+            parts.append(part)
+            continue
+        if address.version == 6:
+            found = True
+            parts.append(str(ipaddress.ip_network(f"{address}/48", strict=False)))
+        else:
+            parts.append(part)
+    return parts if found else None
+
+
 def _normalized_key_parts(scope: str, key_parts: list[str]) -> list[str]:
     return [scope, *[_throttle_key_part(str(part).strip().lower()) for part in key_parts if str(part).strip()]]
 
@@ -91,7 +113,15 @@ def allow_request(
     if limit <= 0 or window_seconds <= 0:
         return True
 
-    return count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds) <= limit
+    if count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds) > limit:
+        return False
+
+    # Only a client within its own budget draws on its network's, so a refused one cannot spend it.
+    network_parts = _ipv6_network_parts(key_parts)
+    if network_parts is None:
+        return True
+    network_limit = limit * settings.AUTH_RATE_LIMIT_NETWORK_MULTIPLIER
+    return count_request(scope=f"{scope}.network", key_parts=network_parts, window_seconds=window_seconds) <= network_limit
 
 
 def refund_request(*, scope: str, key_parts: list[str]) -> None:
