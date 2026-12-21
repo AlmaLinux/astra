@@ -88,8 +88,9 @@
     }
 }
 
-# One definition of the app upstream, shared by the routes that differ only in how much body they buffer.
-# Arguments: the request matcher, then the request_buffers size.
+# One definition of the app upstream, shared by the routes that differ only in how much body they buffer
+# and how long they may take. Arguments: the request matcher, the request_buffers size, then the
+# response header timeout.
 (astra_upstream) {
     reverse_proxy {args[0]} 127.0.0.1:8001 127.0.0.1:8002 {
         lb_policy least_conn
@@ -99,10 +100,11 @@
         # Passive health check: skip an instance for 5s after a failed attempt (a timeout counts).
         # deploy-prod.sh waits longer than this between the two restarts.
         fail_duration 5s
-        # Don't hold a client (or Cloudflare, which gives up at 100s) behind a stuck thread.
+        # Don't hold a client (or Cloudflare, which gives up at 100s) behind a stuck thread. A saturated
+        # instance sheds load once ordinary requests wait this long, so only routes that run long get 90s.
         transport http {
             dial_timeout 3s
-            response_header_timeout 90s
+            response_header_timeout {args[2]}
             # Must stay below gunicorn's keepalive (gunicorn.conf.py): if the server closes an idle
             # connection first, a POST sent on it fails with a 502 that Caddy cannot retry.
             keepalive 60s
@@ -244,10 +246,15 @@
         max_size 1MB
     }
 
-    # The request_buffers argument is the matching request_body cap.
-    import astra_upstream @staff_uploads 22MB
-    import astra_upstream @admin_uploads 10MB
-    import astra_upstream @image_uploads 6MB
-    import astra_upstream @csv_uploads 3MB
-    import astra_upstream * 1MB
+    # Routes that legitimately run long (tally, conclude, bulk actions that send mail or call FreeIPA per
+    # item). The uploads above and these keep the long header timeout; every other route fails fast.
+    @slow_routes path /api/v1/elections/*/tally /api/v1/elections/*/conclude /api/v1/membership/requests/bulk /api/v1/membership/invitations/bulk
+
+    # The request_buffers argument is the matching request_body cap; the last is the response header timeout.
+    import astra_upstream @staff_uploads 22MB 90s
+    import astra_upstream @admin_uploads 10MB 90s
+    import astra_upstream @image_uploads 6MB 90s
+    import astra_upstream @csv_uploads 3MB 90s
+    import astra_upstream @slow_routes 1MB 90s
+    import astra_upstream * 1MB 30s
 }

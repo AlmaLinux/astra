@@ -86,4 +86,27 @@ if [[ -f "$work/production.Caddyfile" ]] && grep -q client_auth "$work/productio
   fail "production without caddy_origin_pull_required must not ask for client certificates"
 fi
 
+# Prints "<path matchers or *> <response_header_timeout in seconds>" for every app upstream route.
+upstream_timeouts() {
+  podman run --rm -v "$work/$1.Caddyfile:/etc/caddy/Caddyfile:ro,z" "$CADDY_IMAGE" \
+    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
+    | jq -r '.. | objects | select(.handle? != null)
+        | select(any(.handle[]?; .handler == "reverse_proxy" and .upstreams[0].dial == "127.0.0.1:8001"))
+        | "\((.match // [{}])[0].path // ["*"] | join(",")) \(.handle[0].transport.response_header_timeout / 1000000000)"'
+}
+
+if [[ -f "$work/production.Caddyfile" ]]; then
+  timeouts=$(upstream_timeouts production)
+  # A saturated instance must shed load fast on ordinary routes; long-running routes keep the long limit.
+  got=$(awk '$1 == "*" {print $2}' <<<"$timeouts")
+  [[ "$got" == "30" ]] || fail "the catch-all upstream route has response_header_timeout ${got:-none}s, want 30s"
+  for route in /admin/\* /api/v1/email-tools/send-mail/attachments /api/v1/membership/invitations/upload \
+      /api/v1/settings/avatar/upload /api/v1/elections/\*/tally /api/v1/elections/\*/conclude \
+      /api/v1/membership/requests/bulk /api/v1/membership/invitations/bulk; do
+    got=$(awk -v r="$route" '{n = split($1, p, ","); for (i = 1; i <= n; i++) if (p[i] == r) print $2}' <<<"$timeouts")
+    [[ "$got" == "90" ]] || fail "route $route has response_header_timeout ${got:-none}s, want 90s"
+  done
+  echo "checked response_header_timeout per route"
+fi
+
 exit "$failed"

@@ -74,8 +74,13 @@ SELinux is enforcing and the containers report permission errors, `ls -ldZ` shou
 
 ## Edge limits (Caddy and gunicorn)
 
-Each app instance runs gunicorn's threaded worker (`gunicorn.conf.py`: 2 workers x 4 threads, so 16
-concurrent requests across the two instances). Caddy protects those threads from slow or oversized
+Each app instance runs gunicorn's threaded worker (`gunicorn.conf.py`: 4 threads per worker and
+`WEB_CONCURRENCY` workers, default 2, so 16 concurrent requests across the two instances). Python runs
+one thread of a worker at a time, so the worker count bounds CPU-bound throughput; each instance may
+use 2 CPUs (`--cpus=2` in `astra-app@.service`), and the workers of both instances must fit the host's
+vCPUs. More workers mean more memory (`--memory=2g` per instance) and more database connections
+(instances x workers x 4 threads, against Aurora's `max_connections`). Set `WEB_CONCURRENCY` in
+`/etc/astra/astra.env` and restart both instances one at a time; an unset value means 2. Caddy protects those threads from slow or oversized
 clients (`infra/systemd/Caddyfile.j2`):
 
 - Headers must arrive within 10 s and a whole body within 120 s; idle connections close after 2 min.
@@ -96,9 +101,13 @@ clients (`infra/systemd/Caddyfile.j2`):
   and gunicorn keeps them for 75 s (`keepalive` in `gunicorn.conf.py`). The server side must outlive the
   proxy side, otherwise a POST sent on a connection gunicorn just closed fails with a 502 that Caddy
   cannot retry.
-- Upstream response headers must arrive within 90 s (Cloudflare gives up at 100 s); a timeout counts as
-  a failure for Caddy's passive health check. gunicorn does not kill a slow request (its `timeout` only
-  watches the worker heartbeat), so a membership CSV confirm that outlasts 90 s shows the admin a gateway
+- Upstream response headers must arrive within 30 s on ordinary routes, so a saturated instance sheds
+  load instead of queueing requests for minutes, and within 90 s (Cloudflare gives up at 100 s) on the
+  routes that legitimately run long: the upload routes, `/admin/` and the `@slow_routes` matcher (election
+  tally and conclude, the bulk membership request and invitation actions). A new route that can run
+  longer than 30 s needs the long timeout (add it to `@slow_routes`). A timeout counts as a failure for
+  Caddy's passive health check. gunicorn does not kill a slow request (its `timeout` only watches the
+  worker heartbeat), so a membership CSV confirm that outlasts the limit shows the admin a gateway
   error but keeps running to the end; re-importing the same file afterwards is safe.
 
 Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
@@ -155,9 +164,23 @@ aws ec2 revoke-security-group-ingress --group-id $SG --ip-permissions "IpProtoco
 ```
 
 SSH (22) accepts only the maintainers' addresses (or is closed in favour of SSM Session Manager); the
-old open rule is revoked the same way. Cloudflare does not rate-limit by itself: add a zone rate-limiting
-rule (for example more than 300 requests per minute per IP to `/api/` or `/login/` gets a managed challenge;
-free plan) so the app threads are not the only limit for cheap requests.
+old open rule is revoked the same way.
+
+**Cloudflare rate-limiting rule.** The app serves about 290 cheap requests per second in total (4 Python
+processes), and the app's own throttles cover only login, reset and registration, so a single client
+could saturate it. The zone carries one rate-limiting rule (Security > WAF > Rate limiting rules; the free
+plan allows one):
+
+- Expression: `not starts_with(http.request.uri.path, "/static/")` (hashed static files are cacheable and
+  would otherwise count)
+- Characteristics: IP
+- Rate: more than 120 requests in 10 seconds
+- Action: Block (or Managed Challenge where the plan offers it) for the longest duration the plan allows
+  (1 minute on paid plans)
+
+A browser page load is a handful of requests, so real users stay far below it. The plan limits the
+available periods and durations: pick the closest option and check the rule against a test client.
+Cloudflare answers the blocked client without involving the origin.
 
 Check from a machine outside Cloudflare: `nc -zvw3 <origin-ip> 443` and `nc -zvw3 <origin-ipv6> 443` time
 out, `nc -zvw3 <origin-ip> 80` is refused or times out, and

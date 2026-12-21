@@ -1,6 +1,9 @@
 import json
+import os
 import re
+import runpy
 from pathlib import Path
+from unittest import mock
 
 from django.test import SimpleTestCase
 
@@ -11,6 +14,8 @@ _FIXTURE = Path(__file__).resolve().parent / "data" / "url_secret_redaction.json
 # Repo-wide policy lint (not a name pin): scanner probes must be dropped before anything reaches the app
 # or a redirect. Wording, comments and upstream addresses in the template are free to change.
 _CADDYFILE = Path(__file__).resolve().parents[3] / "infra/systemd/Caddyfile.j2"
+
+_GUNICORN_CONF = Path(__file__).resolve().parents[3] / "gunicorn.conf.py"
 
 _SCANNER_PATHS = "/.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php"
 _ABORT = "abort @blocked_scanners"
@@ -116,7 +121,7 @@ class CaddyBodyCapPolicyTests(SimpleTestCase):
     def test_buffers_match_the_body_caps_and_the_default_stays_small(self) -> None:
         caddyfile = _CADDYFILE.read_text(encoding="utf-8")
         caps = dict(re.findall(r"request_body (@\w+) \{\s*max_size (\d+MB)", caddyfile))
-        buffers = re.findall(r"^\s*import astra_upstream (\S+) (\d+MB)$", caddyfile, re.MULTILINE)
+        buffers = re.findall(r"^\s*import astra_upstream (\S+) (\d+MB) \d+s$", caddyfile, re.MULTILINE)
         self.assertGreaterEqual(len(buffers), 2)
 
         default_buffer = None
@@ -125,11 +130,30 @@ class CaddyBodyCapPolicyTests(SimpleTestCase):
                 default_buffer = self._megabytes(size)
                 continue
             with self.subTest(matcher=matcher):
-                self.assertEqual(size, caps[matcher])
+                # Routes without a cap of their own fall under the default one.
+                self.assertEqual(size, caps.get(matcher, caps["@small_bodies"]))
         # The catch-all route is the one every anonymous request can reach.
         assert default_buffer is not None
         self.assertLessEqual(default_buffer, 1)
         self.assertEqual(default_buffer, self._megabytes(caps["@small_bodies"]))
+
+
+class GunicornWorkerCountTests(SimpleTestCase):
+    """The worker count follows WEB_CONCURRENCY so a bigger host can be used without an image change."""
+
+    @staticmethod
+    def _workers(web_concurrency: str | None) -> int:
+        env = {} if web_concurrency is None else {"WEB_CONCURRENCY": web_concurrency}
+        with mock.patch.dict(os.environ, env):
+            if web_concurrency is None:
+                os.environ.pop("WEB_CONCURRENCY", None)
+            return runpy.run_path(str(_GUNICORN_CONF))["workers"]
+
+    def test_defaults_to_two_workers(self) -> None:
+        self.assertEqual(self._workers(None), 2)
+
+    def test_uses_web_concurrency(self) -> None:
+        self.assertEqual(self._workers("3"), 3)
 
 
 class ImageSigningBranchPolicyTests(SimpleTestCase):

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import os
+
 accesslog = None
 errorlog = "-"
 # Threads, so requests blocked on FreeIPA or other outbound calls don't leave the container with no
 # free worker (the sync worker handles one request at a time). Django opens one database connection
-# per thread: 2 containers x 2 workers x 4 threads is at most 16, far below Aurora's max_connections.
+# per thread: 2 containers x workers x 4 threads (16 at the default of 2 workers) must stay far below
+# Aurora's max_connections. Python's lock lets one worker use one CPU at a time, so the worker count
+# is what scales CPU-bound throughput; keep it within the container's --cpus (astra-app@.service).
 worker_class = "gthread"
-workers = 2
+workers = int(os.environ.get("WEB_CONCURRENCY", 2))
 threads = 4
 # Idle upstream connections must outlive the proxy's (Caddy's `keepalive`, 60 s in the Caddyfile
 # template); gunicorn's default of 2 s closes them just as Caddy reuses one, failing the POST with a 502.
