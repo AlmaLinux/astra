@@ -86,27 +86,54 @@ if [[ -f "$work/production.Caddyfile" ]] && grep -q client_auth "$work/productio
   fail "production without caddy_origin_pull_required must not ask for client certificates"
 fi
 
-# Prints "<path matchers or *> <response_header_timeout in seconds>" for every app upstream route.
-upstream_timeouts() {
+# One line per app upstream route, in the order Caddy tries them:
+# "<paths>;<methods>;<excluded paths>;<response_header_timeout in s>;<request_buffers in bytes>"
+# (an empty field means the matcher is absent).
+upstream_routes() {
   podman run --rm -v "$work/$1.Caddyfile:/etc/caddy/Caddyfile:ro,z" "$CADDY_IMAGE" \
     caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
     | jq -r '.. | objects | select(.handle? != null)
         | select(any(.handle[]?; .handler == "reverse_proxy" and .upstreams[0].dial == "127.0.0.1:8001"))
-        | "\((.match // [{}])[0].path // ["*"] | join(",")) \(.handle[0].transport.response_header_timeout / 1000000000)"'
+        | (.match // [{}])[0] as $m
+        | [($m.path // [] | join(",")), ($m.method // [] | join(",")), ($m.not // [] | map(.path // []) | add // [] | join(",")),
+           (.handle[0].transport.response_header_timeout / 1000000000), .handle[0].request_buffers]
+        | join(";")'
 }
 
 if [[ -f "$work/production.Caddyfile" ]]; then
-  timeouts=$(upstream_timeouts production)
-  # A saturated instance must shed load fast on ordinary routes; long-running routes keep the long limit.
-  got=$(awk '$1 == "*" {print $2}' <<<"$timeouts")
-  [[ "$got" == "30" ]] || fail "the catch-all upstream route has response_header_timeout ${got:-none}s, want 30s"
-  for route in /admin/\* /api/v1/email-tools/send-mail/attachments /api/v1/membership/invitations/upload \
-      /api/v1/settings/avatar/upload /api/v1/elections/\*/tally /api/v1/elections/\*/conclude \
-      /api/v1/membership/requests/bulk /api/v1/membership/invitations/bulk; do
-    got=$(awk -v r="$route" '{n = split($1, p, ","); for (i = 1; i <= n; i++) if (p[i] == r) print $2}' <<<"$timeouts")
-    [[ "$got" == "90" ]] || fail "route $route has response_header_timeout ${got:-none}s, want 90s"
+  routes=$(upstream_routes production)
+  route_line() { grep -n -m1 -- "$1" <<<"$routes" | cut -d: -f1; }
+  field() { sed -n "${1}p" <<<"$routes" | cut -d';' -f"$2"; }
+
+  # Routes with a body cap of their own must keep their long timeout and their buffer, and come
+  # before the writes route, which would otherwise take them with a smaller buffer.
+  writes=$(route_line ';POST,PUT,PATCH,DELETE;')
+  [[ -n "$writes" ]] || fail "no route for write methods"
+  for entry in "/api/v1/email-tools/send-mail/attachments;22000000" "/admin/*;10000000" \
+      "/api/v1/settings/avatar/upload;6000000" "/api/v1/membership/invitations/upload;3000000"; do
+    path=${entry%;*}; buffer=${entry#*;}
+    n=$(route_line "$path")
+    if [[ -z "$n" || -z "$writes" || "$n" -ge "$writes" ]]; then fail "$path is not routed before the writes route"; continue; fi
+    [[ "$(field "$n" 4)" == "90" && "$(field "$n" 5)" == "$buffer" ]] \
+      || fail "$path has timeout $(field "$n" 4)s and buffer $(field "$n" 5), want 90s and $buffer"
   done
-  echo "checked response_header_timeout per route"
+
+  if [[ -n "$writes" ]]; then
+    [[ "$(field "$writes" 4)" == "90" && "$(field "$writes" 5)" == "1000000" ]] \
+      || fail "the writes route has timeout $(field "$writes" 4)s and buffer $(field "$writes" 5), want 90s and 1000000"
+    # The anonymous sign-in flows stay on the short timeout: they are the public attack surface.
+    excluded=$(field "$writes" 3)
+    for path in /login/ '/api/v1/auth/*'; do
+      [[ ",$excluded," == *",$path,"* ]] || fail "$path is not excluded from the writes route"
+    done
+  fi
+
+  # Everything else, reads included, is the last route and fails fast, so a saturated instance sheds load.
+  last=$(wc -l <<<"$routes")
+  [[ "$(field "$last" 1)$(field "$last" 2)" == "" && "$(field "$last" 4)" == "30" ]] \
+    || fail "the last upstream route is not the 30s catch-all: $(sed -n "${last}p" <<<"$routes")"
+  [[ -z "$writes" || "$writes" -lt "$last" ]] || fail "the writes route comes after the catch-all"
+  echo "checked upstream route timeouts and order"
 fi
 
 exit "$failed"

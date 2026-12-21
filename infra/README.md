@@ -101,11 +101,13 @@ clients (`infra/systemd/Caddyfile.j2`):
   and gunicorn keeps them for 75 s (`keepalive` in `gunicorn.conf.py`). The server side must outlive the
   proxy side, otherwise a POST sent on a connection gunicorn just closed fails with a 502 that Caddy
   cannot retry.
-- Upstream response headers must arrive within 30 s on ordinary routes, so a saturated instance sheds
-  load instead of queueing requests for minutes, and within 90 s (Cloudflare gives up at 100 s) on the
-  routes that legitimately run long: the upload routes, `/admin/` and the `@slow_routes` matcher (election
-  tally and conclude, the bulk membership request and invitation actions). A new route that can run
-  longer than 30 s needs the long timeout (add it to `@slow_routes`). A timeout counts as a failure for
+- Upstream response headers must arrive within 30 s on reads and on the anonymous sign-in flows
+  (`/login/`, `/api/v1/auth/*`), so a saturated instance sheds load instead of queueing requests for
+  minutes. They get 90 s (Cloudflare gives up at 100 s) on every write (POST, PUT, PATCH, DELETE) and on
+  the upload routes and `/admin/`. Writes are the routes that run long: election start, conclude, tally and
+  extend (FreeIPA lookups and a Rekor attestation inside the request), bulk membership and invitation
+  actions (a FreeIPA call or a queued mail per item) and FreeIPA writes. The rule is by method so no route
+  list has to be kept complete; a read that can run longer than 30 s needs its own matcher. A timeout counts as a failure for
   Caddy's passive health check. gunicorn does not kill a slow request (its `timeout` only watches the
   worker heartbeat), so a membership CSV confirm that outlasts the limit shows the admin a gateway
   error but keeps running to the end; re-importing the same file afterwards is safe.

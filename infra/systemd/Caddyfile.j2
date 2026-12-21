@@ -246,9 +246,15 @@
         max_size 1MB
     }
 
-    # Routes that legitimately run long (tally, conclude, bulk actions that send mail or call FreeIPA per
-    # item). The uploads above and these keep the long header timeout; every other route fails fast.
-    @slow_routes path /api/v1/elections/*/tally /api/v1/elections/*/conclude /api/v1/membership/requests/bulk /api/v1/membership/invitations/bulk
+    # Writes may run long: elections open and close with FreeIPA lookups and a Rekor attestation inside
+    # the request, bulk membership and invitation actions make a FreeIPA call or queue a mail per item,
+    # and every FreeIPA write retries across hosts. A rule by method has no route list to keep complete
+    # (a forgotten route would turn into a 502 while its work carries on). Reads, which is what a flood
+    # of cheap requests consists of, and the anonymous sign-in flows, the public attack surface, fail fast.
+    @slow_routes {
+        method POST PUT PATCH DELETE
+        not path /login/ /api/v1/auth/*
+    }
 
     # The request_buffers argument is the matching request_body cap; the last is the response header timeout.
     import astra_upstream @staff_uploads 22MB 90s
