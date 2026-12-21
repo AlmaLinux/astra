@@ -130,6 +130,14 @@ jobs:
       - name: Runtime user can read the RDS CA bundle
         run: docker run --rm --entrypoint sh astra-runtime -c 'grep -q "BEGIN CERTIFICATE" /etc/ssl/rds/global-bundle.pem'
 
+      # The host gives the app's bind-mounted secrets (rekor key, payment details) to root:10001, mode 0640.
+      - name: Runtime user can read a root:10001 0640 host file
+        run: |
+          printf 'check\n' > group-check.txt
+          sudo chown 0:10001 group-check.txt
+          sudo chmod 0640 group-check.txt
+          docker run --rm -v "$PWD/group-check.txt:/group-check.txt:ro" --entrypoint cat astra-runtime /group-check.txt
+
   build:
     needs: test
     # The host accepts any signed digest, so only the release branches may produce one

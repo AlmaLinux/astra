@@ -99,9 +99,10 @@ FROM base AS runtime
 ARG ASTRA_BUILD_SHA=""
 ENV ASTRA_BUILD_SHA=$ASTRA_BUILD_SHA
 
-# Fixed uid so host bind mounts (rekor key, invoices) can be given to it. No home directory:
-# HOME points at /tmp, a tmpfs under `podman run --read-only`, for font and other caches.
-RUN useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin astra
+# Fixed uid and gid so host bind mounts (rekor key, invoices: root:10001, 0640) can be given to it.
+# No home directory: HOME points at /tmp, a tmpfs under `podman run --read-only`, for font and other caches.
+RUN groupadd --system --gid 10001 astra \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin astra
 ENV HOME=/tmp
 ENV PYTHONDONTWRITEBYTECODE=1
 
