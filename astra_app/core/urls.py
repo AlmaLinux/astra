@@ -50,6 +50,7 @@ urlpatterns = [
     path("agreements/<str:cn>/", views_static.agreement_detail, name="agreement-detail"),
     path("coc/", views_static.coc_redirect, name="coc"),
     path("robots.txt", views_static.robots_txt, name="robots-txt"),
+    path(".well-known/security.txt", views_static.security_txt, name="security-txt"),
 
     path("elections/", views_elections.elections_list, name="elections"),
     path(

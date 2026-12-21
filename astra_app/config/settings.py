@@ -556,6 +556,12 @@ EMAIL_CONFIG = _parse_email_url(_email_url_raw) if _email_url_raw else None
 if EMAIL_CONFIG:
     globals().update(EMAIL_CONFIG)
 
+# /.well-known/security.txt (RFC 9116). The file is only served once SECURITY_TXT_EXPIRES (an
+# ISO 8601 date-time less than a year ahead, e.g. 2027-06-30T00:00:00Z) is set, so it can't
+# ship with a made-up date and must be renewed before it lapses.
+SECURITY_TXT_CONTACT = _env_str("SECURITY_TXT_CONTACT", default="security@almalinux.org")
+SECURITY_TXT_EXPIRES = _env_str("SECURITY_TXT_EXPIRES", default="")
+
 DEFAULT_FROM_EMAIL = _env_str("DEFAULT_FROM_EMAIL", default="AlmaLinux Accounts <astra@almalinux.org>")
 
 # Public base URL used for absolute links in email (cron jobs don't have a request

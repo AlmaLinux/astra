@@ -45,6 +45,20 @@ def robots_txt(_request: HttpRequest) -> HttpResponse:
     return HttpResponse("User-agent: *\nDisallow: /\n", content_type="text/plain")
 
 
+@require_GET
+def security_txt(_request: HttpRequest) -> HttpResponse:
+    """RFC 9116 contact file. Not served until the operator sets an expiry, so it can't go stale unnoticed."""
+    if not settings.SECURITY_TXT_EXPIRES:
+        raise Http404("security.txt is not configured.")
+    lines = [
+        f"Contact: mailto:{settings.SECURITY_TXT_CONTACT}",
+        f"Expires: {settings.SECURITY_TXT_EXPIRES}",
+        "Preferred-Languages: en",
+        f"Canonical: {settings.PUBLIC_BASE_URL.rstrip('/')}/.well-known/security.txt",
+    ]
+    return HttpResponse("\n".join(lines) + "\n", content_type="text/plain; charset=utf-8")
+
+
 class _LookupRefused(Exception):
     """Raised from `FreeIPAFASAgreement.get`'s `before_fetch` hook to answer with `response` instead."""
 
