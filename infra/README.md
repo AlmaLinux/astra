@@ -109,7 +109,7 @@ host and project id come from the `sentry_dsn` Ansible variable (the same value 
 ## Origin exposure
 
 Ports 80 and 443 stay open to the internet (the security group is not restricted to Cloudflare), so
-without the next section the origin can be reached around Cloudflare. The Caddy limits above are the
+without the next two sections the origin can be reached around Cloudflare. The Caddy limits above are the
 protection at the origin. Port 80 stays open for the ACME HTTP-01 challenge.
 `caddy_trusted_proxies` makes Caddy believe `CF-Connecting-IP` only from Cloudflare's published ranges
 (https://www.cloudflare.com/ips-v4 and /ips-v6), so a direct connection cannot choose the client
@@ -117,12 +117,27 @@ address that per-IP throttles use. Cloudflare changes the ranges rarely: compare
 touching this file, update `caddy_trusted_proxies` in `infra/ansible/vars.example.yml` and your real vars file, and rerun
 Ansible (the Caddyfile reloads without dropping connections).
 
+### Dropping direct connections (`caddy_cloudflare_only`)
+
+With `caddy_cloudflare_only: true` (production), Caddy drops, without a response, every connection to
+the app site whose TCP peer is outside `caddy_trusted_proxies` or loopback. The check uses the real peer
+address, so forged forwarded headers don't get past it, and `order abort first` makes it run before
+every other handler, the Sentry tunnel included. The play refuses this setting when
+`caddy_trusted_proxies` is empty, because every client would be dropped. The `caddy_redirect_hostnames`
+are never filtered: they may be DNS-only (production's `astra.almalinux.org` points straight at the host,
+is the SSH name and only redirects).
+
+Check from a machine outside Cloudflare: `curl -v --resolve accounts.almalinux.org:443:<origin-ip>
+https://accounts.almalinux.org/` gets no response, the same over IPv6, the site works through Cloudflare,
+and `curl -I https://astra.almalinux.org/` still redirects. Rollback: set it to false and rerun Ansible
+(the Caddyfile reloads in place).
+
 ### Closing the origin (Authenticated Origin Pulls)
 
-With `caddy_origin_pull_required: true`, Caddy completes a TLS handshake on 443 only with a client that
-presents a certificate signed by the origin-pull CA (`require_and_verify`); Cloudflare presents it when
-AOP is on. Anything else, including a direct request to the origin's IP, fails the handshake before any
-HTTP happens, so Caddy's body caps and the app never see it.
+With `caddy_origin_pull_required: true`, Caddy completes a TLS handshake for the app site on 443 only
+with a client that presents a certificate signed by the origin-pull CA (`require_and_verify`);
+Cloudflare presents it when AOP is on. Anything else, including a direct request to the origin's IP,
+fails the handshake before any HTTP happens, so Caddy's body caps and the app never see it.
 
 - Port 80 is not affected: ACME HTTP-01 and the HTTP-to-HTTPS redirect keep working. TLS-ALPN-01 would
   not (it needs 443 without a client certificate), but Caddy falls back to HTTP-01, and Cloudflare in
@@ -130,9 +145,9 @@ HTTP happens, so Caddy's body caps and the app never see it.
   or an ACME response; neither reaches the app.
 - With client auth on, Caddy also insists that the TLS server name matches the `Host` header (421
   otherwise). Cloudflare sends the zone hostname as SNI unless an Origin Rule overrides it.
-- The check applies to every site, the `caddy_redirect_hostnames` included, so every one of them must be
-  proxied by Cloudflare. A DNS-only hostname (grey cloud, pointing straight at the origin) fails the
-  handshake for every visitor.
+- The check is tied to the app site's TLS name. The `caddy_redirect_hostnames` are served without asking
+  for a certificate, so a DNS-only redirect hostname (grey cloud, pointing straight at the origin) keeps
+  working.
 - Staging (`caddy_tls_internal: true`) leaves `caddy_origin_pull_required` false; it is not behind Cloudflare.
 - The CA lives at `/etc/astra/caddy-tls/origin-pull-ca.pem` (Ansible installs it from
   `caddy_origin_pull_ca_file`; default `infra/systemd/cloudflare-origin-pull-ca.pem`, Cloudflare's shared
@@ -402,8 +417,9 @@ the Astra host:
 3. Restart the instances one at a time: `sudo /usr/local/bin/astra-rolling-restart.sh`. A wrong path
    stops the app at startup with "FREEIPA_CA_BUNDLE is not a file".
 
-Alternatively pass `freeipa_ca_cert_file` (a path to the CA file on the machine running Ansible) to
-`astra_ec2.yml`; it installs the file, sets `FREEIPA_CA_BUNDLE` and restarts the apps.
+`astra_ec2.yml` sets `FREEIPA_CA_BUNDLE=/etc/ipa/ca.crt` whenever that file exists on the host and
+restarts the apps. On a host that isn't enrolled, pass `freeipa_ca_cert_file` (a path to the CA file on
+the machine running Ansible) and it installs the file there first.
 
 ### Moving production to the least-privilege account
 
