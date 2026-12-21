@@ -135,6 +135,15 @@ if [[ -f "$work/production.Caddyfile" ]]; then
     || fail "the last upstream route is not the 30s catch-all: $(sed -n "${last}p" <<<"$routes")"
   [[ -z "$writes" || "$writes" -lt "$last" ]] || fail "the writes route comes after the catch-all"
   echo "checked upstream route timeouts and order"
+
+  # Only the routes without a file body skip a failed instance (they cover restarts); a refused upload
+  # must not mark an instance down (test_caddy_upload_stall.sh runs the behaviour). The writes route and
+  # the catch-all are the last two routes.
+  passive=$(podman run --rm -v "$work/production.Caddyfile:/etc/caddy/Caddyfile:ro,z" "$CADDY_IMAGE" \
+    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
+    | jq -r '[.. | objects | select(.handler? == "reverse_proxy" and .upstreams[0].dial == "127.0.0.1:8001")
+        | (.health_checks.passive.fail_duration // 0) / 1000000000] | join(",")')
+  [[ "$passive" == "0,0,0,0,5,5" ]] || fail "passive fail_duration per upstream route is '$passive', want 0,0,0,0,5,5 (uploads, writes, catch-all)"
 fi
 
 # HetrixTools' page checks stay out of Caddy's log, the same requests config.logging_filters.HetrixAccessFilter

@@ -109,10 +109,14 @@ clients (`infra/systemd/Caddyfile.j2`):
   the upload routes and `/admin/`. Writes are the routes that run long: election start, conclude, tally and
   extend (FreeIPA lookups and a Rekor attestation inside the request), bulk membership and invitation
   actions (a FreeIPA call or a queued mail per item) and FreeIPA writes. The rule is by method so no route
-  list has to be kept complete; a read that can run longer than 30 s needs its own matcher. A timeout counts as a failure for
-  Caddy's passive health check. gunicorn does not kill a slow request (its `timeout` only watches the
-  worker heartbeat), so a membership CSV confirm that outlasts the limit shows the admin a gateway
-  error but keeps running to the end; re-importing the same file afterwards is safe.
+  list has to be kept complete; a read that can run longer than 30 s needs its own matcher. On every
+  route except the upload routes (all of `/admin/` included), a timeout or a failed attempt counts for
+  Caddy's passive health check (the instance is skipped for 5 s). The upload routes have none: the app
+  refuses an upload it will not accept (not logged in, no permission) without reading the body, Caddy's
+  write fails, and two such failures, one per instance, would otherwise leave the whole site waiting 5 s.
+  gunicorn does not kill a slow request (its `timeout` only watches the worker heartbeat), so a
+  membership CSV confirm that outlasts the limit shows the admin a gateway error but keeps running to
+  the end; re-importing the same file afterwards is safe.
 
 Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
 `/api/<project id>/envelope/` on the DSN's ingest host, without cookies, the page URL (`Referer`) or the visitor's address. The
