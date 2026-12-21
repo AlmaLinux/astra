@@ -29,7 +29,9 @@ logger = logging.getLogger(__name__)
 
 _CLIENT_SCOPE = "auth.client_failures"
 _ACCOUNT_SCOPE = "auth.account_failures"
+_ACCOUNT_DAILY_SCOPE = "auth.account_failures_daily"
 _DEVICE_SCOPE = "auth.device_failures"
+_ACCOUNT_SCOPES = (_ACCOUNT_SCOPE, _ACCOUNT_DAILY_SCOPE)
 _FREEIPA_CLIENT_SCOPE = "freeipa.anonymous"
 _FREEIPA_GLOBAL_SCOPE = "freeipa.anonymous_global"
 
@@ -238,22 +240,28 @@ def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
 
 
 def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
-    """The account's budget and, for a browser holding one of its device cookies, the device's."""
-    keys = [(_ACCOUNT_SCOPE, uid)]
+    """The account's per-minute and daily budgets and, for a browser holding one of its device cookies, the device's."""
+    minute = {
+        "limit": settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
+        "window_seconds": settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
+        "alert_event": "astra.security.auth.account_budget_exhausted",
+        "sliding": True,
+    }
+    budgets = [
+        _FailureBudget(_ACCOUNT_SCOPE, uid, **minute),
+        # Fixed window: a sliding one would let occasional typos over a month add up to a block.
+        _FailureBudget(
+            _ACCOUNT_DAILY_SCOPE,
+            uid,
+            limit=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT,
+            window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS,
+            alert_event="astra.security.auth.account_daily_budget_exhausted",
+        ),
+    ]
     device = _device(request, uid)
     if device is not None:
-        keys.append((_DEVICE_SCOPE, device.key))
-    return [
-        _FailureBudget(
-            scope,
-            key,
-            limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
-            window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
-            alert_event="astra.security.auth.account_budget_exhausted",
-            sliding=True,
-        )
-        for scope, key in keys
-    ]
+        budgets.append(_FailureBudget(_DEVICE_SCOPE, device.key, **minute))
+    return budgets
 
 
 def record_client_failure(request: HttpRequest) -> None:
@@ -277,12 +285,12 @@ def _reserve_guesses(request: HttpRequest, uid: str) -> bool:
     """Charge the account and device budgets for one password check about to be sent to FreeIPA.
 
     Returns False, holding nothing, when a budget is already spent by checks in flight. An account
-    whose block marker is set is not charged: only a valid device cookie got this far, and it
-    spends the device budget alone.
+    whose block marker is set is not charged against it: only a valid device cookie got this far,
+    and it spends the device budget alone.
     """
-    budgets = _account_budgets(request, uid)
-    if is_claimed(_blocked_key(_ACCOUNT_SCOPE, uid)):
-        budgets = budgets[1:]
+    budgets = [
+        b for b in _account_budgets(request, uid) if b.scope == _DEVICE_SCOPE or not is_claimed(_blocked_key(b.scope, b.key))
+    ]
     reservations = _reservations(request)
     for budget in budgets:
         count = budget.charge()
@@ -359,7 +367,7 @@ def _device(request: HttpRequest, uid: str) -> _Device | None:
 
 
 def _account_blocked(request: HttpRequest, uid: str) -> bool:
-    if not is_claimed(_blocked_key(_ACCOUNT_SCOPE, uid)):
+    if not any(is_claimed(_blocked_key(scope, uid)) for scope in _ACCOUNT_SCOPES):
         return False
 
     # The owner's browser is let through on its own budget, so an attacker holding the account

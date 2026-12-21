@@ -689,6 +689,14 @@ AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS",
     default=60,
 )
+# Long-window cap on the same failures. The per-minute budget alone admits ~7,000 guesses a day to
+# someone pacing them; past this limit the account refuses password logins from browsers without
+# its device cookie for one more window, counted from the failure that spent it.
+AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT", default=30)
+AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS",
+    default=24 * 60 * 60,
+)
 # Device cookies let the real owner past a spent account budget. A password change revokes them.
 AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS = _env_int("AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS", default=90 * 24 * 60 * 60)
 

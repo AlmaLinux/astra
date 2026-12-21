@@ -207,6 +207,46 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual((owner, other_account, tampered, stale), (200, 429, 429, 429))
         self.assertEqual(freeipa_login.call_count, 4)
 
+    @override_settings(AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT=6)
+    def test_slow_guessing_that_stays_under_the_per_minute_budget_trips_the_daily_cap(self) -> None:
+        start = timezone.now()
+        cookies = {device_cookie_name("alice"): _device_cookie("alice")}
+        with (
+            _wrong_password() as freeipa_login,
+            patch("core.rate_limit.timezone.now") as now,
+            patch(
+                "core.auth_throttle.FreeIPAUser.get",
+                autospec=True,
+                return_value=SimpleNamespace(last_password_change=_CURRENT_PASSWORD_CHANGE),
+            ),
+            self.assertLogs("core.auth_throttle", level="WARNING") as logs,
+        ):
+            # Two bursts of 3, two minutes apart: the per-minute budget never holds them for long.
+            for burst in range(2):
+                now.return_value = start + timedelta(seconds=120 * burst)
+                for index in range(1, 4):
+                    self._login("alice", ip=f"198.51.100.{burst * 3 + index}")
+            guesses_before = freeipa_login.call_count
+
+            now.return_value = start + timedelta(seconds=300)
+            stranger = self._login("alice", ip="198.51.100.50")
+            owner = self._login("alice", ip="198.51.100.51", cookies=cookies)
+            guesses_by_stranger = freeipa_login.call_count - guesses_before - 1
+
+            # The block lasts a full window from the failure that tripped it.
+            now.return_value = start + timedelta(seconds=120 + 24 * 60 * 60 - 1)
+            still_blocked = self._login("alice", ip="198.51.100.52")
+            now.return_value = start + timedelta(seconds=120 + 24 * 60 * 60 + 1)
+            reopened = self._login("alice", ip="198.51.100.53")
+
+        self.assertEqual(guesses_before, 6)
+        self.assertEqual((stranger, guesses_by_stranger), (429, 0))
+        self.assertEqual(owner, 200)
+        self.assertEqual(still_blocked, 429)
+        self.assertEqual(reopened, 200)
+        events = [getattr(record, "event", "") for record in logs.records]
+        self.assertEqual(events.count("astra.security.auth.account_daily_budget_exhausted"), 1)
+
     def test_a_device_cookie_has_its_own_small_budget(self) -> None:
         # A stolen cookie must not let guesses through without limit either.
         cookies = {device_cookie_name("alice"): _device_cookie("alice")}
