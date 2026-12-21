@@ -365,7 +365,10 @@ class FreeIPALoginView(auth_views.LoginView):
 
         msg = getattr(request, "_freeipa_auth_error", None)
         if msg:
-            outcome = "invalid_credentials" if msg == INVALID_CREDENTIALS_MESSAGE else "backend_auth_error"
+            # The backend sets a specific outcome (locked, disabled) where the message is generic.
+            outcome = getattr(request, "_freeipa_auth_outcome", None) or (
+                "invalid_credentials" if msg == INVALID_CREDENTIALS_MESSAGE else "backend_auth_error"
+            )
             logger.warning(
                 "Login failed username=%s reason=%s",
                 submitted_username,

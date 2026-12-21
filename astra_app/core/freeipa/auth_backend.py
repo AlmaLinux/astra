@@ -72,7 +72,10 @@ class FreeIPAAuthBackend(BaseBackend):
         except exceptions.UserLocked:
             logger.debug("authenticate: user locked username=%s", username)
             if request is not None:
-                request._freeipa_auth_error = "Your account is locked. Please contact support."
+                # Generic so the form does not confirm that the account exists; FreeIPA reports the
+                # lock before it checks the password. The login log carries the real reason.
+                request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
+                request._freeipa_auth_outcome = "account_locked"
             return None
         except exceptions.KrbPrincipalExpired:
             logger.debug("authenticate: principal expired username=%s", username)
@@ -88,7 +91,8 @@ class FreeIPAAuthBackend(BaseBackend):
         except exceptions.Denied:
             logger.debug("authenticate: denied username=%s", username)
             if request is not None:
-                request._freeipa_auth_error = "Login denied."
+                request._freeipa_auth_error = INVALID_CREDENTIALS_MESSAGE
+                request._freeipa_auth_outcome = "account_disabled"
             return None
         except exceptions.Unauthorized:
             logger.debug("authenticate: unauthorized username=%s", username)

@@ -436,7 +436,6 @@ class LoginRequiredMiddleware:
             "/otp/sync",
             "/password-expired",
             "/robots.txt",
-            "/.well-known/security.txt",
             "/favicon.ico",
             "/healthz",
             "/readyz",
