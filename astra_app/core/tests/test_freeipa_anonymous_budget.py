@@ -199,6 +199,17 @@ class AnonymousFreeIPAGlobalCeilingTests(TestCase):
         self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(lookup.call_count, 2)
 
+    def test_agreement_pages_cannot_spend_the_registration_resend_ceiling(self) -> None:
+        with _no_such_agreement():
+            for index in range(1, 4):
+                Client().get(reverse("agreement-detail", kwargs={"cn": f"cn{index}"}), REMOTE_ADDR=f"198.51.100.{index}")
+        with patch("core.views_registration._load_registration_stage_data", autospec=True, return_value=None):
+            resend = Client().post(
+                f"{reverse('api-register-confirm')}?username=user1", data={"username": "user1"}, REMOTE_ADDR="198.51.100.9"
+            )
+
+        self.assertEqual(resend.status_code, 200)
+
     @override_settings(AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=1)
     def test_cached_agreement_views_do_not_spend_the_budgets_but_a_lookup_does(self) -> None:
         url = reverse("agreement-detail", kwargs={"cn": "coc"})

@@ -79,10 +79,14 @@ def allow_validation_mail_to(address: str) -> bool:
 
     Registration, resends and profile email changes all draw on the same budget, so
     neither many stage users nor many accounts can aim mail at one inbox.
+
+    The budget is keyed on the canonical inbox (lowercase, no `+tag`), so `a+1@` and `a+2@`
+    share it. The address mailed stays as typed.
     """
+    local, at, domain = address.strip().lower().rpartition("@")
     return allow_request(
         scope="mail.validation_to",
-        key_parts=[address],
+        key_parts=[f"{local.partition('+')[0]}{at}{domain}"],
         limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
         window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
     )

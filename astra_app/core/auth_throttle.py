@@ -152,6 +152,7 @@ def freeipa_cost_budget_error(
 
     `site_wide_ceiling` adds a ceiling over all clients, only for routes cheap to deny (agreement
     pages, registration resend); login must not use it, since spending it would lock everyone out.
+    Each `endpoint` has its own ceiling, so one route's flood cannot lock out another.
     The client's own budget is charged first, so a client already refused cannot eat the ceiling.
     """
     budgets = [
@@ -165,7 +166,7 @@ def freeipa_cost_budget_error(
     if site_wide_ceiling:
         budgets.append(
             (
-                _FREEIPA_GLOBAL_SCOPE,
+                f"{_FREEIPA_GLOBAL_SCOPE}.{endpoint}",
                 [],
                 settings.AUTH_RATE_LIMIT_FREEIPA_GLOBAL_LIMIT,
                 settings.AUTH_RATE_LIMIT_FREEIPA_GLOBAL_WINDOW_SECONDS,

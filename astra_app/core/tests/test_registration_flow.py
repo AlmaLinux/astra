@@ -380,6 +380,94 @@ class RegistrationFlowTests(TestCase):
         trips = [r for r in logs.records if r.event == "astra.security.registration.global_cap_exhausted"]
         self.assertEqual(len(trips), 1)
 
+    def _register_as(self, username: str, email: str, address: str) -> int:
+        return self.client.post(
+            reverse("api-register"),
+            data={"username": username, "first_name": "Alice", "last_name": "User", "email": email, "over_16": "on"},
+            REMOTE_ADDR=address,
+        ).status_code
+
+    @staticmethod
+    def _ipa_client_where_taken_names_exist() -> SimpleNamespace:
+        return SimpleNamespace(
+            user_show=lambda username, **kwargs: (
+                {"result": {"uid": [username]}} if username.startswith("taken") else no_such_user(username, **kwargs)
+            ),
+            group_show=no_such_group,
+            stageuser_add=Mock(return_value={"result": {}}),
+        )
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=2,
+    )
+    def test_taken_usernames_do_not_spend_the_site_wide_cap(self) -> None:
+        cache.clear()
+        ipa_client = self._ipa_client_where_taken_names_exist()
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            taken = [
+                self._register_as(f"taken{index}", f"user{index}@example.com", f"198.51.100.{index}")
+                for index in range(1, 5)
+            ]
+            free = self._register_as("freename", "free@example.com", "198.51.100.9")
+
+        self.assertNotIn(429, taken)
+        self.assertEqual(free, 200)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2,
+    )
+    def test_taken_usernames_do_not_spend_the_per_inbox_cap(self) -> None:
+        cache.clear()
+        ipa_client = self._ipa_client_where_taken_names_exist()
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            taken = [
+                self._register_as(f"taken{index}", "victim@example.com", f"198.51.100.{index}") for index in range(1, 5)
+            ]
+            free = self._register_as("freename", "victim@example.com", "198.51.100.9")
+
+        self.assertNotIn(429, taken)
+        self.assertEqual(free, 200)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2,
+    )
+    def test_plus_tags_and_case_do_not_buy_more_mail_to_one_inbox(self) -> None:
+        cache.clear()
+        ipa_client = self._ipa_client_where_taken_names_exist()
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            statuses = [
+                self._register_as(f"user-{index}-abc", email, f"198.51.100.{index}")
+                for index, email in enumerate(
+                    ["a+1@example.org", "A+2@Example.org", "a+3@example.org", "a@example.org"], start=1
+                )
+            ]
+            other_inbox = self._register_as("user-9-abc", "b+1@example.org", "198.51.100.9")
+
+        self.assertEqual(statuses, [200, 200, 429, 429])
+        self.assertEqual(other_inbox, 200)
+        self.assertEqual(ipa_client.stageuser_add.call_count, 3)  # a+1, A+2, b+1
+
     @override_settings(
         REGISTRATION_OPEN=True,
         DEFAULT_FROM_EMAIL="noreply@example.com",

@@ -266,38 +266,6 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
         common_name = f"{first_name} {last_name}".strip() or username
 
-        # Refused before the stage user exists, so a denied attempt also reserves nothing.
-        if not allow_validation_mail_to(email):
-            form.add_error(None, "Too many registration attempts. Please try again later.")
-            emit_rate_limit_denial_log(
-                request,
-                endpoint="register",
-                limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
-                window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
-                subject=username,
-            )
-            return form_errors_response(form, status=429)
-
-        # Last and only for attempts that would create a stage user and send mail, so a client
-        # already refused above, or one sending invalid forms, cannot spend the site's budget.
-        # Bounds the mail (SES bounce rate) and FreeIPA writes that rotating addresses could buy.
-        global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
-        global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
-        if not allow_request(
-            scope="auth.registration_global", key_parts=[], limit=global_limit, window_seconds=global_window_seconds
-        ):
-            form.add_error(None, "Too many registration attempts. Please try again later.")
-            emit_rate_limit_denial_log(
-                request, endpoint="register", limit=global_limit, window_seconds=global_window_seconds, subject=""
-            )
-            # Once per window, so an attack does not flood the alert channel.
-            if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
-                logger.warning(
-                    "Site-wide registration cap reached",
-                    extra={"event": "astra.security.registration.global_cap_exhausted", "component": "registration"},
-                )
-            return form_errors_response(form, status=429)
-
         freeipa_phase = "service_login"
         last_unauthorized_phase: str | None = None
         get_client_calls = 0
@@ -305,6 +273,45 @@ def register_api(request: HttpRequest) -> HttpResponse:
         duplicate_stageuser_result = object()
         duplicate_entry_error: exceptions.DuplicateEntry | None = None
         username_taken = False
+        budget_ok: bool | None = None
+
+        def _charge_registration_budgets() -> bool:
+            """Spend the per-inbox and site-wide budgets; False once either is spent.
+
+            Called only for an attempt that will create a stage user and send mail, so a taken name,
+            a client already refused above, or an invalid form cannot spend a budget that is shared
+            with strangers. Bounds the mail (SES bounce rate) and FreeIPA writes that rotating
+            addresses could buy. Refused before the stage user exists, so a denial reserves nothing.
+            """
+            if not allow_validation_mail_to(email):
+                emit_rate_limit_denial_log(
+                    request,
+                    endpoint="register",
+                    limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
+                    window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+                    subject=username,
+                )
+                return False
+
+            global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
+            global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
+            if not allow_request(
+                scope="auth.registration_global", key_parts=[], limit=global_limit, window_seconds=global_window_seconds
+            ):
+                emit_rate_limit_denial_log(
+                    request, endpoint="register", limit=global_limit, window_seconds=global_window_seconds, subject=""
+                )
+                # Once per window, so an attack does not flood the alert channel.
+                if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
+                    logger.warning(
+                        "Site-wide registration cap reached",
+                        extra={
+                            "event": "astra.security.registration.global_cap_exhausted",
+                            "component": "registration",
+                        },
+                    )
+                return False
+            return True
 
         def _get_service_client() -> ClientMeta:
             nonlocal freeipa_phase, get_client_calls, last_unauthorized_phase
@@ -319,6 +326,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
         def _create_stageuser(client: ClientMeta) -> object:
             nonlocal freeipa_phase, stageuser_add_calls, last_unauthorized_phase, duplicate_entry_error, username_taken
+            nonlocal budget_ok
 
             freeipa_phase = "stageuser_add"
             stageuser_add_calls += 1
@@ -332,6 +340,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
                     except exceptions.NotFound:
                         continue
                     username_taken = True
+                    return duplicate_stageuser_result
+                # Memoized: the retry after an expired service session must not charge twice.
+                if budget_ok is None:
+                    budget_ok = _charge_registration_budgets()
+                if not budget_ok:
                     return duplicate_stageuser_result
                 return _stageuser_add(
                     client,
@@ -353,6 +366,9 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
         try:
             result = with_freeipa_service_client_retry(_get_service_client, _create_stageuser)
+            if budget_ok is False:
+                form.add_error(None, "Too many registration attempts. Please try again later.")
+                return form_errors_response(form, status=429)
             if result is duplicate_stageuser_result and username_taken:
                 form.add_error("username", f"The username '{username}' is already taken.")
                 return form_errors_response(form)
