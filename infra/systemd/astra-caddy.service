@@ -11,12 +11,13 @@ StandardError=null
 EnvironmentFile=/etc/astra/caddy.env
 ExecStartPre=-/usr/bin/podman rm -f astra-caddy
 # Root-only directory for the admin socket (the Caddyfile's `admin unix//run/caddy/admin.sock`).
+# Mounted with :Z because the fresh /run directory has a label SELinux won't let the container write.
 ExecStartPre=/usr/bin/mkdir -p -m 0700 /run/astra-caddy
 # Hardening: root in the container, but with only the capability to bind 80/443, a read-only root
 # (only /data, /config and the admin socket are writable) and no way to gain privileges.
 # /config is a tmpfs: the Caddyfile is always passed in, so Caddy's autosaved config isn't needed.
 # Without DAC_OVERRIDE, root can only write /data if root owns it.
-ExecStart=/usr/bin/podman run --rm --name astra-caddy --network host --read-only --cap-drop=ALL --cap-add=NET_BIND_SERVICE --security-opt=no-new-privileges --pids-limit=512 --memory=1g --memory-swap=1g --cpus=1 --tmpfs /config -v /etc/astra/Caddyfile:/etc/caddy/Caddyfile:ro -v /etc/astra/caddy-tls:/etc/caddy/tls:ro -v /var/lib/caddy:/data -v /run/astra-caddy:/run/caddy --log-driver=journald ${CADDY_IMAGE}
+ExecStart=/usr/bin/podman run --rm --name astra-caddy --network host --read-only --cap-drop=ALL --cap-add=NET_BIND_SERVICE --security-opt=no-new-privileges --pids-limit=512 --memory=1g --memory-swap=1g --cpus=1 --tmpfs /config -v /etc/astra/Caddyfile:/etc/caddy/Caddyfile:ro -v /etc/astra/caddy-tls:/etc/caddy/tls:ro -v /var/lib/caddy:/data -v /run/astra-caddy:/run/caddy:Z --log-driver=journald ${CADDY_IMAGE}
 ExecStop=/usr/bin/podman stop -t 10 astra-caddy
 # Load the host's Caddyfile through the admin socket with no downtime. The admin API is not on
 # TCP, so other local users cannot reach it. Don't use `podman exec ... caddy reload`: the
