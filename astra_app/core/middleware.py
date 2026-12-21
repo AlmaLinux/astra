@@ -512,7 +512,7 @@ class ContentSecurityPolicyMiddleware(DjangoContentSecurityPolicyMiddleware):
     """Django's CSP middleware, minus /admin/.
 
     Jazzmin and the admin CSV-import templates rely on inline scripts and styles, and Django's
-    CSP settings are global. Until the policy is enforced, the admin sends no policy at all.
+    CSP settings are global, so the admin sends no policy at all, enforced or report-only.
     """
 
     @override

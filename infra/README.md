@@ -119,6 +119,17 @@ Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
 host and project id come from the `sentry_dsn` Ansible variable (the same value as `SENTRY_DSN` in
 `astra.env`); without it the route does not exist and browser events are lost. Keep the two in sync.
 
+### Content-Security-Policy
+
+Astra sends its policy as `Content-Security-Policy-Report-Only` (the admin gets none). Browsers post violation
+reports straight to Sentry's security endpoint, `https://<ingest host>/api/<project id>/security/?sentry_key=<public key>`,
+which Astra derives from `SENTRY_DSN` (`CSP_REPORT_URI` overrides it). They do not use the `/_ci/` tunnel.
+In Sentry, the reports appear as issues of type CSP.
+
+To enforce the policy once the reports have been clean for a week, set `CSP_ENFORCE=1` in `astra.env` and
+run `sudo /usr/local/bin/astra-rolling-restart.sh`; the header becomes `Content-Security-Policy` with the
+same directives and report address. To roll back, remove the line (or set it to `0`) and restart the same way.
+
 ## Origin exposure
 
 Everything must reach the app through Cloudflare, where the zone's WAF, rate-limiting rules and DDoS

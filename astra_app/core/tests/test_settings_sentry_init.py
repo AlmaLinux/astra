@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 
 
-def _run_with_sentry_settings(body: str) -> subprocess.CompletedProcess[str]:
+def _run_with_sentry_settings(
+    body: str, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     """Import the settings with SENTRY_DSN set, then run `body`, in a fresh interpreter."""
     project_dir = Path(__file__).resolve().parents[2]
     env = {
@@ -17,6 +19,7 @@ def _run_with_sentry_settings(body: str) -> subprocess.CompletedProcess[str]:
         "DATABASE_PASSWORD": "supersecret",
         # Unroutable on purpose: init must not need to reach Sentry.
         "SENTRY_DSN": "http://public@127.0.0.1:9/1",
+        **(extra_env or {}),
     }
     code = textwrap.dedent(
         f"""
@@ -323,3 +326,39 @@ class TestSettingsSentryInit(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1]), ["SERVER-ERROR", "OTHER-WARNING"])
+
+
+class TestSettingsContentSecurityPolicy(unittest.TestCase):
+    def _policy(self, extra_env: dict[str, str] | None = None) -> dict[str, object]:
+        """Return which CSP setting carries the policy and its report-uri."""
+        result = _run_with_sentry_settings(
+            """
+            import json
+
+            module_settings = vars(config.settings)
+            print(json.dumps({
+                name: module_settings[setting]["report-uri"] if setting in module_settings else "off"
+                for name, setting in (("enforced", "SECURE_CSP"), ("report_only", "SECURE_CSP_REPORT_ONLY"))
+            }))
+            """,
+            extra_env,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        return json.loads(result.stdout.strip().splitlines()[-1])
+
+    def test_report_uri_is_derived_from_the_sentry_dsn(self) -> None:
+        self.assertEqual(
+            self._policy(),
+            {"enforced": "off", "report_only": "http://127.0.0.1:9/api/1/security/?sentry_key=public"},
+        )
+
+    def test_csp_report_uri_overrides_the_derived_address(self) -> None:
+        policy = self._policy({"CSP_REPORT_URI": "https://reports.example/csp"})
+
+        self.assertEqual(policy["report_only"], "https://reports.example/csp")
+
+    def test_csp_enforce_moves_the_policy_to_the_enforcing_setting(self) -> None:
+        self.assertEqual(
+            self._policy({"CSP_ENFORCE": "1"}),
+            {"enforced": "http://127.0.0.1:9/api/1/security/?sentry_key=public", "report_only": "off"},
+        )

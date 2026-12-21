@@ -1204,11 +1204,20 @@ else:
 AWS_QUERYSTRING_AUTH = _env_bool("AWS_QUERYSTRING_AUTH", default=False)
 AWS_DEFAULT_ACL = None
 
-# Content-Security-Policy, report-only for now: watch the reports (CSP_REPORT_URI, e.g. Sentry's
-# security endpoint, or the browser console), fix what they show, then move this dict to
-# SECURE_CSP to enforce. /admin/ is exempt (core.middleware.ContentSecurityPolicyMiddleware).
+# Content-Security-Policy, report-only unless CSP_ENFORCE is set. Browsers send violation reports to
+# Sentry's security endpoint, derived from SENTRY_DSN; CSP_REPORT_URI overrides it. /admin/ is
+# exempt (core.middleware.ContentSecurityPolicyMiddleware).
 # Styles stay 'unsafe-inline' (server-rendered and Vue style attributes); tightening them is a
 # separate job. Vue is the runtime-only build, so scripts need no 'unsafe-eval'.
+if _sentry_dsn:
+    _dsn_parts = urlsplit(_sentry_dsn)
+    _csp_sentry_report_uri = (
+        f"{_dsn_parts.scheme}://{_dsn_parts.netloc.rpartition('@')[2]}"
+        f"/api/{_dsn_parts.path.strip('/')}/security/?sentry_key={_dsn_parts.username}"
+    )
+else:
+    _csp_sentry_report_uri = None
+_csp_report_uri = _env_str("CSP_REPORT_URI", default=None) or _csp_sentry_report_uri
 _csp_asset_origins = [f"{_aws_s3_domain.scheme}://{_aws_s3_domain.netloc}"]
 if _django_vite_dev_mode:
     _csp_vite_origin = (
@@ -1218,7 +1227,7 @@ if _django_vite_dev_mode:
     _csp_vite_origins = [_csp_vite_origin, _csp_vite_origin.replace("http", "ws", 1)]
 else:
     _csp_vite_origins = []
-SECURE_CSP_REPORT_ONLY = {
+_csp_policy = {
     "default-src": [CSP.SELF],
     "script-src": [CSP.SELF, CSP.NONCE, *_csp_vite_origins],
     "style-src": [CSP.SELF, CSP.UNSAFE_INLINE, *_csp_vite_origins],
@@ -1239,8 +1248,13 @@ SECURE_CSP_REPORT_ONLY = {
     "object-src": [CSP.NONE],
     "base-uri": [CSP.SELF],
     "form-action": [CSP.SELF],
-    "report-uri": _env_str("CSP_REPORT_URI", default=None),
+    "report-uri": _csp_report_uri,
 }
+# Setting CSP_ENFORCE=1 (and restarting) is the only change needed to start enforcing.
+if _env_bool("CSP_ENFORCE", default=False):
+    SECURE_CSP = _csp_policy
+else:
+    SECURE_CSP_REPORT_ONLY = _csp_policy
 
 # Profile chat link formatting (Noggin-style).
 CHAT_NETWORKS = {

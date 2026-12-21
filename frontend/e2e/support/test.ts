@@ -56,6 +56,18 @@ export const test = base.extend({
       }
     };
 
+    // The policy is report-only (or enforced); either way the browser fires this event for each violation.
+    const violations = new Set<string>();
+    await page.exposeFunction("__reportCspViolation", (description: string) => violations.add(description));
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        const report = window as unknown as { __reportCspViolation: (description: string) => void };
+        report.__reportCspViolation(
+          `${event.violatedDirective} blocked ${event.blockedURI || "inline"} on ${window.location.pathname}`,
+        );
+      });
+    });
+
     const goto = page.goto.bind(page);
     page.goto = async (url, options) => {
       await checkRenderedLinks();
@@ -68,6 +80,7 @@ export const test = base.extend({
     if (testInfo.status === testInfo.expectedStatus) {
       await checkRenderedLinks();
       expect([...broken], "pages rendered links that do not resolve").toEqual([]);
+      expect([...violations], "pages violated the Content-Security-Policy").toEqual([]);
     }
   },
 });
