@@ -48,7 +48,15 @@ from core.freeipa.client import (
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
 from core.logging_extras import auth_log_extra
-from core.rate_limit import allow_request, claim_once, count_request, is_claimed, release_claim, request_client_ip
+from core.rate_limit import (
+    _rate_limit_cache_key,
+    allow_request,
+    claim_once,
+    count_request,
+    is_claimed,
+    release_claim,
+    request_client_ip,
+)
 from core.text import normalize_str
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import (
@@ -208,13 +216,13 @@ def _password_reset_mail_cooldown_spent(request: HttpRequest, *, username: str) 
     window's second mail. Whenever a request is refused, the newest mail is under one window old.
     """
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS
-    repeat_marker = f"astra:auth:password-reset-mail-repeat:{hashlib.sha256(username.encode()).hexdigest()}"
+    repeat_marker = _rate_limit_cache_key("auth.password_reset_target.repeat", [username])
     limit = 1 if is_claimed(repeat_marker) else 2
     count = count_request(scope="auth.password_reset_target", key_parts=[username], window_seconds=window_seconds)
     if count > limit:
         emit_rate_limit_denial_log(
             request,
-            endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
+            endpoint="password-reset",
             limit=limit,
             window_seconds=window_seconds,
             subject=username,
