@@ -428,6 +428,11 @@ def _profile_context_for_request(request: HttpRequest, username: str) -> dict[st
     viewer_username = get_username(request)
     logger.debug("User profile API: username=%s viewer=%s", username, viewer_username)
 
+    # Service and admin accounts are hidden from the directory, so their profiles (email included)
+    # are too; they can still open their own after logging in.
+    if username in settings.FREEIPA_FILTERED_USERNAMES and username != viewer_username:
+        raise Http404("User not found")
+
     fu = FreeIPAUser.get(username)
     if not fu:
         raise Http404("User not found")

@@ -44,6 +44,11 @@ class UserProfileDetailRateLimitTests(TestCase):
     def test_other_profiles_are_limited_including_unknown_usernames(self) -> None:
         self.assertEqual(self._get_profiles("alice", ["bob", "ghost", "carol"]), [200, 404, 429])
 
+    @override_settings(FREEIPA_FILTERED_USERNAMES=frozenset({"admin", "svc-account"}))
+    def test_filtered_system_accounts_are_not_served_to_others_but_their_own_login_still_works(self) -> None:
+        self.assertEqual(self._get_profiles("alice", ["admin", "svc-account"], committee_viewer=True), [404, 404])
+        self.assertEqual(self._get_profiles("admin", ["admin"]), [200])
+
     def test_own_profile_does_not_count(self) -> None:
         self.assertEqual(
             self._get_profiles("alice", ["alice", "alice", "alice", "bob", "carol"]),
