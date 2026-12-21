@@ -96,7 +96,8 @@ class CaddyOriginExposurePolicyTests(SimpleTestCase):
         for header, body in redirects.items():
             with self.subTest(site=header):
                 self.assertFalse([line for line in body if "not_cloudflare" in line or "origin_pull_auth" in line])
-                self.assertFalse([line for line in body if line.startswith("tls")])
+                # The only TLS setting a redirect site takes is the shared Origin CA certificate, never a policy block.
+                self.assertFalse([line for line in body if line.startswith("tls") and line != "tls{{ origin_certificate_args }}"])
         self.assertIn("import origin_pull_auth", app)
 
     def test_origin_pull_is_imported_only_in_the_app_site(self) -> None:

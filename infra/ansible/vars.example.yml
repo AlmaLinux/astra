@@ -49,6 +49,11 @@ caddy_origin_pull_required: false
 # Optional: the CA of a per-zone origin-pull certificate (path on the Ansible machine). Defaults to
 # Cloudflare's shared CA, infra/systemd/cloudflare-origin-pull-ca.pem.
 # caddy_origin_pull_ca_file: /path/to/origin-pull-ca.pem
+# Optional: a Cloudflare Origin CA certificate and its key (paths on the Ansible machine) covering the app
+# hostname and the redirect hostnames. Caddy then never contacts an ACME CA, so port 80 can be closed
+# (infra/README.md, "Origin exposure"). Set both or neither.
+# caddy_origin_certificate_file: /path/to/origin-cert.pem
+# caddy_origin_certificate_key_file: /path/to/origin-key.pem
 caddy_redirect_hostnames:
   - astra.almalinux.org
 # Same value as SENTRY_DSN in astra.env; Caddy forwards browser events to it. Empty disables the tunnel.

@@ -6,6 +6,8 @@
 {% set sentry_ingest_host = sentry_dsn_value | regex_replace('^https?://[^@]*@([^/]+)/.*$', '\\1') %}
 {% set sentry_project_id = sentry_dsn_value | regex_replace('^.*/([^/]+)/?$', '\\1') %}
 
+{# A Cloudflare Origin CA certificate replaces ACME for every TLS site (the app site and the redirect hostnames), so port 80 is not needed for issuance. #}
+{% set origin_certificate_args = ' /etc/caddy/tls/origin-cert.pem /etc/caddy/tls/origin-key.pem' if caddy_origin_certificate_file_value | length > 0 else '' %}
 {# Staging serves a self-signed certificate on the hostname and bare IP; production lets Caddy get a certificate for the hostname alone (and redirect port 80 itself). #}
 {% if caddy_tls_internal_value %}
 {% set staging_hosts = [public_hostname, public_ipv4] | select | list or [''] %}
@@ -133,14 +135,17 @@
 {% endif %}
 {% for redirect_hostname in caddy_redirect_hostnames_value %}
 {{ redirect_hostname }} {
+{% if origin_certificate_args %}
+    tls{{ origin_certificate_args }}
+{% endif %}
     import access_log
     redir https://{{ public_hostname }}{uri} permanent
 }
 
 {% endfor %}
 {{ site_addrs | join(", ") }} {
-{% if caddy_tls_internal_value or caddy_origin_pull_required_value %}
-    tls {
+{% if caddy_tls_internal_value or caddy_origin_pull_required_value or origin_certificate_args %}
+    tls{{ origin_certificate_args }} {
 {% if caddy_tls_internal_value %}
         # Clients must trust Caddy's internal CA (or use curl -k).
         issuer internal

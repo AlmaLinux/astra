@@ -16,7 +16,7 @@ Settings to keep (nothing enforces them, so recheck them after any console chang
 
 - IMDSv2 required on the instance (`aws ec2 describe-instances --query 'Reservations[].Instances[].MetadataOptions'`).
   The app makes outbound HTTP requests, so IMDSv1 would expose instance credentials to SSRF.
-- Security group: 80 and 443 open to the internet (see "Origin exposure"), SSH restricted, and egress
+- Security group: 443 open only to Cloudflare's ranges, 80 closed, SSH restricted (see "Origin exposure"), and egress
   open enough to reach GHCR, SES, Sentry, S3 and FreeIPA. A fixed Elastic IP, so DNS survives a stop/start.
 - Root and data EBS volumes encrypted.
 - Aurora: backups on with enough retention, deletion protection on, storage encrypted, and a manual
@@ -108,14 +108,61 @@ host and project id come from the `sentry_dsn` Ansible variable (the same value 
 
 ## Origin exposure
 
-Ports 80 and 443 stay open to the internet (the security group is not restricted to Cloudflare), so
-without the next two sections the origin can be reached around Cloudflare. The Caddy limits above are the
-protection at the origin. Port 80 stays open for the ACME HTTP-01 challenge.
-`caddy_trusted_proxies` makes Caddy believe `CF-Connecting-IP` only from Cloudflare's published ranges
-(https://www.cloudflare.com/ips-v4 and /ips-v6), so a direct connection cannot choose the client
-address that per-IP throttles use. Cloudflare changes the ranges rarely: compare the lists when
-touching this file, update `caddy_trusted_proxies` in `infra/ansible/vars.example.yml` and your real vars file, and rerun
-Ansible (the Caddyfile reloads without dropping connections).
+Everything must reach the app through Cloudflare, where the zone's WAF, rate-limiting rules and DDoS
+protection apply. Three layers keep the origin from being reached around it, outermost first:
+
+1. **Security group.** 443 accepts only Cloudflare's ranges, IPv4 and IPv6; port 80 is closed. Connections
+   from anyone else never reach Caddy, so a SYN or TLS-handshake flood aimed at the origin address
+   stops at the network. The ranges are `caddy_trusted_proxies` in `infra/ansible/vars.example.yml` (and
+   your real vars file), the single list Caddy also uses; they come from https://www.cloudflare.com/ips-v4
+   and /ips-v6. Cloudflare changes them rarely: compare the lists when touching this file, update
+   `caddy_trusted_proxies`, the security group and rerun Ansible (the Caddyfile reloads without
+   dropping connections).
+2. **Authenticated Origin Pulls with our own certificate** ("Closing the origin"). Caddy completes a TLS
+   handshake only for a client holding a certificate our CA signed. Cloudflare's addresses are shared by
+   all of its customers, so the security group and the address filter below cannot tell the zone
+   apart from someone else's zone pointed at this origin; only a certificate unique to the zone does.
+3. **Address filter** (`caddy_cloudflare_only`, below): Caddy drops any peer outside `caddy_trusted_proxies`.
+   It also makes `CF-Connecting-IP` believable only from those ranges, so a direct connection cannot
+   choose the client address that per-IP throttles use.
+
+Port 80 is only needed for ACME HTTP-01 and the redirect from `astra.almalinux.org`. A Cloudflare Origin CA
+certificate (`caddy_origin_certificate_file` and `caddy_origin_certificate_key_file`; create it in the
+Cloudflare dashboard under SSL/TLS > Origin Server for `accounts.almalinux.org` and
+`astra.almalinux.org`) replaces ACME on the app site and the redirect hostnames, so Caddy never needs
+port 80 and holds no API token. Origin CA certificates are trusted by Cloudflare only (Full (strict)), so
+every hostname Caddy serves must be proxied (orange cloud). `astra.almalinux.org` is the SSH name and
+publishes the origin address while it is DNS-only: proxy it (it only redirects) or drop it from
+`caddy_redirect_hostnames`, and reach SSH by a name that is not in public DNS or by the instance's AWS
+public name. Cloudflare's own proxy does not carry SSH, so a proxied `astra.almalinux.org` cannot be the SSH name.
+
+Security group commands (set `SG` to the instance's group; the ranges come from `caddy_trusted_proxies`,
+here read with `yq` from your vars file):
+
+```
+SG=sg-xxxxxxxx
+aws ec2 describe-security-groups --group-ids $SG --query 'SecurityGroups[].IpPermissions'   # save this output: it is the rollback
+for c in $(yq -r '.caddy_trusted_proxies[] | select(contains(":") | not)' vars.yml); do
+  aws ec2 authorize-security-group-ingress --group-id $SG --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=$c,Description=cloudflare}]"
+done
+for c in $(yq -r '.caddy_trusted_proxies[] | select(contains(":"))' vars.yml); do
+  aws ec2 authorize-security-group-ingress --group-id $SG --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,Ipv6Ranges=[{CidrIpv6=$c,Description=cloudflare}]"
+done
+# only after the new rules work through Cloudflare:
+aws ec2 revoke-security-group-ingress --group-id $SG --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}]" "IpProtocol=tcp,FromPort=443,ToPort=443,Ipv6Ranges=[{CidrIpv6=::/0}]"
+# once the Origin CA certificate is serving (no ACME left):
+aws ec2 revoke-security-group-ingress --group-id $SG --ip-permissions "IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}]" "IpProtocol=tcp,FromPort=80,ToPort=80,Ipv6Ranges=[{CidrIpv6=::/0}]"
+```
+
+SSH (22) accepts only the maintainers' addresses (or is closed in favour of SSM Session Manager); the
+old open rule is revoked the same way. Cloudflare does not rate-limit by itself: add a zone rate-limiting
+rule (for example more than 300 requests per minute per IP to `/api/` or `/login/` gets a managed challenge;
+free plan) so the app threads are not the only limit for cheap requests.
+
+Check from a machine outside Cloudflare: `nc -zvw3 <origin-ip> 443` and `nc -zvw3 <origin-ipv6> 443` time
+out, `nc -zvw3 <origin-ip> 80` is refused or times out, and
+`openssl s_client -connect <origin-ip>:443 -servername accounts.almalinux.org` fails; the site works
+through Cloudflare.
 
 ### Dropping direct connections (`caddy_cloudflare_only`)
 
@@ -124,8 +171,8 @@ the app site whose TCP peer is outside `caddy_trusted_proxies` or loopback. The 
 address, so forged forwarded headers don't get past it, and `order abort first` makes it run before
 every other handler, the Sentry tunnel included. The play refuses this setting when
 `caddy_trusted_proxies` is empty, because every client would be dropped. The `caddy_redirect_hostnames`
-are never filtered: they may be DNS-only (production's `astra.almalinux.org` points straight at the host,
-is the SSH name and only redirects).
+are never filtered, so a DNS-only redirect hostname keeps working (it only redirects, and a DNS-only name
+publishes the origin address; see above).
 
 Check from a machine outside Cloudflare: `curl -v --resolve accounts.almalinux.org:443:<origin-ip>
 https://accounts.almalinux.org/` gets no response, the same over IPv6, the site works through Cloudflare,
@@ -158,9 +205,9 @@ fails the handshake before any HTTP happens, so Caddy's body caps and the app ne
 **Shared versus per-zone certificate.** Cloudflare's shared certificate is the same for every Cloudflare
 customer, so anyone with a Cloudflare account can point their own zone at this origin and pass the check;
 it only keeps out everyone who does not use Cloudflare. A per-zone certificate (you generate it, Cloudflare
-presents only yours) closes that too, and is the recommended end state. It needs Cloudflare API access,
-which the repo cannot assume, so the shared CA is the default and the per-zone setup is an operator step
-(below). Until then the residual risk is "another Cloudflare customer who learns the origin address".
+presents only yours) closes that too, and is the recommended setup: set `caddy_origin_pull_ca_file` to
+your CA. It needs Cloudflare API access, which the repo cannot assume, so the shared CA is the default
+and the per-zone setup is an operator step (below).
 
 **Order of operations** (each step is safe on its own; the site goes down only if step 5 happens before 3):
 
@@ -199,9 +246,9 @@ If the site is down because Cloudflare's AOP was switched off first, the same fi
 answers 520 right after step 5, it is not presenting a certificate the origin trusts: AOP is still off
 for the zone, or a zone-level or per-hostname certificate overrides the global one. Roll back, then check step 3.
 
-**Residual risks.** The security group still allows 80/443 from anywhere, and the origin IP can leak, so
-an attacker can still open a TCP connection and fail a handshake (cheap for Caddy; no app thread involved).
-Restricting the security group to Cloudflare's ranges would add a network-layer layer; it was not chosen.
+**Residual risks.** Cloudflare's ranges are shared: another customer's traffic reaches the security
+group and passes the address filter, and is stopped only by the per-zone certificate. The shared
+Cloudflare CA does not stop it.
 
 ## Caddy access log
 

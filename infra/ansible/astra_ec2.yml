@@ -18,6 +18,10 @@
     # CA that signs the origin-pull client certificate: Cloudflare's shared CA by default, or your
     # own per-zone CA (a path on the machine running Ansible).
     caddy_origin_pull_ca_file_value: "{{ caddy_origin_pull_ca_file | default(playbook_dir ~ '/../systemd/cloudflare-origin-pull-ca.pem') }}"
+    # A Cloudflare Origin CA certificate and key (paths on the machine running Ansible) for the app site and
+    # the redirect hostnames. With them Caddy never contacts an ACME CA, so port 80 can be closed.
+    caddy_origin_certificate_file_value: "{{ caddy_origin_certificate_file | default('') }}"
+    caddy_origin_certificate_key_file_value: "{{ caddy_origin_certificate_key_file | default('') }}"
     # The same DSN as SENTRY_DSN in astra.env; Caddy forwards the browser's /_ci/envelope/ requests to it.
     # Empty leaves the tunnel unconfigured.
     sentry_dsn_value: "{{ sentry_dsn | default('') }}"
@@ -89,6 +93,17 @@
         fail_msg: >-
           caddy_cloudflare_only needs caddy_trusted_proxies (the CDN's CIDRs, see vars.example.yml);
           with none, every client would be dropped.
+      tags: validate
+
+    # Staging has its own certificate issuer; a certificate without its key (or the reverse) would fail at reload.
+    - name: Require the origin certificate and key together, and not on staging
+      ansible.builtin.assert:
+        that:
+          - (caddy_origin_certificate_file_value | length > 0) == (caddy_origin_certificate_key_file_value | length > 0)
+          - not (caddy_origin_certificate_file_value | length > 0 and caddy_tls_internal_value)
+        fail_msg: >-
+          Set caddy_origin_certificate_file and caddy_origin_certificate_key_file together, and not
+          with caddy_tls_internal.
       tags: validate
 
     - name: Read EC2 instance metadata (public hostname and IPv4)
@@ -196,6 +211,20 @@
         group: root
         mode: "0644"
       notify: Restart Caddy
+
+    - name: Install the origin certificate and key for Caddy
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "/etc/astra/caddy-tls/{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: "{{ caddy_origin_certificate_file_value }}", dest: origin-cert.pem, mode: "0644" }
+        - { src: "{{ caddy_origin_certificate_key_file_value }}", dest: origin-key.pem, mode: "0600" }
+      when: caddy_origin_certificate_file_value | length > 0
+      no_log: true
+      notify: Reload Caddy
 
     - name: Install Caddyfile
       ansible.builtin.template:

@@ -39,6 +39,13 @@ check "refuses caddy_cloudflare_only without trusted proxies" 1 "caddy_cloudflar
   '{"caddy_tls_internal": true, "caddy_cloudflare_only": true}'
 check "accepts caddy_cloudflare_only with trusted proxies" 0 "" validate "{$proxies, \"caddy_cloudflare_only\": true}"
 
+check "refuses an origin certificate without its key" 1 "together" validate \
+  "{$proxies, \"caddy_origin_certificate_file\": \"/tmp/cert.pem\"}"
+check "refuses an origin certificate on staging" 1 "together" validate \
+  '{"caddy_tls_internal": true, "caddy_origin_certificate_file": "/tmp/c.pem", "caddy_origin_certificate_key_file": "/tmp/k.pem"}'
+check "accepts an origin certificate with its key" 0 "" validate \
+  "{$proxies, \"caddy_origin_certificate_file\": \"/tmp/c.pem\", \"caddy_origin_certificate_key_file\": \"/tmp/k.pem\"}"
+
 # An undefined freeipa_verify_ssl must leave FREEIPA_VERIFY_SSL alone (the task is skipped).
 check "skips FREEIPA_VERIFY_SSL when freeipa_verify_ssl is undefined" 0 "skipping" freeipa_verify_ssl \
   '{"freeipa_host": "ipa.example.org"}'
