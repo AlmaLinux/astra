@@ -2,7 +2,9 @@
 # Two refused uploads (the app answers without reading the body and closes) must not make the next
 # request wait. Renders infra/systemd/Caddyfile.j2, runs it in the Caddy image pinned in
 # infra/systemd/caddy.env in front of two upstreams that behave like gunicorn answering a refused upload,
-# and times a GET after two concurrent anonymous 10 MB uploads. Needs ansible and podman, plus the
+# and times a GET after two concurrent anonymous 10 MB uploads. It also checks, with the test client as a
+# trusted proxy (as Cloudflare is in production), which client address the upstream is told when a request
+# carries a Cloudflare CF-Connecting-IP and a forged X-Forwarded-For. Needs ansible and podman, plus the
 # astra-web image for its python; binds no host ports (everything shares one pod).
 # Run from anywhere: infra/tests/test_caddy_upload_stall.sh
 set -uo pipefail
@@ -19,7 +21,7 @@ trap cleanup EXIT
 
 ansible localhost -c local -m ansible.builtin.template \
   -a "src=$script_dir/../systemd/Caddyfile.j2 dest=$work/Caddyfile" \
-  -e '{"public_base_url_value": "https://localhost", "sentry_dsn_value": "", "caddy_origin_certificate_file_value": "", "caddy_redirect_hostnames_value": [], "caddy_tls_internal_value": true, "caddy_trusted_proxies_value": [], "caddy_cloudflare_only_value": false, "caddy_origin_pull_required_value": false}' \
+  -e '{"public_base_url_value": "https://localhost", "sentry_dsn_value": "", "caddy_origin_certificate_file_value": "", "caddy_redirect_hostnames_value": [], "caddy_tls_internal_value": true, "caddy_trusted_proxies_value": ["127.0.0.0/8", "::1", "173.245.48.0/20"], "caddy_client_ip_headers_value": [], "caddy_cloudflare_only_value": true, "caddy_origin_pull_required_value": false}' \
   >"$work/render.log" 2>&1 || { echo "FAIL: render"; tail -15 "$work/render.log"; exit 1; }
 
 podman pod create --name "$pod" >/dev/null || { echo "FAIL: pod create"; exit 1; }

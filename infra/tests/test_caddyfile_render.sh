@@ -27,7 +27,7 @@ render() {
   local name="$1" vars="$2"
   ansible localhost -c local -m ansible.builtin.template \
     -a "src=$template dest=$work/$name.Caddyfile" \
-    -e '{"public_base_url_value": "https://accounts.example.org", "sentry_dsn_value": "", "caddy_origin_certificate_file_value": "", "caddy_redirect_hostnames_value": ["astra.example.org"]}' \
+    -e '{"public_base_url_value": "https://accounts.example.org", "sentry_dsn_value": "", "caddy_origin_certificate_file_value": "", "caddy_redirect_hostnames_value": ["astra.example.org"], "caddy_client_ip_headers_value": []}' \
     -e "$vars" >"$work/$name.log" 2>&1 || { fail "$name: render"; tail -15 "$work/$name.log"; return 1; }
 }
 
@@ -59,6 +59,18 @@ cert='"caddy_origin_certificate_file_value": "/src/cert.pem", "caddy_origin_cert
 render production-cert "{$proxies, $prod, \"caddy_origin_pull_required_value\": true, $cert}" && validate production-cert
 render production-sentry "{$proxies, $prod, \"caddy_origin_pull_required_value\": false, \"sentry_dsn_value\": \"https://key@o1.ingest.sentry.io/123\"}" && validate production-sentry
 render staging '{"caddy_tls_internal_value": true, "caddy_trusted_proxies_value": [], "caddy_cloudflare_only_value": false, "caddy_origin_pull_required_value": false}' && validate staging
+
+# Which headers name the client: behind Cloudflare only CF-Connecting-IP (X-Forwarded-For would let a
+# Worker's request choose its address); trusted proxies without it keep both; a configured list wins.
+# test_caddy_upload_stall.sh shows the effect on what the app receives.
+render proxies-no-cf "{$proxies, \"caddy_tls_internal_value\": false, \"caddy_cloudflare_only_value\": false, \"caddy_origin_pull_required_value\": false}" && validate proxies-no-cf
+render headers-explicit "{$proxies, $prod, \"caddy_origin_pull_required_value\": false, \"caddy_client_ip_headers_value\": [\"True-Client-IP\"]}" && validate headers-explicit
+for want in "production:CF-Connecting-IP" "proxies-no-cf:CF-Connecting-IP X-Forwarded-For" "headers-explicit:True-Client-IP"; do
+  name=${want%%:*}
+  [[ -f "$work/$name.Caddyfile" ]] || continue
+  got=$(sed -n 's/^ *client_ip_headers //p' "$work/$name.Caddyfile")
+  [[ "$got" == "${want#*:}" ]] || fail "$name: client_ip_headers is '$got', want '${want#*:}'"
+done
 
 if [[ -f "$work/production-aop.Caddyfile" ]]; then
   got=$(blocks_with production-aop 'client_auth|import origin_pull_auth')

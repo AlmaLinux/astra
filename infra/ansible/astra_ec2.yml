@@ -12,6 +12,9 @@
     # When true, the app site drops every TCP peer outside caddy_trusted_proxies (and loopback), so the
     # origin answers only the CDN. The redirect hostnames are not affected.
     caddy_cloudflare_only_value: "{{ caddy_cloudflare_only | default(false) | bool }}"
+    # Headers Caddy reads the client IP from, in order. Empty picks CF-Connecting-IP alone with
+    # caddy_cloudflare_only, and CF-Connecting-IP then X-Forwarded-For otherwise.
+    caddy_client_ip_headers_value: "{{ caddy_client_ip_headers | default([]) }}"
     # Authenticated Origin Pulls: when true, Caddy refuses TLS clients without the origin-pull certificate
     # (production behind Cloudflare, once AOP is on in the zone; see infra/README.md). Leave false on staging.
     caddy_origin_pull_required_value: "{{ caddy_origin_pull_required | default(false) | bool }}"

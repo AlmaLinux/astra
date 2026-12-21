@@ -154,6 +154,16 @@ protection apply. Three layers keep the origin from being reached around it, out
    It also makes `CF-Connecting-IP` believable only from those ranges, so a direct connection cannot
    choose the client address that per-IP throttles use.
 
+Client address: Caddy takes it from `CF-Connecting-IP`, and only if the TCP peer is in
+`caddy_trusted_proxies`. With `caddy_cloudflare_only` that is the only header read (`caddy_client_ip_headers`
+overrides the list; unset it is `CF-Connecting-IP` then `X-Forwarded-For` without `caddy_cloudflare_only`).
+Reading `X-Forwarded-For` as well would be unsafe behind Cloudflare: a request from a Cloudflare Worker
+reaches the origin through Cloudflare with a Cloudflare address in `CF-Connecting-IP`, which Caddy treats
+as no client at all and so moves on to `X-Forwarded-For`, where the Worker's author chooses the address
+(a fresh throttle bucket per request, or a victim's address). With `CF-Connecting-IP` alone such requests
+keep a Cloudflare address, shared and throttled together. Caddy passes exactly that one address to the app
+as `X-Forwarded-For`.
+
 Port 80 is only needed for ACME HTTP-01 and the redirect from `astra.almalinux.org`. A Cloudflare Origin CA
 certificate (`caddy_origin_certificate_file` and `caddy_origin_certificate_key_file`; create it in the
 Cloudflare dashboard under SSL/TLS > Origin Server for `accounts.almalinux.org` and

@@ -43,6 +43,9 @@ caddy_trusted_proxies:
 # Drop connections to the app site from any address outside caddy_trusted_proxies (and loopback), so the
 # origin answers only Cloudflare. Requires caddy_trusted_proxies; the redirect hostnames stay reachable.
 caddy_cloudflare_only: false
+# Optional: the headers Caddy reads the client IP from, in order. Leave unset for the safe choice:
+# CF-Connecting-IP alone with caddy_cloudflare_only, CF-Connecting-IP then X-Forwarded-For without it.
+# caddy_client_ip_headers: [CF-Connecting-IP]
 # Authenticated Origin Pulls (production behind Cloudflare). Turn this on only after AOP is enabled in the
 # Cloudflare zone, in the order given in infra/README.md ("Closing the origin"); otherwise the site goes down.
 caddy_origin_pull_required: false

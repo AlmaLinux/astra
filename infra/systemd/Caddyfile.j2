@@ -9,6 +9,8 @@
 {# A Cloudflare Origin CA certificate replaces ACME for every TLS site (the app site and the redirect hostnames), so port 80 is not needed for issuance. #}
 {% set origin_certificate_args = ' /etc/caddy/tls/origin-cert.pem /etc/caddy/tls/origin-key.pem' if caddy_origin_certificate_file_value | length > 0 else '' %}
 {# Staging serves a self-signed certificate on the hostname and bare IP; production lets Caddy get a certificate for the hostname alone (and redirect port 80 itself). #}
+{# An explicit caddy_client_ip_headers wins; otherwise only Cloudflare's header behind Cloudflare, and both elsewhere. #}
+{% set client_ip_headers = caddy_client_ip_headers_value or (['CF-Connecting-IP'] if caddy_cloudflare_only_value else ['CF-Connecting-IP', 'X-Forwarded-For']) %}
 {% if caddy_tls_internal_value %}
 {% set staging_hosts = [public_hostname, public_ipv4] | select | list or [''] %}
 {% set http_addrs = staging_hosts | map('regex_replace', '^(.*)$', '\\1:80') | list %}
@@ -40,7 +42,12 @@
         # connection address as the client IP, whatever headers it sends. Pinned lists need
         # refreshing when the proxy provider changes its ranges.
         trusted_proxies static {{ caddy_trusted_proxies_value | join(" ") }}
-        client_ip_headers CF-Connecting-IP X-Forwarded-For
+        # Headers are tried in order. When one holds only trusted addresses (a Cloudflare Worker's subrequest
+        # carries a Cloudflare address in CF-Connecting-IP) Caddy moves on to the next, and X-Forwarded-For's
+        # untrusted entries are whatever the sender wrote, which every per-client throttle would then count.
+        # So behind Cloudflare only CF-Connecting-IP is read, and such a request keeps the Cloudflare address
+        # as its client.
+        client_ip_headers {{ client_ip_headers | join(" ") }}
         # Read X-Forwarded-For right to left: entries left of the proxy's own are client-supplied.
         trusted_proxies_strict
 {% endif %}
