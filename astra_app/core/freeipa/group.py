@@ -272,6 +272,10 @@ class FreeIPAGroup(_FreeIPAClientMixin):
         A cn FreeIPA does not have is remembered for `_MISSING_CACHE_SECONDS`, so a made-up name
         costs one lookup, not one per request. `create` and every group write drop the mark.
         """
+        if not cn or not str(cn).strip():
+            # FreeIPA reads an empty cn filter as "any group" and would return an arbitrary one.
+            raise ValueError("A group cn is required")
+
         cache_key = _group_cache_key(cn)
         cached_data = cache.get(cache_key)
 

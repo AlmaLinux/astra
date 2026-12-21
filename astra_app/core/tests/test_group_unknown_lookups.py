@@ -25,6 +25,15 @@ class UnknownGroupLookupTests(TestCase):
         self.assertIsNone(second)
         self.assertEqual(lookup.call_count, 1)
 
+    def test_an_empty_cn_is_refused_before_any_lookup(self) -> None:
+        # FreeIPA reads an empty cn filter as "any group".
+        with patch("core.freeipa.group.with_freeipa_service_client_retry") as lookup:
+            for cn in ("", "  ", None):
+                with self.subTest(cn=cn), self.assertRaises(ValueError):
+                    FreeIPAGroup.get(cn)
+
+        lookup.assert_not_called()
+
     def test_a_group_created_after_a_miss_is_found_at_once(self) -> None:
         with patch("core.freeipa.group.with_freeipa_service_client_retry", return_value=_NOT_FOUND):
             FreeIPAGroup.get("new-group")
