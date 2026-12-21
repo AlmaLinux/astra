@@ -34,15 +34,24 @@ before touching the password, is not possible with FreeIPA.
 - Each failed attempt that replaced the password sends the owner an account security notice.
 - Every confirm POST is throttled per client IP and per account (`AUTH_RATE_LIMIT_PASSWORD_RESET_*`, 5 per
   5 minutes by default). The keys survive link regeneration, so a new link does not reset them.
-- Reset requests are throttled per client, and mail to one account is capped at 10 per 24 hours
-  (`AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_*`) on top of the short window. A capped request is answered
-  like any other, with no mail sent. Every per-client limit also counts per IPv6 /48, at
+- Reset requests are throttled per client. Mail to one account has a cooldown: in a window of
+  `AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS` (20 minutes, well below the link lifetime) the first
+  window allows two mails, and every window after it one, until a day has passed since a window's second mail.
+  Links do not invalidate each other, so a refused request always has a mail under one window old, with most
+  of its hour left, already in the owner's inbox, whoever requested it. A refused request is answered like any
+  other, with no mail sent. Every per-client limit also counts per IPv6 /48, at
   `AUTH_RATE_LIMIT_NETWORK_MULTIPLIER` (5) times the per-/64 limit, so rotating addresses inside one prefix
   does not buy fresh budgets.
 - When the account has OTP, each confirm POST also draws on the shared password-guess budget
   (`core.auth_throttle.password_guess_rate_limit_error`), and a wrong OTP is recorded as a failed password
   attempt. The account budget (5 per 60 seconds by default) stays below FreeIPA's lockout threshold of 6 failed
-  attempts, so this flow cannot be used to lock the account out, and OTP guessing is bounded.
+  attempts, so this flow cannot be used to lock the account out, and OTP guessing is bounded. The day-long
+  account block (30 wrong passwords in 24 hours) does not refuse the reset: only the mailbox owner holds a
+  link, and strangers must not be able to keep the owner out.
+- A completed reset ends that block: it clears the account's per-minute and daily failure counts and blocks
+  (logged as `astra.security.auth.account_block_cleared`, `reason=reset`) and gives the browser that reset a
+  new device cookie bound to the new password, since the reset revoked the old ones. The cookie is issued
+  only on the success path, for the account the link names.
 - The success email (`send_password_reset_success_email`) is sent only after a completed reset; a failed
   attempt sends the security notice described above instead.
 

@@ -26,6 +26,7 @@ from core.account_security import send_account_security_notice
 from core.auth_throttle import (
     RATE_LIMITED_ERROR_CODE,
     canonical_login_uid,
+    clear_account_block,
     emit_rate_limit_denial_log,
     freeipa_cost_budget_error,
     password_guess_rate_limit_error,
@@ -47,7 +48,7 @@ from core.freeipa.client import (
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
 from core.logging_extras import auth_log_extra
-from core.rate_limit import allow_request, claim_once, release_claim, request_client_ip
+from core.rate_limit import allow_request, claim_once, count_request, is_claimed, release_claim, request_client_ip
 from core.text import normalize_str
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_utils import (
@@ -182,18 +183,10 @@ def _password_reset_budget_spent(
     scope: str,
     key_parts: list[str],
     subject: str = "",
-    daily: bool = False,
 ) -> bool:
-    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent.
-
-    `daily` selects the day-long budget instead of the short-window one.
-    """
-    if daily:
-        limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT
-        window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS
-    else:
-        limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
-        window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
+    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent."""
+    limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
+    window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
     if allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
         return False
 
@@ -205,6 +198,31 @@ def _password_reset_budget_spent(
         subject=subject,
     )
     return True
+
+
+def _password_reset_mail_cooldown_spent(request: HttpRequest, *, username: str) -> bool:
+    """Charge one reset mail to `username`; True (and a denial log) when this one must not be sent.
+
+    Links do not invalidate each other, so a recent mail still serves the owner. A window allows
+    two mails the first time (a quick retry), then one per window until a day has passed since a
+    window's second mail. Whenever a request is refused, the newest mail is under one window old.
+    """
+    window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS
+    repeat_marker = f"astra:auth:password-reset-mail-repeat:{hashlib.sha256(username.encode()).hexdigest()}"
+    limit = 1 if is_claimed(repeat_marker) else 2
+    count = count_request(scope="auth.password_reset_target", key_parts=[username], window_seconds=window_seconds)
+    if count > limit:
+        emit_rate_limit_denial_log(
+            request,
+            endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
+            limit=limit,
+            window_seconds=window_seconds,
+            subject=username,
+        )
+        return True
+    if count == 2:
+        claim_once(repeat_marker, ttl_seconds=24 * 60 * 60)
+    return False
 
 
 def _password_reset_confirm_rate_limit_error(
@@ -261,6 +279,8 @@ def _password_reset_confirm_post_error(
             uid=username,
             endpoint="password-reset-confirm",
             message=_PASSWORD_RESET_THROTTLED_MESSAGE,
+            # Only the mailbox owner holds a link, and each link caps its own attempts.
+            ignore_daily_block=True,
         )
     return None
 
@@ -468,23 +488,9 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
             )
             if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is None:
                 pending_invitation_token = ""
-            # Per account, whatever name or address reached it, in a short and a day-long window.
-            # When spent, skip the mail but answer as usual: a 429 here would tell the sender the
-            # account exists.
-            if (
-                username
-                and email
-                and not _password_reset_budget_spent(
-                    request, scope="auth.password_reset_target", key_parts=[username], subject=username
-                )
-                and not _password_reset_budget_spent(
-                    request,
-                    scope="auth.password_reset_target_daily",
-                    key_parts=[username],
-                    subject=username,
-                    daily=True,
-                )
-            ):
+            # Per account, whatever name or address reached it. When spent, skip the mail but
+            # answer as usual: a 429 here would tell the sender the account exists.
+            if username and email and not _password_reset_mail_cooldown_spent(request, username=username):
                 try:
                     send_password_reset_email(
                         username=username,
@@ -509,7 +515,9 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
 
         messages.success(
             request,
-            "If an account exists for that username/email, a password reset email has been sent.",
+            "If an account exists for that username/email, a password reset email has been sent. "
+            "Reset links are valid for an hour; if you requested several, use the most recent one, "
+            "and check your spam folder.",
         )
         return JsonResponse({"ok": True})
 
@@ -667,7 +675,35 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
                 )
             messages.success(request, "Password updated. Please log in.")
             logger.info("Password reset confirm completed username=%s", username)
-            return JsonResponse({"ok": True})
+
+            # The link proved the mailbox, so strangers' failures no longer hold the owner out. The
+            # reset revoked every device cookie; this browser gets a new one so it still gets in
+            # if the block is renewed. Only this branch runs it: the link's account, a reset that worked.
+            clear_account_block(username, reason="reset")
+            response = JsonResponse({"ok": True})
+            try:
+                refreshed = find_user_for_password_reset(username)
+            except Exception as error:
+                # The password is already changed; the owner just logs in without the cookie.
+                logger.exception(
+                    "Password reset device cookie lookup failed username=%s",
+                    username,
+                    extra=auth_log_extra(
+                        event="astra.auth.password_reset.device_cookie_lookup_failed",
+                        outcome="error",
+                        username=username,
+                        endpoint="password-reset-confirm",
+                        error=error,
+                    ),
+                )
+            else:
+                if refreshed is not None:
+                    set_device_cookie(
+                        response,
+                        uid=username,
+                        last_password_change=normalize_last_password_change(refreshed.last_password_change),
+                    )
+            return response
 
         # Every failure above may have replaced the password with the temp one, which moves the
         # stamp the link is bound to; hand back a link that still works for the retry.

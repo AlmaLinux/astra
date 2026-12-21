@@ -16,10 +16,12 @@ from core.rate_limit import (
     _rate_limit_cache_key,
     allow_request,
     claim_once,
+    clear_rate_limit,
     count_request,
     ipv6_network,
     is_claimed,
     refund_request,
+    release_claim,
     request_client_ip,
 )
 from core.text import normalize_str
@@ -77,8 +79,13 @@ def password_guess_rate_limit_error(
     uid: str,
     endpoint: str,
     message: str,
+    ignore_daily_block: bool = False,
 ) -> tuple[int, str] | None:
     """Charge one FreeIPA password check for `uid`; return (429, message) when a budget is spent.
+
+    `ignore_daily_block` is for the password reset, whose link only the mailbox owner holds: the
+    day-long block that strangers can renew does not refuse it, but its guesses are still counted.
+    The per-minute block stays, since it is what keeps FreeIPA's own lockout from being reached.
 
     Every endpoint that sends a password to FreeIPA shares these buckets: FreeIPA's lockout counts
     failed checks from all of them, so separate budgets would let one client make more guesses or
@@ -95,7 +102,8 @@ def password_guess_rate_limit_error(
     if client_error is not None:
         return client_error
 
-    if _account_blocked(request, uid) or not _reserve_guesses(request, uid):
+    blocking_scopes = (_ACCOUNT_SCOPE,) if ignore_daily_block else _ACCOUNT_SCOPES
+    if _account_blocked(request, uid, scopes=blocking_scopes) or not _reserve_guesses(request, uid):
         emit_rate_limit_denial_log(
             request,
             endpoint=endpoint,
@@ -367,8 +375,8 @@ def _device(request: HttpRequest, uid: str) -> _Device | None:
     return _Device(key=f"{uid}:{hashlib.sha256(raw.encode()).hexdigest()}", last_password_change=payload["lpc"])
 
 
-def _account_blocked(request: HttpRequest, uid: str) -> bool:
-    if not any(is_claimed(_blocked_key(scope, uid)) for scope in _ACCOUNT_SCOPES):
+def _account_blocked(request: HttpRequest, uid: str, *, scopes: tuple[str, ...] = _ACCOUNT_SCOPES) -> bool:
+    if not any(is_claimed(_blocked_key(scope, uid)) for scope in scopes):
         return False
 
     # The owner's browser is let through on its own budget, so an attacker holding the account
@@ -383,6 +391,26 @@ def _account_blocked(request: HttpRequest, uid: str) -> bool:
     if user is None or normalize_last_password_change(user.last_password_change) != device.last_password_change:
         return True
     return is_claimed(_blocked_key(_DEVICE_SCOPE, device.key))
+
+
+def clear_account_block(uid: str, *, reason: str) -> None:
+    """Forget `uid`'s per-minute and daily failure counts and their blocks.
+
+    For when the owner is known to be at the keyboard (a completed password reset) or an admin
+    says so. Device budgets are left alone: they belong to a cookie, which a reset revokes anyway.
+    """
+    for scope in _ACCOUNT_SCOPES:
+        clear_rate_limit(scope=scope, key_parts=[uid])
+        release_claim(_blocked_key(scope, uid))
+    logger.warning(
+        "Account login block cleared",
+        extra={
+            "event": "astra.security.auth.account_block_cleared",
+            "component": "auth",
+            "subject_hash": _hash(uid),
+            "reason": reason,
+        },
+    )
 
 
 def _hash(value: str) -> str:

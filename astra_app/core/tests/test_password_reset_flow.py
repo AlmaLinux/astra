@@ -1741,7 +1741,7 @@ class PasswordResetRequestThrottleTests(TestCase):
                 for index in range(6)
             ]
 
-        self.assertEqual(send_mock.call_count, 5)
+        self.assertEqual(send_mock.call_count, 2)
         # The throttled one must look exactly like a request for an unknown account.
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=None),
@@ -1751,17 +1751,17 @@ class PasswordResetRequestThrottleTests(TestCase):
         self.assertEqual(responses[-1].status_code, unknown.status_code)
         self.assertEqual(responses[-1].json(), unknown.json())
         last_messages = [m.message for m in get_messages(responses[-1].wsgi_request)]
-        self.assertIn("If an account exists for that username/email, a password reset email has been sent.", last_messages)
+        self.assertTrue(
+            any(m.startswith("If an account exists for that username/email, a password reset email has been sent.") for m in last_messages)
+        )
 
 
 @override_settings(
     AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=100,
-    AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT=10,
-    AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS=24 * 60 * 60,
     DEFAULT_FROM_EMAIL="noreply@example.com",
 )
-class PasswordResetTargetDailyCapTests(TestCase):
-    def test_reset_mail_to_one_account_is_capped_per_day_and_the_cap_survives_a_purge(self) -> None:
+class PasswordResetTargetCooldownPurgeTests(TestCase):
+    def test_the_cooldown_survives_a_purge(self) -> None:
         alice = _user("alice")
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=alice),
@@ -1773,9 +1773,9 @@ class PasswordResetTargetDailyCapTests(TestCase):
                     data={"username_or_email": "alice"},
                     REMOTE_ADDR=f"198.51.100.{index + 1}",
                 )
-                for index in range(11)
+                for index in range(2)
             ]
-            # The hourly purge must not drop a counter whose day is still running.
+            # The hourly purge must not drop a counter whose window is still running.
             call_command("purge_rate_limit_counters")
             after_purge = self.client.post(
                 reverse("api-password-reset-request"),
@@ -1783,7 +1783,6 @@ class PasswordResetTargetDailyCapTests(TestCase):
                 REMOTE_ADDR="198.51.100.200",
             )
 
-        self.assertEqual(send_mock.call_count, 10)
-        self.assertEqual([r.status_code for r in responses], [200] * 11)
-        self.assertEqual(responses[-1].json(), {"ok": True})
+        self.assertEqual(send_mock.call_count, 2)
+        self.assertEqual([r.status_code for r in responses], [200] * 2)
         self.assertEqual(after_purge.json(), {"ok": True})

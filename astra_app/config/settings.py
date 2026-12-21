@@ -702,15 +702,12 @@ AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS",
     default=5 * 60,
 )
-# Reset mail to one account over a day, on top of the short window above, so no one can keep
-# a user's inbox flooded by pacing requests just inside it.
-AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT = _env_int(
-    "AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_LIMIT",
-    default=10,
-)
-AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS = _env_int(
-    "AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_DAILY_WINDOW_SECONDS",
-    default=24 * 60 * 60,
+# Window of the per-account reset-mail cooldown. It must stay well below
+# PASSWORD_RESET_TOKEN_TTL_SECONDS: a request answered without mail relies on the newest link
+# (at most one window old) still being valid.
+AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS",
+    default=20 * 60,
 )
 
 AUTH_RATE_LIMIT_REGISTRATION_LIMIT = _env_int(
