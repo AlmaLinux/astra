@@ -18,7 +18,27 @@ settings listed. Run the `ipa` commands as a FreeIPA admin after `kinit admin`.
 | Minimum password length is set in FreeIPA, not Astra. | Astra reads `krbpwdminlength` from the server (cached 5 minutes), so the server policy is the single source of truth. | `ipa pwpolicy-find` (group policies override the global one for their members). |
 | Lockout allows more failures per interval than Astra's login throttle (5 attempts per 5 minutes per client): at least 6 failures. | If the server limit were 5 or lower, one client could lock accounts through Astra. | `ipa pwpolicy-show --all \| grep -iE "failure\|lockout"`. |
 | LDAP (389/636) is reachable only by the clients that need it, and cleartext binds are refused (`nsslapd-require-secure-binds: on`). | Any FreeIPA user can bind over LDAP and edit self-service attributes without Astra's checks, and failed binds count towards the lockout, so anyone who can reach LDAP can lock accounts. | From outside the allowed networks, `nc -zvw3 <replica> 389 636` times out; `ldapwhoami -x -H ldap://<replica> -D <user dn> -W` fails. |
-| The FreeIPA host's certificate is issued by a CA that Astra is given, and its name matches `FREEIPA_HOST`. | With verification off, anyone who can intercept traffic sees every login password, OTP secrets and the service account's password. | From the Astra host, `openssl s_client -connect <FREEIPA_HOST>:443 -CAfile <ca file> </dev/null \| grep -i "verify return"` reports `0 (ok)`. |
+| Every host in `FREEIPA_HOST` presents a certificate issued by a CA that Astra is given (`FREEIPA_CA_BUNDLE`, normally the enrolled host's `/etc/ipa/ca.crt`), and its name matches the host. | With verification off, anyone who can intercept traffic sees every login password, OTP secrets and the service account's password. | From the Astra host, for each host, `openssl s_client -connect <host>:443 -servername <host> -CAfile /etc/ipa/ca.crt </dev/null \| grep -i "verify return"` reports `0 (ok)`. |
+
+## `FREEIPA_HOST` is an ordered list
+
+`FREEIPA_HOST` takes one hostname or a comma-separated list (`ipa02.example.org,ipa01.example.org`). Hostnames only: no
+scheme, path or empty entry, and no repeats. Startup fails on a malformed list.
+
+- The first host is the preferred one. It also sets the OTP issuer label of new tokens, so the label does not depend on
+  which replica answered.
+- Astra moves to the next host only when it cannot connect to the current one, or when the login call itself fails
+  because the host is unavailable. A read timeout or a dropped connection during any other call is not repeated on
+  another host: the server may already have applied the change.
+- A logged-in client stays on the host it logged in on (FreeIPA's session cookies are per server). When that host stops
+  answering, the cached service client is dropped and the next login starts again from the first host.
+- The circuit breaker counts a failure only when every host failed.
+- Replicas copy changes to each other with some lag, so this is a failover order, not load balancing; list only
+  replicas the Astra host can reach.
+- Keep the list short: each dead host costs `FREEIPA_CONNECT_TIMEOUT_SECONDS` before the next one is tried. A failover
+  is logged as a warning with the event `astra.freeipa.failover`, the failed host and the host used.
+- The CA bundle is `/etc/ipa/ca.crt` on the Astra host. The app unit mounts the host's `/etc/ipa` read-only, so a CA
+  renewal (`ipa-certupdate`) needs only an app restart.
 
 Stage users that were never activated keep their uid reserved, and registration refuses a uid held by an active user.
 Astra removes stale stage users itself: the daily `stageuser_cleanup` job (run by `operations_daily`) deletes those

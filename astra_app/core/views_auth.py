@@ -15,7 +15,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
-from python_freeipa import exceptions
+from python_freeipa import ClientMeta, exceptions
 
 from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
@@ -38,6 +38,8 @@ from core.freeipa.client import (
     build_freeipa_client,
     freeipa_request_timeout,
     freeipa_user_call,
+    is_connect_failure,
+    try_freeipa_hosts,
     with_freeipa_service_client_retry,
 )
 from core.freeipa.user import FreeIPAUser
@@ -546,12 +548,13 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
         try:
-            with_freeipa_service_client_retry(
-                FreeIPAUser.get_client,
-                lambda svc: svc.user_mod(username, o_userpassword=temp_password),
-            )
+            def set_temporary_password(svc: ClientMeta) -> str:
+                svc.user_mod(username, o_userpassword=temp_password)
+                return svc.current_host
 
-            client = build_freeipa_client()
+            write_host = with_freeipa_service_client_retry(FreeIPAUser.get_client, set_temporary_password)
+
+            client = build_freeipa_client(write_host)
             # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
             client.change_password(username, new_password, temp_password, otp=otp)
         except exceptions.PWChangePolicyError:
@@ -789,7 +792,6 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
             form.add_error(None, rate_limit_error[1])
             return form_errors_response(form, status=rate_limit_error[0])
 
-        url = f"https://{settings.FREEIPA_HOST}/ipa/session/sync_token"
         data = {
             "user": username,
             "password": password,
@@ -801,11 +803,15 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
         try:
             session = requests.Session()
             with freeipa_user_call():
-                response = session.post(
-                    url=url,
-                    data=data,
-                    verify=settings.FREEIPA_VERIFY_SSL,
-                    timeout=freeipa_request_timeout(),
+                # The sync changes the token, so only a failure to connect may move on to the next host.
+                response = try_freeipa_hosts(
+                    lambda host: session.post(
+                        url=f"https://{host}/ipa/session/sync_token",
+                        data=data,
+                        verify=settings.FREEIPA_VERIFY_SSL,
+                        timeout=freeipa_request_timeout(),
+                    ),
+                    retry_on=is_connect_failure,
                 )
             if response.ok and "Token sync rejected" not in response.text:
                 messages.success(request, "Token successfully synchronized")

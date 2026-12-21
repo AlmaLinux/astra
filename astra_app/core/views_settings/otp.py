@@ -24,6 +24,7 @@ from core.forms_selfservice import (
     ReauthForm,
 )
 from core.freeipa.client import with_freeipa_service_client_retry
+from core.freeipa.hosts import parse_freeipa_hosts
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import first_attr_ci
 from core.ipa_utils import bool_from_ipa
@@ -44,7 +45,8 @@ _OTP_PENDING_SESSION_KEY: Final[str] = "_otp_pending"
 
 def _otp_provisioning(*, username: str, secret: str, description: str) -> tuple[str, str]:
     """Return the otpauth:// URI for an authenticator app and its QR code as base64 PNG."""
-    host = settings.FREEIPA_HOST
+    # The first (preferred) host, so the label doesn't depend on which replica answered.
+    host = parse_freeipa_hosts(settings.FREEIPA_HOST)[0]
     parts = host.split(".")
     realm = ".".join(parts[1:]).upper() if len(parts) > 1 else host.upper()
     issuer = f"{username}@{realm}" if realm else username

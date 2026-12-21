@@ -616,7 +616,8 @@ def activate_api(request: HttpRequest) -> HttpResponse:
 
             # Try to un-expire it by changing it "as the user".
             try:
-                c = build_freeipa_client()
+                # Start on the host that took the password above; replicas lag.
+                c = build_freeipa_client(client.current_host)
                 # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
                 c.change_password(username, password, password, otp=None)
             except exceptions.PWChangePolicyError as e:

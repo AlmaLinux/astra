@@ -11,6 +11,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.utils.csp import CSP
 
 from core.country_codes import is_valid_country_alpha2
+from core.freeipa.hosts import parse_freeipa_hosts
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -1273,7 +1274,13 @@ TEST_RUNNER = "core.tests.runner.FreeIPAGuardRunner"
 # FreeIPA Configuration
 # Outside DEBUG there are no defaults for the host and the service account: a missing host would send the
 # service password to a public demo server, and "admin" would give a compromised Astra the whole domain.
+# A comma-separated, ordered failover list (first = preferred); a single host is a list of one.
 FREEIPA_HOST = _env_str("FREEIPA_HOST", default="ipa.demo1.freeipa.org" if DEBUG else "")
+if FREEIPA_HOST:
+    try:
+        parse_freeipa_hosts(FREEIPA_HOST)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"FREEIPA_HOST is invalid: {exc}") from exc
 FREEIPA_SERVICE_USER = _env_str("FREEIPA_SERVICE_USER", default="admin" if DEBUG else "")
 FREEIPA_SERVICE_PASSWORD = _env_str("FREEIPA_SERVICE_PASSWORD", default="")
 # Both call sites hand this straight to `requests`, which takes a bool or a CA bundle path, so a CA

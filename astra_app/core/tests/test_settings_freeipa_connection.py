@@ -15,6 +15,25 @@ class TestSettingsFreeIPAConnection(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, msg=result.stdout)
                 self.assertIn(name, result.stderr)
 
+    def test_malformed_host_list_stops_startup(self) -> None:
+        for value in (
+            "ipa1.example.org,,ipa2.example.org",
+            "ipa1.example.org,",
+            "https://ipa1.example.org",
+            "ipa1.example.org/ipa",
+            "ipa1.example.org:443/",
+            "ipa1.example.org ipa2.example.org",
+            "ipa1.example.org,ipa1.example.org",
+        ):
+            with self.subTest(value=value):
+                result = _import_settings({"FREEIPA_HOST": value})
+                self.assertNotEqual(result.returncode, 0, msg=result.stdout)
+                self.assertIn("FREEIPA_HOST", result.stderr)
+
+    def test_host_list_with_spaces_after_commas_imports(self) -> None:
+        result = _import_settings({"FREEIPA_HOST": "ipa1.example.org, ipa2.example.org:443"}, print_expr="settings.FREEIPA_HOST")
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+
     def test_service_user_admin_stops_startup(self) -> None:
         result = _import_settings({"FREEIPA_SERVICE_USER": "admin"})
         self.assertNotEqual(result.returncode, 0, msg=result.stdout)

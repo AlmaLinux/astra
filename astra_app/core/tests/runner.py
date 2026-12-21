@@ -10,6 +10,8 @@ from django.conf import settings
 from django.test import override_settings
 from django.test.runner import DiscoverRunner
 
+from core.freeipa.hosts import parse_freeipa_hosts
+
 
 class UnmockedFreeIPACallError(Exception):
     """A test reached the real FreeIPA server instead of patching the users, groups or agreements it needs.
@@ -47,7 +49,8 @@ def _guarded_send(
 ) -> requests.Response:
     # Patched at the adapter, below `requests.Session.request`, so tests that mock the session or
     # the client keep working; only a request that would leave the process for FreeIPA is stopped.
-    if urlsplit(request.url or "").hostname == settings.FREEIPA_HOST:
+    freeipa_hostnames = {urlsplit(f"//{host}").hostname for host in parse_freeipa_hosts(settings.FREEIPA_HOST)}
+    if urlsplit(request.url or "").hostname in freeipa_hostnames:
         message = f"Unmocked FreeIPA call to {_freeipa_rpc_name(request)}: patch the users, groups and agreements this test needs"
         _violations.append(f"{message} (in {_running_test_id()})")
         raise UnmockedFreeIPACallError(message)

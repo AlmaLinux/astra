@@ -34,8 +34,10 @@
     default_from_email_value: "{{ default_from_email | default('') }}"
     freeipa_host_value: "{{ freeipa_host | default('') }}"
     freeipa_private_ip_value: "{{ freeipa_private_ip | default('') }}"
-    # Optional controller-side path of FreeIPA's CA certificate; installed as /etc/astra/ipa/ca.crt, which
-    # astra-app@.service mounts. When set it replaces freeipa_verify_ssl.
+    # The private IP maps the first (preferred) host of the comma-separated freeipa_host list.
+    freeipa_first_host_value: "{{ freeipa_host_value.split(',')[0] | trim }}"
+    # Optional controller-side path of FreeIPA's CA certificate, for a host that is not enrolled; installed as
+    # /etc/ipa/ca.crt, which astra-app@.service mounts. A CA bundle replaces freeipa_verify_ssl.
     freeipa_ca_cert_file_value: "{{ freeipa_ca_cert_file | default('') }}"
     freeipa_service_user_value: "{{ freeipa_service_user | default('') }}"
     freeipa_service_password_value: "{{ freeipa_service_password | default('') }}"
@@ -142,8 +144,6 @@
         # Holds payment-details.txt for sponsorship invoices; created by hand so
         # bank details never pass through the repo or the app.
         - /etc/astra/invoices
-        # Holds FreeIPA's CA certificate (ca.crt); a directory so the unit can always mount it.
-        - /etc/astra/ipa
         - /etc/astra/caddy-tls
         # Caddy runs as root without DAC_OVERRIDE (see astra-caddy.service), so root must own it.
         - /var/lib/caddy
@@ -321,8 +321,8 @@
       ansible.builtin.lineinfile:
         path: /etc/hosts
         # Match by hostname so we replace stale mappings when the FreeIPA private IP changes.
-        regexp: "^\\s*\\d+\\.\\d+\\.\\d+\\.\\d+\\s+{{ freeipa_host_value }}\\s*$"
-        line: "{{ freeipa_private_ip_value }} {{ freeipa_host_value }}"
+        regexp: "^\\s*\\d+\\.\\d+\\.\\d+\\.\\d+\\s+{{ freeipa_first_host_value }}\\s*$"
+        line: "{{ freeipa_private_ip_value }} {{ freeipa_first_host_value }}"
       when:
         - freeipa_private_ip_value | length > 0
         - freeipa_host_value | length > 0
@@ -453,24 +453,40 @@
       # Left alone when unset, so a vars file that omits it cannot switch verification off again.
       when: freeipa_host_value | length > 0 and freeipa_verify_ssl is defined
 
-    # Optional: with FreeIPA's own CA installed, Astra verifies against it (it overrides FREEIPA_VERIFY_SSL).
+    # The unit mounts the host's /etc/ipa. An enrolled host already has /etc/ipa/ca.crt; only a host that is
+    # not enrolled needs freeipa_ca_cert_file (ipa-certupdate keeps an enrolled host's copy current).
+    - name: Ensure /etc/ipa exists for FreeIPA's CA certificate
+      ansible.builtin.file:
+        path: /etc/ipa
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: freeipa_ca_cert_file_value | length > 0
+
     - name: Ensure FreeIPA's CA certificate is installed
       ansible.builtin.copy:
         src: "{{ freeipa_ca_cert_file_value }}"
-        dest: /etc/astra/ipa/ca.crt
+        dest: /etc/ipa/ca.crt
         owner: root
         group: root
         mode: "0644"
       notify: Restart astra apps
       when: freeipa_ca_cert_file_value | length > 0
 
+    - name: Check whether the host has FreeIPA's CA certificate
+      ansible.builtin.stat:
+        path: /etc/ipa/ca.crt
+      register: _freeipa_ca_cert
+
+    # With the CA available, Astra verifies against it (it overrides FREEIPA_VERIFY_SSL).
     - name: Ensure FREEIPA_CA_BUNDLE is set
       ansible.builtin.lineinfile:
         path: /etc/astra/astra.env
         regexp: '^FREEIPA_CA_BUNDLE='
-        line: "FREEIPA_CA_BUNDLE=/etc/astra/ipa/ca.crt"
+        line: "FREEIPA_CA_BUNDLE=/etc/ipa/ca.crt"
       notify: Restart astra apps
-      when: freeipa_ca_cert_file_value | length > 0
+      when: freeipa_host_value | length > 0 and _freeipa_ca_cert.stat.exists
 
     - name: Ensure FREEIPA_SERVICE_USER is set
       ansible.builtin.lineinfile:

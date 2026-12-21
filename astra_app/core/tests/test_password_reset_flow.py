@@ -525,6 +525,7 @@ class PasswordResetFlowTests(TestCase):
             is_superuser=False,
         )
         svc_client = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
             otptoken_find=lambda **_kwargs: {"result": []},
         )
@@ -570,6 +571,7 @@ class PasswordResetFlowTests(TestCase):
             is_superuser=False,
         )
         svc_client = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
             otptoken_find=lambda **_kwargs: {"result": []},
         )
@@ -861,7 +863,7 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(get_resp.status_code, 200)
         self.assertEqual(get_resp.json()["username"], "alice")
 
-        svc_client = SimpleNamespace()
+        svc_client = SimpleNamespace(current_host="ipa.test")
         svc_client.user_mod = lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}}
 
         pw_client = SimpleNamespace()
@@ -910,6 +912,7 @@ class PasswordResetFlowTests(TestCase):
             is_superuser=False,
         )
         svc_client = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
             otptoken_find=Mock(return_value={"result": []}),
         )
@@ -971,6 +974,7 @@ class PasswordResetFlowTests(TestCase):
             is_superuser=False,
         )
         svc_client = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
             otptoken_find=Mock(return_value={"result": []}),
         )
@@ -1044,6 +1048,7 @@ class PasswordResetFlowTests(TestCase):
         )
 
         svc_client = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
             otptoken_find=lambda **_kwargs: {"result": []},
         )
@@ -1109,6 +1114,7 @@ class PasswordResetFlowTests(TestCase):
         )
 
         svc_client = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
             otptoken_find=Mock(return_value={"result": [{"ipatokenuniqueid": ["token-1"]}]}),
         )
@@ -1357,6 +1363,7 @@ class _ResetBackend:
         self.change_password = Mock(side_effect=exceptions.PWChangeInvalidPassword)
         self.user_mod = Mock(side_effect=self._user_mod)
         self.svc = SimpleNamespace(
+            current_host="ipa.test",
             user_mod=self.user_mod,
             otptoken_find=Mock(return_value={"result": [{"ipatokenuniqueid": ["t"]}] if has_otp else []}),
             pwpolicy_show=Mock(return_value={"result": {"krbpwdminlength": [str(min_length)]}}),

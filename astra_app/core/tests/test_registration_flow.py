@@ -1046,6 +1046,7 @@ class RegistrationFlowTests(TestCase):
             }
         }
         ipa_client2.stageuser_activate = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
+        ipa_client2.current_host = "ipa.test"
         ipa_client2.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
@@ -1125,6 +1126,7 @@ class RegistrationFlowTests(TestCase):
             }
         }
         ipa_client2.stageuser_activate = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
+        ipa_client2.current_host = "ipa.test"
         ipa_client2.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
@@ -1178,6 +1180,7 @@ class RegistrationFlowTests(TestCase):
             }
         }
         ipa_client.stageuser_activate = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
+        ipa_client.current_host = "ipa.test"
         ipa_client.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
 
         with (
@@ -1242,6 +1245,7 @@ class RegistrationFlowTests(TestCase):
             "result": {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["alice@example.com"]}
         }
         ipa_client2.stageuser_activate = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
+        ipa_client2.current_host = "ipa.test"
         ipa_client2.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
@@ -1412,6 +1416,7 @@ class RegistrationFlowTests(TestCase):
                 }
             },
             stageuser_activate=lambda *args, **kwargs: {"result": {"uid": ["alice"]}},
+            current_host="ipa.test",
             user_mod=lambda *args, **kwargs: {"result": {"uid": ["alice"]}},
         )
         password_client = SimpleNamespace(change_password=lambda *args, **kwargs: None)

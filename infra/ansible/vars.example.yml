@@ -58,11 +58,15 @@ database_host: astra.cluster-xxxx.eu-west-1.rds.amazonaws.com
 database_name: astra
 database_user: astra
 
+# One host, or an ordered, comma-separated failover list (first = preferred, e.g. ipa02.example.org,ipa01.example.org).
 freeipa_host: ipa.example.org
+# Maps the FIRST host of freeipa_host in /etc/hosts when set.
+# freeipa_private_ip: 10.0.0.10
 freeipa_verify_ssl: true
-# Optional: path (on the Ansible machine) to FreeIPA's CA certificate, /etc/ipa/ca.crt on the IPA server.
-# When set it is installed as /etc/astra/ipa/ca.crt, FREEIPA_CA_BUNDLE points at it, and it replaces
-# freeipa_verify_ssl (see infra/README.md, "Turning on TLS verification").
+# Optional, for a host that is not enrolled in FreeIPA: path (on the Ansible machine) to FreeIPA's CA
+# certificate, /etc/ipa/ca.crt on the IPA server. It is installed as /etc/ipa/ca.crt, which the app unit
+# mounts. FREEIPA_CA_BUNDLE=/etc/ipa/ca.crt is set whenever that file exists on the host (an enrolled host
+# already has it), and the bundle replaces freeipa_verify_ssl (see infra/README.md, "Turning on TLS verification").
 # freeipa_ca_cert_file: /path/to/ipa_ca.crt
 freeipa_service_user: bind-astra
 

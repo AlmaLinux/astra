@@ -10,6 +10,8 @@ from django.conf import settings
 from django.core.signals import setting_changed
 from django.dispatch import receiver
 from python_freeipa import ClientMeta, exceptions
+from urllib3.exceptions import ConnectTimeoutError, MaxRetryError, NewConnectionError
+from urllib3.exceptions import SSLError as Urllib3SSLError
 
 from core.freeipa.circuit_breaker import freeipa_breaker, is_freeipa_availability_error
 from core.freeipa.e2e_registry import (
@@ -18,6 +20,7 @@ from core.freeipa.e2e_registry import (
     is_e2e_fake_freeipa_enabled,
 )
 from core.freeipa.exceptions import FreeIPAUnavailableError
+from core.freeipa.hosts import parse_freeipa_hosts
 from core.logging_extras import current_exception_log_fields
 
 logger = logging.getLogger("core.backends")
@@ -150,9 +153,87 @@ class _FreeIPATimeoutSession(requests.Session):
         return super().request(method, url, **kwargs)
 
 
-def build_freeipa_client() -> ClientMeta:
-    client = ClientMeta(host=settings.FREEIPA_HOST, verify_ssl=settings.FREEIPA_VERIFY_SSL)
+def is_connect_failure(exc: Exception) -> bool:
+    """Whether `exc` happened before the request was sent, so repeating it on another host can't duplicate a write.
+
+    A dropped connection or a read timeout is not one: the server may already have applied the change.
+    """
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    if isinstance(exc, requests.exceptions.ConnectionError) and exc.args and isinstance(exc.args[0], MaxRetryError):
+        return isinstance(exc.args[0].reason, NewConnectionError | ConnectTimeoutError | Urllib3SSLError)
+    return False
+
+
+def try_freeipa_hosts[T](
+    attempt: Callable[[str], T], *, retry_on: Callable[[Exception], bool], first_host: str | None = None
+) -> T:
+    """Run `attempt` against the configured hosts in order and return the first result.
+
+    Moves on to the next host only when `retry_on` accepts the error; the last host's error
+    (or any other error) propagates, so callers and the circuit breaker see one failure per call.
+    `first_host` (when configured) is tried first, then the rest in their configured order.
+    """
+    hosts = parse_freeipa_hosts(settings.FREEIPA_HOST)
+    if first_host in hosts:
+        hosts = (first_host, *(host for host in hosts if host != first_host))
+    failed: list[tuple[str, Exception]] = []
+    for host in hosts[:-1]:
+        try:
+            result = attempt(host)
+        except Exception as exc:
+            if not retry_on(exc):
+                raise
+            failed.append((host, exc))
+        else:
+            break
+    else:
+        host = hosts[-1]
+        result = attempt(host)
+
+    for failed_host, exc in failed:
+        logger.warning(
+            "astra.freeipa.failover failed_host=%s host_used=%s error_type=%s",
+            failed_host,
+            host,
+            type(exc).__name__,
+            extra={
+                "event": "astra.freeipa.failover",
+                "component": "freeipa",
+                "outcome": "failover",
+                "correlation_id": "freeipa.failover",
+                "failed_host": failed_host,
+                "host_used": host,
+                "error_type": type(exc).__name__,
+            },
+        )
+    return result
+
+
+def build_freeipa_client(first_host: str | None = None) -> ClientMeta:
+    """A client that tries the configured hosts in order.
+
+    Pass the `current_host` of the client that just wrote something this client must see (a temporary
+    password): replicas lag, so the follow-up call has to start on the host that took the write.
+
+    python-freeipa routes every connecting call (login, change_password) through
+    `_wrap_in_dns_discovery`; replacing it on the instance applies our ordered failover without
+    DNS discovery. After a success the client stays on that host for its RPC calls (`current_host`).
+    """
+    client = ClientMeta(host=parse_freeipa_hosts(settings.FREEIPA_HOST)[0], verify_ssl=settings.FREEIPA_VERIFY_SSL)
     client._session = _FreeIPATimeoutSession(freeipa_request_timeout())
+
+    def failover_wrap[T](function: Callable[..., T], *args: object, **kwargs: object) -> T:
+        def attempt(host: str) -> T:
+            client._current_host = host
+            return function(*args, **kwargs)
+
+        # Logging in changes nothing, so any availability error may move on. Other calls (a password
+        # change) may already have been applied, so only a failure to connect may.
+        retry_on = is_freeipa_availability_error if function == client._login else is_connect_failure
+        return try_freeipa_hosts(attempt, retry_on=retry_on, first_host=first_host)
+
+    client._wrap_in_dns_discovery = failover_wrap
     return client
 
 
@@ -244,6 +325,8 @@ def with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], f
         if isinstance(exc, exceptions.PasswordExpired):
             clear_freeipa_service_client_cache()
         if is_freeipa_availability_error(exc):
+            # The cached client is stuck to its host; the next login must start again from the first one.
+            clear_freeipa_service_client_cache()
             freeipa_breaker.record_failure()
 
         if isinstance(exc, exceptions.BadRequest) and "no modifications to be performed" in str(exc).lower():
@@ -268,7 +351,9 @@ __all__ = [
     "clear_freeipa_service_client_cache",
     "freeipa_request_timeout",
     "freeipa_user_call",
+    "is_connect_failure",
     "set_current_viewer_username",
+    "try_freeipa_hosts",
     "clear_current_viewer_username",
     "_get_current_viewer_username",
     "with_freeipa_service_client_retry",
