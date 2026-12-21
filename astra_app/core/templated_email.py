@@ -20,8 +20,12 @@ from django.core.files.storage import default_storage
 from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
 from django.template import Context, Library, Node, Origin, Template, TemplateDoesNotExist, TemplateSyntaxError, engines
-from django.template.base import Parser, Token
+from django.template.base import FilterExpression, NodeList, Parser, Token, VariableNode
+from django.template.defaultfilters import escape_filter, force_escape
+from django.template.defaulttags import TemplateLiteral
+from django.template.loader_tags import ExtendsNode
 from django.template.loaders.base import Loader
+from django.template.smartif import TokenBase
 from post_office.attachments import parse_mime_part
 from post_office.models import Attachment, Email, EmailTemplate
 from post_office.utils import create_attachments
@@ -836,6 +840,9 @@ _VOTER_SPECIFIC_VARIABLES = (
     "ballot_hash",
 )
 _VOTE_LINK_VARIABLE = "vote_url_with_credential_fragment"
+# Non-empty for every real voter (the others can be blank: failed lookup, names, withheld credentials),
+# so testing one for truthiness cannot tell voters apart.
+_ALWAYS_SET_VOTER_VARIABLES = frozenset({"username"})
 
 
 def _voter_values(first_character: str) -> dict[str, str]:
@@ -868,6 +875,100 @@ class _ElementCollector(HTMLParser):
             self.style_text += data
 
 
+def _reads_voter_variable(expression: FilterExpression) -> bool:
+    """Whether the expression, or an argument of one of its filters, is a voter-specific variable."""
+    variables = [expression.var] if expression.is_var else []
+    variables += [arg for _, args in expression.filters for is_var, arg in args if is_var]
+    return any(variable.var.split(".")[0] in _VOTER_SPECIFIC_VARIABLES for variable in variables)
+
+
+def _expressions_in(value: object) -> Iterator[FilterExpression]:
+    """The expressions held in a tag's attribute: directly, in lists, tuples, dicts and `{% if %}` condition trees.
+
+    Child node lists are skipped; the caller recurses into them.
+    """
+    match value:
+        case FilterExpression():
+            yield value
+        case NodeList():
+            pass
+        case list() | tuple():
+            for item in value:
+                yield from _expressions_in(item)
+        case dict():
+            yield from _expressions_in(list(value.values()))
+        case TokenBase():
+            yield from _condition_expressions(value)
+
+
+def _condition_expressions(condition: TokenBase | None) -> Iterator[FilterExpression]:
+    """The expressions of an `{% if %}` condition tree that tell voters apart.
+
+    A bare test of an always-set variable (`{% if username %}`, `not`, `and`, `or`) is left out:
+    every voter takes the same branch. Comparisons and filters on any voter variable stay in.
+    """
+    if condition is None:
+        return
+    if isinstance(condition, TemplateLiteral):
+        expression = condition.value
+        if not (expression.is_var and not expression.filters and expression.var.var in _ALWAYS_SET_VOTER_VARIABLES):
+            yield expression
+        return
+    if condition.id in ("and", "or", "not"):
+        yield from _condition_expressions(condition.first)
+        yield from _condition_expressions(condition.second)
+        return
+    # A comparison: even an always-set operand now decides what is shown.
+    for operand in (condition.first, condition.second):
+        yield from _all_leaf_expressions(operand)
+
+
+def _all_leaf_expressions(condition: TokenBase | None) -> Iterator[FilterExpression]:
+    if isinstance(condition, TemplateLiteral):
+        yield condition.value
+    elif condition is not None:
+        yield from _all_leaf_expressions(condition.first)
+        yield from _all_leaf_expressions(condition.second)
+
+
+def _uses_voter_variable_beyond_output(nodes: Iterable[Node]) -> bool:
+    """Whether a voter-specific variable is anything but plain (escaped) output in `nodes`.
+
+    Output may differ between voters, but nothing may depend on it: a branch, loop, alias or
+    filter (length, slice, first...) on the value can emit markup for real voters that the
+    sample renders never produce. Every tag other than plain output is refused when it takes
+    a voter variable as an argument, so tags added later are covered too.
+    """
+    for node in nodes:
+        if isinstance(node, VariableNode):
+            expression = node.filter_expression
+            plain = expression.is_var and "." not in expression.var.var and all(
+                func in (escape_filter, force_escape) and not args for func, args in expression.filters
+            )
+            if _reads_voter_variable(expression) and not plain:
+                return True
+        elif any(_reads_voter_variable(expression) for expression in _expressions_in(list(vars(node).values()))):
+            return True
+        # Node.child_nodelists is Django's own list of a tag's nested node lists; a custom tag may not set them.
+        if any(
+            _uses_voter_variable_beyond_output(getattr(node, attribute, None) or [])
+            for attribute in node.child_nodelists
+        ):
+            return True
+    return False
+
+
+def _template_uses_voter_variable_beyond_output(template: Template) -> bool:
+    """`_uses_voter_variable_beyond_output` for a template and the layouts it extends."""
+    if _uses_voter_variable_beyond_output(template.nodelist):
+        return True
+    extends = next((node for node in template.nodelist if isinstance(node, ExtendsNode)), None)
+    # A parent named by a variable is a voter-variable argument (caught above) or unresolvable at render.
+    if extends is None or extends.parent_name.is_var:
+        return False
+    return _template_uses_voter_variable_beyond_output(template.engine.get_template(extends.parent_name.var))
+
+
 def _render_election_email_html(html_content: str, voter_values: Mapping[str, str]) -> _ElementCollector:
     """Render `html_content` as the voter with `voter_values` would receive it, and parse the result."""
 
@@ -895,6 +996,9 @@ def validate_election_email_html(html_content: str) -> None:
     This checks what is sent, not the source: the template is rendered for two different voters
     and the resulting HTML must fetch nothing remote and hold the same attributes for both, except
     the vote link as the whole `href` of an `<a>`. The layout the email extends is part of the render.
+
+    Two renders cannot see a branch that is false for both sample voters, so the source is checked
+    too: a voter-specific variable may only be printed, never tested, looped over, aliased or filtered.
     """
 
     first_values, second_values = _voter_values("a"), _voter_values("0")
@@ -902,7 +1006,9 @@ def validate_election_email_html(html_content: str) -> None:
     second = _render_election_email_html(html_content, second_values)
     vote_links = (first_values[_VOTE_LINK_VARIABLE], second_values[_VOTE_LINK_VARIABLE])
 
-    if not _same_and_fetches_nothing(first, second, vote_links):
+    if _template_uses_voter_variable_beyond_output(
+        engines["post_office"].engine.from_string(html_content)
+    ) or not _same_and_fetches_nothing(first, second, vote_links):
         raise ValueError(
             "Election emails cannot load remote resources or put the voter's username, email or credential "
             "in a tag attribute: that could report who has opened the email. Use {% inline_image %} for images."
