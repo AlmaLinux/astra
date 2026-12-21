@@ -1,6 +1,7 @@
 import datetime
 import json
 import re
+import socket
 import threading
 import time
 import warnings
@@ -1059,13 +1060,14 @@ class MattermostWebhookPostTests(SimpleTestCase):
         response.status_code = 200
         response.text = "ok"
 
-        with patch("core.mattermost_webhooks.requests.post", return_value=response) as post_mock:
+        with patch("core.mattermost_webhooks.pinned_post_json", return_value=response) as post_mock:
             _post_to_endpoint(self._endpoint(), {"text": "hello"})
 
         post_mock.assert_called_once()
         _, kwargs = post_mock.call_args
         self.assertEqual(kwargs["timeout"], 3)
-        self.assertFalse(kwargs["allow_redirects"])
+        self.assertEqual(post_mock.call_args.args, ("https://hooks.example.invalid/abc",))
+        self.assertEqual(kwargs["addresses"], ("203.0.113.10",))
 
     def test_post_to_endpoint_http_error_logged_and_swallowed(self) -> None:
         response = Mock()
@@ -1073,7 +1075,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
         response.text = "boom"
 
         with (
-            patch("core.mattermost_webhooks.requests.post", return_value=response),
+            patch("core.mattermost_webhooks.pinned_post_json", return_value=response),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
             _post_to_endpoint(self._endpoint(), {"text": "hello"})
@@ -1084,7 +1086,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
 
     def test_post_to_endpoint_exception_logged_and_swallowed(self) -> None:
         with (
-            patch("core.mattermost_webhooks.requests.post", side_effect=requests.Timeout("timeout")),
+            patch("core.mattermost_webhooks.pinned_post_json", side_effect=requests.Timeout("timeout")),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
             _post_to_endpoint(self._endpoint(), {"text": "hello"})
@@ -1095,7 +1097,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
         endpoint = self._endpoint(url="http://hooks.example.invalid/insecure")
 
         with (
-            patch("core.mattermost_webhooks.requests.post") as post_mock,
+            patch("core.mattermost_webhooks.pinned_post_json") as post_mock,
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
             _post_to_endpoint(endpoint, {"text": "hello"})
@@ -1109,7 +1111,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
         response.text = "redirect"
 
         with (
-            patch("core.mattermost_webhooks.requests.post", return_value=response),
+            patch("core.mattermost_webhooks.pinned_post_json", return_value=response),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
             _post_to_endpoint(self._endpoint(), {"text": "hello"})
@@ -1127,7 +1129,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
         response.status_code = 200
         response.text = "ok"
 
-        with patch("core.mattermost_webhooks.requests.post", return_value=response) as post_mock:
+        with patch("core.mattermost_webhooks.pinned_post_json", return_value=response) as post_mock:
             _post_to_endpoint(self._endpoint(), {"text": "hello"})
 
         _, kwargs = post_mock.call_args
@@ -1148,7 +1150,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
         response.status_code = 200
         response.text = "ok"
 
-        with patch("core.mattermost_webhooks.requests.post", return_value=response) as post_mock:
+        with patch("core.mattermost_webhooks.pinned_post_json", return_value=response) as post_mock:
             _post_to_endpoint(
                 self._endpoint(),
                 {
@@ -1167,7 +1169,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
         endpoint = self._endpoint(url="https://hooks.example.invalid/secret-token-value")
 
         with (
-            patch("core.mattermost_webhooks.requests.post", side_effect=requests.Timeout("timeout")),
+            patch("core.mattermost_webhooks.pinned_post_json", side_effect=requests.Timeout("timeout")),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
             _post_to_endpoint(endpoint, {"text": "hello"})
@@ -1181,7 +1183,7 @@ class MattermostWebhookPostTests(SimpleTestCase):
 
         with (
             patch(
-                "core.mattermost_webhooks.requests.post",
+                "core.mattermost_webhooks.pinned_post_json",
                 side_effect=requests.exceptions.ConnectionError(f"Failed to connect to {secret_url}"),
             ),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
@@ -1908,7 +1910,7 @@ class MattermostWebhookAdminTests(TestCase):
 
         with (
             patch_freeipa_users(self._admin_user()),
-            patch("core.mattermost_webhooks.requests.post", return_value=response),
+            patch("core.mattermost_webhooks.pinned_post_json", return_value=response),
             self.assertLogs("core.mattermost_webhooks", level="INFO") as captured,
         ):
             url = reverse("admin:core_mattermostwebhookendpoint_test", args=[endpoint.pk])
@@ -1938,7 +1940,7 @@ class MattermostWebhookAdminTests(TestCase):
 
         with (
             patch_freeipa_users(self._admin_user()),
-            patch("core.mattermost_webhooks.requests.post", return_value=response),
+            patch("core.mattermost_webhooks.pinned_post_json", return_value=response),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
         ):
             url = reverse("admin:core_mattermostwebhookendpoint_test", args=[endpoint.pk])
@@ -1980,7 +1982,7 @@ class MattermostWebhookAdminTests(TestCase):
         with (
             patch_freeipa_users(self._admin_user()),
             patch(
-                "core.mattermost_webhooks.requests.post",
+                "core.mattermost_webhooks.pinned_post_json",
                 side_effect=requests.exceptions.ConnectionError(f"Failed to connect to {endpoint.url}"),
             ),
             self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
@@ -2320,10 +2322,30 @@ class MattermostWebhookSecretMaskingTests(TestCase):
 
 
 class MattermostWebhookTargetHostTests(SimpleTestCase):
+    def test_post_connects_to_the_address_that_was_checked_even_if_dns_changes(self) -> None:
+        # Rebinding: the check sees a public address, any later lookup of the name says loopback.
+        endpoint = MattermostWebhookEndpoint(label="Ops", url="https://hooks.rebind.example/hooks/abc")
+        connected_to: list[tuple[str, int]] = []
+
+        def refuse_connection(address: tuple[str, int], *args: object, **kwargs: object) -> None:
+            connected_to.append(address)
+            raise OSError("no network in tests")
+
+        rebound = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 443))]
+        with (
+            patch("socket.getaddrinfo", return_value=rebound),
+            patch("urllib3.util.connection.create_connection", side_effect=refuse_connection),
+        ):
+            success, _status_code, error, _exc_type, _excerpt = post_mattermost_payload(endpoint, {"text": "x"})
+
+        self.assertFalse(success)
+        self.assertEqual(error, "connection_error")
+        self.assertEqual(connected_to, [("203.0.113.10", 443)])
+
     def test_post_refuses_a_private_address_without_connecting(self) -> None:
         endpoint = MattermostWebhookEndpoint(label="Ops", url="https://127.0.0.1/hooks/abc")
 
-        with patch("core.mattermost_webhooks.requests.post") as post_mock:
+        with patch("core.mattermost_webhooks.pinned_post_json") as post_mock:
             success, status_code, error, _exc_type, _excerpt = post_mattermost_payload(endpoint, {"text": "x"})
 
         self.assertFalse(success)

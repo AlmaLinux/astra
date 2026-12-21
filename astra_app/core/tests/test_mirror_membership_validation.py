@@ -20,7 +20,6 @@ from core.mirror_membership_validation import (
     InaccessibleMirrorTargetError,
     UnsafeMirrorTargetError,
     ValidationOutcome,
-    _BoundHTTPResponse,
     _describe_github_result,
     _parse_mirror_timestamp_value,
     _sanitize_timestamp_url_for_storage,
@@ -38,6 +37,7 @@ from core.mirror_membership_validation import (
     schedule_mirror_membership_validation,
 )
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation, Note, Organization
+from core.pinned_http import BoundHTTPResponse
 from core.tests.utils_test_data import (
     ensure_core_categories,
     ensure_email_templates,
@@ -1209,7 +1209,7 @@ class MirrorMembershipValidationTests(TestCase):
                 autospec=True,
             ),
             patch(
-                "core.mirror_membership_validation.urllib3.connectionpool.HTTPSConnectionPool.urlopen",
+                "urllib3.connectionpool.HTTPSConnectionPool.urlopen",
                 side_effect=bound_urlopen,
                 autospec=True,
             ),
@@ -1270,7 +1270,7 @@ class MirrorMembershipValidationTests(TestCase):
             def close(self) -> None:
                 return None
 
-        response = _BoundHTTPResponse(response=_BrokenBody(status=200), pool=_Pool())  # type: ignore[arg-type]
+        response = BoundHTTPResponse(response=_BrokenBody(status=200), pool=_Pool())  # type: ignore[arg-type]
         with patch("core.mirror_membership_validation._bound_http_get", return_value=response, autospec=True):
             result = _validate_timestamp_files("https://mirror.example.org")
 

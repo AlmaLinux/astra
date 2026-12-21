@@ -39,6 +39,7 @@ from core.models import (
     MembershipTypeCategory,
     Organization,
 )
+from core.pinned_http import pinned_post_json
 from core.public_address import PublicAddressError, resolve_public_ip_addresses
 from core.public_urls import build_public_absolute_url
 from core.restricted_template_engine import loop_cost_error, restrict_engine
@@ -1310,17 +1311,18 @@ def post_mattermost_payload(
 
     # An admin-chosen URL must not make the server reach internal hosts (and read the start of their error pages).
     try:
-        resolve_public_ip_addresses(endpoint.url)
+        addresses = resolve_public_ip_addresses(endpoint.url)
     except PublicAddressError as exc:
         return False, None, exc.category, None, None
 
     try:
         outbound_payload = _apply_default_identity(payload)
-        response = requests.post(
+        # Connect to the address just checked: a second DNS lookup could answer with an internal one.
+        response = pinned_post_json(
             endpoint.url,
+            addresses=addresses,
             json=outbound_payload,
             timeout=settings.MATTERMOST_WEBHOOK_TIMEOUT_SECONDS,
-            allow_redirects=False,
         )
     except Exception as exc:  # noqa: BLE001  returned to the caller as a sanitized delivery failure
         return False, None, _sanitize_error(exc), type(exc).__name__, None
