@@ -53,6 +53,12 @@ logconfig_dict = {
             "level": "INFO",
             "propagate": False,
         },
+        # Setting logconfig_dict turns gunicorn's access log on, and Sentry's logging integration ships its
+        # records even without a handler, skipping the URL redaction and monitor filters of `astra.access`.
+        "gunicorn.access": {
+            "level": "WARNING",
+            "propagate": False,
+        },
     },
     "root": {
         "handlers": ["stderr"],

@@ -2,6 +2,8 @@ import json
 import os
 import re
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -154,6 +156,46 @@ class GunicornWorkerCountTests(SimpleTestCase):
 
     def test_uses_web_concurrency(self) -> None:
         self.assertEqual(self._workers("3"), 3)
+
+
+class GunicornAccessLogTests(SimpleTestCase):
+    def test_gunicorn_emits_no_access_records(self) -> None:
+        # Sentry's logging integration ships every INFO record it sees, even one no handler prints.
+        # Gunicorn's access line bypasses the app's URL redaction and monitor filters (astra.access logs
+        # requests), so it must never be created. A subprocess, because gunicorn reconfigures global logging.
+        script = f"""
+import datetime
+import logging
+import runpy
+from types import SimpleNamespace
+
+from gunicorn.config import Config
+from gunicorn.glogging import Logger
+
+cfg = Config()
+for name, value in runpy.run_path({str(_GUNICORN_CONF)!r}).items():
+    if name in cfg.settings:
+        cfg.set(name, value)
+glog = Logger(cfg)
+
+seen = []
+original = logging.Logger.callHandlers
+def capture(self, record):
+    seen.append(record.name)
+    return original(self, record)
+logging.Logger.callHandlers = capture
+
+resp = SimpleNamespace(status="200 OK", headers=[], response_length=5, sent=5)
+req = SimpleNamespace(headers=[], method="GET", path="/login/", query="next=/", uri="/login/?next=/", version=(1, 1))
+environ = {{"REMOTE_ADDR": "10.88.0.1", "REQUEST_METHOD": "GET", "RAW_URI": "/login/?next=/",
+           "SERVER_PROTOCOL": "HTTP/1.1", "PATH_INFO": "/login/", "QUERY_STRING": "next=/"}}
+glog.access(resp, req, environ, datetime.timedelta(seconds=0.1))
+print(",".join(seen))
+"""
+        result = subprocess.run([sys.executable, "-I", "-c", script], capture_output=True, text=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("gunicorn.access", result.stdout)
 
 
 class ImageSigningBranchPolicyTests(SimpleTestCase):
