@@ -18,6 +18,7 @@ from django.utils import timezone
 from python_freeipa import ClientMeta, exceptions
 
 from core.account_invitation_reconcile import (
+    invitation_is_for_email,
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
@@ -417,11 +418,17 @@ class FreeIPALoginView(auth_views.LoginView):
         if not username:
             return response
 
-        reconcile_account_invitation_for_username(
-            invitation=invitation,
-            username=username,
-            now=timezone.now(),
-        )
+        if invitation_is_for_email(invitation, user.email):
+            reconcile_account_invitation_for_username(
+                invitation=invitation,
+                username=username,
+                now=timezone.now(),
+            )
+        else:
+            messages.info(
+                self.request,
+                "That invitation was sent to a different email address, so it was not applied to your account.",
+            )
         self.request.session.pop(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, None)
 
         return response
@@ -632,7 +639,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             invitation_token = normalize_str(token.get("i"))
             if invitation_token:
                 invitation = load_account_invitation_from_token(invitation_token)
-                if invitation is not None:
+                if invitation is not None and invitation_is_for_email(invitation, user_email):
                     reconcile_account_invitation_for_username(
                         invitation=invitation,
                         username=username,

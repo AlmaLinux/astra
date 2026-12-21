@@ -29,7 +29,7 @@ class LoginInviteTokenSemanticsTests(TestCase):
         client = Client()
 
         invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
+            email="alice@example.com",
             full_name="Invitee",
             note="",
             invited_by_username="committee",
@@ -68,11 +68,31 @@ class LoginInviteTokenSemanticsTests(TestCase):
         self.assertEqual(reconcile_mock.call_args.kwargs["invitation"], invitation)
         self.assertEqual(reconcile_mock.call_args.kwargs["username"], "alice")
 
+    def test_login_with_an_invite_for_another_email_drops_it_and_says_so(self) -> None:
+        client = Client()
+        invitation = AccountInvitation.objects.create(
+            email="attackers-guest@example.com", invited_by_username="committee"
+        )
+        token = str(invitation.invitation_token)
+        user = FreeIPAUser(
+            "alice", {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["alice@example.com"]}
+        )
+        client.get(f"/login/?invite={token}")
+
+        with patch("django.contrib.auth.forms.authenticate", return_value=user), patch_freeipa_users(user):
+            resp = client.post("/login/", data={"username": "alice", "password": "pw"}, follow=True)
+
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.accepted_at)
+        self.assertEqual(invitation.freeipa_matched_usernames, [])
+        self.assertNotIn(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, client.session)
+        self.assertTrue(any("different email" in str(m) for m in resp.context["messages"]))
+
     def test_login_with_non_org_invite_marks_invitation_accepted(self) -> None:
         client = Client()
 
         invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
+            email="alice@example.com",
             full_name="Invitee",
             note="",
             invited_by_username="committee",
@@ -113,7 +133,7 @@ class LoginInviteTokenSemanticsTests(TestCase):
             business_contact_email="invitee@example.com",
         )
         invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
+            email="alice@example.com",
             full_name="Invitee",
             note="",
             invited_by_username="committee",

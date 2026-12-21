@@ -112,6 +112,16 @@ def persist_non_org_invitation_acceptance(
     return accepted_transition
 
 
+def invitation_is_for_email(invitation: AccountInvitation, email: str) -> bool:
+    """Whether `email` is the address the invitation was sent to.
+
+    Login and password reset may only use an invitation addressed to the account's own email:
+    its link can be planted in someone else's session or reset link, which would otherwise record
+    that person as the invitee.
+    """
+    return normalize_str(invitation.email).lower() == normalize_str(email).lower()
+
+
 def reconcile_account_invitation_for_username(
     invitation: AccountInvitation,
     username: str,

@@ -1018,10 +1018,48 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(pw_client.change_password.call_count, 1)
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
+    def test_password_reset_confirm_ignores_an_invitation_for_another_email(self) -> None:
+        client = Client()
+        invitation = AccountInvitation.objects.create(
+            email="someone-else@example.com", invited_by_username="committee"
+        )
+        token = make_password_reset_token(
+            {"u": "alice", "e": "alice@example.com", "lpc": "", "i": str(invitation.invitation_token)}
+        )
+        user = SimpleNamespace(
+            username="alice", email="alice@example.com", last_password_change="", first_name="Alice",
+            last_name="User", full_name="Alice User", is_superuser=False,
+        )
+        svc_client = SimpleNamespace(
+            current_host="ipa.test",
+            user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
+            otptoken_find=lambda **_kwargs: {"result": []},
+        )
+
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=user),
+            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
+            patch(
+                "core.views_auth.build_freeipa_client",
+                autospec=True,
+                return_value=SimpleNamespace(change_password=lambda *_a, **_k: True),
+            ),
+            patch("core.password_reset.queue_templated_email", autospec=True),
+        ):
+            response = client.post(
+                reverse("api-password-reset-confirm") + f"?token={token}",
+                data={"password": "S3curePassword!", "password_confirm": "S3curePassword!", "otp": ""},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.accepted_at)
+        self.assertEqual(invitation.accepted_username, "")
+
     def test_password_reset_confirm_reconciles_invitation_from_token_context(self) -> None:
         client = Client()
         invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
+            email="alice@example.com",
             full_name="Invitee",
             invited_by_username="committee",
         )
@@ -1078,7 +1116,7 @@ class PasswordResetFlowTests(TestCase):
     def test_password_reset_confirm_invalid_password_retry_preserves_invitation_context(self) -> None:
         client = Client()
         invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
+            email="alice@example.com",
             full_name="Invitee",
             invited_by_username="committee",
         )
