@@ -46,7 +46,8 @@ class AuthProfileResetCommandTests(TestCase):
         password_reset_token = unquote(password_reset_route.split("token=", 1)[1])
         routes["password_reset_confirm"] = {
             "route": reverse("password-reset-confirm"),
-            "payload": read_password_reset_token(password_reset_token),
+            # The issue time differs between two resets by design.
+            "payload": {k: v for k, v in read_password_reset_token(password_reset_token).items() if k != "iat"},
         }
 
         primary_validate_route = str(routes["settings_email_validate_primary"])
@@ -212,7 +213,7 @@ class AuthProfileResetCommandTests(TestCase):
         self.assertTrue(password_reset_route.startswith(f'{reverse("password-reset-confirm")}?token='))
         password_reset_token = unquote(password_reset_route.split("token=", 1)[1])
         self.assertEqual(
-            read_password_reset_token(password_reset_token),
+            {key: value for key, value in read_password_reset_token(password_reset_token).items() if key != "iat"},
             {
                 "u": "regular02",
                 "e": "regular02@example.test",

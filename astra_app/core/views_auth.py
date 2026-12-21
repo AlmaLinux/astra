@@ -102,6 +102,10 @@ def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] |
         logger.warning("Password reset confirm rejected: invalid token signature")
         return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
+    if token.get("n", 0) >= settings.PASSWORD_RESET_MAX_ATTEMPTS:
+        logger.warning("Password reset confirm rejected: attempt limit reached")
+        return json_error("Too many failed attempts with this link. Please request a new one.", status=400)
+
     username = normalize_str(token.get("u"))
     token_email = normalize_str(token.get("e")).lower()
     token_lpc = normalize_last_password_change(token.get("lpc"))
@@ -270,14 +274,24 @@ def _reissue_password_reset_token(
 
     A link is bound to the password's last-change stamp and is single use. When the stamp moved
     (the temp password was set), the new stamp makes a fresh link; when it did not, the old link
-    is released so it can be used again.
+    is released so it can be used again. The first issue time is kept and the attempt count grows,
+    so a chain of links cannot outlive the original expiry or the attempt limit. A replaced
+    password is told to the owner, since the attempt otherwise leaves no trace.
     """
     refreshed = find_user_for_password_reset(username)
     refreshed_lpc = normalize_last_password_change(refreshed.last_password_change) if refreshed else ""
     if refreshed_lpc == normalize_last_password_change(token.get("lpc")):
         release_claim(token_claim_key)
+    else:
+        send_account_security_notice(
+            username=username,
+            change=(
+                "A password reset link for your account was used unsuccessfully, and your password was replaced "
+                "with a temporary one. If this was not you, request a new password reset link."
+            ),
+        )
 
-    payload = {"u": username, "e": user_email, "lpc": refreshed_lpc}
+    payload = {"u": username, "e": user_email, "lpc": refreshed_lpc, "iat": token["iat"], "n": token.get("n", 0) + 1}
     invitation_token = normalize_str(token.get("i"))
     if invitation_token:
         payload["i"] = invitation_token

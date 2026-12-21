@@ -1,4 +1,5 @@
 import hashlib
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -47,15 +48,20 @@ def read_device_token(token: str) -> dict[str, Any]:
 
 
 def make_password_reset_token(payload: Mapping[str, Any]) -> str:
-    return _dumps(purpose=_PASSWORD_RESET_TOKEN_PURPOSE, payload=payload)
+    """Sign a reset link. `iat` is the first issue time and is kept when a link is reissued."""
+    return _dumps(purpose=_PASSWORD_RESET_TOKEN_PURPOSE, payload={"iat": int(time.time()), **payload})
 
 
 def read_password_reset_token(token: str) -> dict[str, Any]:
-    return _loads(
+    """Verify a reset link; the age is measured from `iat`, so reissuing never extends it."""
+    payload = _loads(
         purpose=_PASSWORD_RESET_TOKEN_PURPOSE,
         token=token,
         max_age_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS,
     )
+    if time.time() - payload.get("iat", 0) > settings.PASSWORD_RESET_TOKEN_TTL_SECONDS:
+        raise signing.SignatureExpired("Password reset link expired")
+    return payload
 
 
 def make_registration_activation_token(payload: Mapping[str, Any]) -> str:

@@ -178,7 +178,7 @@ class TestSettingsProductionRequirements(unittest.TestCase):
             import django
             django.setup()
             from core.tokens import read_password_reset_token
-            print(read_password_reset_token({token!r}))
+            print(read_password_reset_token({token!r})["u"])
             """,
             SECRET_KEY="the-rotated-secret-key-is-long-enough-too",
             SECRET_KEY_FALLBACKS="the-previous-secret-key-is-long-enough",
@@ -186,4 +186,4 @@ class TestSettingsProductionRequirements(unittest.TestCase):
         )
 
         self.assertEqual(read.returncode, 0, msg=read.stderr)
-        self.assertEqual(read.stdout.strip().splitlines()[-1], "{'u': 'alice'}")
+        self.assertEqual(read.stdout.strip().splitlines()[-1], "alice")

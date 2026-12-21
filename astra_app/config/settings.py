@@ -914,6 +914,8 @@ SPONSORSHIP_INVOICE_PAYMENT_DETAILS_ALERT_EMAIL_TEMPLATE_NAME = _env_str(
 )
 
 PASSWORD_RESET_TOKEN_TTL_SECONDS = _env_int("PASSWORD_RESET_TOKEN_TTL_SECONDS", default=60 * 60)
+# Failed confirms one reset link survives (each reissues it); then a new link must be requested.
+PASSWORD_RESET_MAX_ATTEMPTS = _env_int("PASSWORD_RESET_MAX_ATTEMPTS", default=3)
 # How long a Send Mail attachment reference stays usable; unsent uploads older than
 # this are deleted by the daily cleanup.
 MAIL_ATTACHMENT_TOKEN_TTL_SECONDS = _env_int(

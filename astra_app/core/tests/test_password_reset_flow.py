@@ -1,5 +1,6 @@
 
 import re
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import quote, unquote
@@ -1449,6 +1450,92 @@ class PasswordResetConfirmThrottleTests(TestCase):
 
         self.assertEqual(statuses, [400, 400, 429])
         self.assertEqual(backend.change_password.call_count, 2)
+
+
+@override_settings(
+    PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
+    PASSWORD_RESET_MAX_ATTEMPTS=3,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50,
+    AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=50,
+)
+class PasswordResetLinkLifetimeTests(TestCase):
+    def test_reissued_link_still_expires_with_the_original_one(self) -> None:
+        backend = _ResetBackend("alice")
+        client = Client()
+        start = time.time()
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_account_security_notice"):
+            with patch("time.time", return_value=start):
+                token = backend.token("alice")
+            with patch("time.time", return_value=start + 50 * 60):
+                first = _post_confirm(client, token)
+            self.assertEqual(first.status_code, 400)
+            calls_before = backend.user_mod.call_count
+            # Only 20 minutes after the reissue, but 70 after the link was first sent.
+            with patch("time.time", return_value=start + 70 * 60):
+                late = _post_confirm(client, first.json()["token"])
+
+        self.assertEqual(late.status_code, 400)
+        self.assertIn("expired", late.json()["error"])
+        self.assertEqual(backend.user_mod.call_count, calls_before)
+
+    def test_link_chain_is_refused_after_the_attempt_limit_without_touching_freeipa(self) -> None:
+        backend = _ResetBackend("alice")
+        client = Client()
+        token = backend.token("alice")
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_account_security_notice"):
+            for _ in range(3):
+                response = _post_confirm(client, token)
+                self.assertEqual(response.status_code, 400)
+                token = response.json()["token"]
+            calls_before = backend.user_mod.call_count
+            fourth = _post_confirm(client, token)
+
+        self.assertEqual(fourth.status_code, 400)
+        self.assertIn("request a new", fourth.json()["error"])
+        self.assertEqual(backend.user_mod.call_count, calls_before)
+        self.assertEqual(backend.change_password.call_count, 3)
+
+    def test_failed_confirm_that_replaced_the_password_notifies_the_owner_once(self) -> None:
+        backend = _ResetBackend("alice")
+        client = Client()
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_account_security_notice") as notice:
+            response = _post_confirm(client, backend.token("alice"))
+
+        self.assertEqual(response.status_code, 400)
+        notice.assert_called_once()
+        self.assertEqual(notice.call_args.kwargs["username"], "alice")
+
+    def test_failed_confirm_that_left_the_password_alone_sends_no_notice(self) -> None:
+        backend = _ResetBackend("alice")
+        backend.user_mod.side_effect = exceptions.FreeIPAError()
+        client = Client()
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_account_security_notice") as notice:
+            response = _post_confirm(client, backend.token("alice"))
+
+        self.assertEqual(response.status_code, 400)
+        notice.assert_not_called()
+
+    def test_first_wrong_otp_retry_still_works(self) -> None:
+        backend = _ResetBackend("alice", has_otp=True)
+        backend.change_password.side_effect = [exceptions.PWChangeInvalidPassword(), True]
+        client = Client()
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with (
+            find_patch,
+            svc_patch,
+            pw_patch,
+            patch("core.views_auth.send_account_security_notice"),
+            patch("core.views_auth.send_password_reset_success_email"),
+        ):
+            first = _post_confirm(client, backend.token("alice"), otp="000000")
+            second = _post_confirm(client, first.json()["token"], otp="123456")
+
+        self.assertEqual(first.status_code, 400)
+        self.assertEqual(second.status_code, 200)
 
 
 @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)

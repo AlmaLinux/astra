@@ -1,3 +1,5 @@
+from unittest.mock import ANY
+
 from django.core import signing
 from django.test import SimpleTestCase
 
@@ -22,7 +24,7 @@ class TokenPurposeIsolationTests(SimpleTestCase):
 
         self.assertEqual(
             read_password_reset_token(make_password_reset_token(password_reset_payload)),
-            password_reset_payload,
+            {**password_reset_payload, "iat": ANY},
         )
         self.assertEqual(
             read_registration_activation_token(make_registration_activation_token(registration_payload)),

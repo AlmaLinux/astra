@@ -28,6 +28,10 @@ before touching the password, is not possible with FreeIPA.
 - A link is bound to the password's last-change stamp. After a failed attempt the stamp moves, so the link in
   the user's mailbox is dead; Astra shows the page again with a fresh link so the person at the page can retry.
   The user then requests a new link, which works again.
+- A fresh link keeps the first link's issue time and counts the failed attempts, so a chain of links expires
+  with the original one and ends after `PASSWORD_RESET_MAX_ATTEMPTS` failures (3 by default). After that a new
+  link must be requested from the owner's mailbox.
+- Each failed attempt that replaced the password sends the owner an account security notice.
 - Every confirm POST is throttled per client IP and per account (`AUTH_RATE_LIMIT_PASSWORD_RESET_*`, 5 per
   5 minutes by default). The keys survive link regeneration, so a new link does not reset them.
 - Reset requests are throttled per client, and mail to one account is capped at 10 per 24 hours
@@ -39,8 +43,8 @@ before touching the password, is not possible with FreeIPA.
   (`core.auth_throttle.password_guess_rate_limit_error`), and a wrong OTP is recorded as a failed password
   attempt. The account budget (5 per 60 seconds by default) stays below FreeIPA's lockout threshold of 6 failed
   attempts, so this flow cannot be used to lock the account out, and OTP guessing is bounded.
-- The success email (`send_password_reset_success_email`) is sent only after a completed reset. A failed
-  attempt sends no notice, so the user only notices when their old password stops working.
+- The success email (`send_password_reset_success_email`) is sent only after a completed reset; a failed
+  attempt sends the security notice described above instead.
 
 ### Not covered
 
