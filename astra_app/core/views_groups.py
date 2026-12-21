@@ -22,6 +22,7 @@ from core.freeipa.utils import normalize_freeipa_name
 from core.freeipa_directory import search_freeipa_groups, search_freeipa_users
 from core.logging_extras import exception_log_fields
 from core.permissions import ASTRA_ADD_ELECTION, has_any_membership_permission
+from core.protected_resources import membership_type_blocked_group_cns
 from core.text import normalize_str
 from core.user_helpers import user_list_items_for_usernames
 from core.views_utils import (
@@ -384,6 +385,12 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
         return json_error("Please provide a username.", status=400)
     if action in group_actions and not target_group:
         return json_error("Please provide a group name.", status=400)
+    # Nesting runs as the service account, so the UI's rule that only FAS groups are shown is
+    # enforced here; adding a group checks it itself, with its own error.
+    if action in group_actions - {"add_member_group"}:
+        nested = FreeIPAGroup.get(target_group)
+        if nested is None or not nested.fas_group:
+            return json_error(f"{target_group} is not a FAS group.", status=403)
 
     match action:
         case "add_member":
@@ -435,6 +442,12 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 return json_error("You can't add a group to itself.", status=400)
             if username in child.member_usernames_recursive():
                 return json_error("You can't add yourself to a group.", status=400)
+            # Members of a nested group inherit the parent's permission grants, so a Team Lead of the
+            # child could otherwise hand out privileges they were never given.
+            if not request.user.is_superuser and not membership_type_blocked_group_cns().isdisjoint(
+                normalize_freeipa_name(cn) for cn in group.lineage
+            ):
+                return json_error("Only admins can add groups to a group that confers permissions.", status=403)
             # FreeIPA does not enforce agreements for indirect members, so nesting would bypass them.
             if required_agreements_for_group(*group.lineage):
                 return json_error("Groups that require an agreement can't contain other groups.", status=400)
