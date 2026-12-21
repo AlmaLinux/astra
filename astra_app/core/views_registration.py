@@ -27,7 +27,7 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
-from core.rate_limit import allow_request, allow_validation_mail_to, request_client_ip
+from core.rate_limit import allow_request, allow_validation_mail_to, clear_rate_limit, request_client_ip
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
@@ -37,6 +37,10 @@ from .forms_registration import USERNAME_RE, PasswordSetForm, RegistrationForm, 
 from .tokens import make_registration_activation_token, read_registration_activation_token
 
 logger = logging.getLogger(__name__)
+
+# Keyed on the username alone (see confirm_api): a short window that renews all day, and a long cap.
+_RESEND_SCOPE = "auth.registration_resend"
+_RESEND_LONG_SCOPE = "auth.registration_resend_long"
 
 REGISTRATION_TEMPORARILY_UNAVAILABLE_MESSAGE = (
     "Registration is temporarily unavailable. Please try again in a few minutes. "
@@ -376,6 +380,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 form.add_error(None, "Unable to create account due to an internal error.")
             return form_errors_response(form)
 
+        # Anyone can spend a pending registrant's resends, so a new stage user (the old one is
+        # gone) must not inherit a budget a stranger used up.
+        for scope in (_RESEND_SCOPE, _RESEND_LONG_SCOPE):
+            clear_rate_limit(scope=scope, key_parts=[username])
+
         retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
         if retry_attempted:
             logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
@@ -448,12 +457,12 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
         # Short windows renew all day, so a second, long window caps the total per stage user.
         for scope, limit, window_seconds in (
             (
-                "auth.registration_resend",
+                _RESEND_SCOPE,
                 settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
                 settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
             ),
             (
-                "auth.registration_resend_long",
+                _RESEND_LONG_SCOPE,
                 settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT,
                 settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS,
             ),
