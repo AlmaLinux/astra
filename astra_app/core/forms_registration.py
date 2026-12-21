@@ -19,6 +19,9 @@ from core.text import normalize_str
 
 USERNAME_RE = r"^[a-z0-9](?:[a-z0-9-]{3,30})[a-z0-9]$"  # length 5..32, no leading/trailing '-'
 
+# The naming convention of FreeIPA service accounts (e.g. bind-keycloak).
+_SERVICE_ACCOUNT_PREFIX = "bind-"
+
 # Names that read as official project or service accounts; self-registering them invites impersonation.
 _RESERVED_USERNAMES = frozenset({
     "abuse",
@@ -66,7 +69,7 @@ class RegistrationForm(StyledForm):
         username = normalize_str(self.cleaned_data.get("username"))
         if username != username.lower():
             raise forms.ValidationError("Mixed case is not allowed; use lowercase.")
-        if username in _RESERVED_USERNAMES:
+        if username in _RESERVED_USERNAMES or username.startswith(_SERVICE_ACCOUNT_PREFIX):
             raise forms.ValidationError("This username is reserved.")
         # Memberships, grants and request history are keyed by username, so a name that
         # ever held any must not be re-registered. Deliberately generic: it must not reveal

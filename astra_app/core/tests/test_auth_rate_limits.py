@@ -12,7 +12,7 @@ from django.urls import reverse
 from python_freeipa import exceptions
 
 from core.rate_limit import allow_request, request_client_ip
-from core.tests.utils_test_data import no_such_user
+from core.tests.utils_test_data import no_such_group, no_such_user
 
 
 class CacheFloodTests(TestCase):
@@ -450,7 +450,9 @@ class AuthRateLimitEndpointTests(TestCase):
     def test_registration_is_limited_per_client_whatever_the_username(self) -> None:
         # A fresh username/email per attempt must not buy a fresh throttle bucket.
         cache.clear()
-        staging_client = SimpleNamespace(user_show=no_such_user, stageuser_add=Mock(return_value={"result": {}}))
+        staging_client = SimpleNamespace(
+            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
+        )
 
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=staging_client),
@@ -484,7 +486,11 @@ class AuthRateLimitEndpointTests(TestCase):
         client = Client()
         cache.clear()
 
-        failing_client = SimpleNamespace(user_show=no_such_user, stageuser_add=Mock(side_effect=exceptions.FreeIPAError("backend down")))
+        failing_client = SimpleNamespace(
+            user_show=no_such_user,
+            group_show=no_such_group,
+            stageuser_add=Mock(side_effect=exceptions.FreeIPAError("backend down")),
+        )
 
         with patch(
             "core.views_registration.FreeIPAUser.get_client",

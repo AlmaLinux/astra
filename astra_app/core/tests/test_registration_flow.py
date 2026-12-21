@@ -18,7 +18,13 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _users_list_cache_key
 from core.logging_extras import exception_log_fields
 from core.models import AccountInvitation
-from core.tests.utils_test_data import ensure_email_templates, login_as_freeipa, no_such_user, patch_freeipa_users
+from core.tests.utils_test_data import (
+    ensure_email_templates,
+    login_as_freeipa,
+    no_such_group,
+    no_such_user,
+    patch_freeipa_users,
+)
 from core.tokens import make_registration_activation_token, read_registration_activation_token
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 
@@ -303,6 +309,7 @@ class RegistrationFlowTests(TestCase):
         stage_users = {"alice": "victim@example.com", "bobby": "victim@example.com"}
         ipa_client = SimpleNamespace(
             user_show=no_such_user,
+            group_show=no_such_group,
             stageuser_add=Mock(return_value={"result": {}}),
             stageuser_show=lambda username, **kwargs: {"result": {"uid": [username], "mail": [stage_users[username]]}},
         )
@@ -338,7 +345,9 @@ class RegistrationFlowTests(TestCase):
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_register_post_dates_the_stage_user_for_cleanup(self) -> None:
         cache.clear()
-        ipa_client = SimpleNamespace(user_show=no_such_user, stageuser_add=Mock(return_value={"result": {}}))
+        ipa_client = SimpleNamespace(
+            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
+        )
 
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
@@ -531,6 +540,7 @@ class RegistrationFlowTests(TestCase):
         cache.clear()
         ipa_client = SimpleNamespace(
             user_show=Mock(return_value={"result": {"uid": ["alice"]}}),
+            group_show=no_such_group,
             stageuser_add=Mock(return_value={"result": {}}),
         )
 
@@ -557,7 +567,9 @@ class RegistrationFlowTests(TestCase):
     @override_settings(REGISTRATION_OPEN=True)
     def test_register_post_accepts_a_json_body(self) -> None:
         cache.clear()
-        ipa_client = SimpleNamespace(user_show=no_such_user, stageuser_add=Mock(return_value={"result": {}}))
+        ipa_client = SimpleNamespace(
+            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
+        )
 
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
@@ -652,7 +664,7 @@ class RegistrationFlowTests(TestCase):
     def test_register_post_creates_stage_user_and_sends_email(self):
         client = Client()
 
-        ipa_client = SimpleNamespace(user_show=no_such_user)
+        ipa_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         ipa_client.stageuser_add = lambda *args, **kwargs: {
             "result": {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["alice@example.com"]}
         }
@@ -732,7 +744,7 @@ class RegistrationFlowTests(TestCase):
     def test_register_post_service_login_unauthorized_recovery_logs_service_login_phase(self) -> None:
         client = Client()
 
-        recovered_client = SimpleNamespace(user_show=no_such_user)
+        recovered_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         recovered_client.stageuser_add = Mock(
             return_value={
                 "result": {
@@ -785,8 +797,8 @@ class RegistrationFlowTests(TestCase):
     def test_register_post_stageuser_add_unauthorized_retries_once_and_logs_recovery(self) -> None:
         client = Client()
 
-        first_client = SimpleNamespace(user_show=no_such_user)
-        second_client = SimpleNamespace(user_show=no_such_user)
+        first_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
+        second_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         first_client.stageuser_add = Mock(side_effect=exceptions.Unauthorized())
         second_client.stageuser_add = Mock(
             return_value={
@@ -840,8 +852,8 @@ class RegistrationFlowTests(TestCase):
     def test_register_post_stageuser_add_unauthorized_after_retry_shows_service_message(self) -> None:
         client = Client()
 
-        first_client = SimpleNamespace(user_show=no_such_user)
-        second_client = SimpleNamespace(user_show=no_such_user)
+        first_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
+        second_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         first_unauthorized_error = exceptions.Unauthorized()
         second_unauthorized_error = exceptions.Unauthorized()
         first_client.stageuser_add = Mock(side_effect=first_unauthorized_error)
@@ -895,7 +907,7 @@ class RegistrationFlowTests(TestCase):
             "Login 'alice' or email address 'alice@example.com' are already registered.",
             4002,
         )
-        ipa_client = SimpleNamespace(user_show=no_such_user)
+        ipa_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         ipa_client.stageuser_add = Mock(side_effect=duplicate_error)
 
         with (
@@ -942,7 +954,7 @@ class RegistrationFlowTests(TestCase):
     def test_register_email_context_includes_full_utc_date_and_time_for_expiry(self) -> None:
         client = Client()
 
-        ipa_client = SimpleNamespace(user_show=no_such_user)
+        ipa_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         ipa_client.stageuser_add = lambda *args, **kwargs: {
             "result": {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["alice@example.com"]}
         }
@@ -1002,7 +1014,7 @@ class RegistrationFlowTests(TestCase):
         )
         token = str(invitation.invitation_token)
 
-        ipa_client = SimpleNamespace(user_show=no_such_user)
+        ipa_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         ipa_client.stageuser_add = lambda *args, **kwargs: {
             "result": {
                 "uid": ["alice"],
@@ -1084,7 +1096,7 @@ class RegistrationFlowTests(TestCase):
         )
         token = str(invitation.invitation_token)
 
-        ipa_client = SimpleNamespace(user_show=no_such_user)
+        ipa_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         ipa_client.stageuser_add = lambda *args, **kwargs: {
             "result": {
                 "uid": ["alice"],
@@ -1211,7 +1223,7 @@ class RegistrationFlowTests(TestCase):
         client = Client()
 
         # Arrange: register to generate an email that contains the token.
-        ipa_client = SimpleNamespace(user_show=no_such_user)
+        ipa_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
         ipa_client.stageuser_add = lambda *args, **kwargs: {
             "result": {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["alice@example.com"]}
         }
@@ -1498,7 +1510,7 @@ class RegistrationFlowTests(TestCase):
         client = Client()
 
         invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
+            email="alice@example.com",
             full_name="Invitee",
             note="",
             invited_by_username="committee",

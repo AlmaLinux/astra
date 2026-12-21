@@ -50,6 +50,11 @@ def no_such_user(*args: object, **kwargs: object) -> NoReturn:
     raise exceptions.NotFound(message="user not found", code=4001)
 
 
+def no_such_group(*args: object, **kwargs: object) -> NoReturn:
+    """A fake FreeIPA client's `group_show` for a cn no group holds."""
+    raise exceptions.NotFound(message="group not found", code=4001)
+
+
 def login_as_freeipa(client: Client, username: str, *, fingerprint: str = "") -> None:
     """Log the test client in as a FreeIPA user, the way the FreeIPA auth backend leaves the session.
 

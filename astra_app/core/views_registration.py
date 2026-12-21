@@ -292,12 +292,13 @@ def register_api(request: HttpRequest) -> HttpResponse:
             stageuser_add_calls += 1
             try:
                 # stageuser_add only collides with other stage users, so without this a stranger
-                # could register an active user's uid and fail only at activation.
-                try:
-                    client.user_show(username, o_all=False, o_no_members=True)
-                except exceptions.NotFound:
-                    pass
-                else:
+                # could register an active user's uid (or a group's name, which activation also
+                # refuses because every user gets a private group of that name) and fail only then.
+                for lookup in (client.user_show, client.group_show):
+                    try:
+                        lookup(username, o_all=False, o_no_members=True)
+                    except exceptions.NotFound:
+                        continue
                     username_taken = True
                     return duplicate_stageuser_result
                 return _stageuser_add(
