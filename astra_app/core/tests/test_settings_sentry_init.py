@@ -106,6 +106,56 @@ print(json.dumps(sent))
 """
 
 
+# Makes FreeIPA-style calls over real HTTP inside a traced request. The suite and the E2E stack fake
+# FreeIPA below the HTTP layer, so nothing else runs the SDK's HTTP hooks together with ours.
+_TRACED_FREEIPA_CALLS = """
+import http.server
+import json
+import os
+import threading
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
+from core.freeipa.client import _FreeIPATimeoutSession
+
+
+class FreeIPA(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = b'{"result": {"uid": ["alice"]}}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FreeIPA)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+sent = []
+client = sentry_sdk.get_client()
+client.transport.capture_envelope = lambda envelope: sent.extend(
+    [item.type, item.get_bytes().decode()] for item in envelope.items
+)
+session = _FreeIPATimeoutSession(5)
+body = json.dumps({"method": "user_mod", "params": [["alice"], {"userpassword": "IPA-SECRET"}]})
+with sentry_sdk.start_span(name="request") as request_span:
+    # Repeated on one kept-alive connection, as a worker thread does.
+    for _ in range(3):
+        # "localhost", because the SDK does not trace calls to the DSN's host (127.0.0.1 here).
+        reply = session.post(f"http://localhost:{server.server_port}/ipa/session/json", data=body)
+        assert reply.json() == {"result": {"uid": ["alice"]}}
+        # A call must leave no span behind, or the next one nests inside it.
+        assert sentry_sdk.get_current_span() is request_span
+client.flush()
+print(json.dumps(sent))
+"""
+
+
 class TestSentryWirePayload(unittest.TestCase):
     """What leaves the process, whatever SDK option or hook is responsible for it."""
 
@@ -152,6 +202,24 @@ class TestSentryWirePayload(unittest.TestCase):
         for kept in ("kept-user", "kept-query", "kept-agent", "kept-local", "kept-crumb", "kept-extra", "dark"):
             with self.subTest(kept):
                 self.assertIn(kept, events)
+
+    def test_traced_freeipa_calls_work_and_send_the_rpc_method_only(self) -> None:
+        result = _run_with_sentry_settings(_TRACED_FREEIPA_CALLS)
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        spans = [
+            span
+            for kind, payload in json.loads(result.stdout.strip().splitlines()[-1])
+            if kind == "span"
+            for span in json.loads(payload)["items"]
+            if "freeipa.rpc_method" in span["attributes"]
+        ]
+        self.assertEqual(len(spans), 3)
+        for span in spans:
+            self.assertTrue(span["name"].endswith("/ipa/session/json [user_mod]"), msg=span["name"])
+            self.assertEqual(span["attributes"]["freeipa.rpc_method"]["value"], "user_mod")
+            self.assertEqual(span["attributes"]["freeipa.rpc_option_keys"]["value"], ["userpassword"])
+        self.assertNotIn("IPA-SECRET", result.stdout)
 
     def test_without_default_pii_no_user_or_cookies_are_sent(self) -> None:
         payloads = "".join(payload for _kind, payload in self._sent({"SENTRY_SEND_DEFAULT_PII": "0"}))

@@ -104,13 +104,8 @@ def _annotate_freeipa_response_span(response: requests.Response, *_args: object,
         span_data["freeipa.rpc_response_bytes"] = response_size_bytes
 
     rpc_method = span_data["freeipa.rpc_method"]
-    if isinstance(span.description, str) and span.description:
-        suffix = f"[{rpc_method}]"
-        if suffix not in span.description:
-            span.description = f"{span.description} {suffix}"
-
-    span.set_tag("freeipa.rpc_method", rpc_method)
-    span.update_data(span_data)
+    span.name = f"{span.name} [{rpc_method}]"
+    span.set_attributes(span_data)
     return response
 
 def freeipa_request_timeout() -> tuple[int, int]:
