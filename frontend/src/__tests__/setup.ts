@@ -1,4 +1,9 @@
-import { beforeEach } from "vitest";
+import { enableAutoUnmount } from "@vue/test-utils";
+import { afterEach, beforeEach } from "vitest";
+
+// A page left mounted keeps its timers and window listeners. They reach later tests, or fire after
+// jsdom is torn down ("window is not defined"), which fails the whole run.
+enableAutoUnmount(afterEach);
 
 // What base.html renders for these routes (core/tests/test_base_branding_shell.py checks the same values).
 const SITE_URL_TEMPLATES = {

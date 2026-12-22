@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import BallotVerifyPage from "../BallotVerifyPage.vue";
@@ -44,8 +44,6 @@ async function verify(receipt: string) {
 }
 
 describe("BallotVerifyPage", () => {
-  // Mounted pages listen to popstate on window, so a leftover one would answer other tests' navigation.
-  enableAutoUnmount(afterEach);
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import RegistrationActivatePage from "../RegistrationActivatePage.vue";
@@ -55,7 +55,6 @@ const registerForm = apiForm(
 );
 
 describe("registration pages", () => {
-  enableAutoUnmount(afterEach);
   afterEach(() => {
     vi.unstubAllGlobals();
   });

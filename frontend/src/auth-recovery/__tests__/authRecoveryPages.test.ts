@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import OtpSyncPage from "../OtpSyncPage.vue";
@@ -52,7 +52,6 @@ const confirmBootstrap: PasswordResetConfirmBootstrap = {
 };
 
 describe("auth recovery pages", () => {
-  enableAutoUnmount(afterEach);
   afterEach(() => {
     vi.unstubAllGlobals();
   });
