@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from types import SimpleNamespace
+from typing import override
 from unittest.mock import patch
 
 from django.http import HttpResponse
@@ -75,6 +76,15 @@ def _outcome(response: HttpResponse) -> tuple[int, str]:
     return response.status_code, str(response.json()["errors"])
 
 
+class _PasswordEndpointTestCase(TestCase):
+    """The password-expired form reads FreeIPA's password policy before any password is checked."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+
+
 @override_settings(
     TRUSTED_PROXY_HOPS=0,
     AUTH_UNKNOWN_LOGIN_MIN_SECONDS=0,
@@ -82,7 +92,7 @@ def _outcome(response: HttpResponse) -> tuple[int, str]:
     AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT=1000,
     AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=1000,
 )
-class UnknownEmailIsChargedLikeAKnownOneTests(TestCase):
+class UnknownEmailIsChargedLikeAKnownOneTests(_PasswordEndpointTestCase):
     """Whether an address has an account must not show in when a client is throttled."""
 
     endpoints: tuple[tuple[str, Callable[[str, str], HttpResponse]], ...] = (
@@ -148,7 +158,7 @@ class RefusedBeforeThePasswordCheckTests(TestCase):
 
 
 @override_settings(TRUSTED_PROXY_HOPS=0, AUTH_UNKNOWN_LOGIN_MIN_SECONDS=0.25)
-class UnknownIdentifierPaddingTests(TestCase):
+class UnknownIdentifierPaddingTests(_PasswordEndpointTestCase):
     def test_every_endpoint_holds_an_unknown_identifier_for_the_minimum_time(self) -> None:
         for name, send in (("login", _login), ("password-expired", _password_expired), ("otp-sync", _otp_sync)):
             with self.subTest(name):
