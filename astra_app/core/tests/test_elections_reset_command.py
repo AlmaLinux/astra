@@ -458,6 +458,24 @@ class ElectionsResetCommandTests(TestCase):
         )
 
     @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
+    def test_command_clears_the_voting_email_an_earlier_run_saved_on_the_draft(self) -> None:
+        # A manager may re-save an election's stored email without the template permission, so a
+        # leftover one would let a spec save content that a clean database refuses.
+        draft_id = self._run_reset()["elections"]["draft_manager_election"]["id"]
+        Election.objects.filter(pk=draft_id).update(
+            voting_email_subject="Leftover subject",
+            voting_email_html="<p>Leftover</p>",
+            voting_email_text="Leftover",
+        )
+
+        self._run_reset()
+
+        draft = Election.objects.get(pk=draft_id)
+        self.assertEqual(
+            (draft.voting_email_subject, draft.voting_email_html, draft.voting_email_text), ("", "", "")
+        )
+
+    @override_settings(ASTRA_E2E_MODE=True, ASTRA_E2E_FAKE_FREEIPA_ENABLED=True)
     def test_command_restores_closed_and_tallied_workflow_audit_rows_when_ballots_already_exist(self) -> None:
         first_payload = self._run_reset()
         closed_election = Election.objects.get(pk=first_payload["elections"]["past_list_election"]["id"])

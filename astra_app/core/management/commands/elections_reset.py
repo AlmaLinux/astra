@@ -239,7 +239,13 @@ class Command(E2EResetCommand):
             if election is None:
                 election = Election.objects.create(**cast(dict[str, object], defaults))
             else:
-                update_defaults = {
+                # A spec may have saved a voting email; definitions that need one set their own.
+                update_defaults: dict[str, object] = {
+                    "voting_email_template": None,
+                    "voting_email_subject": "",
+                    "voting_email_html": "",
+                    "voting_email_text": "",
+                } | {
                     key: value for key, value in cast(dict[str, object], defaults).items() if key not in {"status", "tally_result"}
                 }
                 Election.objects.filter(pk=election.pk).update(**update_defaults)

@@ -13,7 +13,7 @@ test.describe.configure({ mode: "serial" });
 
 // As an election operator, I can save a draft election before it is open.
 // As an election operator, I can manage candidates and exclusion groups from the edit route.
-// As an election operator, I can compose and preserve the credential email content tied to the election.
+// As an election operator, I can save the default credential email but not write my own.
 test("elections-edit-manage-candidates-exclusion-groups-and-email opens the draft editor affordances and saves a bounded draft change", async ({ page }) => {
   const manager = resetState.actors.manager;
 
@@ -33,19 +33,26 @@ test("elections-edit-manage-candidates-exclusion-groups-and-email opens the draf
   await page.locator('select[name="groups-0-candidate_usernames"]').selectOption("regular18");
 
   const subjectField = page.getByRole("textbox", { name: "Subject:", exact: true });
-  await subjectField.fill("Wave 7 lifecycle credential email");
+  const defaultSubject = await subjectField.inputValue();
   await page.getByRole("button", { name: "Save Draft", exact: true }).click();
 
   // The draft saves in place; the editor then shows what the server stored.
   await expect(page.locator("#main").getByText("Draft saved.", { exact: true })).toBeVisible();
-  await expect(subjectField).toHaveValue("Wave 7 lifecycle credential email");
+  await expect(subjectField).toHaveValue(defaultSubject);
   await expect(page.locator('select[name="candidates-0-freeipa_username"]')).toHaveValue("regular18");
   await expect(page.locator('input[name="groups-0-name"]')).toHaveValue("Lifecycle Group");
+
+  // Writing the credential email needs the system email template permission, which this manager lacks.
+  await subjectField.fill("Wave 7 lifecycle credential email");
+  await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+  await expect(
+    page.locator("#main").getByText("Writing a custom voting email needs the system email template permission.", { exact: true }),
+  ).toBeVisible();
 
   await page.reload();
   await expect(page.locator('select[name="candidates-0-freeipa_username"]')).toHaveValue("regular18");
   await expect(page.locator('input[name="groups-0-name"]')).toHaveValue("Lifecycle Group");
-  await expect(page.getByRole("textbox", { name: "Subject:", exact: true })).toHaveValue("Wave 7 lifecycle credential email");
+  await expect(page.getByRole("textbox", { name: "Subject:", exact: true })).toHaveValue(defaultSubject);
 });
 
 // As an election operator without the send-mail permission, I can compose the credential email
