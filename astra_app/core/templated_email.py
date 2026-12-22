@@ -107,9 +107,9 @@ EMAIL_LAYOUT_CHILD_HTML = f'{{% extends "{EMAIL_LAYOUT_TEMPLATE_NAME}" %}}{{% bl
 _EXTENDS_TAG_PATTERN = re.compile(r"{%-?\s*extends\b")
 _CONTENT_BLOCK_TAG_PATTERN = re.compile(r"{%-?\s*block\s+content\s*-?%}")
 
-# Keep <style> tags so @media rules (which cannot be inlined) still reach
-# clients that support them.
-_CSS_INLINER = css_inline.CSSInliner(load_remote_stylesheets=False, keep_style_tags=True)
+# Rules that cannot be inlined (@media, :hover) stay in <style> for the clients that support them.
+# Remote stylesheets are never fetched.
+_CSS_INLINER = css_inline.CSSInliner(style_tags="inline", link_tags="remove", keep_uninlined_css="all")
 
 
 def validate_email_subject(subject: str) -> str:

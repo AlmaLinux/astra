@@ -11,9 +11,8 @@ psycopg2-binary
 django-storages[boto3]
 django-ses[events]
 django-post-office
-# 1.0 replaced keep_style_tags/load_remote_stylesheets with style_tags/link_tags/
-# keep_uninlined_css; `core.templated_email` needs porting (and every email's
-# output re-checked) before lifting this.
+# `core.templated_email` works with 1.0 too. Compare every email's rendered HTML
+# before lifting this.
 css-inline<1
 django-logentry-admin
 gunicorn

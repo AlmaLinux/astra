@@ -61,6 +61,26 @@ class EmailLayoutRenderingTests(TestCase):
         self.assertIn('<p style="color: #123456;">Hi Alice</p>', rendered["html"])
         self.assertEqual(rendered["text"], "Hi Alice")
 
+    def test_only_styles_that_cannot_be_inlined_stay_in_the_style_tag(self) -> None:
+        from core.templated_email import render_templated_email_preview
+
+        _set_layout(
+            _LAYOUT_HTML.replace(
+                "</style>",
+                ".content a:hover { color: #654321; } @media (max-width: 620px) { .content { padding: 0 !important; } }"
+                '</style><link rel="stylesheet" href="https://x.example/remote.css">',
+            )
+        )
+
+        html = render_templated_email_preview(subject="", html_content=_CHILD_HTML, text_content="", context={})["html"]
+
+        # Mail clients apply these themselves.
+        self.assertIn("@media (max-width: 620px)", html)
+        self.assertIn("a:hover", html)
+        # On the elements already; repeating it would only grow every email.
+        self.assertEqual(html.count("#123456"), 1)
+        self.assertNotIn("remote.css", html)
+
     def test_layout_edits_apply_to_next_render(self) -> None:
         from core.templated_email import render_templated_email_preview
 
