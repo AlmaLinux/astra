@@ -12,7 +12,6 @@ import {
   type ElectionAuditLogResponse,
   type ElectionAuditSummaryResponse,
 } from "./types";
-import { getChartConstructor } from "../shared/browserGlobals";
 import { copyToClipboard } from "../shared/clipboard";
 import VerificationScripts from "../shared/components/VerificationScripts.vue";
 import { buildVerificationSnippet } from "../shared/electionVerification";
@@ -175,14 +174,12 @@ async function renderSankeyChart(): Promise<void> {
   await nextTick();
 
   const canvas = document.getElementById("tally-sankey-chart") as HTMLCanvasElement | null;
-  const chartFactory = getChartConstructor();
-  if (!canvas || !canvas.getContext || !chartFactory) {
+  if (!canvas || !canvas.getContext) {
     queueSankeyChartRender(false);
     return;
   }
 
   sankeyChart = buildSankeyChart(
-    chartFactory,
     canvas,
     flows as SankeyFlow[],
     summary.value?.sankey_elected_nodes || [],

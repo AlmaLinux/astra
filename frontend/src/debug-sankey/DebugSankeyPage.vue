@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
-import { getChartConstructor } from "../shared/browserGlobals";
 import { buildSankeyChart } from "../shared/sankeyChart";
 import { readJsonScript } from "../shared/jsonScript";
 import type { DebugSankeyBootstrap, DebugSankeyFlow } from "./types";
@@ -29,13 +28,12 @@ async function renderSankeyChart(): Promise<void> {
 
   await nextTick();
 
-  const chartFactory = getChartConstructor();
   const canvas = chartCanvas.value;
-  if (!chartFactory || !canvas) {
+  if (!canvas) {
     return;
   }
 
-  sankeyChart = buildSankeyChart(chartFactory, canvas, flows.value, electedNodes.value, eliminatedNodes.value);
+  sankeyChart = buildSankeyChart(canvas, flows.value, electedNodes.value, eliminatedNodes.value);
 }
 
 onMounted(() => {

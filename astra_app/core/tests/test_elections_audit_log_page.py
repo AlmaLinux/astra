@@ -497,7 +497,6 @@ class ElectionAuditLogPageTests(TestCase):
 
         self.assertEqual(page_resp.status_code, 200)
         self.assertContains(page_resp, 'data-election-audit-log-root')
-        self.assertContains(page_resp, "chartjs-chart-sankey.js", html=False)
         self.assertNotContains(page_resp, "Tally round 1")
 
         self.assertEqual(api_resp.status_code, 200)

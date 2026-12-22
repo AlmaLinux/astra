@@ -1,8 +1,25 @@
+import { NodeElement } from "chartjs-chart-sankey";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriesColor } from "../chartPalette";
 import { installChartTheme } from "../chartTheme";
 import { buildSankeyChart } from "../sankeyChart";
+
+// A `function`, not an arrow: the chart builder calls it with `new`. The statics are what the sankey
+// module and the theme touch on the real Chart.
+const chartFactory = vi.hoisted(() =>
+  Object.assign(
+    vi.fn(function (_context: unknown, _config: unknown) {
+      return { destroy: vi.fn(), update: vi.fn() };
+    }),
+    { register: vi.fn(), defaults: { elements: { arc: {} } }, instances: {} },
+  ),
+);
+vi.mock("../chart", () => ({ Chart: chartFactory }));
+
+beforeEach(() => {
+  chartFactory.mockClear();
+});
 
 function makeCanvas(): HTMLCanvasElement {
   const parent = document.createElement("div");
@@ -26,11 +43,7 @@ type BuiltConfig = {
 function buildConfig(flows: { from: string; to: string; flow: number }[], elected: string[] = []): BuiltConfig {
   const canvas = makeCanvas();
   vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-  // A `function`, not an arrow: the chart builder calls it with `new`.
-  const chartFactory = vi.fn(function (_context: unknown, _config: unknown) {
-    return { canvas, destroy: vi.fn() };
-  });
-  buildSankeyChart(chartFactory as never, canvas, flows, elected, []);
+  buildSankeyChart(canvas, flows, elected, []);
   return chartFactory.mock.calls[0]?.[1] as BuiltConfig;
 }
 
@@ -48,8 +61,8 @@ describe("buildSankeyChart", () => {
 
   it("gathers the votes with no next choice in a labelled grey band below the candidates", () => {
     const dataset = buildConfig(exhaustingFlows).data.datasets[0];
-    const leaving = { dataset: { data: exhaustingFlows }, dataIndex: 4 };
-    const staying = { dataset: { data: exhaustingFlows }, dataIndex: 2 };
+    const leaving = { raw: exhaustingFlows[4] };
+    const staying = { raw: exhaustingFlows[2] };
 
     for (const round of ["Round 2", "Round 3"]) {
       expect(dataset.priority[`${round} · No next choice`]).toBeGreaterThan(dataset.priority[`${round} · alice`] ?? 0);
@@ -64,13 +77,19 @@ describe("buildSankeyChart", () => {
   it("names the round, the candidate and the votes in the tooltips of nodes and flows", () => {
     const { label } = buildConfig(exhaustingFlows, ["Round 3 · alice"]).options.plugins.tooltip.callbacks;
 
-    expect(label({ element: { node: { key: "Round 3 · alice", in: 2, out: 0 } } })).toBe("Round 3 · ✓ alice: 2 votes");
+    const nodeItem = (key: string, inflow: number, outflow: number) => ({
+      element: Object.assign(new NodeElement(), { node: { key, in: inflow, out: outflow } }),
+    });
+    expect(label(nodeItem("Round 3 · alice", 2, 0))).toBe("Round 3 · ✓ alice: 2 votes");
     // A middle round's label is hidden on the chart, but its tooltip still names the candidate.
-    expect(label({ element: { node: { key: "Round 2 · bob", in: 1, out: 1 } } })).toBe("Round 2 · bob: 1 vote");
-    expect(label({ element: { node: { key: "Round 2 · No next choice", in: 1, out: 0 } } })).toBe(
-      "Round 2 · No next choice: 1 vote",
-    );
-    expect(label({ element: {}, raw: exhaustingFlows[4] })).toBe("Round 1 · alice → Round 2 · No next choice: 1 vote");
+    expect(label(nodeItem("Round 2 · bob", 1, 1))).toBe("Round 2 · bob: 1 vote");
+    expect(label(nodeItem("Round 2 · No next choice", 1, 0))).toBe("Round 2 · No next choice: 1 vote");
+    expect(
+      label({
+        element: {},
+        parsed: { _custom: { from: { key: "Round 1 · alice" }, to: { key: "Round 2 · No next choice" }, flow: 1 } },
+      }),
+    ).toBe("Round 1 · alice → Round 2 · No next choice: 1 vote");
   });
 
   describe("theme", () => {
@@ -84,13 +103,9 @@ describe("buildSankeyChart", () => {
     function build() {
       const canvas = makeCanvas();
       vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-      // A `function`, not an arrow: the chart builder calls it with `new`.
-      const chartFactory = vi.fn(function (_context: unknown, _config: unknown) {
-        return { canvas, destroy: vi.fn(), update: vi.fn() };
-      });
+      // The shared module installs the theme on the real Chart; here the mock stands in for it.
       installChartTheme(chartFactory as never);
       buildSankeyChart(
-        chartFactory as never,
         canvas,
         [
           { from: "Voters", to: "Round 1 · alice", flow: 2 },

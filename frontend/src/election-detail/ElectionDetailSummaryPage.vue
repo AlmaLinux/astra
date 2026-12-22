@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, ref } from "vue";
 
 import { electionStatusLabel } from "../elections/types";
-import { getChartConstructor } from "../shared/browserGlobals";
+import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
@@ -131,9 +131,8 @@ async function renderTurnoutChart(): Promise<void> {
 
   await nextTick();
 
-  const chartFactory = getChartConstructor();
   const canvas = turnoutChartCanvas.value;
-  if (!chartFactory || !canvas) {
+  if (!canvas) {
     return;
   }
 
@@ -142,7 +141,7 @@ async function renderTurnoutChart(): Promise<void> {
     return;
   }
 
-  turnoutChart = new chartFactory(context, {
+  turnoutChart = new Chart(context, {
     type: "bar",
     data: {
       labels: payload.labels,

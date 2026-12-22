@@ -1,5 +1,5 @@
 {% extends 'core/base.html' %}
-{% load django_vite static %}
+{% load django_vite %}
 
 {% block title %}Election Turnout Report{% endblock %}
 
@@ -20,9 +20,4 @@
     data-elections-turnout-report-api-url="{% url 'api-elections-turnout-report-detail' %}"
     data-elections-turnout-report-elections-url="{% url 'elections' %}"
   ></div>
-{% endblock %}
-
-{% block scripts %}
-  {{ block.super }}
-  <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
 {% endblock %}

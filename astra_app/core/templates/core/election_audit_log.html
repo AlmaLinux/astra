@@ -1,6 +1,5 @@
 {% extends 'core/base.html' %}
 {% load django_vite %}
-{% load static %}
 
 {% block title %}Election Audit Log{% endblock %}
 
@@ -51,10 +50,4 @@
     data-election-audit-election-id="{{ election.id }}"
     {% include 'core/_verification_script_attrs.html' %}
   ></div>
-{% endblock %}
-
-{% block scripts %}
-  {{ block.super }}
-  <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
-  <script src="{% static 'core/vendor/chartjs/chartjs-chart-sankey.js' %}"></script>
 {% endblock %}

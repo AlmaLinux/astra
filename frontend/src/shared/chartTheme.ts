@@ -2,6 +2,8 @@
 // The page's `<html data-bs-theme>` always holds the resolved mode, also for the OS-driven "auto"
 // choice, so watching that attribute is the one signal that covers every way the theme changes.
 
+import type { Chart } from "chart.js";
+
 export interface ChartThemeColors {
   text: string;
   grid: string;
@@ -9,7 +11,7 @@ export interface ChartThemeColors {
 }
 
 // A page has one Chart.js, so these stay tiny; one observer serves them all.
-const installed = new Set<ChartConstructor>();
+const installed = new Set<typeof Chart>();
 let observer: MutationObserver | null = null;
 const listeners = new Set<() => void>();
 
@@ -25,18 +27,13 @@ export function readChartThemeColors(): ChartThemeColors {
   };
 }
 
-function applyDefaults(chart: ChartConstructor): void {
+function applyDefaults(chart: typeof Chart): void {
   const { defaults } = chart;
-  if (!defaults) {
-    return;
-  }
   const { text, grid, surface } = readChartThemeColors();
   defaults.color = text;
   defaults.borderColor = grid;
   // Doughnut slices are separated by a white border by default, a bright ring on the dark card.
-  if (defaults.elements?.arc) {
-    defaults.elements.arc.borderColor = surface;
-  }
+  defaults.elements.arc.borderColor = surface;
 }
 
 /**
@@ -51,7 +48,7 @@ export function onChartThemeChange(listener: () => void): () => void {
 }
 
 /** Applies the theme to Chart.js's defaults and keeps them, and every live chart, in step with it. */
-export function installChartTheme(chart: ChartConstructor): void {
+export function installChartTheme(chart: typeof Chart): void {
   if (installed.has(chart)) {
     return;
   }
@@ -68,7 +65,7 @@ function createObserver(): MutationObserver {
     }
     for (const chart of installed) {
       applyDefaults(chart);
-      for (const instance of Object.values(chart.instances ?? {})) {
+      for (const instance of Object.values(chart.instances)) {
         instance.update();
       }
     }

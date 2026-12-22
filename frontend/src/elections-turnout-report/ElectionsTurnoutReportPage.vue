@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
-import { getChartConstructor } from "../shared/browserGlobals";
+import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import { formatUtcDate } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
@@ -53,8 +53,7 @@ function renderChart(): void {
   destroyChart();
   const payload = chartData.value;
   const canvas = chartCanvas.value;
-  const chartFactory = getChartConstructor();
-  if (!payload || !canvas || !chartFactory || payload.labels.length === 0) {
+  if (!payload || !canvas || payload.labels.length === 0) {
     return;
   }
 
@@ -63,7 +62,7 @@ function renderChart(): void {
     return;
   }
 
-  chartInstance = new chartFactory(context, {
+  chartInstance = new Chart(context, {
     type: "bar",
     data: {
       labels: payload.labels,
@@ -101,7 +100,7 @@ function renderChart(): void {
       plugins: {
         tooltip: {
           callbacks: {
-            label(context: { dataset: { label: string }; parsed: { y: number } }) {
+            label(context) {
               return `${context.dataset.label}: ${context.parsed.y}%`;
             },
           },

@@ -362,9 +362,6 @@ class ElectionDetailManagerUIStatsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, reverse("api-election-detail-page", args=[election.id]))
 
-        # ChartJS is loaded for the Vue turnout timeline.
-        self.assertContains(resp, 'src="/static/core/vendor/chartjs/chart.umd.min.js"')
-
         with (
             patch_freeipa_users(admin),
             patch("core.elections_eligibility.snapshot_freeipa_users", return_value=[]),
@@ -589,7 +586,6 @@ class ElectionDetailManagerUIStatsTests(TestCase):
             resp = self.client.get(reverse("election-detail", args=[election.id]))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'src="/static/core/vendor/chartjs/chart.umd.min.js"')
 
         with (
             patch("core.freeipa.user.FreeIPAUser.get", return_value=admin),

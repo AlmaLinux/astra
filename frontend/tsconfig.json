@@ -8,6 +8,8 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "esModuleInterop": true,
+    // chartjs-scale-timestack's typings import this deep path, which chart.js's exports map hides.
+    "paths": { "chart.js/dist/types/utils": ["./node_modules/chart.js/dist/types/utils"] },
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": []
   },

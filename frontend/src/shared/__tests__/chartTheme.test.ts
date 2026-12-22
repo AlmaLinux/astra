@@ -1,6 +1,6 @@
+import type { Chart } from "chart.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getChartConstructor } from "../browserGlobals";
 import { installChartTheme, onChartThemeChange, readChartThemeColors } from "../chartTheme";
 
 const LIGHT = { "--bs-body-color": "#212529", "--bs-border-color": "#dee2e6", "--bs-body-bg": "#ffffff" };
@@ -19,7 +19,7 @@ function makeChart(instanceCount = 2) {
     defaults: { color: "#666", borderColor: "rgba(0,0,0,0.1)", elements: { arc: { borderColor: "#fff" } } },
     instances: Object.fromEntries(updates.map((update, index) => [String(index), { update }])),
   });
-  return { chart: chart as unknown as ChartConstructor, defaults: chart.defaults, updates };
+  return { chart: chart as unknown as typeof Chart, defaults: chart.defaults, updates };
 }
 
 describe("chart theme", () => {
@@ -84,18 +84,5 @@ describe("chart theme", () => {
     await vi.waitFor(() => expect(kept).toHaveBeenCalledOnce());
 
     expect(dropped).not.toHaveBeenCalled();
-  });
-
-  it("tolerates a Chart without defaults or instances", () => {
-    expect(() => installChartTheme(vi.fn() as unknown as ChartConstructor)).not.toThrow();
-  });
-
-  it("themes the Chart that getChartConstructor hands out", () => {
-    const { chart, defaults } = makeChart();
-    vi.stubGlobal("Chart", chart);
-
-    expect(getChartConstructor()).toBe(chart);
-
-    expect(defaults.color).toBe("#212529");
   });
 });

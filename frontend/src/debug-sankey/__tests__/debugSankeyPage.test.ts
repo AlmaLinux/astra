@@ -1,9 +1,13 @@
 import { mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriesColor } from "../../shared/chartPalette";
 import DebugSankeyPage from "../DebugSankeyPage.vue";
 import type { DebugSankeyBootstrap } from "../types";
+
+// A `function`, not an arrow: the chart builder calls it with `new`. `register` is what the sankey module calls on import.
+const chartMock = vi.hoisted(() => Object.assign(vi.fn(function () { return { destroy: vi.fn() }; }), { register: vi.fn() }));
+vi.mock("../../shared/chart", () => ({ Chart: chartMock }));
 
 const bootstrap: DebugSankeyBootstrap = {
   flowsJsonId: "debug-sankey-data",
@@ -20,9 +24,12 @@ function addJsonScript(id: string, payload: unknown): void {
 }
 
 describe("DebugSankeyPage", () => {
+  beforeEach(() => {
+    chartMock.mockClear();
+  });
+
   afterEach(() => {
     document.body.replaceChildren();
-    delete (window as Window & { Chart?: unknown }).Chart;
     vi.restoreAllMocks();
   });
 
@@ -31,9 +38,6 @@ describe("DebugSankeyPage", () => {
     addJsonScript("debug-sankey-elected", ["Round 1 · Pear"]);
     addJsonScript("debug-sankey-eliminated", []);
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-    // A `function`, not an arrow: the page calls it with `new`.
-    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
-    (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const wrapper = mount(DebugSankeyPage, {
       props: { bootstrap },

@@ -181,16 +181,18 @@ describe("readMembershipStatsBootstrap", () => {
 type ChartConfig = any;
 
 // A `function`, not an arrow, so the page can call it with `new`; typed so `mock.calls` exposes the config.
-function chartConstructor() {
-  return vi.fn(function (_canvas: unknown, _config: ChartConfig) {
+// Chart.js cannot draw in jsdom, so the shared Chart is replaced; the time scales are covered by the shared module's spec.
+const chartCtor = vi.hoisted(() =>
+  vi.fn(function (_canvas: unknown, _config: ChartConfig) {
     return { update: vi.fn(), destroy: vi.fn(), data: {} };
-  });
-}
+  }),
+);
+vi.mock("../../shared/chart", () => ({ Chart: chartCtor }));
+vi.mock("../../shared/chartTime", () => ({}));
 
 describe("MembershipStatsPage", () => {
   beforeEach(() => {
-    // Chart.js is not available in jsdom; stub it to avoid errors.
-    vi.stubGlobal("Chart", chartConstructor());
+    chartCtor.mockClear();
   });
 
   afterEach(() => {
@@ -214,8 +216,6 @@ describe("MembershipStatsPage", () => {
   });
 
   it("shows the retention empty state copy instead of a blank chart shell", async () => {
-    const chartCtor = chartConstructor();
-    vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal(
       "fetch",
       makeSuccessfulFetch({
@@ -329,25 +329,7 @@ describe("MembershipStatsPage", () => {
     expect(wrapper.text()).toContain("N/A");
   });
 
-  it("supports Chart global exposed as an object with a Chart constructor", async () => {
-    const nestedChartCtor = chartConstructor();
-    vi.stubGlobal("Chart", { Chart: nestedChartCtor });
-    vi.stubGlobal("fetch", makeSuccessfulFetch());
-
-    const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
-
-    await flushPromises();
-    await flushPromises();
-    await nextTick();
-
-    expect(wrapper.find("#retention-cohorts-chart").exists()).toBe(true);
-
-    expect(nestedChartCtor).toHaveBeenCalled();
-  });
-
   it("shows doughnut tooltip percentages using only currently visible slices", async () => {
-    const chartCtor = chartConstructor();
-    vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal(
       "fetch",
       makeSuccessfulFetch({
@@ -391,8 +373,6 @@ describe("MembershipStatsPage", () => {
   });
 
   it("colours every series and doughnut slice from the shared brand palette and applies shared-period tooltip settings", async () => {
-    const chartCtor = chartConstructor();
-    vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
     mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
@@ -430,8 +410,6 @@ describe("MembershipStatsPage", () => {
   });
 
   it("renders the active memberships over time card, fetches its endpoint, and builds stacked filled datasets", async () => {
-    const chartCtor = chartConstructor();
-    vi.stubGlobal("Chart", chartCtor);
     const fetchMock = makeSuccessfulFetch();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -577,8 +555,6 @@ describe("MembershipStatsPage", () => {
   });
 
   it("renders timestamp-driven chart configs with timestack for line charts and time for bar charts", async () => {
-    const chartCtor = chartConstructor();
-    vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
     mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
@@ -605,6 +581,8 @@ describe("MembershipStatsPage", () => {
     expect(decisionsTrendConfig?.options?.scales?.x?.type).toBe("time");
     expect(expirationsConfig?.options?.scales?.x?.type).toBe("time");
     expect(retentionConfig?.options?.scales?.x?.type).toBe("time");
+    // Tooltips title a point with its bucket's luxon-formatted date.
+    expect(requestsTrendConfig?.options?.plugins?.tooltip?.callbacks?.title([{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }])).toBe("2026-01");
     expect(requestsTrendConfig?.data?.labels).toBeUndefined();
     expect(activeMembershipsConfig?.data?.labels).toBeUndefined();
     expect(decisionsTrendConfig?.data?.labels).toBeUndefined();
@@ -613,8 +591,6 @@ describe("MembershipStatsPage", () => {
   });
 
   it("keeps Decision Outcomes, Upcoming Expirations, and Member Renewal by Join Month on the supported timestamp-aware bar scale path", async () => {
-    const chartCtor = chartConstructor();
-    vi.stubGlobal("Chart", chartCtor);
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
     const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });

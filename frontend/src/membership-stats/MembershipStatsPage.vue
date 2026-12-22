@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import type { ChartConfiguration } from "chart.js";
+import { DateTime } from "luxon";
 import { nextTick, onMounted, ref, watch } from "vue";
 
-import { getChartConstructor } from "../shared/browserGlobals";
+import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
+import "../shared/chartTime";
 import { useMembershipStats } from "./composables/useMembershipStats";
 import type { DaysPreset } from "./types";
 import { DAYS_PRESETS } from "./types";
@@ -34,7 +37,7 @@ type ChartKey =
   | "nationalityMembers"
   | "retention";
 
-type ChartRef = { instance: ChartInstance | null };
+type ChartRef = { instance: Chart | null };
 const charts: Record<ChartKey, ChartRef> = {
   membershipTypes: { instance: null },
   requestsTrend: { instance: null },
@@ -137,9 +140,7 @@ function buildChart(key: ChartKey, config: ChartConfiguration): void {
   destroyChart(key);
   const canvas = getCanvas(key);
   if (!canvas) return;
-  const ChartCtor = getChartConstructor();
-  if (!ChartCtor) return;
-  charts[key].instance = new ChartCtor(canvas, config);
+  charts[key].instance = new Chart(canvas, config);
 }
 
 function renderChartSafely(key: ChartKey, renderFn: () => void): void {
@@ -183,9 +184,8 @@ function formatDoughnutTooltipLabel(context: {
   return `${label}: ${value} (${percentage.toFixed(1)}%)`;
 }
 
-// The page loads luxon with Chart.js (its time adapter), so tooltips always have it.
 function formatTimestampForBucket(timestamp: number, bucket: PeriodBucket): string {
-  return window.luxon?.DateTime.fromMillis(timestamp).toFormat(bucket === "month" ? "yyyy-LL" : "yyyy-LL-dd") ?? "";
+  return DateTime.fromMillis(timestamp).toFormat(bucket === "month" ? "yyyy-LL" : "yyyy-LL-dd");
 }
 
 function tooltipTitleForBucket(bucket: PeriodBucket) {

@@ -1,6 +1,5 @@
 {% extends 'core/base.html' %}
 {% load django_vite %}
-{% load static %}
 
 {% block title %}Sankey Debug{% endblock %}
 
@@ -174,8 +173,6 @@
 {% block scripts %}
   {{ block.super }}
   {% if sankey_flows %}
-    <script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script>
-    <script src="{% static 'core/vendor/chartjs/chartjs-chart-sankey.js' %}"></script>
     {{ sankey_flows|json_script:"debug-sankey-data" }}
     {{ sankey_elected_nodes|json_script:"debug-sankey-elected" }}
     {{ sankey_eliminated_nodes|json_script:"debug-sankey-eliminated" }}

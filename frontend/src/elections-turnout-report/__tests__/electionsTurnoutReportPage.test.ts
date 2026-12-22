@@ -1,9 +1,13 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriesColor } from "../../shared/chartPalette";
 import ElectionsTurnoutReportPage from "../ElectionsTurnoutReportPage.vue";
 import type { ElectionsTurnoutReportBootstrap } from "../types";
+
+// A `function`, not an arrow: the page calls it with `new`.
+const chartMock = vi.hoisted(() => vi.fn(function () { return { destroy: vi.fn() }; }));
+vi.mock("../../shared/chart", () => ({ Chart: chartMock }));
 
 const bootstrap: ElectionsTurnoutReportBootstrap = {
   apiUrl: "/api/v1/elections/reports/turnout/detail",
@@ -11,8 +15,11 @@ const bootstrap: ElectionsTurnoutReportBootstrap = {
 };
 
 describe("ElectionsTurnoutReportPage", () => {
+  beforeEach(() => {
+    chartMock.mockClear();
+  });
+
   afterEach(() => {
-    delete (window as Window & { Chart?: unknown }).Chart;
     vi.restoreAllMocks();
   });
 
@@ -65,9 +72,6 @@ describe("ElectionsTurnoutReportPage", () => {
         ),
       ),
     );
-    // A `function`, not an arrow: the page calls it with `new`.
-    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
-    (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const wrapper = mount(ElectionsTurnoutReportPage, {
       props: { bootstrap },
@@ -118,9 +122,6 @@ describe("ElectionsTurnoutReportPage", () => {
       ),
     );
     vi.stubGlobal("fetch", fetchMock);
-    // A `function`, not an arrow: the page calls it with `new`.
-    const chartMock = vi.fn(function () { return { destroy: vi.fn() }; });
-    (window as Window & { Chart?: new (...args: unknown[]) => object }).Chart = chartMock as never;
 
     const wrapper = mount(ElectionsTurnoutReportPage, {
       props: { bootstrap },

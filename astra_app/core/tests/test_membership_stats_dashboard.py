@@ -417,24 +417,6 @@ class MembershipStatsDashboardTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "data-membership-stats-root")
-        self.assertContains(resp, '<script src="/static/core/vendor/chartjs/chart.umd.min.js"></script>', html=True)
-        self.assertContains(resp, '<script src="/static/core/vendor/chartjs/luxon.min.js"></script>', html=True)
-        self.assertContains(resp, '<script src="/static/core/vendor/chartjs/chartjs-scale-timestack.min.js"></script>', html=True)
-        # Series colours come from the shared theme-aware palette, not the autocolors plugin.
-        self.assertNotContains(resp, "chartjs-plugin-autocolors")
-        content = resp.content.decode()
-        self.assertLess(
-            content.index('/static/core/vendor/chartjs/chart.umd.min.js'),
-            content.index('/static/core/vendor/chartjs/luxon.min.js'),
-        )
-        self.assertLess(
-            content.index('/static/core/vendor/chartjs/luxon.min.js'),
-            content.index('/static/core/vendor/chartjs/chartjs-scale-timestack.min.js'),
-        )
-        self.assertLess(
-            content.index('/static/core/vendor/chartjs/chartjs-scale-timestack.min.js'),
-            content.index('src/entrypoints/membershipStats.ts'),
-        )
 
     def test_membership_stats_page_includes_total_freeipa_users_summary_card(self) -> None:
         self._grant_membership_stats_permission()

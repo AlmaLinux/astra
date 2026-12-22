@@ -1,12 +1,22 @@
+import type { ChartDataset, TooltipItem } from "chart.js";
+import {
+  Flow,
+  NodeElement,
+  SankeyController,
+  type SankeyDataPoint,
+  type SankeyNode,
+  type SankeyScriptableContext,
+} from "chartjs-chart-sankey";
+
+import { Chart } from "./chart";
 import { seriesColor } from "./chartPalette";
 import { onChartThemeChange, readChartThemeColors } from "./chartTheme";
 import { plural } from "./plural";
 
-export interface SankeyFlow {
-  from: string;
-  to: string;
-  flow: number;
-}
+// Only the audit log and debug pages draw a sankey, so only they pay for the plugin.
+Chart.register(SankeyController, Flow, NodeElement);
+
+export type SankeyFlow = SankeyDataPoint;
 
 interface SankeyNodeInfo {
   roundName: string;
@@ -16,30 +26,6 @@ interface SankeyNodeInfo {
 
 // The node of the votes that leave the count in a round: NO_NEXT_CHOICE in core/elections_sankey.py.
 const NO_NEXT_CHOICE = "No next choice";
-
-interface SankeyNode {
-  key: string;
-  in?: number;
-  out?: number;
-}
-
-interface SankeyChartInstance {
-  destroy?: () => void;
-}
-
-type ChartConstructor = new (...args: unknown[]) => SankeyChartInstance;
-
-interface SankeyDatasetContext {
-  dataset?: { data?: SankeyFlow[] };
-  dataIndex?: number;
-  raw?: Partial<SankeyFlow>;
-}
-
-// The plugin's tooltip items: a node's element carries its node, a flow's item its data row.
-interface SankeyTooltipContext {
-  element: { node?: SankeyNode };
-  raw?: SankeyFlow;
-}
 
 function roundIndex(label: string): number {
   const match = /^Round\s+(\d+)/.exec(label);
@@ -73,16 +59,8 @@ function splitNode(nodeId: string): SankeyNodeInfo {
   };
 }
 
-function readFlowNode(context: SankeyDatasetContext, key: "from" | "to"): string {
-  const indexedRow = context.dataset?.data?.[context.dataIndex ?? -1];
-  const row = indexedRow ?? context.raw;
-  return String(row?.[key] || "");
-}
-
 function nodeSize(node: SankeyNode): number {
-  const incoming = typeof node.in === "number" ? node.in : 0;
-  const outgoing = typeof node.out === "number" ? node.out : 0;
-  return Math.max(incoming || outgoing, outgoing || incoming, 0);
+  return Math.max(node.in || node.out, node.out || node.in, 0);
 }
 
 function formatVotes(value: number): string {
@@ -206,10 +184,12 @@ function votesText(value: number): string {
   return `${votes} ${plural(Number(votes), "vote")}`;
 }
 
-function tooltipLabel(context: SankeyTooltipContext, labels: Record<string, string>): string {
-  const node = context.element.node;
+// A node's tooltip item holds the node's bar, a flow's item the flow it is for.
+function tooltipLabel(context: TooltipItem<"sankey">, labels: Record<string, string>): string {
+  const node = context.element instanceof NodeElement ? context.element.node : undefined;
   if (!node) {
-    return `${context.raw?.from} → ${context.raw?.to}: ${votesText(context.raw?.flow ?? Number.NaN)}`;
+    const { from, to, flow } = context.parsed._custom;
+    return `${from.key} → ${to.key}: ${votesText(flow)}`;
   }
   const info = splitNode(node.key);
   const roundLabel = info.roundName ? `${info.roundName} · ` : "";
@@ -218,12 +198,11 @@ function tooltipLabel(context: SankeyTooltipContext, labels: Record<string, stri
 }
 
 export function buildSankeyChart(
-  chartFactory: ChartConstructor,
   canvas: HTMLCanvasElement,
   flows: SankeyFlow[],
   electedNodes: string[],
   eliminatedNodes: string[],
-): SankeyChartInstance | null {
+): Chart<"sankey", SankeyFlow[]> | null {
   const context = canvas.getContext("2d");
   if (!context) {
     return null;
@@ -232,12 +211,13 @@ export function buildSankeyChart(
   const presentation = buildSankeyPresentation(flows, electedNodes, eliminatedNodes);
   // The sankey plugin defaults its label and node border colours to black, ignoring Chart.defaults,
   // and reads them as plain values, so they are set here and refreshed on a theme change.
-  const dataset = {
+  const dataset: ChartDataset<"sankey", SankeyFlow[]> = {
     data: flows,
+    parsing: { from: "from", to: "to", flow: "flow" },
     priority: presentation.priority,
     labels: presentation.labels,
-    colorFrom: (context: SankeyDatasetContext) => presentation.colorForNode(readFlowNode(context, "from")),
-    colorTo: (context: SankeyDatasetContext) => presentation.colorForNode(readFlowNode(context, "to")),
+    colorFrom: (context: SankeyScriptableContext) => presentation.colorForNode(context.raw.from),
+    colorTo: (context: SankeyScriptableContext) => presentation.colorForNode(context.raw.to),
     colorMode: "gradient",
     borderWidth: 1,
     color: "",
@@ -249,7 +229,7 @@ export function buildSankeyChart(
     dataset.borderColor = grid;
   };
   applyThemeColors();
-  const chart = new chartFactory(context, {
+  const chart = new Chart<"sankey", SankeyFlow[]>(context, {
     type: "sankey",
     data: { datasets: [dataset] },
     options: {
@@ -259,17 +239,17 @@ export function buildSankeyChart(
         },
         tooltip: {
           callbacks: {
-            label: (context: SankeyTooltipContext) => tooltipLabel(context, presentation.labels),
+            label: (context) => tooltipLabel(context, presentation.labels),
           },
         },
       },
     },
   });
   const stopThemeUpdates = onChartThemeChange(applyThemeColors);
-  const destroyChart = chart.destroy?.bind(chart);
+  const destroyChart = chart.destroy.bind(chart);
   chart.destroy = () => {
     stopThemeUpdates();
-    destroyChart?.();
+    destroyChart();
   };
   return chart;
 }
