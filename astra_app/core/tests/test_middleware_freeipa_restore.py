@@ -1,7 +1,9 @@
 
+import logging
 import re
 import time
 from types import SimpleNamespace
+from typing import override
 from unittest.mock import Mock, patch
 
 import requests
@@ -121,6 +123,39 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
                 user = self._restore(request, FreeIPAUser("alice", {"uid": ["alice"], "nsaccountlock": nsaccountlock}))
 
                 self.assertEqual(user.is_authenticated, authenticated)
+
+    def test_reading_the_user_while_logging_a_failed_lookup_does_not_repeat_the_lookup(self):
+        # Sentry reads `request.user` for every error it records, including the one logged by the
+        # lookup that is resolving `request.user`.
+        request = self._add_session(RequestFactory().get("/"))
+        self._login_session(request, "alice")
+        seen_while_logging = []
+
+        class ReadsRequestUser(logging.Handler):
+            @override
+            def emit(self, record: logging.LogRecord) -> None:
+                # Bounded, so that a regression fails instead of recursing.
+                if lookup.call_count < 3:
+                    seen_while_logging.append(request.user.is_authenticated)
+
+        handler = ReadsRequestUser()
+        logger = logging.getLogger("core.backends")
+        logger.addHandler(handler)
+        self.addCleanup(logger.removeHandler, handler)
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True),
+            patch(
+                "core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, side_effect=ValueError("bad reply")
+            ) as lookup,
+            self.assertRaisesMessage(ValueError, "bad reply"),
+        ):
+            FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
+
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(set(seen_while_logging), {False})
+        # The failure stays visible to later readers; the request must not turn anonymous.
+        self.assertIsInstance(request.user, SimpleLazyObject)
 
     def test_freeipa_unavailable_keeps_degraded_user_without_ending_session(self):
         request = self._add_session(RequestFactory().get("/"))

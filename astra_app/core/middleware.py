@@ -119,6 +119,24 @@ def _degraded_session_user(request: HttpRequest, username: str) -> DegradedFreeI
     return DegradedFreeIPAUser(username)
 
 
+def _lazy_request_user(request: HttpRequest) -> SimpleLazyObject:
+    """A `request.user` resolved on first use, during which `request.user` itself reads as anonymous.
+
+    Sentry reads `request.user` for every error it records. For an error logged by the lookup itself,
+    that would start the lookup again, log again, and so on: one request then hangs and floods Sentry.
+    """
+
+    def resolve() -> object:
+        current_user = request.user
+        request.user = AnonymousUser()
+        try:
+            return _get_freeipa_or_default_user(request)
+        finally:
+            request.user = current_user
+
+    return SimpleLazyObject(resolve)
+
+
 def _get_freeipa_or_default_user(request):
     # Prefer Django's standard session-based user restoration first.
     user = django_get_user(request)
@@ -194,7 +212,7 @@ class FreeIPAAuthenticationMiddleware:
             if session_username and freeipa_breaker.is_open():
                 request.user = _degraded_session_user(request, session_username)
             else:
-                request.user = SimpleLazyObject(lambda: _get_freeipa_or_default_user(request))
+                request.user = _lazy_request_user(request)
 
         # Expose the viewer username to the FreeIPAUser ingestion boundary so
         # privacy redaction (fasIsPrivate) can happen at initialization time.
