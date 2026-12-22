@@ -1,3 +1,4 @@
+import { loginViaForm } from "../support/auth";
 import { expect, test } from "../support/test";
 
 import { readAuthResetState } from "./resetState";
@@ -27,14 +28,26 @@ test("public-auth-specialized-recovery shells render", async ({ page }) => {
   await expect(page.getByRole("button", { name: /synchronize token/i })).toBeVisible();
 });
 
-// As a new user, I can open the registration shell and see whether registration is open.
-test("public-auth-register shell renders the open registration flow", async ({ page }) => {
+// As a new user, I can fill in my account details and reach the email-validation step.
+test("public-auth-register creates a stage user and moves on to email validation", async ({ page }) => {
+  const username = "signup-submit-01";
+
   await page.goto(authResetState.routes.register);
   await expect(page.locator("[data-register-shell]")).toBeVisible();
   await expect(page.getByText("Step 1 of 3: Account details")).toBeVisible();
   await expect(page.getByRole("link", { name: /^login$/i })).toBeVisible();
-  await expect(page.getByRole("link", { name: /^register$/i })).toBeVisible();
-  await expect(page.getByRole("button", { name: /register/i })).toBeVisible();
+
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("First name").fill("Signup");
+  await page.getByLabel("Last name").fill("Submit");
+  await page.getByLabel("Email address").fill(`${username}@example.test`);
+  await page.getByLabel("I am over 16 years old").check();
+  await page.getByRole("button", { name: /^register$/i }).click();
+
+  await expect(page).toHaveURL(new RegExp(`/register/confirm/\\?username=${username}$`));
+  await expect(page.getByText("Step 2 of 3: Verify your email")).toBeVisible();
+  await expect(page.getByText(username, { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 // As a visitor following a valid password-reset token, I can open `/password-reset/confirm/?token=...`, set a new password, and supply an OTP code when the account requires it.
@@ -79,5 +92,10 @@ test("public-auth-register-activate can choose a password and activate the stage
   await page.getByRole("button", { name: /^activate$/i }).click();
 
   await expect(page).toHaveURL(/\/login\/?$/);
-  await expect(page.locator("body")).toContainText(/your account has been created/i);
+  // The exact success text: the warnings for a failed password step also start "Your account has been created".
+  await expect(
+    page.getByText("Congratulations, your account has been created! Go ahead and sign in to proceed.").first(),
+  ).toBeVisible();
+
+  await loginViaForm(page, "signup-activate-01", ACTIVATED_PASSWORD);
 });

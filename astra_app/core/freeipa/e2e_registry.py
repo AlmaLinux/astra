@@ -1,3 +1,4 @@
+import datetime
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from typing import Literal, cast
@@ -24,6 +25,19 @@ E2E_FREEIPA_USERNAMES = (*E2E_FREEIPA_REGULAR_USERNAMES, "regular", "admin")
 
 type E2ERegistry = dict[str, dict[str, object]]
 type E2ERegistryKind = Literal["users", "stageusers", "groups", "agreements"]
+
+# Attributes freeipa-fas declares as DateTime params, and the formats ipalib's DateTime accepts
+# (the first is LDAP generalized time, which is also how the server returns them).
+_DATETIME_ATTRS = frozenset({"fascreationtime"})
+_DATETIME_ACCEPTED_FORMATS = (
+    "%Y%m%d%H%M%SZ",
+    "%Y-%m-%dT%H:%M:%SZ",
+    "%Y-%m-%dT%H:%MZ",
+    "%Y-%m-%dZ",
+    "%Y-%m-%d %H:%M:%SZ",
+    "%Y-%m-%d %H:%MZ",
+)
+_FREEIPA_CONVERSION_ERROR_CODE = 3008
 
 
 def is_e2e_fake_freeipa_enabled() -> bool:
@@ -229,6 +243,20 @@ def _is_blank(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+def _as_datetime_attr_values(name: str, value: object) -> list[dict[str, str]]:
+    """Convert a DateTime param as FreeIPA does, so a value the server would refuse fails E2E too."""
+    for date_format in _DATETIME_ACCEPTED_FORMATS:
+        try:
+            moment = datetime.datetime.strptime(str(value), date_format).replace(tzinfo=datetime.UTC)
+        except ValueError:
+            continue
+        return [{"__datetime__": moment.strftime(_DATETIME_ACCEPTED_FORMATS[0])}]
+    raise exceptions.BadRequest(
+        f"invalid '{name}': does not match any of accepted formats: {', '.join(_DATETIME_ACCEPTED_FORMATS)}",
+        _FREEIPA_CONVERSION_ERROR_CODE,
+    )
+
+
 class E2EFreeIPAClient:
     """In-memory FreeIPA for E2E runs.
 
@@ -236,6 +264,17 @@ class E2EFreeIPAClient:
     them after a write is the app layer's job, and the fake must not hide a
     missing invalidation.
     """
+
+    # One in-memory server, so there is no replica to steer a follow-up call to.
+    current_host = "e2e-fake-freeipa"
+
+    def change_password(self, username: str, new_password: str, old_password: str, otp: str | None = None) -> None:
+        registry = load_e2e_registry("users")
+        record = registry.get(_normalize_username(username))
+        if record is None or str(record["password"]) != old_password:
+            raise exceptions.PWChangeInvalidPassword()
+        record["password"] = new_password
+        store_e2e_registry("users", registry)
 
     def _request(self, method: str, args: list[object] | None, params: dict[str, object] | None) -> dict[str, object]:
         rpc_args = args or []
@@ -354,7 +393,9 @@ class E2EFreeIPAClient:
         registry = load_e2e_registry("stageusers")
         stageuser: dict[str, object] = {"uid": [target_username]}
         for attr_name, value in _record_attrs(kwargs):
-            if not _is_blank(value):
+            if attr_name in _DATETIME_ATTRS:
+                stageuser[attr_name] = _as_datetime_attr_values(attr_name, value)
+            elif not _is_blank(value):
                 stageuser[attr_name] = _as_attr_values(value)
 
         registry[target_username] = stageuser
@@ -390,6 +431,12 @@ class E2EFreeIPAClient:
         )
         registry[group_cn] = group
         store_e2e_registry("groups", registry)
+        return {"result": group}
+
+    def group_show(self, cn: str, **kwargs: object) -> dict[str, object]:
+        group = load_e2e_registry("groups").get(cn.strip())
+        if group is None:
+            raise exceptions.NotFound("group not found")
         return {"result": group}
 
     def group_find(self, **kwargs: object) -> dict[str, object]:

@@ -220,6 +220,9 @@ def build_freeipa_client(first_host: str | None = None) -> ClientMeta:
     `_wrap_in_dns_discovery`; replacing it on the instance applies our ordered failover without
     DNS discovery. After a success the client stays on that host for its RPC calls (`current_host`).
     """
+    if is_e2e_fake_freeipa_enabled():
+        return get_e2e_service_client()
+
     client = ClientMeta(host=parse_freeipa_hosts(settings.FREEIPA_HOST)[0], verify_ssl=settings.FREEIPA_VERIFY_SSL)
     client._session = _FreeIPATimeoutSession(freeipa_request_timeout())
 
