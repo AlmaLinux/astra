@@ -536,7 +536,7 @@ class RegistrationFlowTests(TestCase):
                 },
             )
 
-        self.assertRegex(ipa_client.stageuser_add.call_args.kwargs["fascreationtime"], r"^\d{4}-\d\d-\d\dT[\d:.]+Z$")
+        self.assertRegex(ipa_client.stageuser_add.call_args.kwargs["fascreationtime"], r"^\d{14}Z$")
 
     def test_load_registration_stage_data_retries_service_login_unauthorized(self) -> None:
         recovered_client = SimpleNamespace()

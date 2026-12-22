@@ -19,12 +19,15 @@ logger = logging.getLogger(__name__)
 
 # Set by freeipa-fas; noggin writes it at registration the same way.
 CREATION_TIME_ATTR = "fascreationtime"
+# LDAP generalized time: FreeIPA's DateTime params accept it on write (fractional seconds are
+# rejected) and return it on read, as {"__datetime__": "<value>"}.
+_GENERALIZED_TIME_FORMAT = "%Y%m%d%H%M%SZ"
 
 
 def stage_creation_timestamp(now: datetime.datetime | None = None) -> str:
-    """Return `now` (UTC) in the format noggin stores in `fascreationtime`."""
+    """Return `now` as a `fascreationtime` value."""
     moment = now or timezone.now()
-    return f"{moment.astimezone(datetime.UTC).replace(tzinfo=None).isoformat()}Z"
+    return moment.astimezone(datetime.UTC).strftime(_GENERALIZED_TIME_FORMAT)
 
 
 def _created_at(entry: dict[str, object]) -> datetime.datetime | None:
@@ -32,14 +35,12 @@ def _created_at(entry: dict[str, object]) -> datetime.datetime | None:
     value = entry.get(CREATION_TIME_ATTR)
     if isinstance(value, list):
         value = value[0] if value else None
-    if not isinstance(value, str):
+    if not isinstance(value, dict) or not isinstance(value.get("__datetime__"), str):
         return None
     try:
-        parsed = datetime.datetime.fromisoformat(value)
+        return datetime.datetime.strptime(value["__datetime__"], _GENERALIZED_TIME_FORMAT).replace(tzinfo=datetime.UTC)
     except ValueError:
         return None
-    # Naive values are UTC by convention (see stage_creation_timestamp).
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime.UTC)
 
 
 def _uid(entry: dict[str, object]) -> str:

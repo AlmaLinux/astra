@@ -8,8 +8,9 @@ from django.utils import timezone
 from python_freeipa import exceptions
 
 
-def _stamp(age: datetime.timedelta) -> str:
-    return f"{(timezone.now() - age).replace(tzinfo=None).isoformat()}Z"
+def _stamp(age: datetime.timedelta) -> dict[str, str]:
+    """A creation time as FreeIPA returns DateTime attributes over JSON-RPC."""
+    return {"__datetime__": f"{(timezone.now() - age).astimezone(datetime.UTC):%Y%m%d%H%M%S}Z"}
 
 
 @override_settings(REGISTRATION_STAGE_USER_MAX_AGE_SECONDS=48 * 3600)
@@ -41,8 +42,11 @@ class StageUserCleanupCommandTests(TestCase):
         client.stageuser_del.assert_not_called()
         self.assertEqual([call.args[0] for call in client.stageuser_mod.call_args_list], ["legacy", "garbled"])
         for call in client.stageuser_mod.call_args_list:
-            stamped_at = datetime.datetime.fromisoformat(call.kwargs["fascreationtime"])
-            self.assertLess(abs(timezone.now() - stamped_at.replace(tzinfo=datetime.UTC)), datetime.timedelta(minutes=1))
+            # FreeIPA's DateTime param rejects anything but its listed formats (no fractional seconds).
+            stamped_at = datetime.datetime.strptime(call.kwargs["fascreationtime"], "%Y%m%d%H%M%SZ").replace(
+                tzinfo=datetime.UTC
+            )
+            self.assertLess(abs(timezone.now() - stamped_at), datetime.timedelta(minutes=1))
 
     def test_a_stamped_stage_user_is_deleted_by_a_later_sweep_once_old_enough(self) -> None:
         client = self._run([{"uid": ["legacy"], "fascreationtime": [_stamp(datetime.timedelta(hours=49))]}])
