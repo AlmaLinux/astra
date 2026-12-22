@@ -54,7 +54,7 @@
     "@vue/test-utils": "2.6.0",
     "eslint": "10.17.0",
     "eslint-plugin-vue": "10.13.0",
-    "jsdom": "29.1.1",
+    "jsdom": "31.3.0",
     "pdfjs-dist": "4.10.38",
     "typescript": "5.8.3",
     "typescript-eslint": "8.76.0",
