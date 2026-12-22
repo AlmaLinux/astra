@@ -1,23 +1,3 @@
-type SentryFeedbackAttachmentOptions = {
-  autoInject?: boolean;
-  enableScreenshot?: boolean;
-  onFormOpen?: () => void;
-  onFormSubmitted?: () => void;
-  showBranding?: boolean;
-  showEmail?: boolean;
-  showName?: boolean;
-  tags?: Record<string, string>;
-  useSentryUser?: boolean;
-};
-
-type SentryFeedbackHandle = {
-  attachTo: (element: Element, options?: SentryFeedbackAttachmentOptions) => void;
-};
-
-type SentryGlobal = {
-  getFeedback?: () => SentryFeedbackHandle | null;
-};
-
 export type SentryFeedbackTriggerOptions = {
   allowScreenshot: boolean;
   surface: string;
@@ -93,10 +73,6 @@ function injectSupportFallbackWhenReady(
   }, 0);
 }
 
-function getSentryGlobal(): SentryGlobal | undefined {
-  return (window as Window & { Sentry?: SentryGlobal }).Sentry;
-}
-
 export function attachSentryFeedbackTrigger(
   root: HTMLElement | null,
   options: SentryFeedbackTriggerOptions,
@@ -111,9 +87,8 @@ export function attachSentryFeedbackTrigger(
   }
   const footerWrapper = footerLink.closest<HTMLElement>("[data-sentry-feedback-footer]");
 
-  const sentry = getSentryGlobal();
-  const feedback = sentry?.getFeedback?.();
-  if (feedback === null || feedback === undefined) {
+  const feedback = window.Sentry?.getFeedback();
+  if (feedback === undefined) {
     return false;
   }
 
@@ -145,7 +120,6 @@ export function attachSentryFeedbackTrigger(
       feedback_screenshot_enabled: options.allowScreenshot ? "true" : "false",
       feedback_surface: options.surface,
     },
-    useSentryUser: false,
   });
   footerLink.setAttribute("data-sentry-feedback-bound", "true");
   return true;
