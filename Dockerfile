@@ -1,5 +1,10 @@
 # Stages: base -> build-base -> {resolve-deps, builder, dev}; base -> rds-ca; base -> runtime (the production image).
 # The production image keeps no compilers, git, node or dev tools, and runs as an unprivileged user.
+
+# Debian's nodejs package is older than the frontend tooling supports. Keep the major version in
+# step with `node-version` in .github/workflows/deploy.yml.
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
+
 FROM python:3.15-slim@sha256:5983850b940f437e4bd323858be75fbdcca783d988d0101e4de0b7f4c56d74f5 AS base
 
 # Runtime libraries only: tzdata-legacy, plus WeasyPrint (Pango/HarfBuzz plus the fonts used
@@ -27,10 +32,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libjpeg-dev \
     zlib1g-dev \
     git \
-    nodejs \
-    npm \
     && rm -rf /var/lib/apt/lists/* \
     && python -m venv /opt/venv
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 WORKDIR /app/astra_app
 
