@@ -474,7 +474,10 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
             return HttpResponse("ok")
 
         with patch("core.middleware.sentry_sdk.set_user", autospec=True) as mocked_set_user:
-            with patch("core.middleware.sentry_sdk.set_tag", autospec=True) as mocked_set_tag:
+            with (
+                patch("core.middleware.sentry_sdk.set_tag", autospec=True) as mocked_set_tag,
+                patch("core.middleware.sentry_sdk.set_attribute", autospec=True) as mocked_set_attribute,
+            ):
                 middleware = SentryRequestContextMiddleware(get_response)
                 response = middleware(request)
 
@@ -487,8 +490,10 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertIsNone(get_request_log_context())
 
         mocked_set_user.assert_called_once_with({"id": "alice", "username": "alice"})
-        mocked_set_tag.assert_any_call("client_ip", "203.0.113.8")
-        mocked_set_tag.assert_any_call("request_id", "req-42")
+        # Traces have no tags, so without the attributes they could not be searched by address.
+        for setter in (mocked_set_tag, mocked_set_attribute):
+            setter.assert_any_call("client_ip", "203.0.113.8")
+            setter.assert_any_call("request_id", "req-42")
 
     def test_sentry_request_context_middleware_clears_user_for_anonymous(self):
         factory = RequestFactory()

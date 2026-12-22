@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 type InitOptions = {
   beforeSend: (event: unknown) => unknown;
-  beforeSendTransaction: (event: unknown) => unknown;
+  beforeSendSpan: (span: unknown) => unknown;
   beforeBreadcrumb: (breadcrumb: unknown) => unknown;
   initialScope: { tags: Record<string, string> };
   tracesSampleRate: number;
@@ -25,7 +25,6 @@ const CONFIG = {
   environment: "test",
   release: "r1",
   tunnel: "/_ci/envelope/",
-  sendDefaultPii: false,
   tracesSampleRate: 1,
   replaysSessionSampleRate: 0.1,
   replaysOnErrorSampleRate: 1,
@@ -57,7 +56,7 @@ describe("sentryBrowser Sentry.init", () => {
     vi.resetModules();
   });
 
-  it("keeps link secrets out of events, transactions, breadcrumbs, tags and replay events", async () => {
+  it("keeps link secrets out of events, spans, breadcrumbs, tags and replay events", async () => {
     renderPage("/organizations/claim/CLAIM-SECRET/?token=TOKEN-SECRET#credential=CRED-SECRET", "on");
 
     const options = await initialisedOptions();
@@ -68,11 +67,13 @@ describe("sentryBrowser Sentry.init", () => {
         url: "http://localhost/elections/1/vote/#credential=CRED-SECRET",
         headers: { Referer: "http://localhost/login/?next=/organizations/claim/CLAIM-SECRET/" },
       },
-      spans: [{ data: { "url.full": "http://localhost/x/?token=TOKEN-SECRET", "http.fragment": "#credential=CRED-SECRET" } }],
     };
-    for (const hook of [options.beforeSend, options.beforeSendTransaction]) {
-      expect(JSON.stringify(hook(event))).not.toMatch(/SECRET/);
-    }
+    expect(JSON.stringify(options.beforeSend(event))).not.toMatch(/SECRET/);
+    const span = {
+      name: "GET http://localhost/x/?token=TOKEN-SECRET",
+      attributes: { "url.full": "http://localhost/x/?token=TOKEN-SECRET", "url.fragment": "#credential=CRED-SECRET" },
+    };
+    expect(JSON.stringify(options.beforeSendSpan(span))).not.toMatch(/SECRET/);
     expect(JSON.stringify(options.beforeBreadcrumb({ data: { from: "/a/?invite=INVITE-SECRET", to: "/b/#receipt=R-SECRET" } }))).not.toMatch(
       /SECRET/,
     );

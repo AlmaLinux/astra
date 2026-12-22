@@ -45,7 +45,6 @@ class SentryBrowserContextTests(SimpleTestCase):
                 "dsn": "https://public@example.ingest.sentry.io/1",
                 "environment": "staging",
                 "release": "build-123",
-                "sendDefaultPii": False,
                 "tracesSampleRate": 0.25,
                 "replaysSessionSampleRate": 0.0,
                 "replaysOnErrorSampleRate": 0.0,
@@ -54,21 +53,6 @@ class SentryBrowserContextTests(SimpleTestCase):
         )
         self.assertEqual(context["sentry_trace"], "trace-parent")
         self.assertEqual(context["sentry_baggage"], "sentry-sample=value")
-
-    @override_settings(
-        SENTRY_DSN="https://public@example.ingest.sentry.io/1",
-        SENTRY_TRACES_SAMPLE_RATE=0.25,
-        SENTRY_REPLAY_SESSION_SAMPLE_RATE=0.0,
-        SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE=0.0,
-    )
-    def test_build_info_browser_config_disables_default_pii(self) -> None:
-        context = build_info(SimpleNamespace())
-
-        config = context["sentry_browser_config"]
-
-        assert config is not None
-        self.assertIn("sendDefaultPii", config)
-        self.assertFalse(config["sendDefaultPii"])
 
     @override_settings(
         SENTRY_DSN="https://public@example.ingest.sentry.io/1",
@@ -141,7 +125,6 @@ class SentryBrowserTemplateTests(TestCase):
         self.assertContains(response, '<meta name="sentry-replay" content="on">', html=True)
         self.assertContains(response, '"environment": "staging"')
         self.assertContains(response, '"release": "build-123"')
-        self.assertContains(response, '"sendDefaultPii": false')
         self.assertContains(response, '"tracesSampleRate": 0.25')
         self.assertContains(response, '"replaysSessionSampleRate": 0.0')
         self.assertContains(response, '"replaysOnErrorSampleRate": 0.0')

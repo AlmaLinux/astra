@@ -47,7 +47,6 @@ def build_info(_request) -> dict[str, object]:
             "dsn": settings.SENTRY_DSN,
             "environment": settings.SENTRY_ENVIRONMENT,
             "release": settings.SENTRY_RELEASE,
-            "sendDefaultPii": False,
             "tracesSampleRate": settings.SENTRY_TRACES_SAMPLE_RATE,
             "replaysSessionSampleRate": settings.SENTRY_REPLAY_SESSION_SAMPLE_RATE,
             "replaysOnErrorSampleRate": settings.SENTRY_REPLAY_ON_ERROR_SAMPLE_RATE,

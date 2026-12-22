@@ -42,6 +42,124 @@ def _run_with_sentry_settings(
     )
 
 
+# Serves one crashing request through the real WSGI handler and prints everything the SDK would send.
+# Needs no database server or middleware, only the settings-time Sentry setup.
+_CRASHING_REQUEST = """
+import json
+import logging
+import os
+import types
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
+project = config.settings
+project.DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+project.INSTALLED_APPS, project.MIDDLEWARE, project.ALLOWED_HOSTS = [], [], ["*"]
+project.ROOT_URLCONF = "crash_urls"
+
+from django.core.wsgi import get_wsgi_application
+from django.db import connection
+from django.http import HttpResponse
+from django.test import RequestFactory
+from django.urls import re_path
+
+
+def crash(request):
+    logger = logging.getLogger("core.crash")
+    new_password = request.POST["new_password"]
+    pending = {"nonce": "NONCE-SECRET", "label": "kept-local"}
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT %s", ["SQL-SECRET"])
+    logger.info("crumb", extra={"details": {"ballot_hash": "CRUMB-SECRET"}, "note": "kept-crumb"})
+    logger.error("no exception", extra={"payload": "EXTRA-SECRET", "event_key": "kept-extra"})
+    logger.error("with stack", stack_info=True)
+    raise RuntimeError("crash")
+
+
+urls = types.ModuleType("crash_urls")
+urls.urlpatterns = [re_path("", crash)]
+urls.handler500 = lambda request: HttpResponse(status=500)
+sys.modules["crash_urls"] = urls
+
+sent = []
+client = sentry_sdk.get_client()
+client.transport.capture_envelope = lambda envelope: sent.extend(
+    [item.type, item.get_bytes().decode()] for item in envelope.items
+)
+request = RequestFactory().post(
+    "/organizations/claim/CLAIM-SECRET/?token=TOKEN-SECRET&receipt=RECEIPT-SECRET"
+    "&next=/organizations/claim/NEXT-SECRET/&page=kept-query",
+    data={"username": "kept-user", "new_password": "BODY-SECRET", "first_code": "OTP-SECRET"},
+    headers={
+        "Referer": "https://h/password-reset/confirm/?token=REFERER-SECRET",
+        "Authorization": "Bearer AUTH-SECRET",
+        "X-CSRFToken": "CSRF-SECRET",
+        "X-Forwarded-For": "203.0.113.50",
+        "X-Real-IP": "203.0.113.51",
+        "User-Agent": "kept-agent",
+        "Cookie": "sessionid=SESSION-SECRET; astra_device_ab=DEVICE-SECRET; theme=dark",
+    },
+)
+response = get_wsgi_application()(request.environ, lambda *args: None)
+response.close()
+client.flush()
+print(json.dumps(sent))
+"""
+
+
+class TestSentryWirePayload(unittest.TestCase):
+    """What leaves the process, whatever SDK option or hook is responsible for it."""
+
+    def _sent(self, extra_env: dict[str, str] | None = None) -> list[tuple[str, str]]:
+        result = _run_with_sentry_settings(_CRASHING_REQUEST, extra_env)
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        return [(kind, payload) for kind, payload in json.loads(result.stdout.strip().splitlines()[-1])]
+
+    def test_a_crashing_request_sends_no_secret_anywhere(self) -> None:
+        sent = self._sent()
+
+        self.assertLessEqual({"event", "log", "span"}, {kind for kind, _payload in sent})
+        for secret in (
+            "CLAIM-SECRET",
+            "TOKEN-SECRET",
+            "RECEIPT-SECRET",
+            "NEXT-SECRET",
+            "BODY-SECRET",
+            "OTP-SECRET",
+            "REFERER-SECRET",
+            "AUTH-SECRET",
+            "CSRF-SECRET",
+            "SESSION-SECRET",
+            "DEVICE-SECRET",
+            "NONCE-SECRET",
+            "SQL-SECRET",
+            "CRUMB-SECRET",
+            "EXTRA-SECRET",
+            # Client-supplied, so not the address; core.middleware tags the trusted one.
+            "203.0.113.50",
+            "203.0.113.51",
+        ):
+            leaks = [
+                f"{kind}: ...{payload[max(0, payload.index(secret) - 120) : payload.index(secret) + 40]}..."
+                for kind, payload in sent
+                if secret in payload
+            ]
+            with self.subTest(secret):
+                self.assertEqual(leaks, [])
+
+    def test_a_crashing_request_still_sends_what_debugging_needs(self) -> None:
+        events = "".join(payload for kind, payload in self._sent() if kind == "event")
+
+        for kept in ("kept-user", "kept-query", "kept-agent", "kept-local", "kept-crumb", "kept-extra", "dark"):
+            with self.subTest(kept):
+                self.assertIn(kept, events)
+
+    def test_without_default_pii_no_user_or_cookies_are_sent(self) -> None:
+        payloads = "".join(payload for _kind, payload in self._sent({"SENTRY_SEND_DEFAULT_PII": "0"}))
+
+        self.assertNotIn('"theme"', payloads)
+        self.assertNotIn("ip_address", payloads)
+
+
 class TestSettingsSentryInit(unittest.TestCase):
     def test_settings_initialize_sentry_when_dsn_is_set(self) -> None:
         # The test suite runs without SENTRY_DSN, so the settings-time sentry_sdk.init()
@@ -57,40 +175,49 @@ class TestSettingsSentryInit(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip().splitlines()[-1], "active")
 
-    def test_error_and_transaction_events_drop_passwords_and_link_tokens(self) -> None:
+    def test_error_events_and_spans_drop_passwords_and_link_tokens(self) -> None:
         # Request bodies are sent in full, so every password field and secret link must be
-        # scrubbed, on traced requests (transactions) as well as on errors.
+        # scrubbed, on traced requests (spans) as well as on errors.
         result = _run_with_sentry_settings(
             """
             import json
 
             options = sentry_sdk.get_client().options
-            scrubbed = {}
-            for hook_name in ("before_send", "before_send_transaction"):
-                for url, query_string in (
-                    ("https://accounts.example/register/activate/", "token=ACTIVATE-SECRET&x=1"),
-                    ("https://accounts.example/organizations/claim/CLAIM-SECRET/", ""),
-                    ("https://accounts.example/login/", "next=/organizations/claim/NEXT-SECRET/"),
-                ):
-                    event = {
-                        "type": "transaction" if hook_name == "before_send_transaction" else None,
-                        "request": {
-                            "url": url,
-                            "query_string": query_string,
-                            "data": {
-                                "username": "alice",
-                                "password": "PW-PLAIN",
-                                "password_confirm": "PW-CONFIRM",
-                                "current_password": "PW-CURRENT",
-                                "new_password": "PW-NEW",
-                                "confirm_new_password": "PW-NEW-CONFIRM",
-                                "otp": "OTP-CODE",
-                                "first_code": "OTP-FIRST",
-                                "second_code": "OTP-SECOND",
-                            },
+            scrubbed = {"before_send": [], "before_send_span": []}
+            for url, query_string in (
+                ("https://accounts.example/register/activate/", "token=ACTIVATE-SECRET&x=1"),
+                ("https://accounts.example/organizations/claim/CLAIM-SECRET/", ""),
+                ("https://accounts.example/login/", "next=/organizations/claim/NEXT-SECRET/"),
+            ):
+                event = {
+                    "request": {
+                        "url": url,
+                        "query_string": query_string,
+                        "data": {
+                            "username": "alice",
+                            "password": "PW-PLAIN",
+                            "password_confirm": "PW-CONFIRM",
+                            "current_password": "PW-CURRENT",
+                            "new_password": "PW-NEW",
+                            "confirm_new_password": "PW-NEW-CONFIRM",
+                            "otp": "OTP-CODE",
+                            "first_code": "OTP-FIRST",
+                            "second_code": "OTP-SECOND",
                         },
-                    }
-                    scrubbed.setdefault(hook_name, []).append(options[hook_name](event, {}))
+                    },
+                }
+                scrubbed["before_send"].append(options["before_send"](event, {}))
+                span = {
+                    "name": f"GET {url}?{query_string}",
+                    "attributes": {
+                        "url.full": f"{url}?{query_string}",
+                        "http.query": query_string,
+                        "http.request.header.referer": [f"{url}?{query_string}"],
+                        "client.address": "203.0.113.50",
+                        "http.request.method": "GET",
+                    },
+                }
+                scrubbed["before_send_span"].append(options["before_send_span"](span, {}))
             print(json.dumps(scrubbed))
             """
         )
@@ -108,11 +235,29 @@ class TestSettingsSentryInit(unittest.TestCase):
             "OTP-CODE",
             "OTP-FIRST",
             "OTP-SECOND",
+            "203.0.113.50",
         ):
             self.assertNotIn(secret, output)
-        events = json.loads(output)
-        self.assertEqual(events["before_send_transaction"][0]["request"]["data"]["username"], "alice")
-        self.assertEqual(events["before_send"][0]["request"]["query_string"], "token=[redacted]&x=1")
+        scrubbed = json.loads(output)
+        self.assertEqual(scrubbed["before_send"][0]["request"]["data"]["username"], "alice")
+        self.assertEqual(scrubbed["before_send"][0]["request"]["query_string"], "token=[redacted]&x=1")
+        self.assertEqual(scrubbed["before_send_span"][0]["attributes"]["http.request.method"], "GET")
+
+    def test_a_span_that_cannot_be_scrubbed_is_sent_empty(self) -> None:
+        # The SDK sends the original span when the hook raises.
+        result = _run_with_sentry_settings(
+            """
+            import json
+
+            span = {"name": None, "attributes": {"url.path": "PATH-SECRET"}}
+            print(json.dumps(sentry_sdk.get_client().options["before_send_span"](span, {})))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout.strip().splitlines()[-1]), {"name": "[scrubbing failed]", "attributes": {}}
+        )
 
     def test_referer_device_cookie_and_invite_never_reach_sentry(self) -> None:
         # The token pages call their API from the address bar, so the Referer of that request is the live link.
@@ -124,16 +269,14 @@ class TestSettingsSentryInit(unittest.TestCase):
 
             options = sentry_sdk.get_client().options
             cases = json.loads(Path({str(fixture)!r}).read_text())["cases"]
-            out = {{}}
-            for hook_name in ("before_send", "before_send_transaction"):
-                event = {{
-                    "request": {{
-                        "headers": {{"Referer": "https://h/password-reset/confirm/?token=REFERER-SECRET", "Host": "h"}},
-                        "cookies": {{"astra_device_ab": "DEVICE-SECRET", "other": "kept"}},
-                        "data": {{"invite": "INVITE-SECRET", "username": "alice"}},
-                    }},
-                }}
-                out[hook_name] = options[hook_name](event, {{}})
+            event = {{
+                "request": {{
+                    "headers": {{"Referer": "https://h/password-reset/confirm/?token=REFERER-SECRET", "Host": "h"}},
+                    "cookies": {{"astra_device_ab": "DEVICE-SECRET", "other": "kept"}},
+                    "data": {{"invite": "INVITE-SECRET", "username": "alice"}},
+                }},
+            }}
+            out = {{"event": options["before_send"](event, {{}})}}
             out["cases"] = [
                 [
                     case["expected"],
@@ -152,7 +295,7 @@ class TestSettingsSentryInit(unittest.TestCase):
         for secret in ("REFERER-SECRET", "DEVICE-SECRET", "INVITE-SECRET"):
             self.assertNotIn(secret, output)
         out = json.loads(output)
-        request = out["before_send_transaction"]["request"]
+        request = out["event"]["request"]
         self.assertEqual(request["headers"]["Host"], "h")
         self.assertEqual(request["cookies"], {"other": "kept"})
         self.assertEqual(request["data"]["username"], "alice")

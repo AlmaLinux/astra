@@ -43,7 +43,7 @@ qrcode==8.3.1
 requests==2.34.2
 ruff==0.17.8
 s3transfer==0.19.5
-sentry-sdk==2.78.0
+sentry-sdk==3.1.0
 sqlparse==0.6.1
 tablib==3.10.0
 tinycss2==1.5.1

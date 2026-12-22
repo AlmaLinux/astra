@@ -19,11 +19,30 @@ interface SentryBrowserConfig {
   environment: string;
   release: string | null;
   tunnel: string;
-  sendDefaultPii: boolean;
   tracesSampleRate: number;
   replaysSessionSampleRate: number;
   replaysOnErrorSampleRate: number;
 }
+
+// The SDK collects every category that isn't listed. The type makes the build fail when an update
+// adds one, so each is a decision.
+const DATA_COLLECTION = {
+  // Off also tells Sentry not to store the visitor's IP address.
+  userInfo: false,
+  cookies: false,
+  // The browser's name and the referring page (scrubbed), never the responses'.
+  httpHeaders: { request: true, response: false },
+  httpBodies: [],
+  // Kept to tell pages apart; `scrubSentryEvent` redacts the secret ones.
+  urlQueryParams: true,
+  graphQL: { document: false, variables: false },
+  genAI: { inputs: false, outputs: false },
+  mcp: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+  frameContextLines: 5,
+} satisfies Sentry.ExhaustiveDataCollection;
 
 function initSentry(): void {
   const configElement = document.getElementById("sentry-browser-config");
@@ -32,7 +51,8 @@ function initSentry(): void {
   }
   const config = JSON.parse(configElement.textContent ?? "") as SentryBrowserConfig;
 
-  const integrations = [
+  const pageLabels = { thin_shell_path: scrubSentryEvent(window.location.pathname) };
+  const integrations: Parameters<typeof Sentry.addIntegration>[0][] = [
     Sentry.browserTracingIntegration(),
     Sentry.browserSessionIntegration(),
     Sentry.feedbackIntegration({
@@ -78,14 +98,11 @@ function initSentry(): void {
     // Reset, activation, claim and invitation links and the voting credential are bearer
     // secrets that sit in the page URL, which the SDK attaches to events, spans and breadcrumbs.
     beforeSend: scrubSentryEvent,
-    beforeSendTransaction: scrubSentryEvent,
+    beforeSendSpan: scrubSentryEvent,
     beforeBreadcrumb: scrubSentryEvent,
-    sendDefaultPii: config.sendDefaultPii,
-    initialScope: {
-      tags: {
-        thin_shell_path: scrubSentryEvent(window.location.pathname),
-      },
-    },
+    dataCollection: DATA_COLLECTION,
+    // Errors carry tags; spans carry attributes.
+    initialScope: { tags: pageLabels, attributes: pageLabels },
     tracesSampleRate: config.tracesSampleRate,
     replaysSessionSampleRate: config.replaysSessionSampleRate,
     replaysOnErrorSampleRate: config.replaysOnErrorSampleRate,

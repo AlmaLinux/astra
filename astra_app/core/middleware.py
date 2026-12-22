@@ -311,10 +311,11 @@ class SentryRequestContextMiddleware:
         else:
             sentry_sdk.set_user(None)
 
-        if client_ip:
-            sentry_sdk.set_tag("client_ip", client_ip)
-        if request_id:
-            sentry_sdk.set_tag("request_id", request_id)
+        for name, value in (("client_ip", client_ip), ("request_id", request_id)):
+            if value:
+                # Errors carry tags; traces and logs carry attributes.
+                sentry_sdk.set_tag(name, value)
+                sentry_sdk.set_attribute(name, value)
 
         context_token = set_request_log_context(
             RequestLogContext(

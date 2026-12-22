@@ -157,13 +157,39 @@ if _sentry_dsn:
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
     from sentry_sdk.integrations.logging import LoggingIntegration
-    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
     from core.logging_extras import redact_url_secrets
 
-    # Extend Sentry's default scrubbing lists with election/voting field names
-    # so they are never sent to Sentry. Grouped by risk category per security audit.
-    _sentry_denylist = DEFAULT_DENYLIST + [
+    # Entries with these names are never sent to Sentry, wherever they appear. Compared in lower
+    # case, with `_` for `-` and without the `HTTP_` prefix of WSGI environ keys.
+    _SENTRY_SECRET_NAMES = frozenset({
+        # --- Authentication and sessions ---
+        "password",
+        "passwd",
+        "secret",
+        "api_key",
+        "x_api_key",
+        "private_key",
+        "auth",
+        "authorization",
+        "proxy_authorization",
+        "credentials",
+        "token",
+        "session",
+        "sessionid",
+        "cookie",
+        "set_cookie",
+        "csrf",
+        "csrf_token",
+        "csrftoken",
+        "x_csrftoken",
+        "code",
+        "first_code",
+        "second_code",
+        "invite",
+        # --- Client-supplied addresses: core.middleware tags the trusted one as client_ip ---
+        "x_forwarded_for",
+        "x_real_ip",
         # --- HIGH-RISK: Voting credential & identity fields ---
         # Voter credential identifiers (can deanonymize votes)
         "credential_public_id",
@@ -191,64 +217,61 @@ if _sentry_dsn:
         "superseded_by",
         "is_counted",
         "candidates",
-    ]
+    })
 
     # Keyword fragments that indicate election-sensitive data in breadcrumbs.
     _ELECTION_KEYWORDS = {"credential", "ballot", "vote", "nonce", "tally", "ranking"}
 
-    # EventScrubber only matches whole key names, and request bodies and frame locals are sent in
-    # full, so any secret it doesn't list (password_confirm, new_password, o_ipatokenotpkey, ...)
-    # would reach Sentry.
-    _SENTRY_SECRET_NAME_FRAGMENTS = ("password", "passwd", "token", "secret", "otp", "key", "credential", "seed")
-    _SENTRY_SECRET_NAMES = frozenset({"code", "first_code", "second_code", "receipt", "invite", *_sentry_denylist})
+    # Request bodies and frame locals are sent in full, so there any name containing one of these is
+    # filtered too (password_confirm, new_password, o_ipatokenotpkey, ...). Elsewhere that would drop
+    # harmless fields such as event_key.
+    _SENTRY_SECRET_NAME_FRAGMENTS = (
+        "password", "passwd", "token", "secret", "otp", "key", "credential", "seed", "cookie", "authorization",
+    )
     # Their frames hold request bodies and credentials under names no rule can anticipate.
     _SENTRY_OPAQUE_FRAME_MODULES = ("python_freeipa", "requests", "urllib3")
 
-    def _scrub_sentry_value(value: object) -> object:
+    def _scrub_sentry_value(value: object, fragments: tuple[str, ...] = ()) -> object:
         """Return `value` with secret-named entries filtered and URL secrets redacted in its strings."""
         if isinstance(value, dict):
             return {
                 key: "[Filtered]"
-                if (name := str(key).lower()) in _SENTRY_SECRET_NAMES
-                or any(fragment in name for fragment in _SENTRY_SECRET_NAME_FRAGMENTS)
-                else _scrub_sentry_value(item)
+                if (name := str(key).lower().replace("-", "_").removeprefix("http_")) in _SENTRY_SECRET_NAMES
+                or any(fragment in name for fragment in fragments)
+                else _scrub_sentry_value(item, fragments)
                 for key, item in value.items()
             }
-        if isinstance(value, list):
-            return [_scrub_sentry_value(item) for item in value]
-        if isinstance(value, str):
-            return redact_url_secrets(value)
-        return value
+        if isinstance(value, list | tuple):
+            return [_scrub_sentry_value(item, fragments) for item in value]
+        if value is None or isinstance(value, bool | int | float):
+            return value
+        # Log attributes can still be objects here; the repr of a request holds its URL.
+        return redact_url_secrets(value if isinstance(value, str) else repr(value))
 
-    def _scrub_sentry_request(event: dict) -> None:
-        request = event.get("request")
-        if not isinstance(request, dict):
-            return
-        for url_key in ("url", "query_string"):
-            if isinstance(request.get(url_key), str):
-                request[url_key] = redact_url_secrets(request[url_key])
-        # The token pages call their API from the address bar, so the Referer of that request is the live link.
-        headers = request.get("headers")
-        if isinstance(headers, dict):
-            for name, value in headers.items():
-                if name.lower() == "referer" and isinstance(value, str):
-                    headers[name] = redact_url_secrets(value)
-        # The device cookie (core.auth_throttle) identifies a browser across logins.
-        cookies = request.get("cookies")
-        if isinstance(cookies, dict):
-            for name in [name for name in cookies if name.startswith("astra_device_")]:
-                del cookies[name]
-        if isinstance(request.get("data"), dict):
-            request["data"] = _scrub_sentry_value(request["data"])
-
-    def _sentry_before_send_transaction(event: dict, hint: dict) -> dict | None:
-        # Traced requests carry the same request data as errors but skip `before_send`.
-        _scrub_sentry_request(event)
-        return event
+    def _scrub_sentry_attributes(attributes: dict[str, Any]) -> dict[str, Any]:
+        """Scrub the attributes of a span or log, without the address a client can make up."""
+        return {
+            name: value
+            for name, value in _scrub_sentry_value(attributes).items()
+            if name not in {"client.address", "user.ip_address"}
+        }
 
     def _sentry_before_send(event: dict, hint: dict) -> dict | None:
-        """Scrub request secrets, plus election-sensitive data from breadcrumbs and stack-frame locals."""
-        _scrub_sentry_request(event)
+        """Scrub secrets from the whole event, and election-sensitive breadcrumbs."""
+        # The whole event, because links with secrets turn up in many places: the URL, the Referer
+        # (token pages call their API from the address bar), log messages, the repr of the request.
+        event = _scrub_sentry_value(event)
+
+        # Client-supplied when it comes from a proxy header; the trusted address is the client_ip tag.
+        event.get("user", {}).pop("ip_address", None)
+
+        request = event.get("request", {})
+        # The device cookie (core.auth_throttle) identifies a browser across logins.
+        cookies = request.get("cookies", {})
+        for name in [name for name in cookies if name.startswith("astra_device_")]:
+            del cookies[name]
+        if "data" in request:
+            request["data"] = _scrub_sentry_value(request["data"], _SENTRY_SECRET_NAME_FRAGMENTS)
 
         # Scrub breadcrumbs whose message or category mentions election keywords.
         for crumb in event.get("breadcrumbs", {}).get("values", []):
@@ -258,16 +281,29 @@ if _sentry_dsn:
                 crumb["message"] = "[scrubbed]"
                 crumb["data"] = {}
 
-        for exc_entry in event.get("exception", {}).get("values", []):
-            for frame in (exc_entry.get("stacktrace") or {}).get("frames", []):
-                if not isinstance(frame.get("vars"), dict):
-                    continue
-                if str(frame.get("module", "")).split(".")[0] in _SENTRY_OPAQUE_FRAME_MODULES:
-                    del frame["vars"]
-                else:
-                    frame["vars"] = _scrub_sentry_value(frame["vars"])
+        # "threads" holds the stack of a log message that has no exception.
+        for section in ("exception", "threads"):
+            for entry in event.get(section, {}).get("values", []):
+                for frame in (entry.get("stacktrace") or {}).get("frames", []):
+                    if "vars" not in frame:
+                        continue
+                    if str(frame.get("module", "")).split(".")[0] in _SENTRY_OPAQUE_FRAME_MODULES:
+                        del frame["vars"]
+                    else:
+                        frame["vars"] = _scrub_sentry_value(frame["vars"], _SENTRY_SECRET_NAME_FRAGMENTS)
 
         return event
+
+    def _sentry_before_send_span(span: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any]:
+        """Scrub a traced operation; the span of a request carries its URL and headers."""
+        try:
+            return {
+                **span,
+                "name": redact_url_secrets(span["name"]),
+                "attributes": _scrub_sentry_attributes(span.get("attributes") or {}),
+            }
+        except Exception:  # noqa: BLE001  the SDK sends the original span when this hook raises
+            return {**span, "name": "[scrubbing failed]", "attributes": {}}
 
     def _sentry_before_send_log(log: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
         # Django logs every 404, 403 and 429 as a django.request warning; scanners and throttled clients
@@ -275,7 +311,20 @@ if _sentry_dsn:
         attributes = log["attributes"]
         if attributes.get("logger.name") == "django.request" and attributes.get("status_code", 500) < 500:
             return None
+        log["attributes"] = _scrub_sentry_attributes(attributes)
+        log["body"] = redact_url_secrets(log["body"])
         return log
+
+    # What the SDK gathers by itself. Its defaults collect every category.
+    _sentry_data_collection: dict[str, Any] = {
+        # The parameters of SQL queries hold credentials, ballots and tokens.
+        "database_query_data": False,
+        # Not the outgoing ones: calls to FreeIPA carry passwords.
+        "http_bodies": ["incoming_request"],
+        "http_headers": {"request": {"mode": "denylist", "terms": ["x-forwarded-for", "x-real-ip"]}},
+    }
+    if not SENTRY_SEND_DEFAULT_PII:
+        _sentry_data_collection |= {"user_info": False, "cookies": {"mode": "off"}}
 
     sentry_sdk.init(
         dsn=_sentry_dsn,
@@ -289,22 +338,19 @@ if _sentry_dsn:
                 # INFO ships the access lines (user, client IP, path, query, user agent), which
                 # are needed to spot and trace attacks. URL secrets, ballot receipts included,
                 # are redacted where the lines are built (core.middleware).
-                sentry_logs_level=logging.INFO,
                 level=logging.INFO,
+                breadcrumb_level=logging.INFO,
                 event_level=logging.ERROR,
             ),
         ],
         environment=SENTRY_ENVIRONMENT,
         release=SENTRY_RELEASE,
-        send_default_pii=SENTRY_SEND_DEFAULT_PII,
+        data_collection=_sentry_data_collection,
+        # Log messages without an exception don't need every frame's locals.
+        attach_stacktrace=False,
         before_send=_sentry_before_send,
-        before_send_transaction=_sentry_before_send_transaction,
-        event_scrubber=EventScrubber(
-            denylist=_sentry_denylist,
-            recursive=True,
-        ),
+        before_send_span=_sentry_before_send_span,
         max_request_body_size="always",
-        enable_logs=True,
         before_send_log=_sentry_before_send_log,
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
         profile_session_sample_rate=SENTRY_PROFILES_SAMPLE_RATE,
