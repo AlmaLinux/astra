@@ -2,7 +2,6 @@
 import { nextTick, onBeforeUnmount, ref } from "vue";
 
 import { electionStatusLabel } from "../elections/types";
-import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
@@ -129,8 +128,12 @@ async function renderTurnoutChart(): Promise<void> {
     return;
   }
 
+  // Chart.js is fetched only for an election that draws the chart; most of this page's views have none.
+  const { Chart } = await import("../shared/chart");
   await nextTick();
 
+  // Another render may have drawn while Chart.js loaded; a page left meanwhile has no canvas.
+  destroyTurnoutChart();
   const canvas = turnoutChartCanvas.value;
   if (!canvas) {
     return;
