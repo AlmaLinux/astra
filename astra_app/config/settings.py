@@ -1288,6 +1288,8 @@ _csp_policy = {
         "https://www.gravatar.com",
         "https://secure.gravatar.com",
         "https://seccdn.libravatar.org",
+        # Chrome's built-in page translation injects its logo into the page, so the page's policy applies.
+        "https://www.gstatic.com/images/branding/productlogos/",
     ],
     "font-src": [CSP.SELF, "data:", *_csp_vite_origins],
     # Sentry events go through the same-origin tunnel.

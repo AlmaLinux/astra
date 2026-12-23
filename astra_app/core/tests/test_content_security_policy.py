@@ -52,3 +52,16 @@ class ContentSecurityPolicyTests(TestCase):
 
         self.assertNotIn(_REPORT_ONLY, response.headers)
         self.assertNotIn("Content-Security-Policy", response.headers)
+
+    def test_browser_translate_logo_is_allowed_without_opening_the_whole_host(self) -> None:
+        policy = self.client.get("/register/").headers[_REPORT_ONLY]
+        img_src = next(d for d in policy.split("; ") if d.startswith("img-src ")).split()[1:]
+        # A CSP source whose path ends in "/" matches every URL below it.
+        allowed_prefixes = tuple(s for s in img_src if s.startswith("https://") and s.endswith("/"))
+
+        logo = (
+            "https://www.gstatic.com/images/branding/productlogos/translate_2026/v1/web-24dp/"
+            "logo_translate_2026_color_2x_web_24dp.png"
+        )
+        self.assertTrue(logo.startswith(allowed_prefixes), msg=policy)
+        self.assertNotIn("https://www.gstatic.com", img_src)
