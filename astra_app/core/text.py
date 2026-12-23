@@ -11,3 +11,11 @@ def normalize_str(value: object) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+
+def normalize_email_domain(domain: str) -> str:
+    """The lowercase ASCII form of an email or DNS domain; raises UnicodeError when it has none.
+
+    Full-width and other look-alike spellings are delivered to the ASCII domain, so compare only this form.
+    """
+    return domain.strip().encode("idna").decode("ascii").lower()

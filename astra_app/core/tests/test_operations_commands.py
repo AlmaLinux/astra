@@ -87,6 +87,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("stageuser_cleanup", dry_run=False),
                 call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
+                call("disposable_email_domains_refresh", dry_run=False),
                 call("clearsessions"),
                 call("cleanup_mail", days=500),
                 call("cleanup_mail_runs", days=500),
@@ -115,6 +116,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("stageuser_cleanup", dry_run=False),
                 call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
+                call("disposable_email_domains_refresh", dry_run=False),
                 call("clearsessions"),
                 call("cleanup_mail", days=500),
                 call("cleanup_mail_runs", days=500),
@@ -139,6 +141,7 @@ class OperationsDailyCommandTests(TestCase):
                 call("stageuser_cleanup", dry_run=True),
                 call("account_invitations_refresh", dry_run=True),
                 call("send_mail_attachments_cleanup", dry_run=True),
+                call("disposable_email_domains_refresh", dry_run=True),
                 # clearsessions and cleanup_mail have no dry-run mode, so they are skipped.
             ],
         )

@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, validate_domain_name, validate_email
 from django.db import IntegrityError, models, transaction
 from django.db.models import Q
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
@@ -28,6 +28,7 @@ from core.membership_targets import MembershipTargetIdentity, MembershipTargetKi
 from core.public_address import PublicAddressError, resolve_public_ip_addresses
 from core.signals import CANONICAL_SIGNALS
 from core.storage import ELECTION_ARTIFACT_STORAGE_DIR
+from core.text import normalize_email_domain
 from core.tokens import make_account_invitation_token
 
 if TYPE_CHECKING:
@@ -2013,6 +2014,57 @@ class AuditLogEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.election_id}:{self.event_type}"
+
+
+class DisposableEmailDomain(models.Model):
+    """A domain on the public disposable-email list; written only by disposable_email_domains_refresh."""
+
+    domain = models.CharField(max_length=255, primary_key=True)
+
+    class Meta:
+        ordering = ("domain",)
+
+    def __str__(self) -> str:
+        return self.domain
+
+
+class EmailAddressRule(models.Model):
+    """An admin's decision on an address or domain, overriding the downloaded list."""
+
+    class Action(models.TextChoices):
+        allow = "allow", "Allow"
+        block = "block", "Block"
+
+    value = models.CharField(
+        "Email address or domain",
+        max_length=320,
+        unique=True,
+        help_text=(
+            "A full address (jo@example.com) or a domain (example.com), which includes its subdomains. "
+            "The most specific rule wins, and rules win over the downloaded list."
+        ),
+    )
+    action = models.CharField(max_length=5, choices=Action.choices, default=Action.allow)
+    note = models.CharField(max_length=255, blank=True, default="", help_text="Why this rule exists.")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("value",)
+        constraints = [name_is_lowercase("emailaddressrule", "value")]
+
+    def __str__(self) -> str:
+        return f"{self.action} {self.value}"
+
+    @override
+    def clean(self) -> None:
+        super().clean()
+        # "@example.com" is a common way to write a domain.
+        local_part, at_sign, domain = self.value.strip().lower().removeprefix("@").rpartition("@")
+        try:
+            self.value = f"{local_part}{at_sign}{normalize_email_domain(domain)}"
+            (validate_email if at_sign else validate_domain_name)(self.value)
+        except (UnicodeError, ValidationError):
+            raise ValidationError({"value": "Enter a valid email address or domain."}) from None
 
 
 class MattermostWebhookEndpoint(models.Model):

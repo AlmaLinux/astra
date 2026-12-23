@@ -21,7 +21,7 @@ from core.membership_constants import MembershipCategoryCode
 from core.membership_notes import CUSTOS, add_note
 from core.membership_response_normalization import normalize_membership_request_responses
 from core.models import MembershipRequest, MembershipType, MirrorMembershipValidation
-from core.pinned_http import BoundHTTPResponse, pinned_request
+from core.pinned_http import BoundHTTPResponse, pinned_request, read_bounded_text
 from core.public_address import (
     MalformedHostError,
     UnreachableHostError,
@@ -811,7 +811,7 @@ def _validate_github_reference(
                         **expected_result,
                     }
 
-                diff_text = _read_bounded_text(diff_response, _GITHUB_DIFF_READ_LIMIT_BYTES)
+                diff_text = read_bounded_text(diff_response, _GITHUB_DIFF_READ_LIMIT_BYTES)
                 escaped_expected_file_path = re.escape(expected_file_path)
                 matches_expected_file = re.search(
                     rf"(?m)^\+\+\+ b/{escaped_expected_file_path}$",
@@ -872,18 +872,6 @@ def _validate_github_reference(
         }
     finally:
         response.close()
-
-
-def _read_bounded_text(response: requests.Response, limit: int) -> str:
-    """Read at most `limit` bytes of a streamed response so a huge body cannot exhaust memory."""
-    chunks: list[bytes] = []
-    size = 0
-    for chunk in response.iter_content(chunk_size=64 * 1024):
-        chunks.append(chunk)
-        size += len(chunk)
-        if size >= limit:
-            break
-    return b"".join(chunks)[:limit].decode("utf-8", errors="replace")
 
 
 def _validate_almalinux_mirror_network_registration(url: str) -> dict[str, object]:

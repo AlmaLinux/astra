@@ -659,3 +659,26 @@ its attachments are deleted after `MAIL_RETENTION_DAYS` (default 500), together 
 
 The daily operations job includes FreeIPA membership reconciliation in report mode by default and alerts members
 of the configured `FREEIPA_ADMIN_GROUP` when drift or failures are detected.
+
+### Disposable email addresses
+
+Registration and the profile email settings refuse throwaway and alias addresses. Two values in
+`/etc/astra/astra.env` control the list:
+
+- `DISPOSABLE_EMAIL_DOMAINS_URL`: a text file of domains, one per line. `operations_daily` downloads it with
+  `disposable_email_domains_refresh`, and that job fails while the variable is empty.
+- `DISPOSABLE_EMAIL_PROTECTED_DOMAINS`: comma-separated major email providers that the list must never block.
+  While it is empty the job logs a warning.
+
+A failed or suspicious download (empty, malformed, shrunk by more than half, or naming a protected domain) fails
+the job and keeps the stored list. On a new database the list is empty until the first run, so run it once by hand:
+
+```bash
+sudo /usr/local/bin/astra-manage.sh disposable_email_domains_refresh
+```
+
+To let someone in, or to block something the list misses, add an Allow or Block rule in the admin under
+Settings > Email address rules. A rule names a full address or a domain with its subdomains; the most specific
+rule wins, and rules win over the list. Email alias services need Block rules, as lists of disposable domains
+usually leave them out. Refusals are logged with the domain
+(`Disposable email address refused domain=...`).

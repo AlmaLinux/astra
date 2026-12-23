@@ -17,6 +17,7 @@ from core.admin import mattermost  # noqa: F401
 from core.admin import csv_import  # noqa: F401
 from core.admin import organizations  # noqa: F401
 from core.admin import permission_grants  # noqa: F401
+from core.admin import email_rules  # noqa: F401
 # isort: on
 
 # Replace DB-backed auth models in admin with FreeIPA-backed listings.

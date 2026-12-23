@@ -12,6 +12,7 @@ from django import forms
 
 from core.chatnicknames import normalize_chat_nicknames_text
 from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
+from core.disposable_email import validate_permanent_email
 from core.form_validators import validate_http_urls
 from core.forms_base import StyledForm, validate_person_name
 from core.forms_security import (
@@ -418,8 +419,18 @@ class EmailsForm(FasProfileCleanMixin, StyledForm):
     mail = forms.EmailField(label="E-mail Address", required=True)
     fasRHBZEmail = forms.EmailField(label="Red Hat Bugzilla Email", required=False, max_length=255)
 
-    def clean_mail(self):
-        return normalize_str(self.cleaned_data.get("mail")).lower()
+    def _refuse_new_disposable(self, field: str, address: str) -> str:
+        # An address the account already has stays usable, or its owner couldn't save the other field.
+        if address and address != normalize_str(self.initial.get(field)).lower():
+            validate_permanent_email(address)
+        return address
+
+    def clean_mail(self) -> str:
+        return self._refuse_new_disposable("mail", normalize_str(self.cleaned_data.get("mail")).lower())
+
+    @override
+    def clean_fasRHBZEmail(self) -> str:
+        return self._refuse_new_disposable("fasRHBZEmail", super().clean_fasRHBZEmail())
 
 
 class PrivacySettingsForm(StyledForm):

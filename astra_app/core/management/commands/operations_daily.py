@@ -8,7 +8,8 @@ from core.operations import OperationJobs, OperationsCommand
 class Command(OperationsCommand):
     help = (
         "Run the daily operations: expiration warnings, expired cleanup, "
-        "team-leads sync, lifecycle cleanup, invitation refresh, and session/mail housekeeping."
+        "team-leads sync, lifecycle cleanup, invitation refresh, disposable email list refresh, "
+        "and session/mail housekeeping."
     )
 
     @override
@@ -35,5 +36,6 @@ class Command(OperationsCommand):
             ("stageuser_cleanup", {"dry_run": dry_run}),
             ("account_invitations_refresh", {"dry_run": dry_run}),
             ("send_mail_attachments_cleanup", {"dry_run": dry_run}),
+            ("disposable_email_domains_refresh", {"dry_run": dry_run}),
             *housekeeping,
         )

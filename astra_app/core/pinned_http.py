@@ -20,6 +20,18 @@ from core.public_address import MalformedHostError
 _MAX_POST_RESPONSE_BYTES = 65536
 
 
+def read_bounded_text(response: requests.Response, limit: int) -> str:
+    """Read at most `limit` bytes of a streamed response so a huge body cannot exhaust memory."""
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in response.iter_content(chunk_size=64 * 1024):
+        chunks.append(chunk)
+        size += len(chunk)
+        if size >= limit:
+            break
+    return b"".join(chunks)[:limit].decode("utf-8", errors="replace")
+
+
 class FetchDeadline:
     """Bounds one fetch (connect, headers and body) in wall-clock time.
 

@@ -584,6 +584,8 @@ _ADMIN_MENU_GROUPS: dict[str, list[str]] = {
         "core.ipafasagreement",
         "core.freeipapermissiongrant",
         "core.mattermostwebhookendpoint",
+        "core.emailaddressrule",
+        "core.disposableemaildomain",
     ],
 }
 
@@ -665,6 +667,13 @@ FREEIPA_REQUEST_TIMEOUT_SECONDS = _env_int("FREEIPA_REQUEST_TIMEOUT_SECONDS", de
 # Geocoding configuration
 GEOCODING_ENDPOINT = _env_str("GEOCODING_ENDPOINT", default="https://photon.komoot.io/api/")
 GEOCODING_TIMEOUT = _env_int("GEOCODING_TIMEOUT", default=10)  # seconds
+
+# Text file of domains refused for registrations and profile addresses, one per line; operations_daily
+# downloads it. Exceptions and additions are EmailAddressRule rows in the admin.
+DISPOSABLE_EMAIL_DOMAINS_URL = _env_str("DISPOSABLE_EMAIL_DOMAINS_URL", default="")
+# Comma-separated major providers no disposable list has a reason to name: a download that does is broken
+# or tampered with, and is refused.
+DISPOSABLE_EMAIL_PROTECTED_DOMAINS = _env_list("DISPOSABLE_EMAIL_PROTECTED_DOMAINS", default=[])
 
 # Number of our own reverse proxies that append to X-Forwarded-For. The client IP used for
 # throttling and logs is taken that many entries from the right; entries further left are

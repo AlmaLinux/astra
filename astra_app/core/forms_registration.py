@@ -2,6 +2,7 @@
 from django import forms
 from django.utils.safestring import mark_safe
 
+from core.disposable_email import validate_permanent_email
 from core.forms_base import StyledForm, validate_person_name
 from core.forms_security import (
     PasswordConfirmationMixin,
@@ -89,7 +90,9 @@ class RegistrationForm(StyledForm):
         return username
 
     def clean_email(self) -> str:
-        return normalize_str(self.cleaned_data.get("email")).lower()
+        email = normalize_str(self.cleaned_data.get("email")).lower()
+        validate_permanent_email(email)
+        return email
 
     def clean_first_name(self) -> str:
         return validate_person_name(self.cleaned_data.get("first_name"), field_label="First name")
