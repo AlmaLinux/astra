@@ -8,6 +8,10 @@ from django.utils.crypto import salted_hmac
 
 from core.freeipa.exceptions import FreeIPAOperationFailed
 
+# How long "FreeIPA has no such entry" is remembered. Short, since only writes made through Astra
+# drop it early: an entry made elsewhere appears after this.
+_MISSING_CACHE_SECONDS = 60
+
 
 def _clean_str_list(values: object) -> list[str]:
     """Normalize FreeIPA multi-valued attributes into a clean list[str].
@@ -235,6 +239,14 @@ def _user_cache_key(username: str) -> str:
     return f'freeipa_user_{normalize_freeipa_name(username)}'
 
 
+def _user_missing_cache_key(username: str) -> str:
+    """Marks a user FreeIPA does not have; separate from the user's own key, which holds data only.
+
+    Its own prefix, because anyone may register a username that ends in a suffix.
+    """
+    return f'freeipa_no_user_{normalize_freeipa_name(username)}'
+
+
 def _group_cache_key(cn: str) -> str:
     return f'freeipa_group_{normalize_freeipa_name(cn)}'
 
@@ -280,7 +292,7 @@ def invalidate_agreements_list_cache() -> None:
 
 
 def invalidate_user_cache(username: str) -> None:
-    cache.delete(_user_cache_key(username))
+    cache.delete_many([_user_cache_key(username), _user_missing_cache_key(username)])
 
 
 def invalidate_group_cache(cn: str) -> None:
@@ -307,6 +319,7 @@ def _session_user_id_for_username(username: str) -> int:
 
 
 __all__ = [
+    "_MISSING_CACHE_SECONDS",
     "_clean_str_list",
     "_directory_user_rows",
     "get_attr_ci",
@@ -316,6 +329,7 @@ __all__ = [
     "_has_truthy_failure",
     "_raise_if_freeipa_failed",
     "_user_cache_key",
+    "_user_missing_cache_key",
     "_group_cache_key",
     "_group_missing_cache_key",
     "_users_list_cache_key",

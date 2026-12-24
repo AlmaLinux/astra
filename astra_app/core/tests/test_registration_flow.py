@@ -1665,6 +1665,13 @@ class RegistrationFlowTests(TestCase):
         # Activation POST activates stage user and sets password.
         # A users list cached before activation must not hide the new account.
         cache.set(_users_list_cache_key(), [{"uid": ["bob"]}])
+        # Neither may an earlier batch lookup that found no such user.
+        with patch(
+            "core.freeipa.user.FreeIPAUser.get_client",
+            autospec=True,
+            return_value=SimpleNamespace(user_show=no_such_user, user_find=lambda **_kwargs: {"count": 0}),
+        ):
+            self.assertEqual(FreeIPAUser.get_many(["alice"]), {})
 
         with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client2):
             with patch("core.views_registration.build_freeipa_client", autospec=True) as mocked_build:
@@ -1680,6 +1687,9 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(activation_post.status_code, 200)
         self.assertEqual(activation_post.json(), {"ok": True})
         self.assertIsNone(cache.get(_users_list_cache_key()))
+        activated = SimpleNamespace(user_show=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}})
+        with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=activated):
+            self.assertEqual(set(FreeIPAUser.get_many(["alice"])), {"alice"})
 
         # The success message waits in the session for the login page.
         msgs = [m.message for m in get_messages(activation_post.wsgi_request)]

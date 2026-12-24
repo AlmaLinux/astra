@@ -12,7 +12,7 @@ from core.freeipa.client import (
     set_current_viewer_username,
 )
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import _user_cache_key, _users_list_cache_key
+from core.freeipa.utils import _user_cache_key, _users_list_cache_key, invalidate_user_cache
 from core.freeipa_directory import search_freeipa_users
 
 
@@ -299,6 +299,30 @@ class FreeIPAUserGetManyTests(TestCase):
 
         self.assertEqual(set(users), {"alice"})
 
+    def test_a_missing_user_is_looked_up_once_until_the_cache_is_invalidated(self) -> None:
+        client = self._client(["alice"])
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+            FreeIPAUser.get_many(["alice", "ghost"])
+            self.assertEqual(set(FreeIPAUser.get_many(["alice", "ghost"])), {"alice"})
+            self.assertEqual([name for name, _ in client.user_show_calls].count("ghost"), 1)
+            self.assertEqual(len(client.user_find_calls), 1)
+
+            client.user_show_results["ghost"] = _full_detail_row("ghost")
+            invalidate_user_cache("ghost")
+            self.assertEqual(set(FreeIPAUser.get_many(["ghost"])), {"ghost"})
+
+    def test_get_stays_live_for_a_user_get_many_found_missing(self) -> None:
+        # Login, password reset and activation must see a new account at once.
+        client = self._client([])
+
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
+            FreeIPAUser.get_many(["ghost"])
+            client.user_show_results["ghost"] = _full_detail_row("ghost")
+
+            self.assertIsNotNone(FreeIPAUser.get("ghost"))
+            self.assertEqual(set(FreeIPAUser.get_many(["ghost"])), {"ghost"})
+
     def test_private_users_are_redacted_for_the_viewer_like_get(self) -> None:
         private_row = {**_full_detail_row("alice"), "fasIsPrivate": ["TRUE"]}
         client = _ShapeLookupClient(user_show_results={"alice": private_row})
@@ -323,6 +347,10 @@ class FreeIPAUserGetManyTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
             with self.assertRaises(requests.exceptions.ReadTimeout):
                 FreeIPAUser.get_many(["alice"])
+
+        # The outage must not be remembered as "no such user".
+        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=self._client(["alice"])):
+            self.assertEqual(set(FreeIPAUser.get_many(["alice"])), {"alice"})
 
     def test_expired_service_session_is_renewed_once_for_the_whole_batch(self) -> None:
         client = self._client(["alice", "bob"])

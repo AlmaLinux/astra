@@ -14,6 +14,7 @@ from core.freeipa.exceptions import (
 )
 from core.freeipa.user import _FreeIPAClientMixin
 from core.freeipa.utils import (
+    _MISSING_CACHE_SECONDS,
     _clean_str_list,
     _compact_repr,
     _group_cache_key,
@@ -30,9 +31,6 @@ from core.ipa_user_attrs import _add_change, _add_change_list_setattr
 from core.logging_extras import current_exception_log_fields
 
 logger = logging.getLogger("core.backends")
-
-# Short, since only `create` and group writes drop a miss (groups made elsewhere appear after it).
-_MISSING_CACHE_SECONDS = 60
 
 
 def get_freeipa_group_for_elections(*, cn: str, require_fresh: bool = False) -> FreeIPAGroup:

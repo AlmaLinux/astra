@@ -12,11 +12,13 @@ from core.freeipa.client import (
 )
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.utils import (
+    _MISSING_CACHE_SECONDS,
     _clean_str_list,
     _directory_user_rows,
     _raise_if_freeipa_failed,
     _session_user_id_for_username,
     _user_cache_key,
+    _user_missing_cache_key,
     _username_from_row,
     _users_list_cache_key,
     first_attr_ci,
@@ -457,14 +459,20 @@ class FreeIPAUser(_FreeIPAClientMixin):
         Cached users cost one cache read in total. The rest are fetched serially on the request's
         own service client, so a batch costs at most one service login. Raises on failure, as
         `get` does, so an outage never reads as "no such users"; display callers use `try_get_many`.
+
+        Unlike `get`, this remembers unknown users for `_MISSING_CACHE_SECONDS`: pages that list
+        deleted accounts would otherwise ask FreeIPA about each on every view.
         """
         from django.core.cache import cache
 
         wanted = {name for name in map(normalize_freeipa_name, usernames) if name}
         cache_keys = {_user_cache_key(name): name for name in wanted}
-        rows = {cache_keys[key]: data for key, data in cache.get_many(list(cache_keys)).items() if data is not None}
+        missing_keys = {_user_missing_cache_key(name): name for name in wanted}
+        cached = cache.get_many([*cache_keys, *missing_keys])
+        rows = {name: cached[key] for key, name in cache_keys.items() if cached.get(key) is not None}
+        known_missing = {name for key, name in missing_keys.items() if key in cached}
 
-        missing = sorted(wanted - rows.keys())
+        missing = sorted(wanted - rows.keys() - known_missing)
         if missing:
             fetched = with_freeipa_service_client_retry(
                 cls.get_client,
@@ -472,6 +480,10 @@ class FreeIPAUser(_FreeIPAClientMixin):
             )
             found = {name: data for name, data in fetched.items() if data is not None}
             cache.set_many({_user_cache_key(name): data for name, data in found.items()})
+            cache.set_many(
+                {_user_missing_cache_key(name): True for name in fetched.keys() - found.keys()},
+                timeout=_MISSING_CACHE_SECONDS,
+            )
             rows |= found
 
         return {name: cls(name, data, respect_privacy=respect_privacy) for name, data in rows.items()}

@@ -13,6 +13,7 @@ from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.user import _FreeIPAClientMixin
 from core.freeipa.utils import (
+    _MISSING_CACHE_SECONDS,
     _agreement_cache_key,
     _agreements_list_cache_key,
     _clean_str_list,
@@ -25,9 +26,8 @@ from core.logging_extras import current_exception_log_fields
 logger = logging.getLogger("core.backends")
 
 # Cached in place of an agreement FreeIPA doesn't have, so repeated lookups of a made-up cn cost
-# one cache read. Short, since `create` is the only invalidation for a miss.
+# one cache read.
 _MISSING = "__missing__"
-_MISSING_CACHE_SECONDS = 60
 
 
 class FreeIPAFASAgreement(_FreeIPAClientMixin):

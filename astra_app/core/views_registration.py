@@ -26,7 +26,7 @@ from core.freeipa.circuit_breaker import is_freeipa_availability_error
 from core.freeipa.client import build_freeipa_client, with_freeipa_service_client_retry
 from core.freeipa.stageuser import stage_creation_timestamp, stage_user_expires_at
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import invalidate_users_list_cache
+from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import (
@@ -704,6 +704,8 @@ def activate_api(request: HttpRequest) -> HttpResponse:
         password = form.cleaned_data["password"]
         try:
             _stageuser_activate(client, username)
+            # A batch lookup made before now may have remembered the username as unknown.
+            invalidate_user_cache(username)
             invalidate_users_list_cache()
 
             # Set password as a privileged client.
