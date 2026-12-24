@@ -25,7 +25,7 @@ from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
 
-_RATE_LIMITED_MESSAGE ="Too many login attempts. Please try again later."
+_RATE_LIMITED_MESSAGE = "Too many login attempts. Please wait a few minutes and try again, or reset your password."
 
 
 class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):

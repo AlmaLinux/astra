@@ -31,6 +31,7 @@ from core.tokens import make_device_token, read_device_token
 
 logger = logging.getLogger(__name__)
 
+_LOGIN_SCOPE = "auth.login"
 _CLIENT_SCOPE = "auth.client_failures"
 _ACCOUNT_SCOPE = "auth.account_failures"
 _ACCOUNT_DAILY_SCOPE = "auth.account_failures_daily"
@@ -87,7 +88,7 @@ def password_guess_rate_limit_error(
     uid: str,
     endpoint: str,
     message: str,
-    ignore_daily_block: bool = False,
+    mailbox_proven: bool = False,
     signed_in: bool = False,
 ) -> tuple[int, str] | None:
     """Charge one FreeIPA password check for `uid`; return (429, message) when a budget is spent.
@@ -96,9 +97,10 @@ def password_guess_rate_limit_error(
     account, so the client's budget, which strangers on the same address can spend, does not refuse
     it. The account's budgets still bound the guesses.
 
-    `ignore_daily_block` is for the password reset, whose link only the mailbox owner holds: the
-    day-long block that strangers can renew does not refuse it, but its guesses are still counted.
-    The short block stays, since it is what keeps FreeIPA's own lockout from being reached.
+    `mailbox_proven` is for the password reset, whose link only the mailbox owner holds and which
+    caps its own attempts: what strangers can spend (the day-long account block, the client's
+    failures) and this client's attempts do not refuse it, but its guesses count towards all of them.
+    The short account block stays, since it is what keeps FreeIPA's own lockout from being reached.
 
     Every endpoint that sends a password to FreeIPA shares these buckets: FreeIPA's lockout counts
     failed checks from all of them, so separate budgets would let one client make more guesses or
@@ -111,12 +113,12 @@ def password_guess_rate_limit_error(
     wrong password with `record_password_failure` and refunded at the end of the request otherwise
     (`PasswordGuessReservationMiddleware`).
     """
-    if not signed_in:
+    if not (signed_in or mailbox_proven):
         client_error = client_budget_error(request, endpoint=endpoint, message=message, uid=uid)
         if client_error is not None:
             return client_error
 
-    if not _reserve_guesses(request, uid, ignore_daily_block=ignore_daily_block):
+    if not _reserve_guesses(request, uid, mailbox_proven=mailbox_proven):
         emit_rate_limit_denial_log(
             request,
             endpoint=endpoint,
@@ -129,12 +131,13 @@ def password_guess_rate_limit_error(
     client_ip = request_client_ip(request)
     limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
     window_seconds = settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS
-    if allow_request(
-        scope="auth.login",
+    allowed = allow_request(
+        scope=_LOGIN_SCOPE,
         key_parts=[client_ip, uid],
         limit=limit,
         window_seconds=window_seconds,
-    ):
+    )
+    if allowed or mailbox_proven:
         return None
 
     release_password_guess_reservations(request)
@@ -375,7 +378,7 @@ def _reservations(request: HttpRequest) -> list[_Reservation]:
     return vars(request).setdefault("_password_guess_reservations", [])
 
 
-def _reserve_guesses(request: HttpRequest, uid: str, *, ignore_daily_block: bool) -> bool:
+def _reserve_guesses(request: HttpRequest, uid: str, *, mailbox_proven: bool) -> bool:
     """Charge the account's budgets for one password check about to be sent to FreeIPA.
 
     Returns False, holding nothing, when the check must be refused. A blocked budget is not
@@ -387,7 +390,7 @@ def _reserve_guesses(request: HttpRequest, uid: str, *, ignore_daily_block: bool
     for budget in _account_budgets(uid):
         if not is_claimed(_blocked_key(budget.scope, budget.key)):
             budgets.append(budget)
-        elif budget.scope == _ACCOUNT_DAILY_SCOPE and ignore_daily_block:
+        elif budget.scope == _ACCOUNT_DAILY_SCOPE and mailbox_proven:
             continue
         elif not _is_trusted_device(request, uid):
             return False
@@ -441,15 +444,16 @@ def device_cookie_name(uid: str) -> str:
     return f"{_DEVICE_COOKIE_PREFIX}{hashlib.sha256(uid.encode()).hexdigest()[:16]}"
 
 
-def set_device_cookie(response: HttpResponse, *, uid: str, last_password_change: str) -> None:
-    """Mark this browser as one `uid` has logged in from; `_is_trusted_device` honours it.
+def set_device_cookie(response: HttpResponse, user: FreeIPAUser) -> None:
+    """Mark this browser as one `user` has logged in from; `_is_trusted_device` honours it.
 
     Signed, bound to the uid and to the password it was issued under, so a password change
     revokes every device.
     """
+    lpc = normalize_last_password_change(user.last_password_change)
     response.set_cookie(
-        device_cookie_name(uid),
-        make_device_token({"uid": uid, "lpc": last_password_change}),
+        device_cookie_name(user.username),
+        make_device_token({"uid": user.username, "lpc": lpc}),
         max_age=settings.AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS,
         httponly=True,
         secure=settings.SESSION_COOKIE_SECURE,
@@ -485,6 +489,29 @@ def _is_trusted_device(request: HttpRequest, uid: str) -> bool:
     return user is not None and normalize_last_password_change(user.last_password_change) == payload["lpc"]
 
 
+def _clear_budget(scope: str, uid: str) -> None:
+    clear_rate_limit(scope=scope, key_parts=[uid])
+    release_claim(_blocked_key(scope, uid))
+
+
+def clear_client_attempts(request: HttpRequest, uid: str) -> None:
+    """Forget this client's attempts at `uid`, once it has shown it is the owner.
+
+    The IPv6 site's count stays: it bounds a client that owns many addresses.
+    """
+    clear_rate_limit(scope=_LOGIN_SCOPE, key_parts=[request_client_ip(request), uid])
+
+
+def record_completed_login(request: HttpRequest, uid: str) -> None:
+    """Start over what a full login makes moot: this client's attempts and the account's daily count.
+
+    Without the latter, an owner under attack could sign in from a known browser and still be
+    refused on a new one. The short budget stays: FreeIPA may still be counting those failures.
+    """
+    clear_client_attempts(request, uid)
+    _clear_budget(_ACCOUNT_DAILY_SCOPE, uid)
+
+
 def clear_account_block(uid: str, *, reason: str) -> None:
     """Forget `uid`'s failure counts and their blocks.
 
@@ -492,8 +519,7 @@ def clear_account_block(uid: str, *, reason: str) -> None:
     says so.
     """
     for scope in _ACCOUNT_SCOPES:
-        clear_rate_limit(scope=scope, key_parts=[uid])
-        release_claim(_blocked_key(scope, uid))
+        _clear_budget(scope, uid)
     logger.warning(
         "Account login block cleared",
         extra={

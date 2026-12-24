@@ -27,7 +27,7 @@ def _wrong_password() -> Mock:
 
 def _device_cookie(uid: str, last_password_change: str = _CURRENT_PASSWORD_CHANGE) -> str:
     response = HttpResponse()
-    set_device_cookie(response, uid=uid, last_password_change=last_password_change)
+    set_device_cookie(response, FreeIPAUser(uid, {"krblastpwdchange": [last_password_change]}))
     return response.cookies[device_cookie_name(uid)].value
 
 

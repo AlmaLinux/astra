@@ -5,7 +5,7 @@ from django.http import HttpRequest, JsonResponse
 from python_freeipa import exceptions
 
 from core.account_security import send_account_security_notice
-from core.auth_throttle import record_password_failure
+from core.auth_throttle import record_password_failure, set_device_cookie
 from core.form_payloads import form_errors_response
 from core.forms_selfservice import PasswordChangeFreeIPAForm
 from core.freeipa.auth_backend import stamp_freeipa_session
@@ -81,6 +81,10 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
     invalidate_users_list_cache()
     # A new key, so a copy of this browser's old session cookie dies with the old password.
     request.session.cycle_key()
-    stamp_freeipa_session(request.session, username)
+    user = stamp_freeipa_session(request.session, username)
     send_account_security_notice(username=username, change="Your password was changed.")
-    return JsonResponse({"ok": True})
+    response = JsonResponse({"ok": True})
+    # The new password revoked every device cookie, this browser's included.
+    if user is not None:
+        set_device_cookie(response, user)
+    return response

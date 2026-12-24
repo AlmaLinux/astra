@@ -759,6 +759,7 @@ AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS = _env_int(
 # Device cookies let the real owner past a spent account budget. A password change revokes them.
 AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS = _env_int("AUTH_DEVICE_COOKIE_MAX_AGE_SECONDS", default=90 * 24 * 60 * 60)
 
+# Reset confirm attempts per client and per account, in the window below.
 AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT = _env_int(
     "AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT",
     default=5,
@@ -767,6 +768,9 @@ AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS",
     default=5 * 60,
 )
+# Reset mail requests per client in the same window. Higher than the confirm limit because many
+# people can share one address, and the per-account cooldown below is what protects inboxes.
+AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT = _env_int("AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT", default=30)
 # Window of the per-account reset-mail cooldown. It must stay well below
 # PASSWORD_RESET_TOKEN_TTL_SECONDS: a request answered without mail relies on the newest link
 # (at most one window old) still being valid.

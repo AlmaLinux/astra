@@ -1711,7 +1711,7 @@ class PasswordResetIneligibleAccountTests(TestCase):
 
 
 @override_settings(
-    AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=5,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT=5,
     AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS=300,
     DEFAULT_FROM_EMAIL="noreply@example.com",
 )
@@ -1765,7 +1765,7 @@ class PasswordResetRequestThrottleTests(TestCase):
 
 
 @override_settings(
-    AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=100,
+    AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT=100,
     DEFAULT_FROM_EMAIL="noreply@example.com",
 )
 class PasswordResetTargetCooldownPurgeTests(TestCase):

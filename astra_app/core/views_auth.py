@@ -27,9 +27,11 @@ from core.auth_throttle import (
     RATE_LIMITED_ERROR_CODE,
     charge_login_attempt,
     clear_account_block,
+    clear_client_attempts,
     emit_rate_limit_denial_log,
     freeipa_cost_budget_error,
     password_guess_rate_limit_error,
+    record_completed_login,
     record_password_failure,
     set_device_cookie,
 )
@@ -190,10 +192,10 @@ def _password_reset_budget_spent(
     *,
     scope: str,
     key_parts: list[str],
+    limit: int,
     subject: str = "",
 ) -> bool:
     """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent."""
-    limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
     if allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
         return False
@@ -258,6 +260,7 @@ def _password_reset_confirm_rate_limit_error(
         request,
         scope=scope,
         key_parts=[request_client_ip(request), normalized_token],
+        limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT,
         subject=normalized_token,
     ):
         return 429, _PASSWORD_RESET_THROTTLED_MESSAGE
@@ -275,10 +278,11 @@ def _password_reset_confirm_post_error(
     Keyed on the username from the verified link and on the client, neither of which a new
     link resets. A submitted OTP is a guess, so it also draws on the shared password-guess budgets.
     """
+    limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
     if _password_reset_budget_spent(
-        request, scope="auth.password_reset_confirm_client", key_parts=[request_client_ip(request)]
+        request, scope="auth.password_reset_confirm_client", key_parts=[request_client_ip(request)], limit=limit
     ) or _password_reset_budget_spent(
-        request, scope="auth.password_reset_confirm_user", key_parts=[username], subject=username
+        request, scope="auth.password_reset_confirm_user", key_parts=[username], limit=limit, subject=username
     ):
         return 429, _PASSWORD_RESET_THROTTLED_MESSAGE
     if has_otp:
@@ -288,7 +292,7 @@ def _password_reset_confirm_post_error(
             endpoint="password-reset-confirm",
             message=_PASSWORD_RESET_THROTTLED_MESSAGE,
             # Only the mailbox owner holds a link, and each link caps its own attempts.
-            ignore_daily_block=True,
+            mailbox_proven=True,
         )
     return None
 
@@ -427,11 +431,8 @@ class FreeIPALoginView(auth_views.LoginView):
     def form_valid(self, form) -> HttpResponse:
         response = super().form_valid(form)
         user = form.get_user()
-        set_device_cookie(
-            response,
-            uid=user.username,
-            last_password_change=normalize_last_password_change(user.last_password_change),
-        )
+        record_completed_login(self.request, user.username)
+        set_device_cookie(response, user)
 
         invite_token = normalize_str(
             self.request.POST.get("invite")
@@ -479,6 +480,7 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
         request,
         scope="auth.password_reset_request",
         key_parts=[request_client_ip(request)],
+        limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT,
         subject=normalize_str(data.get("username_or_email")).lower(),
     ) or freeipa_cost_budget_error(request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE):
         # Not through the form: adding an error would validate what a refused client posted.
@@ -689,6 +691,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             # reset revoked every device cookie; this browser gets a new one so it still gets in
             # if the block is renewed. Only this branch runs it: the link's account, a reset that worked.
             clear_account_block(username, reason="reset")
+            clear_client_attempts(request, username)
             response = JsonResponse({"ok": True})
             try:
                 refreshed = find_user_for_password_reset(username)
@@ -707,11 +710,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
                 )
             else:
                 if refreshed is not None:
-                    set_device_cookie(
-                        response,
-                        uid=username,
-                        last_password_change=normalize_last_password_change(refreshed.last_password_change),
-                    )
+                    set_device_cookie(response, refreshed)
             return response
 
         # Every failure above may have replaced the password with the temp one, which moves the
@@ -724,6 +723,16 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
         )
 
     return _password_reset_confirm_rejection(form, token_string=token_string)
+
+
+def _set_device_cookie_after_change(response: HttpResponse, *, username: str) -> None:
+    """Keep this browser known after it changed `username`'s password, which revoked every device cookie."""
+    try:
+        user = FreeIPAUser.get(username, respect_privacy=False)
+    except Exception:  # noqa: BLE001  the password is changed; the next login sets the cookie. Already logged.
+        return
+    if user is not None:
+        set_device_cookie(response, user)
 
 
 @json_methods_only("GET", "POST")
@@ -779,7 +788,9 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
             request.session.pop("_freeipa_pwexp_username", None)
 
             messages.success(request, "Password changed. Please log in.")
-            return JsonResponse({"ok": True})
+            response = JsonResponse({"ok": True})
+            _set_device_cookie_after_change(response, username=username)
+            return response
         except exceptions.PWChangePolicyError as e:
             logger.debug("password_expired: policy error username=%s error=%s", username, e)
             form.add_error(None, "Password change rejected by policy. Please choose a stronger password.")

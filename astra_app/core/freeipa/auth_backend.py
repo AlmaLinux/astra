@@ -32,17 +32,19 @@ def credential_fingerprint(user: FreeIPAUser) -> str:
     return normalize_last_password_change(user.last_password_change)
 
 
-def stamp_freeipa_session(session: SessionBase, username: str) -> None:
+def stamp_freeipa_session(session: SessionBase, username: str) -> FreeIPAUser | None:
     """Bind a session to a user and to the credentials it was issued under.
 
     The fingerprint comes from the service-account view (what the session-restore
     middleware compares against), read fresh so a just-changed password is included.
+    Returns that view, for callers that need the new password date too.
     """
     invalidate_user_cache(username)
     user = FreeIPAUser.get(username, respect_privacy=False)
     session[SESSION_USERNAME_KEY] = username
     session[SESSION_CREDENTIAL_FINGERPRINT_KEY] = credential_fingerprint(user)
     session[SESSION_CHECKED_AT_KEY] = int(time.time())
+    return user
 
 
 class FreeIPAAuthBackend(BaseBackend):

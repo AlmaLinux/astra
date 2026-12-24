@@ -32,9 +32,11 @@ before touching the password, is not possible with FreeIPA.
   with the original one and ends after `PASSWORD_RESET_MAX_ATTEMPTS` failures (3 by default). After that a new
   link must be requested from the owner's mailbox.
 - Each failed attempt that replaced the password sends the owner an account security notice.
-- Every confirm POST is throttled per client IP and per account (`AUTH_RATE_LIMIT_PASSWORD_RESET_*`, 5 per
-  5 minutes by default). The keys survive link regeneration, so a new link does not reset them.
-- Reset requests are throttled per client. Mail to one account has a cooldown: in a window of
+- Every confirm POST is throttled per client IP and per account (`AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT`, 5 per
+  `AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS`, 5 minutes by default). The keys survive link regeneration, so a
+  new link does not reset them.
+- Reset requests are throttled per client (`AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT`, 30 in the same window
+  by default), loosely enough for many people behind one address. Mail to one account has a cooldown: in a window of
   `AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS` (20 minutes, well below the link lifetime) the first
   window allows two mails, and every window after it one, until a day has passed since a window's second mail.
   Links do not invalidate each other, so a refused request always has a mail under one window old, with most
@@ -46,13 +48,18 @@ before touching the password, is not possible with FreeIPA.
   (`core.auth_throttle.password_guess_rate_limit_error`), and a wrong OTP is recorded as a failed password
   attempt. The account budget (4 per 75 seconds by default, then one more from the owner's trusted device) stays
   below FreeIPA's lockout threshold of 6 failed attempts, so this flow cannot be used to lock the account out,
-  and OTP guessing is bounded. The day-long
-  account block (30 wrong passwords in 24 hours) does not refuse the reset: only the mailbox owner holds a
-  link, and strangers must not be able to keep the owner out.
-- A completed reset ends that block: it clears the account's per-minute and daily failure counts and blocks
-  (logged as `astra.security.auth.account_block_cleared`, `reason=reset`) and gives the browser that reset a
-  new device cookie bound to the new password, since the reset revoked the old ones. The cookie is issued
-  only on the success path, for the account the link names.
+  and OTP guessing is bounded.
+- Holding the link proves control of the mailbox, so three limits do not refuse a reset: the day-long account
+  block (30 wrong passwords in 24 hours), the client's wrong-password budget and the attempts this client has made
+  at logging in (`AUTH_RATE_LIMIT_LOGIN_*`). Strangers, including those sharing an address, must not be able to
+  keep the owner out. A wrong OTP still counts towards all three, and the short account block still applies.
+- A completed reset ends the account's blocks: it clears the short (75 s) and daily failure counts and blocks
+  (logged as `astra.security.auth.account_block_cleared`, `reason=reset`), clears this client's login attempts
+  for the account, and gives the browser that reset a new device cookie bound to the new password, since the
+  reset revoked the old ones. The cookie is issued only on the success path, for the account the link names.
+- A completed login also clears the client's attempts for the account and the daily failure count (not the short
+  one). A password change in Settings, or of an expired password, gives the browser a device cookie bound to the
+  new password.
 - The success email (`send_password_reset_success_email`) is sent only after a completed reset; a failed
   attempt sends the security notice described above instead.
 
