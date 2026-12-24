@@ -25,6 +25,9 @@ _PRODUCTION_ENV = {
 }
 
 
+_PRINT_TLS_OPTIONS = "print({k: v for k, v in settings.DATABASES['default']['OPTIONS'].items() if k.startswith('ssl')})"
+
+
 def _run_settings(
     body: str,
     *,
@@ -62,7 +65,7 @@ class TestSettingsProductionRequirements(unittest.TestCase):
         self.assertIn("DATABASE_URL or DATABASE_HOST must be set in production", result.stderr)
 
     def test_database_host_path_verifies_the_server_certificate_outside_debug(self) -> None:
-        result = _run_settings("print(settings.DATABASES['default']['OPTIONS'])")
+        result = _run_settings(_PRINT_TLS_OPTIONS)
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         # The bundle path is where the Dockerfile's runtime stage installs the RDS CA bundle.
@@ -73,14 +76,14 @@ class TestSettingsProductionRequirements(unittest.TestCase):
 
     def test_database_keeps_libpq_default_in_debug(self) -> None:
         # Dev and E2E use the compose Postgres, which has no TLS and no CA bundle.
-        result = _run_settings("print(settings.DATABASES['default']['OPTIONS'])", DEBUG="1")
+        result = _run_settings(_PRINT_TLS_OPTIONS, DEBUG="1")
 
         self.assertEqual(result.returncode, 0, msg=result.stderr)
         self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'prefer'}")
 
     def test_database_sslmode_and_root_cert_come_from_env(self) -> None:
         result = _run_settings(
-            "print(settings.DATABASES['default']['OPTIONS'])",
+            _PRINT_TLS_OPTIONS,
             DATABASE_SSLMODE="verify-full",
             DATABASE_SSLROOTCERT="/etc/ssl/rds.pem",
         )
@@ -93,7 +96,7 @@ class TestSettingsProductionRequirements(unittest.TestCase):
 
     def test_database_url_query_overrides_sslmode_default(self) -> None:
         result = _run_settings(
-            "print(settings.DATABASES['default']['OPTIONS'])",
+            _PRINT_TLS_OPTIONS,
             drop=("DATABASE_HOST",),
             DATABASE_URL="postgres://u:p@db.example.internal:5432/astra?sslmode=verify-ca",
         )
