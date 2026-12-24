@@ -124,7 +124,7 @@ clients (`infra/systemd/Caddyfile.j2`):
     session cookie, gets an empty 503 with `Retry-After` before any work is done. Without the header nothing
     is dropped. These 503s show in Caddy's access log only.
   - In each worker, at most 2 of the 4 threads may serve anonymous requests that need FreeIPA. Another one
-    waits `FREEIPA_ANONYMOUS_WAIT_SECONDS` (2) and is then answered 503
+    waits `FREEIPA_ANONYMOUS_WAIT_SECONDS` (1) and is then answered 503
     (`astra.freeipa.anonymous_cap_exhausted`). Signed-in users and management commands are not capped.
   - Workers restart after about 10000 requests (`max_requests` in `gunicorn.conf.py`); `--memory` is the
     backstop for growth.

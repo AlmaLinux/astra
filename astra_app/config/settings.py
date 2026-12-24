@@ -669,11 +669,12 @@ FREEIPA_REQUEST_TIMEOUT_SECONDS = _env_int("FREEIPA_REQUEST_TIMEOUT_SECONDS", de
 # Overload limits. All fit inside the 30 s the proxy gives a read or sign-in request once it has sent it
 # to the app (response_header_timeout in Caddyfile.j2; Cloudflare's 100 s is longer): after that the client
 # has an error while the thread works on. A FreeIPA call takes up to 13 s (the two timeouts above), so:
-# - an anonymous request is dropped after queueing 5 s, which with the slot wait and one call is 20 s;
+# - an anonymous request is dropped after queueing 5 s, which with the slot wait and one call is 19 s;
 # - a signed-in one after 15 s, which with one call is 28 s.
 # The slot wait is how long an anonymous request waits for the per-worker FreeIPA cap (core.freeipa.client)
-# before it is refused: long enough to ride out a burst of logins while FreeIPA is healthy.
-FREEIPA_ANONYMOUS_WAIT_SECONDS = _env_float("FREEIPA_ANONYMOUS_WAIT_SECONDS", default=2.0)
+# before it is refused. A waiting request holds a thread too, so it is only long enough to ride out a burst
+# of logins while FreeIPA is healthy: longer waits take threads from signed-in users while it is slow.
+FREEIPA_ANONYMOUS_WAIT_SECONDS = _env_float("FREEIPA_ANONYMOUS_WAIT_SECONDS", default=1.0)
 REQUEST_QUEUE_MAX_SECONDS = _env_int("REQUEST_QUEUE_MAX_SECONDS", default=5)
 REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS = _env_int("REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS", default=15)
 
