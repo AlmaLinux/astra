@@ -93,6 +93,20 @@ class AnonymousFreeIPACapTests(TestCase):
         # A refusal says nothing about FreeIPA's health.
         self.assertFalse(freeipa_breaker.is_open())
 
+    def test_a_full_cap_is_an_error_once_per_window(self) -> None:
+        def view() -> None:
+            with self.assertRaises(FreeIPAUnavailableError):
+                _rpc(lambda: None)
+
+        with _hanging_anonymous_requests(), self.assertLogs("core.backends", level="WARNING") as logs:
+            for _ in range(3):
+                self.assertEqual(_web_request(view).status_code, 503)
+
+        refusals = [
+            r.levelname for r in logs.records if getattr(r, "event", "") == "astra.freeipa.anonymous_cap_exhausted"
+        ]
+        self.assertEqual(refusals, ["ERROR", "WARNING", "WARNING"])
+
     def test_signed_in_requests_and_commands_are_not_capped(self) -> None:
         calls: list[str] = []
 

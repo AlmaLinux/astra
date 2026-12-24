@@ -78,7 +78,13 @@ def _take_anonymous_slot() -> None:
             state.holds_slot = True
             return
         state.refused = True
-        logger.warning(
+        # Imported here because it loads models, and this module is also imported before Django is set up.
+        from core.rate_limit import claim_once
+
+        # An error once an hour, so a person hears of it: FreeIPA answering slowly opens no circuit breaker.
+        first = claim_once("freeipa.anonymous_cap.alerted", ttl_seconds=60 * 60)
+        logger.log(
+            logging.ERROR if first else logging.WARNING,
             "astra.freeipa.anonymous_cap_exhausted",
             extra={"event": "astra.freeipa.anonymous_cap_exhausted", "component": "freeipa", "outcome": "refused"},
         )

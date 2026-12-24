@@ -246,8 +246,9 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual(owner, 200)
         self.assertEqual(still_blocked, 429)
         self.assertEqual(reopened, 200)
-        events = [getattr(record, "event", "") for record in logs.records]
-        self.assertEqual(events.count("astra.security.auth.account_daily_budget_exhausted"), 1)
+        daily = [r.levelname for r in logs.records if r.event == "astra.security.auth.account_daily_budget_exhausted"]
+        # Once per window, and an error: the account's owner is being kept out.
+        self.assertEqual(daily, ["ERROR"])
 
     def test_a_device_cookie_gets_one_failure_past_the_account_block(self) -> None:
         # A stolen cookie must not let guesses through without limit either.
@@ -287,9 +288,11 @@ class PasswordGuessBudgetTests(TestCase):
             for index in range(10):
                 self._login(f"user{index}", ip="203.0.113.5")
 
-        events = [getattr(record, "event", "") for record in logs.records]
-        self.assertEqual(events.count("astra.security.auth.account_budget_exhausted"), 1)
-        self.assertEqual(events.count("astra.security.auth.client_budget_exhausted"), 1)
+        events = [(getattr(record, "event", ""), record.levelname) for record in logs.records]
+        # Ordinary typos trip these two, so they stay warnings.
+        self.assertEqual(events.count(("astra.security.auth.account_budget_exhausted", "WARNING")), 1)
+        self.assertEqual(events.count(("astra.security.auth.client_budget_exhausted", "WARNING")), 1)
+        self.assertNotIn("ERROR", [level for _, level in events])
 
     def test_password_change_failures_share_the_account_budget(self) -> None:
         new_password = "N3w-Correct-Horse-Battery"

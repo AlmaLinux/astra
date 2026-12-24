@@ -115,7 +115,7 @@ def count_untrusted_mail() -> None:
     threshold = settings.MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD
     # The upsert hands each count to one caller, so exactly one of them sees the threshold.
     if count_request(scope="mail.untrusted_volume", key_parts=[], window_seconds=60 * 60) == threshold:
-        logger.warning(
+        logger.error(
             "High volume of mail caused by untrusted users",
             extra={
                 "event": "astra.security.mail.untrusted_volume_high",

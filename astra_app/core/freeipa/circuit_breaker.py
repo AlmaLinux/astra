@@ -40,7 +40,10 @@ class _CircuitBreaker:
 
     def _log_transition(self, *, from_state: str, to_state: str, failure_count: int) -> None:
         cooldown_seconds = self.cooldown_seconds()
-        logger.warning(
+        # Only the start of an outage is an error: every failed probe reopens the breaker while it lasts.
+        level = logging.ERROR if (from_state, to_state) == ("closed", "open") else logging.WARNING
+        logger.log(
+            level,
             "astra.freeipa.circuit_breaker.transition breaker_name=%s from_state=%s to_state=%s failure_count=%d cooldown_seconds=%d",
             self.name,
             from_state,

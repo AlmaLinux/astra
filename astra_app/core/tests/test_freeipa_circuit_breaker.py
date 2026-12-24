@@ -5,7 +5,7 @@ from unittest.mock import patch
 import requests
 from django.conf import settings
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from core.cache_tools import state_cache
@@ -101,15 +101,15 @@ class FreeIPACircuitBreakerTests(TestCase):
                 "core.freeipa.group.with_freeipa_service_client_retry",
                 side_effect=requests.exceptions.ConnectionError("transient network failure"),
             ),
-            patch("core.freeipa.circuit_breaker.logger.warning") as warning_mock,
+            patch("core.freeipa.circuit_breaker.logger.log") as log_mock,
         ):
             for _ in range(threshold):
                 with self.assertRaises(FreeIPAUnavailableError):
                     get_freeipa_group_for_elections(cn="elections-voters", require_fresh=True)
 
         transition_call = None
-        for call in warning_mock.call_args_list:
-            message = str(call.args[0]) if call.args else ""
+        for call in log_mock.call_args_list:
+            message = str(call.args[1]) if len(call.args) > 1 else ""
             if "astra.freeipa.circuit_breaker.transition" in message:
                 transition_call = call
                 break
@@ -142,6 +142,27 @@ class FreeIPACircuitBreakerHalfOpenTests(TestCase):
     def _after(seconds: int):  # noqa: ANN205
         real_time = time.time
         return patch("core.freeipa.circuit_breaker.time.time", side_effect=lambda: real_time() + seconds + 1)
+
+    @override_settings(FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES=1, FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS=0)
+    def test_only_the_start_of_an_outage_is_an_error(self) -> None:
+        # Failed probes reopen the breaker every cooldown for as long as the outage lasts.
+        self.addCleanup(freeipa_breaker.reset)
+
+        with self.assertLogs("core.backends", level="WARNING") as logs:
+            freeipa_breaker.record_failure()
+            for _ in range(2):
+                self.assertTrue(freeipa_breaker.allow_request())
+                freeipa_breaker.record_failure()
+            self.assertTrue(freeipa_breaker.allow_request())
+            freeipa_breaker.reset()
+            freeipa_breaker.record_failure()
+
+        opened = ("ERROR", "closed", "open")
+        probe = [("WARNING", "open", "half_open"), ("WARNING", "half_open", "open")]
+        self.assertEqual(
+            [(record.levelname, record.from_state, record.to_state) for record in logs.records],
+            [opened, *probe, *probe, ("WARNING", "open", "half_open"), ("WARNING", "open", "closed"), opened],
+        )
 
     def test_open_breaker_survives_the_default_cache_culling(self) -> None:
         self._open_breaker()

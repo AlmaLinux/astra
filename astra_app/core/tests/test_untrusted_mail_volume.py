@@ -80,7 +80,7 @@ class UntrustedMailVolumeTests(TestCase):
 
         with self.assertLogs("core.rate_limit", level="WARNING") as logs:
             self.assertEqual(self._change_email("new@example.org"), 200)
-        self.assertEqual([record.event for record in logs.records], [_ALERT])
+        self.assertEqual([(record.event, record.levelname) for record in logs.records], [(_ALERT, "ERROR")])
 
         with self.assertNoLogs("core.rate_limit", level="WARNING"):
             self.assertEqual(self._request_reset("resetter"), 200)

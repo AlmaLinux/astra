@@ -324,7 +324,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 )
                 # Once per window, so an attack does not flood the alert channel.
                 if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
-                    logger.warning(
+                    logger.error(
                         "Site-wide registration cap reached",
                         extra={
                             "event": "astra.security.registration.global_cap_exhausted",

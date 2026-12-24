@@ -380,7 +380,7 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(ipa_client.stageuser_add.call_count, 2)
         self.assertEqual(queue_email_mock.call_count, 2)
         trips = [r for r in logs.records if r.event == "astra.security.registration.global_cap_exhausted"]
-        self.assertEqual(len(trips), 1)
+        self.assertEqual([record.levelname for record in trips], ["ERROR"])
 
     def _register_as(self, username: str, email: str, address: str) -> int:
         return self.client.post(

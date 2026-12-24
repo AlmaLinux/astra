@@ -275,6 +275,7 @@ class _FailureBudget:
     # protecting it must too, and so must their blocks: a fixed one admits a second burst while
     # FreeIPA is still counting the first.
     sliding: bool = False
+    alert_level: int = logging.WARNING
 
     def charge(self) -> int:
         return count_request(
@@ -307,7 +308,8 @@ class _FailureBudget:
         else:
             newly_blocked = claim_once(marker, ttl_seconds=self.window_seconds)
         if newly_blocked:
-            logger.warning(
+            logger.log(
+                self.alert_level,
                 "Password-guess budget exhausted",
                 extra={"event": self.alert_event, "component": "auth", "subject_hash": _hash(self.key)},
             )
@@ -357,6 +359,8 @@ def _account_budgets(uid: str) -> list[_FailureBudget]:
             limit=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT,
             window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS,
             alert_event="astra.security.auth.account_daily_budget_exhausted",
+            # Someone is being kept out for a day, which typos alone do not cause.
+            alert_level=logging.ERROR,
         ),
     ]
 
