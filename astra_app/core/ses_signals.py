@@ -8,6 +8,7 @@ from django.conf import settings
 from django.core.mail import EmailMessage as DjangoEmailMessage
 from django.db import IntegrityError, transaction
 from django.dispatch import receiver
+from django_ses.models import BlacklistedEmail
 from django_ses.signals import (
     bounce_received,
     click_received,
@@ -17,12 +18,14 @@ from django_ses.signals import (
     open_received,
     send_received,
 )
+from django_ses.utils import get_bounce_reason, get_permanent_bounced_recipients_from_bounce_obj
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email as PostOfficeEmail
 from post_office.models import Log as PostOfficeLog
 from post_office.models import RecipientDeliveryStatus
 
 from core.logging_extras import current_exception_log_fields
+from core.mail_backends import COMPLAINT_REASON
 from core.models import SESEmailCorrelationAttempt
 from core.text import normalize_str
 
@@ -625,6 +628,13 @@ def handle_ses_bounce_received(
     **kwargs: object,
 ) -> None:
     bounce_info = bounce_obj or {}
+    # django-ses keeps a row's first reason. A bounce must replace a complaint, or password
+    # resets would keep going to an address that does not take mail.
+    for recipient in get_permanent_bounced_recipients_from_bounce_obj(bounce_info):
+        BlacklistedEmail.objects.filter(
+            COMPLAINT_REASON, email=normalize_str(recipient.get("emailAddress")).lower()
+        ).update(reason=get_bounce_reason(bounce_info, recipient))
+
     bounced_recipients = bounce_info.get("bouncedRecipients", [])
     bounce_kind = "/".join(
         str(bounce_info[key]).strip() for key in ("bounceType", "bounceSubType") if bounce_info.get(key)

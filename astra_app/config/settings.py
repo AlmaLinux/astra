@@ -1130,8 +1130,10 @@ SES_EVENT_WEBHOOK_RATE_LIMIT_WINDOW_SECONDS = _env_int("SES_EVENT_WEBHOOK_RATE_L
 
 # Optional blacklisting behavior: when enabled, bounce/complaint signals will
 # add recipients to django_ses.BlacklistedEmail and the SES backend will avoid
-# sending to them.
-AWS_SES_USE_BLACKLIST = _env_bool("AWS_SES_USE_BLACKLIST", default=not DEBUG)
+# sending to them. Astra's backend applies the list itself, since it lets password resets
+# through after a complaint; django-ses's own filter would drop those too.
+SES_BLACKLIST_ENABLED = _env_bool("AWS_SES_USE_BLACKLIST", default=not DEBUG)
+AWS_SES_USE_BLACKLIST = False
 AWS_SES_ADD_BOUNCE_TO_BLACKLIST = _env_bool("AWS_SES_ADD_BOUNCE_TO_BLACKLIST", default=not DEBUG)
 AWS_SES_ADD_COMPLAINT_TO_BLACKLIST = _env_bool("AWS_SES_ADD_COMPLAINT_TO_BLACKLIST", default=not DEBUG)
 

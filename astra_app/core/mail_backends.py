@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from email.message import Message, MIMEPart
+from email.utils import parseaddr
 from typing import override
 
 import django_ses
@@ -9,7 +10,8 @@ from django.conf import settings
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.core.mail.backends.base import BaseEmailBackend
 from django.core.mail.backends.smtp import EmailBackend as SMTPBackend
-from django_ses.utils import filter_blacklisted_recipients
+from django.db.models import Q
+from django_ses.models import BlacklistedEmail
 
 
 def nest_inline_images(message: EmailMessage) -> None:
@@ -68,15 +70,39 @@ class BlacklistedRecipientsError(Exception):
     pass
 
 
+# Marks mail that may still reach an address blacklisted for a complaint. Removed before sending.
+SEND_DESPITE_COMPLAINT_HEADER = "X-Astra-Send-Despite-Complaint"
+
+# django-ses writes the event name as the reason's first line. A row with any other reason, or none,
+# counts as a bounce.
+COMPLAINT_REASON = Q(reason="Complaint") | Q(reason__startswith="Complaint\n")
+
+
+def _deliverable(addresses: list[str], *, despite_complaint: bool) -> list[str]:
+    blacklist = BlacklistedEmail.objects.all()
+    if despite_complaint:
+        blacklist = blacklist.exclude(COMPLAINT_REASON)
+    by_address = {address: parseaddr(address)[1].lower() for address in addresses}
+    blocked = set(blacklist.filter(email__in=by_address.values()).values_list("email", flat=True))
+    return [address for address in addresses if by_address[address] not in blocked]
+
+
 class SESEmailBackend(RelatedInlineImagesMixin, django_ses.SESBackend):
     @override
     def send_messages(self, email_messages: Sequence[EmailMessage]) -> int:
-        # django-ses drops blacklisted addresses and sends to the rest (or skips the
-        # message when none are left), so post_office would log it as sent although
-        # the addressee never gets it. Raising makes post_office record it as failed
-        # (send_queued_mail then stops retrying it). Blacklisted CC/BCC are just dropped.
-        if settings.AWS_SES_USE_BLACKLIST:
-            for message in email_messages:
-                if len(filter_blacklisted_recipients(message.to)) < len(message.to):
-                    raise BlacklistedRecipientsError(f"Blacklisted recipients: {', '.join(message.to)}")
+        for message in email_messages:
+            despite_complaint = SEND_DESPITE_COMPLAINT_HEADER in message.extra_headers
+            # A new dict: this one is the queued Email's own, which a retry reads again.
+            message.extra_headers = {
+                name: value for name, value in message.extra_headers.items() if name != SEND_DESPITE_COMPLAINT_HEADER
+            }
+            if not settings.SES_BLACKLIST_ENABLED:
+                continue
+            # Sending to whoever is left would let post_office log a mail as sent although the
+            # addressee never gets it. Raising makes it record a failure (send_queued_mail then
+            # stops retrying it). Blacklisted CC/BCC are just dropped.
+            if len(_deliverable(message.to, despite_complaint=despite_complaint)) < len(message.to):
+                raise BlacklistedRecipientsError(f"Blacklisted recipients: {', '.join(message.to)}")
+            message.cc = _deliverable(message.cc, despite_complaint=despite_complaint)
+            message.bcc = _deliverable(message.bcc, despite_complaint=despite_complaint)
         return super().send_messages(email_messages)

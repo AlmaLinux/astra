@@ -403,6 +403,7 @@ def queue_templated_email(
     priority: MailPriority | None = None,
     expires_at: datetime.datetime | None = None,
     commit: bool = True,
+    headers: Mapping[str, str] | None = None,
 ) -> Email:
     """Queue an EmailTemplate with inline_image support and storage-backed images.
 
@@ -445,6 +446,7 @@ def queue_templated_email(
         priority=priority,
         expires_at=expires_at,
         commit=commit,
+        headers=headers,
     )
 
     # Record the template name and context for de-duplication lookups. Not via
@@ -522,6 +524,7 @@ def queue_composed_email(
     priority: MailPriority | None = None,
     expires_at: datetime.datetime | None = None,
     commit: bool = True,
+    headers: Mapping[str, str] | None = None,
 ) -> Email:
     """Queue operator/template-composed email through the SSOT pipeline.
 
@@ -559,9 +562,9 @@ def queue_composed_email(
         rendered_text = render_template_string(text_source, rendered_context, autoescape=False)
         rendered_html = _inline_css(html_template.render(rendered_context))
 
-        headers: dict[str, str] | None = None
+        message_headers = dict(headers or {})
         if reply_to:
-            headers = {"Reply-To": ", ".join(reply_to)}
+            message_headers["Reply-To"] = ", ".join(reply_to)
 
         # create() rather than send(): send() rejects commit=False with
         # priority='now' and would dispatch before inline images are linked.
@@ -573,7 +576,7 @@ def queue_composed_email(
             subject=rendered_subject,
             message=rendered_text,
             html_message=rendered_html,
-            headers=headers,
+            headers=message_headers or None,
             priority=None if settings.DEBUG else priority,
             expires_at=expires_at,
             render_on_delivery=False,

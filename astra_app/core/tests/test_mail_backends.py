@@ -7,10 +7,13 @@ from django.core.files.base import ContentFile
 from django.core.mail.backends.locmem import EmailBackend as LocmemBackend
 from django.test import TestCase, override_settings
 from django_ses.models import BlacklistedEmail
+from django_ses.signals import bounce_received, complaint_received
 from post_office.models import STATUS, Email
 
 from core.mail_backends import RelatedInlineImagesMixin
+from core.password_reset import send_password_reset_email
 from core.templated_email import queue_composed_email
+from core.tests.utils_test_data import ensure_email_templates, make_freeipa_user, patch_freeipa_users
 
 # Minimal valid 1x1 PNG for MIME type detection in inline-image rendering.
 _PNG_BYTES = (
@@ -87,7 +90,89 @@ class RelatedInlineImagesTests(TestCase):
         self.assertEqual(_tree(message), ("multipart/alternative", ["text/plain", "text/html"]))
 
 
-@override_settings(AWS_SES_USE_BLACKLIST=True)
+@override_settings(
+    SES_BLACKLIST_ENABLED=True, AWS_SES_ADD_COMPLAINT_TO_BLACKLIST=True, AWS_SES_ADD_BOUNCE_TO_BLACKLIST=True
+)
+class SESPasswordResetAfterComplaintTests(TestCase):
+    _ADDRESS = "alice@example.com"
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        ensure_email_templates()
+
+    def setUp(self) -> None:
+        session_patcher = patch("django_ses.boto3.Session")
+        self.ses_client = session_patcher.start().return_value.client.return_value
+        self.ses_client.send_email.return_value = {"MessageId": "ses-id", "ResponseMetadata": {"RequestId": "req"}}
+        self.ses_client.get_account.return_value = {"SendQuota": {"MaxSendRate": 14}}
+        self.addCleanup(session_patcher.stop)
+
+    def _complain(self) -> None:
+        complaint_received.send(
+            sender=self.__class__,
+            mail_obj={},
+            complaint_obj={"complainedRecipients": [{"emailAddress": self._ADDRESS}]},
+            raw_message=b"{}",
+        )
+
+    def _bounce(self) -> None:
+        bounce_received.send(
+            sender=self.__class__,
+            mail_obj={},
+            bounce_obj={
+                "bounceType": "Permanent",
+                "bouncedRecipients": [{"emailAddress": self._ADDRESS.upper(), "status": "5.1.1"}],
+            },
+            raw_message=b"{}",
+        )
+
+    def _dispatch_password_reset(self) -> Email:
+        with patch_freeipa_users(make_freeipa_user("alice", email=self._ADDRESS)):
+            send_password_reset_email(username="alice", email=self._ADDRESS, last_password_change="")
+        email = Email.objects.get()
+        email.backend_alias = "ses"
+        email.dispatch(log_level=2)
+        return email
+
+    def _other_mail_status(self) -> int:
+        email = Email.objects.create(
+            from_email="noreply@example.com", to=[self._ADDRESS], subject="Hi", message="Hi", backend_alias="ses"
+        )
+        email.dispatch(log_level=2)
+        return email.status
+
+    def test_after_a_complaint_only_the_password_reset_is_sent(self) -> None:
+        self._complain()
+
+        reset = self._dispatch_password_reset()
+
+        self.assertEqual(reset.status, STATUS.sent)
+        # The marker that lets it through is for our backend, not for the recipient.
+        raw = self.ses_client.send_email.call_args.kwargs["Content"]["Raw"]["Data"]
+        self.assertNotIn(b"X-Astra", raw)
+        self.assertEqual(self._other_mail_status(), STATUS.failed)
+        self.ses_client.send_email.assert_called_once()
+
+    def test_a_bounce_stops_the_password_reset_too(self) -> None:
+        for events in ((self._bounce,), (self._complain, self._bounce), (self._bounce, self._complain)):
+            with self.subTest(events=[event.__name__ for event in events]):
+                BlacklistedEmail.objects.all().delete()
+                Email.objects.all().delete()
+                for event in events:
+                    event()
+
+                self.assertEqual(self._dispatch_password_reset().status, STATUS.failed)
+        self.ses_client.send_email.assert_not_called()
+
+    def test_an_entry_without_a_reason_is_treated_as_a_bounce(self) -> None:
+        BlacklistedEmail.objects.create(email=self._ADDRESS)
+
+        self.assertEqual(self._dispatch_password_reset().status, STATUS.failed)
+        self.ses_client.send_email.assert_not_called()
+
+
+@override_settings(SES_BLACKLIST_ENABLED=True)
 class SESBlacklistTests(TestCase):
     def setUp(self) -> None:
         BlacklistedEmail.objects.create(email="blocked@example.com")

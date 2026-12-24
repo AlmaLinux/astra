@@ -10,6 +10,7 @@ from core.email_context import token_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import normalize_freeipa_name
 from core.logging_extras import auth_log_extra, current_exception_log_fields
+from core.mail_backends import SEND_DESPITE_COMPLAINT_HEADER
 from core.public_urls import build_public_absolute_url
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
@@ -81,6 +82,9 @@ def send_password_reset_email(
             ),
         },
         priority="high",
+        # Whoever marked one of our mails as spam (perhaps a flood a stranger requested) must not
+        # lose the way back into their account. A bounced address still gets nothing.
+        headers={SEND_DESPITE_COMPLAINT_HEADER: "1"},
         # A reset mail that waited out an outage is worthless once its link has expired.
         expires_at=timezone.now() + datetime.timedelta(seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS),
     )
