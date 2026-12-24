@@ -25,6 +25,7 @@ from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, A
 from core.rate_limit import allow_request
 from core.tests.utils_test_data import FAR_FUTURE
 from core.tokens import (
+    read_browser_approval_token,
     read_password_reset_token,
     read_registration_activation_token,
     read_settings_email_validation_token,
@@ -69,6 +70,13 @@ class AuthProfileResetCommandTests(TestCase):
         routes["register_activate"] = {
             "route": reverse("register-activate"),
             "payload": read_registration_activation_token(register_activate_token),
+        }
+
+        browser_approval_route = str(routes["browser_approval_confirm"])
+        browser_approval_token = unquote(browser_approval_route.split("token=", 1)[1])
+        routes["browser_approval_confirm"] = {
+            "route": reverse("browser-approval-confirm"),
+            "payload": read_browser_approval_token(browser_approval_token),
         }
 
         return {
