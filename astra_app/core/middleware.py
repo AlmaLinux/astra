@@ -309,7 +309,7 @@ class StaleRequestMiddleware:
 
         response = HttpResponse(status=503)
         response["Retry-After"] = str(settings.REQUEST_QUEUE_MAX_SECONDS)
-        return response
+        return _without_django_error_log(response)
 
     @staticmethod
     def _waited_too_long(request: HttpRequest) -> bool:
@@ -601,7 +601,7 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
             return None
 
         logger.warning(
-            "FreeIPA unavailable during request path=%s",
+            "FreeIPA unavailable during request path=%s event=astra.freeipa.unavailable",
             redact_url_secrets(request.path),
             exc_info=False,
             extra={
@@ -615,9 +615,20 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
         return _freeipa_unavailable_response(request)
 
 
+def _without_django_error_log(response: HttpResponse) -> HttpResponse:
+    """Mark a 503 sent on purpose as already logged.
+
+    `django.request` logs every 5xx as an error, so a flood would raise one alert per refused request.
+    """
+    response._has_been_logged = True
+    return response
+
+
 def _freeipa_unavailable_response(request: HttpRequest) -> HttpResponse:
     if _wants_json_response(request):
-        return json_error("AlmaLinux Accounts is temporarily unavailable. Please try again later.", status=503)
+        return _without_django_error_log(
+            json_error("AlmaLinux Accounts is temporarily unavailable. Please try again later.", status=503)
+        )
 
     html = (
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
@@ -628,4 +639,4 @@ def _freeipa_unavailable_response(request: HttpRequest) -> HttpResponse:
         "<p>AlmaLinux Accounts is temporarily unavailable. Please try again later.</p>"
         "</main></body></html>"
     )
-    return HttpResponse(html, status=503)
+    return _without_django_error_log(HttpResponse(html, status=503))

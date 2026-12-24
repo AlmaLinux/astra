@@ -4,6 +4,7 @@ Anonymous requests may only hold a few of a worker's threads in FreeIPA, and a r
 too long for a thread is dropped before any work is done for it.
 """
 
+import contextlib
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -13,7 +14,7 @@ from django.conf import settings
 from django.db import connections
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
-from django.urls import reverse
+from django.urls import path, reverse
 
 from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.client import (
@@ -201,6 +202,63 @@ class AnonymousFreeIPACapTests(TestCase):
             response = self.client.post(reverse("login"), {"username": "alice@example.org", "password": "secret"})
 
         self.assertEqual(response.status_code, 503)
+
+
+def _swallowing_view(_request: HttpRequest) -> HttpResponse:
+    with contextlib.suppress(FreeIPAUnavailableError):
+        _rpc(lambda: None)
+    return HttpResponse("no such account")
+
+
+def _outage_view(_request: HttpRequest) -> HttpResponse:
+    raise FreeIPAUnavailableError("FreeIPA is down")
+
+
+def _other_503_view(_request: HttpRequest) -> HttpResponse:
+    return HttpResponse(status=503)
+
+
+urlpatterns = [
+    path("swallowing/", _swallowing_view),
+    path("outage/", _outage_view),
+    path("other/", _other_503_view),
+]
+
+
+@override_settings(
+    ROOT_URLCONF=__name__,
+    MIDDLEWARE=[
+        "core.middleware.StaleRequestMiddleware",
+        "core.middleware.FreeIPAUnavailableMiddleware",
+        "core.middleware.FreeIPAServiceClientReuseMiddleware",
+    ],
+    FREEIPA_ANONYMOUS_WAIT_SECONDS=0.05,
+)
+class DeliberateRefusalLogTests(TestCase):
+    """Django logs every 503 as an error, which under a flood would be an alert per refused request."""
+
+    def test_a_dropped_stale_request_is_not_a_django_error(self) -> None:
+        with self.assertNoLogs("django.request"):
+            response = self.client.get("/other/", headers={"X-Request-Start": "1000"})
+
+        self.assertEqual(response.status_code, 503)
+
+    def test_a_full_cap_refusal_is_not_a_django_error(self) -> None:
+        with _hanging_anonymous_requests(), self.assertNoLogs("django.request"):
+            response = self.client.get("/swallowing/")
+
+        self.assertEqual(response.status_code, 503)
+
+    def test_a_freeipa_outage_is_logged_once_by_its_own_event(self) -> None:
+        with self.assertNoLogs("django.request"), self.assertLogs("core.middleware", level="WARNING") as logs:
+            response = self.client.get("/outage/")
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual([r.event for r in logs.records], ["astra.freeipa.unavailable"])
+
+    def test_other_server_errors_are_still_logged(self) -> None:
+        with self.assertLogs("django.request", level="ERROR"):
+            self.client.get("/other/")
 
 
 @override_settings(REQUEST_QUEUE_MAX_SECONDS=5, REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS=15)
