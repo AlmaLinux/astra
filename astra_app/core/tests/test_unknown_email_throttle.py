@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from typing import override
 from unittest.mock import patch
 
+from django.conf import settings
 from django.http import HttpResponse
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -115,7 +116,8 @@ class UnknownEmailIsChargedLikeAKnownOneTests(_PasswordEndpointTestCase):
                 unknown = self._attempts(send, _UNKNOWN_EMAIL, ips, known=False)
 
                 self.assertEqual(known, unknown)
-                self.assertEqual([status for status, _text in known].count(429), 1)
+                refused = len(ips) - settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT
+                self.assertEqual([status for status, _text in known].count(429), refused)
                 self.clear_budgets()
 
     def test_five_tries_from_one_client_then_one_from_another_look_the_same(self) -> None:

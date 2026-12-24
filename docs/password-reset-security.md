@@ -44,8 +44,9 @@ before touching the password, is not possible with FreeIPA.
   does not buy fresh budgets.
 - When the account has OTP, each confirm POST also draws on the shared password-guess budget
   (`core.auth_throttle.password_guess_rate_limit_error`), and a wrong OTP is recorded as a failed password
-  attempt. The account budget (5 per 60 seconds by default) stays below FreeIPA's lockout threshold of 6 failed
-  attempts, so this flow cannot be used to lock the account out, and OTP guessing is bounded. The day-long
+  attempt. The account budget (4 per 75 seconds by default, then one more from the owner's trusted device) stays
+  below FreeIPA's lockout threshold of 6 failed attempts, so this flow cannot be used to lock the account out,
+  and OTP guessing is bounded. The day-long
   account block (30 wrong passwords in 24 hours) does not refuse the reset: only the mailbox owner holds a
   link, and strangers must not be able to keep the owner out.
 - A completed reset ends that block: it clears the account's per-minute and daily failure counts and blocks

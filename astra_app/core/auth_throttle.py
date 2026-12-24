@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 _CLIENT_SCOPE = "auth.client_failures"
 _ACCOUNT_SCOPE = "auth.account_failures"
 _ACCOUNT_DAILY_SCOPE = "auth.account_failures_daily"
-_DEVICE_SCOPE = "auth.device_failures"
-_ACCOUNT_SCOPES = (_ACCOUNT_SCOPE, _ACCOUNT_DAILY_SCOPE)
+_BLOCKED_DEVICE_SCOPE = "auth.blocked_device_failures"
+_ACCOUNT_SCOPES = (_ACCOUNT_SCOPE, _ACCOUNT_DAILY_SCOPE, _BLOCKED_DEVICE_SCOPE)
 _FREEIPA_CLIENT_SCOPE = "freeipa.anonymous"
 _FREEIPA_USER_SCOPE = "freeipa.user"
 _FREEIPA_GLOBAL_SCOPE = "freeipa.anonymous_global"
@@ -94,20 +94,20 @@ def password_guess_rate_limit_error(
 
     `signed_in` is for re-checking the session user's own password: the session already names the
     account, so the client's budget, which strangers on the same address can spend, does not refuse
-    it. The account and device budgets still bound the guesses.
+    it. The account's budgets still bound the guesses.
 
     `ignore_daily_block` is for the password reset, whose link only the mailbox owner holds: the
     day-long block that strangers can renew does not refuse it, but its guesses are still counted.
-    The per-minute block stays, since it is what keeps FreeIPA's own lockout from being reached.
+    The short block stays, since it is what keeps FreeIPA's own lockout from being reached.
 
     Every endpoint that sends a password to FreeIPA shares these buckets: FreeIPA's lockout counts
     failed checks from all of them, so separate budgets would let one client make more guesses or
     lock the account. `uid` must come from `canonical_login_uid` (or the session user).
 
     Three budgets apply: the client's failures across all usernames (waived for a trusted device of
-    this account), the account's failures across all clients (waived for a trusted device too, which
-    has its own), and this client's attempts at this account. The account and device budgets are charged here, before the FreeIPA call, so
-    checks in flight together cannot overshoot them. The charge is kept when the caller reports a
+    this account), the account's failures across all clients (see `_reserve_guesses`), and this
+    client's attempts at this account. The account's budgets are charged here, before the FreeIPA
+    call, so checks in flight together cannot overshoot them. The charge is kept when the caller reports a
     wrong password with `record_password_failure` and refunded at the end of the request otherwise
     (`PasswordGuessReservationMiddleware`).
     """
@@ -116,8 +116,7 @@ def password_guess_rate_limit_error(
         if client_error is not None:
             return client_error
 
-    blocking_scopes = (_ACCOUNT_SCOPE,) if ignore_daily_block else _ACCOUNT_SCOPES
-    if _account_blocked(request, uid, scopes=blocking_scopes) or not _reserve_guesses(request, uid):
+    if not _reserve_guesses(request, uid, ignore_daily_block=ignore_daily_block):
         emit_rate_limit_denial_log(
             request,
             endpoint=endpoint,
@@ -194,7 +193,7 @@ def client_budget_error(
     if uid is None:
         if _has_device_cookie(request):
             return None
-    elif _trusted_device(request, uid) is not None:
+    elif _is_trusted_device(request, uid):
         return None
     emit_rate_limit_denial_log(
         request, endpoint=endpoint, limit=spent.limit, window_seconds=spent.window_seconds, subject=""
@@ -270,7 +269,8 @@ class _FailureBudget:
     window_seconds: int
     alert_event: str
     # FreeIPA counts an account's failures in a window that restarts with each one, so budgets
-    # protecting it must too: a fixed window resets mid-burst and admits a second full budget.
+    # protecting it must too, and so must their blocks: a fixed one admits a second burst while
+    # FreeIPA is still counting the first.
     sliding: bool = False
 
     def charge(self) -> int:
@@ -286,9 +286,24 @@ class _FailureBudget:
 
         The block starts at the tripping failure, not at the window's start. FreeIPA keeps counting
         until a quiet interval passes, so a block that ended with the window would let guesses paced
-        just inside each window add up to its lockout anyway.
+        just inside each window add up to its lockout anyway. For the same reason a `sliding`
+        budget's block starts over at every further failure.
         """
-        if count >= self.limit and claim_once(_blocked_key(self.scope, self.key), ttl_seconds=self.window_seconds):
+        marker = _blocked_key(self.scope, self.key)
+        if count < self.limit and not (self.sliding and is_claimed(marker)):
+            return
+        if self.sliding:
+            # The marker is a counter row: a sliding hit extends it, and counts 1 when it is new.
+            hits = count_request(
+                scope=f"{self.scope}.blocked",
+                key_parts=[self.key],
+                window_seconds=self.window_seconds,
+                sliding=True,
+            )
+            newly_blocked = hits == 1
+        else:
+            newly_blocked = claim_once(marker, ttl_seconds=self.window_seconds)
+        if newly_blocked:
             logger.warning(
                 "Password-guess budget exhausted",
                 extra={"event": self.alert_event, "component": "auth", "subject_hash": _hash(self.key)},
@@ -316,16 +331,22 @@ def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
     return budgets
 
 
-def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
-    """The account's per-minute and daily budgets and, for a browser holding one of its device cookies, the device's."""
-    minute = {
-        "limit": settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
-        "window_seconds": settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
-        "alert_event": "astra.security.auth.account_budget_exhausted",
-        "sliding": True,
-    }
-    budgets = [
-        _FailureBudget(_ACCOUNT_SCOPE, uid, **minute),
+def _short_budget(scope: str, uid: str, *, limit: int) -> _FailureBudget:
+    """A budget that keeps the account below FreeIPA's own lockout."""
+    return _FailureBudget(
+        scope,
+        uid,
+        limit=limit,
+        window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
+        alert_event="astra.security.auth.account_budget_exhausted",
+        sliding=True,
+    )
+
+
+def _account_budgets(uid: str) -> list[_FailureBudget]:
+    """The account's short and daily budgets."""
+    return [
+        _short_budget(_ACCOUNT_SCOPE, uid, limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT),
         # Fixed window: a sliding one would let occasional typos over a month add up to a block.
         _FailureBudget(
             _ACCOUNT_DAILY_SCOPE,
@@ -335,10 +356,6 @@ def _account_budgets(request: HttpRequest, uid: str) -> list[_FailureBudget]:
             alert_event="astra.security.auth.account_daily_budget_exhausted",
         ),
     ]
-    device = _device(request, uid)
-    if device is not None:
-        budgets.append(_FailureBudget(_DEVICE_SCOPE, device.key, **minute))
-    return budgets
 
 
 def record_client_failure(request: HttpRequest) -> None:
@@ -358,16 +375,28 @@ def _reservations(request: HttpRequest) -> list[_Reservation]:
     return vars(request).setdefault("_password_guess_reservations", [])
 
 
-def _reserve_guesses(request: HttpRequest, uid: str) -> bool:
-    """Charge the account and device budgets for one password check about to be sent to FreeIPA.
+def _reserve_guesses(request: HttpRequest, uid: str, *, ignore_daily_block: bool) -> bool:
+    """Charge the account's budgets for one password check about to be sent to FreeIPA.
 
-    Returns False, holding nothing, when a budget is already spent by checks in flight. An account
-    whose block marker is set is not charged against it: only a valid device cookie got this far,
-    and it spends the device budget alone.
+    Returns False, holding nothing, when the check must be refused. A blocked budget is not
+    charged, and only the owner's trusted device gets past its block (a password reset too, past
+    the daily one). While the short block is on, all the account's trusted devices share a single
+    failure per window: any more could complete FreeIPA's count and lock the account for everyone.
     """
-    budgets = [
-        b for b in _account_budgets(request, uid) if b.scope == _DEVICE_SCOPE or not is_claimed(_blocked_key(b.scope, b.key))
-    ]
+    budgets: list[_FailureBudget] = []
+    for budget in _account_budgets(uid):
+        if not is_claimed(_blocked_key(budget.scope, budget.key)):
+            budgets.append(budget)
+        elif budget.scope == _ACCOUNT_DAILY_SCOPE and ignore_daily_block:
+            continue
+        elif not _is_trusted_device(request, uid):
+            return False
+        elif budget.scope == _ACCOUNT_SCOPE:
+            device_budget = _short_budget(_BLOCKED_DEVICE_SCOPE, uid, limit=1)
+            if is_claimed(_blocked_key(device_budget.scope, device_budget.key)):
+                return False
+            budgets.append(device_budget)
+
     reservations = _reservations(request)
     for budget in budgets:
         count = budget.charge()
@@ -387,26 +416,24 @@ def release_password_guess_reservations(request: HttpRequest) -> None:
 
 
 def record_password_failure(request: HttpRequest, uid: str) -> None:
-    """Count a wrong password for `uid` against the client, the account and, if any, the device.
+    """Count a wrong password for `uid` against the client and the account.
 
-    Settles the charges taken before the check; a budget that was not charged then (a caller
-    that does not pre-check) is charged now.
+    Settles the charges taken before the check; an account budget that was not charged then (it
+    was blocked, or the caller does not pre-check) is charged now.
     """
     record_client_failure(request)
     reservations = _reservations(request)
-    for budget in _account_budgets(request, uid):
+    for budget in _account_budgets(uid):
         reservation = next((r for r in reservations if r.budget == budget), None)
         if reservation is None:
             budget.settle_failure(budget.charge())
         else:
             reservations.remove(reservation)
             budget.settle_failure(reservation.count)
-
-
-@dataclass(frozen=True)
-class _Device:
-    key: str
-    last_password_change: str
+    # What is left is a trusted device's charge on a blocked account.
+    while reservations:
+        reservation = reservations.pop()
+        reservation.budget.settle_failure(reservation.count)
 
 
 def device_cookie_name(uid: str) -> str:
@@ -415,7 +442,7 @@ def device_cookie_name(uid: str) -> str:
 
 
 def set_device_cookie(response: HttpResponse, *, uid: str, last_password_change: str) -> None:
-    """Mark this browser as one `uid` has logged in from; `_trusted_device` honours it.
+    """Mark this browser as one `uid` has logged in from; `_is_trusted_device` honours it.
 
     Signed, bound to the uid and to the password it was issued under, so a password change
     revokes every device.
@@ -445,45 +472,24 @@ def _has_device_cookie(request: HttpRequest) -> bool:
     )
 
 
-def _device(request: HttpRequest, uid: str) -> _Device | None:
+def _is_trusted_device(request: HttpRequest, uid: str) -> bool:
+    """True if the browser holds a device cookie for `uid` issued under the account's current password."""
     raw = request.COOKIES.get(device_cookie_name(uid))
-    if not raw:
-        return None
-    payload = _device_token_payload(raw)
+    payload = _device_token_payload(raw) if raw else None
     if payload is None or payload.get("uid") != uid:
-        return None
-    return _Device(key=f"{uid}:{hashlib.sha256(raw.encode()).hexdigest()}", last_password_change=payload["lpc"])
-
-
-def _trusted_device(request: HttpRequest, uid: str) -> _Device | None:
-    """The browser's device cookie for `uid`, if it was issued under the account's current password."""
-    device = _device(request, uid)
-    if device is None:
-        return None
+        return False
     try:
         user = FreeIPAUser.get(uid, respect_privacy=False)
     except Exception:  # noqa: BLE001  fail closed; FreeIPAUser.get has already logged it
-        return None
-    if user is None or normalize_last_password_change(user.last_password_change) != device.last_password_change:
-        return None
-    return device
-
-
-def _account_blocked(request: HttpRequest, uid: str, *, scopes: tuple[str, ...] = _ACCOUNT_SCOPES) -> bool:
-    if not any(is_claimed(_blocked_key(scope, uid)) for scope in scopes):
         return False
-
-    # The owner's browser is let through on its own budget, so an attacker holding the account
-    # budget closed cannot lock the owner out of Astra.
-    device = _trusted_device(request, uid)
-    return device is None or is_claimed(_blocked_key(_DEVICE_SCOPE, device.key))
+    return user is not None and normalize_last_password_change(user.last_password_change) == payload["lpc"]
 
 
 def clear_account_block(uid: str, *, reason: str) -> None:
-    """Forget `uid`'s per-minute and daily failure counts and their blocks.
+    """Forget `uid`'s failure counts and their blocks.
 
     For when the owner is known to be at the keyboard (a completed password reset) or an admin
-    says so. Device budgets are left alone: they belong to a cookie, which a reset revokes anyway.
+    says so.
     """
     for scope in _ACCOUNT_SCOPES:
         clear_rate_limit(scope=scope, key_parts=[uid])

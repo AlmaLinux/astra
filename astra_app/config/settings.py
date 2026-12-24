@@ -735,17 +735,20 @@ AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_CLIENT_
 AUTH_RATE_LIMIT_NETWORK_MULTIPLIER = _env_int("AUTH_RATE_LIMIT_NETWORK_MULTIPLIER", default=5)
 # Password checks per account from all clients together. Each is charged before it is sent to
 # FreeIPA and refunded unless the password was wrong, so checks in flight together cannot overshoot.
-# FreeIPA's global password policy (the only one in production) locks an account for 600 s at
-# krbPwdMaxFailure=6 failures, and counts them until krbPwdFailureCountInterval=60 s pass without
-# another failure. So the limit is krbPwdMaxFailure - 1, and once spent the account is refused for
-# one full interval, which lets FreeIPA's own count reset before another guess is forwarded.
-# Keep both in step with `ipa pwpolicy-show`.
-AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT", default=5)
+# Once spent, the account is refused for one window, restarting at every further failure; only its
+# trusted devices get through, and between them may fail once more per window.
+# FreeIPA's own lockout (600 s, which no device gets past) must never be reached. Its global password
+# policy locks at krbPwdMaxFailure=6 failures and forgets them only once more than
+# krbPwdFailureCountInterval=60 s pass without one (in whole seconds). So keep
+#   this limit + 1 trusted-device failure <= krbPwdMaxFailure - 1
+#   this window > krbPwdFailureCountInterval, with room for a slow FreeIPA answer
+# and check both against `ipa pwpolicy-show`.
+AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT", default=4)
 AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS",
-    default=60,
+    default=75,
 )
-# Long-window cap on the same failures. The per-minute budget alone admits ~7,000 guesses a day to
+# Long-window cap on the same failures. The short budget alone admits ~4,600 guesses a day to
 # someone pacing them; past this limit the account refuses password logins from browsers without
 # its device cookie for one more window, counted from the failure that spent it.
 AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT", default=30)

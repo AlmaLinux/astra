@@ -113,7 +113,7 @@ class SpentClientBudgetTests(TestCase):
             self.assertEqual([response.status_code for response in responses], [429, 429])
             self.assertEqual(*[response.context["form"].non_field_errors() for response in responses])
 
-    def test_a_trusted_device_is_still_bound_by_the_account_and_device_budgets(self) -> None:
+    def test_a_trusted_device_is_still_bound_by_the_account_budgets(self) -> None:
         self._spend_client_budget()
         limit = settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT
 
@@ -121,13 +121,13 @@ class SpentClientBudgetTests(TestCase):
             override_settings(AUTH_RATE_LIMIT_LOGIN_LIMIT=100),
             _wrong_password() as freeipa_login,
         ):
-            # The account budget fills first; the device's own then carries the owner until it is spent too.
+            # The account budget fills first; the owner then has one more failure before the block holds too.
             statuses = [
                 self._post_login("alice", cookies=self._alices_browser()).status_code for _ in range(limit + 2)
             ]
 
-        self.assertEqual(statuses, [200] * limit + [429, 429])
-        self.assertEqual(freeipa_login.call_count, limit)
+        self.assertEqual(statuses, [200] * (limit + 1) + [429])
+        self.assertEqual(freeipa_login.call_count, limit + 1)
 
     def test_a_signed_in_user_can_still_reauthenticate(self) -> None:
         self._spend_client_budget()

@@ -119,16 +119,17 @@ class PasswordGuessBudgetTests(TestCase):
         # FreeIPA's failure count only resets after a quiet interval, so a fixed window that merely
         # rolls over would let an attacker pace 3 guesses per window and still reach the lockout.
         start = timezone.now()
+        window = settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS
         with _wrong_password(), patch("core.rate_limit.timezone.now") as now:
             now.return_value = start
             for index in range(1, 3):
                 self._login("alice", ip=f"198.51.100.{index}")
-            now.return_value = start + timedelta(seconds=59)
+            now.return_value = start + timedelta(seconds=window - 1)
             self._login("alice", ip="198.51.100.3")
             # The first window has rolled over, but the last failure was only 2s ago.
-            now.return_value = start + timedelta(seconds=61)
+            now.return_value = start + timedelta(seconds=window + 1)
             still_blocked = self._login("alice", ip="198.51.100.9")
-            now.return_value = start + timedelta(seconds=120)
+            now.return_value = start + timedelta(seconds=2 * window)
             reopened = self._login("alice", ip="198.51.100.10")
 
         self.assertEqual((still_blocked, reopened), (429, 200))
@@ -154,8 +155,9 @@ class PasswordGuessBudgetTests(TestCase):
                     in_span = [t for t in reached_freeipa if first <= t < first + 60]
                     self.assertLessEqual(len(in_span), limit, msg=reached_freeipa)
 
-                # A quiet minute after the last failure FreeIPA forgets them, and so does Astra.
-                now.return_value = start + timedelta(seconds=reached_freeipa[-1] + 61)
+                # A quiet window after the last failure FreeIPA has forgotten them, and so has Astra.
+                window = settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS
+                now.return_value = start + timedelta(seconds=reached_freeipa[-1] + window + 1)
                 reached_freeipa.clear()
                 self._login("alice", ip="198.51.100.50")
                 self.assertEqual(len(reached_freeipa), 1)
@@ -247,7 +249,7 @@ class PasswordGuessBudgetTests(TestCase):
         events = [getattr(record, "event", "") for record in logs.records]
         self.assertEqual(events.count("astra.security.auth.account_daily_budget_exhausted"), 1)
 
-    def test_a_device_cookie_has_its_own_small_budget(self) -> None:
+    def test_a_device_cookie_gets_one_failure_past_the_account_block(self) -> None:
         # A stolen cookie must not let guesses through without limit either.
         cookies = {device_cookie_name("alice"): _device_cookie("alice")}
         with (
@@ -260,8 +262,8 @@ class PasswordGuessBudgetTests(TestCase):
         ):
             statuses = [self._login("alice", ip=f"198.51.100.{index}", cookies=cookies) for index in range(1, 6)]
 
-        self.assertEqual(statuses, [200, 200, 200, 429, 429])
-        self.assertEqual(freeipa_login.call_count, 3)
+        self.assertEqual(statuses, [200, 200, 200, 200, 429])
+        self.assertEqual(freeipa_login.call_count, 4)
 
     def test_successful_login_issues_a_device_cookie_bound_to_the_password_change(self) -> None:
         user_data = {"uid": ["alice"], "krblastpwdchange": [_CURRENT_PASSWORD_CHANGE]}

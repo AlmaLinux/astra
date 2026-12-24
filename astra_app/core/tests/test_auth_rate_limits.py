@@ -184,7 +184,7 @@ class PasswordGuessAliasTests(TestCase):
             statuses = [self._login(spelling) for spelling in spellings]
 
         self.assertEqual(statuses[-1], 429)
-        self.assertEqual(freeipa_login.call_count, 5)
+        self.assertEqual(freeipa_login.call_count, settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT)
 
     def test_an_email_shared_by_two_accounts_is_rejected_without_a_freeipa_check(self) -> None:
         rows = [{"uid": ["alice"], "mail": ["shared@example.org"]}, {"uid": ["bob"], "mail": ["shared@example.org"]}]
@@ -256,7 +256,7 @@ class PasswordGuessAliasTests(TestCase):
             statuses = [self._login("alice", otp="123456") for _ in range(6)]
 
         self.assertEqual(statuses[-1], 429)
-        self.assertEqual(freeipa_login.call_count, 5)
+        self.assertEqual(freeipa_login.call_count, settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT)
         self.assertEqual({call.args for call in freeipa_login.call_args_list}, {("alice", "guess")})
 
     def test_password_expired_and_otp_sync_charge_the_canonical_uid(self) -> None:
