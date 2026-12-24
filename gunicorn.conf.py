@@ -21,9 +21,10 @@ keepalive = 75
 timeout = 60
 # Matches `podman stop -t 30` in astra-app@.service.
 graceful_timeout = 30
-# Recycle workers to bound memory growth; the jitter keeps the four workers from restarting together.
-max_requests = 1000
-max_requests_jitter = 100
+# Recycle workers to bound memory growth (the container's --memory is the backstop); the jitter keeps the
+# four workers from restarting together. A restart costs a boot, so it must stay rare under load.
+max_requests = 10000
+max_requests_jitter = 1000
 capture_output = True
 loglevel = "info"
 forwarded_allow_ips = "*"
