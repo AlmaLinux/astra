@@ -21,15 +21,15 @@ def send_account_security_notice(*, username: str, change: str, also_notify: Ite
     skipped for `ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS`; the text is part of the key, so
     notices naming different values (such as address changes) are never merged.
     """
-    if not allow_request(
-        scope="mail.security_notice",
-        key_parts=[username, change],
-        limit=1,
-        window_seconds=settings.ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS,
-    ):
-        logger.info("Account security notice coalesced username=%s", username)
-        return
     try:
+        if not allow_request(
+            scope="mail.security_notice",
+            key_parts=[username, change],
+            limit=1,
+            window_seconds=settings.ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS,
+        ):
+            logger.info("Account security notice coalesced username=%s", username)
+            return
         context = {**user_email_context(username=username, respect_privacy=False), "change": change}
         recipients = {address.lower(): address for address in (context["email"], *also_notify) if address}
         for address in recipients.values():

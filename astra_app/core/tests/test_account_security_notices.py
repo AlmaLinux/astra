@@ -1,3 +1,4 @@
+import json
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -8,6 +9,7 @@ import pyotp
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from post_office.models import EmailTemplate
@@ -136,6 +138,21 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
                     settings_password_api(self._post(data))
 
                 self.assertEqual(_recipients(queued), ["alice@example.org"] if expect_notice else [])
+
+    def test_a_database_error_while_coalescing_does_not_report_the_change_as_failed(self) -> None:
+        data = {"current_password": "old", "new_password": "Newpassw0rd!x", "confirm_new_password": "Newpassw0rd!x"}
+        with (
+            _captured_notices() as queued,
+            patch_freeipa_users(_alice_with({"fasstatusnote": ["US"]})),
+            patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+            patch("core.views_settings.password.build_freeipa_client", autospec=True),
+            patch("core.account_security.allow_request", autospec=True, side_effect=DatabaseError("gone")),
+            self.assertLogs("core.account_security", level="ERROR"),
+        ):
+            response = settings_password_api(self._post(data))
+
+        self.assertEqual(json.loads(response.content), {"ok": True})
+        queued.assert_not_called()
 
     def test_password_change_drops_the_directory_list_that_holds_the_old_password_date(self) -> None:
         cache.set("freeipa_users_all", [{"uid": ["alice"]}])
