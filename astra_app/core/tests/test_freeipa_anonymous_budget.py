@@ -134,7 +134,7 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
                 lookup,
             )
 
-    def test_routes_draw_on_one_shared_budget(self) -> None:
+    def test_sign_in_and_recovery_routes_draw_on_one_shared_budget(self) -> None:
         client = Client()
         with (
             patch(
@@ -143,15 +143,19 @@ class AnonymousFreeIPAClientBudgetTests(TestCase):
                 side_effect=exceptions.InvalidSessionPassword("bad", 401),
             ),
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=None),
-            _no_such_agreement() as agreement_get,
+            patch("core.views_registration._load_registration_stage_data", autospec=True, return_value=None) as lookup,
         ):
             client.post(reverse("login"), data={"username": "alice", "password": "guess"})
             client.post(reverse("api-password-reset-request"), data={"username_or_email": "bob"})
-            client.get(reverse("agreement-detail", kwargs={"cn": "a"}))
-            response = client.get(reverse("agreement-detail", kwargs={"cn": "b"}))
+            statuses = [
+                client.post(
+                    f"{reverse('api-register-confirm')}?username={name}", data={"username": name}
+                ).status_code
+                for name in ("user1", "user2")
+            ]
 
-        self.assertEqual(response.status_code, 429)
-        self.assertEqual(agreement_get.call_count, 1)
+        self.assertEqual(statuses, [200, 429])
+        self.assertEqual(lookup.call_count, 1)
 
     def test_another_client_keeps_its_own_budget(self) -> None:
         with _no_such_agreement():

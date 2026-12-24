@@ -5,6 +5,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
+from typing import Any
 
 from django.conf import settings
 from django.core import signing
@@ -36,7 +37,9 @@ _ACCOUNT_DAILY_SCOPE = "auth.account_failures_daily"
 _DEVICE_SCOPE = "auth.device_failures"
 _ACCOUNT_SCOPES = (_ACCOUNT_SCOPE, _ACCOUNT_DAILY_SCOPE)
 _FREEIPA_CLIENT_SCOPE = "freeipa.anonymous"
+_FREEIPA_USER_SCOPE = "freeipa.user"
 _FREEIPA_GLOBAL_SCOPE = "freeipa.anonymous_global"
+_DEVICE_COOKIE_PREFIX = "astra_device_"
 
 # Error code the login form puts on its throttle denial so the view can answer 429.
 RATE_LIMITED_ERROR_CODE = "rate_limited"
@@ -85,8 +88,13 @@ def password_guess_rate_limit_error(
     endpoint: str,
     message: str,
     ignore_daily_block: bool = False,
+    signed_in: bool = False,
 ) -> tuple[int, str] | None:
     """Charge one FreeIPA password check for `uid`; return (429, message) when a budget is spent.
+
+    `signed_in` is for re-checking the session user's own password: the session already names the
+    account, so the client's budget, which strangers on the same address can spend, does not refuse
+    it. The account and device budgets still bound the guesses.
 
     `ignore_daily_block` is for the password reset, whose link only the mailbox owner holds: the
     day-long block that strangers can renew does not refuse it, but its guesses are still counted.
@@ -96,16 +104,17 @@ def password_guess_rate_limit_error(
     failed checks from all of them, so separate budgets would let one client make more guesses or
     lock the account. `uid` must come from `canonical_login_uid` (or the session user).
 
-    Three budgets apply: the client's failures across all usernames, the account's failures across
-    all clients (waived for a valid device cookie, which has its own), and this client's attempts
-    at this account. The account and device budgets are charged here, before the FreeIPA call, so
+    Three budgets apply: the client's failures across all usernames (waived for a trusted device of
+    this account), the account's failures across all clients (waived for a trusted device too, which
+    has its own), and this client's attempts at this account. The account and device budgets are charged here, before the FreeIPA call, so
     checks in flight together cannot overshoot them. The charge is kept when the caller reports a
     wrong password with `record_password_failure` and refunded at the end of the request otherwise
     (`PasswordGuessReservationMiddleware`).
     """
-    client_error = client_budget_error(request, endpoint=endpoint, message=message)
-    if client_error is not None:
-        return client_error
+    if not signed_in:
+        client_error = client_budget_error(request, endpoint=endpoint, message=message, uid=uid)
+        if client_error is not None:
+            return client_error
 
     blocking_scopes = (_ACCOUNT_SCOPE,) if ignore_daily_block else _ACCOUNT_SCOPES
     if _account_blocked(request, uid, scopes=blocking_scopes) or not _reserve_guesses(request, uid):
@@ -170,10 +179,22 @@ def charge_login_attempt(
     return uid, None
 
 
-def client_budget_error(request: HttpRequest, *, endpoint: str, message: str) -> tuple[int, str] | None:
-    """Refuse a client whose failed-guess budget is spent; cheap enough to run before any lookup."""
+def client_budget_error(
+    request: HttpRequest, *, endpoint: str, message: str, uid: str | None = None
+) -> tuple[int, str] | None:
+    """Refuse a client whose failed-guess budget is spent, unless it is the account owner's browser.
+
+    Many people can share one address, so a trusted device for `uid` passes. Without a `uid` this
+    is the cheap check to run before any lookup: it lets through every browser holding a signed
+    device cookie, so that the account can be resolved and the call repeated with its `uid`.
+    """
     spent = next((b for b in _client_budgets(request) if is_claimed(_blocked_key(b.scope, b.key))), None)
     if spent is None:
+        return None
+    if uid is None:
+        if _has_device_cookie(request):
+            return None
+    elif _trusted_device(request, uid) is not None:
         return None
     emit_rate_limit_denial_log(
         request, endpoint=endpoint, limit=spent.limit, window_seconds=spent.window_seconds, subject=""
@@ -186,22 +207,34 @@ def freeipa_cost_budget_error(
     *,
     endpoint: str,
     message: str,
+    username: str = "",
+    own_client_budget: bool = False,
     site_wide_ceiling: bool = False,
 ) -> tuple[int, str] | None:
-    """Charge one anonymous FreeIPA round trip to the client's shared budget; (429, message) once spent.
+    """Charge one FreeIPA round trip that a request can provoke at will; (429, message) once spent.
 
     Every anonymous route that costs FreeIPA work calls this before it, whatever its own throttle is
     keyed on. It is separate from the password-guess budgets and does not change them.
+
+    Signing in and account recovery share one budget per client. Other routes must not be able to
+    spend it, since that would shut everyone behind the address out: pages anyone can request take
+    `own_client_budget` (one per `endpoint`), and routes for signed-in users pass `username`.
 
     `site_wide_ceiling` adds a ceiling over all clients, only for routes cheap to deny (agreement
     pages, registration resend); login must not use it, since spending it would lock everyone out.
     Each `endpoint` has its own ceiling, so one route's flood cannot lock out another.
     The client's own budget is charged first, so a client already refused cannot eat the ceiling.
     """
+    if username:
+        scope, key = _FREEIPA_USER_SCOPE, username
+    else:
+        scope, key = _FREEIPA_CLIENT_SCOPE, request_client_ip(request)
+    if own_client_budget:
+        scope = f"{scope}.{endpoint}"
     budgets = [
         (
-            _FREEIPA_CLIENT_SCOPE,
-            [request_client_ip(request)],
+            scope,
+            [key],
             settings.AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT,
             settings.AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS,
         )
@@ -378,11 +411,11 @@ class _Device:
 
 def device_cookie_name(uid: str) -> str:
     # One cookie per account, so a shared browser keeps the bypass for each of its users.
-    return f"astra_device_{hashlib.sha256(uid.encode()).hexdigest()[:16]}"
+    return f"{_DEVICE_COOKIE_PREFIX}{hashlib.sha256(uid.encode()).hexdigest()[:16]}"
 
 
 def set_device_cookie(response: HttpResponse, *, uid: str, last_password_change: str) -> None:
-    """Mark this browser as one `uid` has logged in from; `_account_blocked` honours it.
+    """Mark this browser as one `uid` has logged in from; `_trusted_device` honours it.
 
     Signed, bound to the uid and to the password it was issued under, so a password change
     revokes every device.
@@ -397,17 +430,43 @@ def set_device_cookie(response: HttpResponse, *, uid: str, last_password_change:
     )
 
 
+def _device_token_payload(raw: str) -> dict[str, Any] | None:
+    try:
+        return read_device_token(raw)
+    except signing.BadSignature:
+        return None
+
+
+def _has_device_cookie(request: HttpRequest) -> bool:
+    """True if the browser holds a signed device cookie, for whichever account."""
+    return any(
+        name.startswith(_DEVICE_COOKIE_PREFIX) and _device_token_payload(raw) is not None
+        for name, raw in request.COOKIES.items()
+    )
+
+
 def _device(request: HttpRequest, uid: str) -> _Device | None:
     raw = request.COOKIES.get(device_cookie_name(uid))
     if not raw:
         return None
-    try:
-        payload = read_device_token(raw)
-    except signing.BadSignature:
-        return None
-    if payload.get("uid") != uid:
+    payload = _device_token_payload(raw)
+    if payload is None or payload.get("uid") != uid:
         return None
     return _Device(key=f"{uid}:{hashlib.sha256(raw.encode()).hexdigest()}", last_password_change=payload["lpc"])
+
+
+def _trusted_device(request: HttpRequest, uid: str) -> _Device | None:
+    """The browser's device cookie for `uid`, if it was issued under the account's current password."""
+    device = _device(request, uid)
+    if device is None:
+        return None
+    try:
+        user = FreeIPAUser.get(uid, respect_privacy=False)
+    except Exception:  # noqa: BLE001  fail closed; FreeIPAUser.get has already logged it
+        return None
+    if user is None or normalize_last_password_change(user.last_password_change) != device.last_password_change:
+        return None
+    return device
 
 
 def _account_blocked(request: HttpRequest, uid: str, *, scopes: tuple[str, ...] = _ACCOUNT_SCOPES) -> bool:
@@ -416,16 +475,8 @@ def _account_blocked(request: HttpRequest, uid: str, *, scopes: tuple[str, ...] 
 
     # The owner's browser is let through on its own budget, so an attacker holding the account
     # budget closed cannot lock the owner out of Astra.
-    device = _device(request, uid)
-    if device is None:
-        return True
-    try:
-        user = FreeIPAUser.get(uid, respect_privacy=False)
-    except Exception:  # noqa: BLE001  fail closed; FreeIPAUser.get has already logged it
-        return True
-    if user is None or normalize_last_password_change(user.last_password_change) != device.last_password_change:
-        return True
-    return is_claimed(_blocked_key(_DEVICE_SCOPE, device.key))
+    device = _trusted_device(request, uid)
+    return device is None or is_claimed(_blocked_key(_DEVICE_SCOPE, device.key))
 
 
 def clear_account_block(uid: str, *, reason: str) -> None:

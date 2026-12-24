@@ -61,6 +61,7 @@ def agreement_detail(request: HttpRequest, cn: str) -> HttpResponse:
             request,
             endpoint="agreement-detail",
             message="Too many requests. Please try again later.",
+            own_client_budget=True,
             site_wide_ceiling=True,
         )
         if cost_error is not None:

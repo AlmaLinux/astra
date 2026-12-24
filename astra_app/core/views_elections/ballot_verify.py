@@ -12,7 +12,7 @@ from core.models import Ballot, Election
 from core.rate_limit import allow_request, request_client_ip
 from core.text import normalize_str
 from core.views_elections._helpers import _candidate_id_rows
-from core.views_utils import json_error, json_post_only, request_data, url_template
+from core.views_utils import get_username, json_error, json_post_only, request_data, url_template
 
 _RECEIPT_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -46,9 +46,11 @@ def ballot_verify_api(request: HttpRequest) -> JsonResponse:
         "candidates": [],
     }
 
+    # Signed-in voters are counted by name, so others on their address cannot use up their checks.
+    username = get_username(request)
     if receipt and not allow_request(
         scope="elections.ballot_verify",
-        key_parts=[request_client_ip(request)],
+        key_parts=["user", username] if username else [request_client_ip(request)],
         limit=settings.ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT,
         window_seconds=settings.ELECTION_RATE_LIMIT_BALLOT_VERIFY_WINDOW_SECONDS,
     ):

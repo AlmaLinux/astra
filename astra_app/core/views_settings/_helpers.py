@@ -146,6 +146,7 @@ def _password_recheck_throttle_error(request: HttpRequest, username: str) -> Jso
         uid=username,
         endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
         message="Too many password attempts. Please try again later.",
+        signed_in=True,
     )
     return None if error is None else json_error(error[1], status=error[0])
 

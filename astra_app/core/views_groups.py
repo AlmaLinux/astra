@@ -176,7 +176,10 @@ def _group_or_404(request: HttpRequest, name: str) -> FreeIPAGroup:
     # Any name in the URL is a FreeIPA lookup, so real lookups (not cached hits or misses) are charged.
     if not FreeIPAGroup.is_cached(cn):
         cost_error = freeipa_cost_budget_error(
-            request, endpoint="group", message="Too many requests. Please try again later."
+            request,
+            endpoint="group",
+            message="Too many requests. Please try again later.",
+            username=get_username(request),
         )
         if cost_error is not None:
             raise RequestThrottled(cost_error[1])

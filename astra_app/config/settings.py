@@ -700,10 +700,11 @@ AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS = _env_int(
     default=5 * 60,
 )
 
-# FreeIPA round trips triggered by anonymous requests (login, password reset, OTP sync, expired
-# password, registration resend and activation, agreement pages), per client across all of them.
-# The routes' own throttles are keyed on values the client picks, so this is what bounds the cost.
-# Generous because offices and universities share one address.
+# FreeIPA round trips that a request can provoke at will. Login, password reset, OTP sync, expired
+# password and registration (with resend and activation) share one budget per client; agreement
+# pages have their own per client and group pages one per signed-in user, each this large, so that
+# viewing pages never uses up what signing in needs. The routes' own throttles are keyed on values
+# the client picks, so this is what bounds the cost. Generous because many people share an address.
 AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT = _env_int("AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT", default=300)
 AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS",
@@ -718,7 +719,9 @@ AUTH_RATE_LIMIT_FREEIPA_GLOBAL_WINDOW_SECONDS = _env_int(
 )
 
 # Failed password checks (wrong password only) per client across all usernames: bounds password
-# spraying and username enumeration. Once spent, the client is refused for the full window.
+# spraying and username enumeration. Once spent, the client is refused for the full window, except
+# for signed-in users re-entering their password and browsers holding a current device cookie for
+# the account, since many people can share one address.
 AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT = _env_int("AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT", default=20)
 AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS",
