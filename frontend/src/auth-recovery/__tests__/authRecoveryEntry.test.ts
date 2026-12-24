@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buildRoot } from "../../__tests__/helpers";
 import {
+  mountBrowserApprovalPage,
+  mountBrowserApprovalRequestPage,
   mountOtpSyncPage,
   mountPasswordExpiredPage,
   mountPasswordResetConfirmPage,
@@ -52,5 +54,21 @@ describe("auth recovery entrypoints", () => {
     expect(mountPasswordResetConfirmPage(confirmRoot)).not.toBeNull();
     expect(mountPasswordExpiredPage(expiredRoot)).not.toBeNull();
     expect(mountOtpSyncPage(otpRoot)).not.toBeNull();
+  });
+
+  it("mounts the browser approval shells from their data attributes", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    const requestRoot = buildRoot("data-auth-recovery-browser-approval-root", {
+      "data-auth-recovery-browser-approval-api-url": "/api/v1/auth/browser-approval",
+      "data-auth-recovery-browser-approval-login-url": "/login/",
+    });
+    const confirmRoot = buildRoot("data-auth-recovery-browser-approval-confirm-root", {
+      "data-auth-recovery-browser-approval-confirm-api-url": "/api/v1/auth/browser-approval/confirm",
+      "data-auth-recovery-browser-approval-confirm-login-url": "/login/",
+      "data-auth-recovery-browser-approval-confirm-request-url": "/browser-approval/",
+    });
+
+    expect(mountBrowserApprovalRequestPage(requestRoot)).not.toBeNull();
+    expect(mountBrowserApprovalPage(confirmRoot)).not.toBeNull();
   });
 });

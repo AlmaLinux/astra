@@ -15,6 +15,43 @@ test("public-auth-password-reset-request shell renders", async ({ page }) => {
   await expect(page.getByRole("button", { name: /send reset email/i })).toBeVisible();
 });
 
+// As an owner whose account wrong passwords have blocked, I can approve my browser from a mailed link and log in.
+test("public-auth-browser-approval gets a blocked account's owner back in", async ({ page }) => {
+  const { username, password } = authResetState.actors.browser_approval;
+  const submitLogin = async (attempt: string): Promise<number> => {
+    await page.getByLabel("Username", { exact: true }).fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(attempt);
+    const answered = page.waitForResponse((response) => response.request().method() === "POST");
+    await page.getByRole("button", { name: /log in/i }).click();
+    const status = (await answered).status();
+    await page.waitForLoadState();
+    return status;
+  };
+  const approvalLink = page.getByRole("link", { name: "Email me a link to approve this browser" });
+
+  await page.goto(authResetState.routes.login);
+  for (let guess = 0; guess < 4; guess += 1) {
+    expect(await submitLogin("wrong-password")).toBe(200);
+  }
+  await expect(approvalLink).toHaveCount(0);
+  expect(await submitLogin(password)).toBe(429);
+
+  await approvalLink.click();
+  await page.getByLabel("Username or email").fill(username);
+  await page.getByRole("button", { name: /send approval link/i }).click();
+  await expect(page).toHaveURL(/\/login\/?$/);
+  await expect(page.getByText("an email with a link to approve this browser has been sent").first()).toBeVisible();
+
+  // The mailed link: the E2E stack delivers no mail, so the reset command signs the same one.
+  await page.goto(authResetState.routes.browser_approval_confirm);
+  await expect(page.locator("[data-auth-recovery-browser-approval-confirm-shell]")).toContainText(username);
+  await page.getByRole("button", { name: /approve this browser/i }).click();
+  await expect(page).toHaveURL(/\/login\/?$/);
+  await expect(page.getByText("This browser is approved. Please log in.").first()).toBeVisible();
+
+  await loginViaForm(page, username, password);
+});
+
 // As a user with an expired password or OTP sync need, I can reach the specialized recovery shells.
 test("public-auth-specialized-recovery shells render", async ({ page }) => {
   await page.goto(authResetState.routes.password_expired);

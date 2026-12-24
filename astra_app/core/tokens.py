@@ -9,6 +9,7 @@ from django.core import signing
 TOKEN_SALT_PREFIX = "astra.core.tokens:v1:"
 _DEVICE_TOKEN_PURPOSE = "device"
 _PASSWORD_RESET_TOKEN_PURPOSE = "password-reset"
+_BROWSER_APPROVAL_TOKEN_PURPOSE = "browser-approval"
 _REGISTRATION_ACTIVATION_TOKEN_PURPOSE = "registration-activate"
 _SETTINGS_EMAIL_VALIDATION_TOKEN_PURPOSE = "settings-email-validate"
 _ORGANIZATION_CLAIM_TOKEN_PURPOSE = "org_claim"
@@ -62,6 +63,19 @@ def read_password_reset_token(token: str) -> dict[str, Any]:
     if time.time() - payload.get("iat", 0) > settings.PASSWORD_RESET_TOKEN_TTL_SECONDS:
         raise signing.SignatureExpired("Password reset link expired")
     return payload
+
+
+def make_browser_approval_token(payload: Mapping[str, Any]) -> str:
+    return _dumps(purpose=_BROWSER_APPROVAL_TOKEN_PURPOSE, payload=payload)
+
+
+def read_browser_approval_token(token: str) -> dict[str, Any]:
+    # A mailed account link like the reset's, so it lives as long.
+    return _loads(
+        purpose=_BROWSER_APPROVAL_TOKEN_PURPOSE,
+        token=token,
+        max_age_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS,
+    )
 
 
 def make_registration_activation_token(payload: Mapping[str, Any]) -> str:

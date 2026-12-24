@@ -1,6 +1,8 @@
 import datetime
 import logging
 import re
+from collections.abc import Mapping
+from typing import Literal
 
 from django.conf import settings
 from django.urls import reverse
@@ -14,7 +16,7 @@ from core.mail_backends import SEND_DESPITE_COMPLAINT_HEADER
 from core.public_urls import build_public_absolute_url
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
-from core.tokens import make_password_reset_token
+from core.tokens import make_browser_approval_token, make_password_reset_token
 
 logger = logging.getLogger(__name__)
 
@@ -68,16 +70,49 @@ def send_password_reset_email(
     if normalized_invitation_token:
         token_payload["i"] = normalized_invitation_token
 
+    _queue_account_link_email(
+        username=username,
+        email=email,
+        template_name=settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME,
+        url_name="password-reset-confirm",
+        url_key="reset_url",
+        token=make_password_reset_token(token_payload),
+    )
+
+
+def send_browser_approval_email(*, username: str, email: str, last_password_change: str) -> None:
+    _queue_account_link_email(
+        username=username,
+        email=email,
+        template_name=settings.BROWSER_APPROVAL_EMAIL_TEMPLATE_NAME,
+        url_name="browser-approval-confirm",
+        url_key="approval_url",
+        token=make_browser_approval_token(
+            {"u": username, "e": email, "lpc": normalize_last_password_change(last_password_change)}
+        ),
+    )
+
+
+def _queue_account_link_email(
+    *,
+    username: str,
+    email: str,
+    template_name: str,
+    url_name: str,
+    url_key: str,
+    token: str,
+) -> None:
+    """Mail a signed link that gets the owner back into their account."""
     queue_templated_email(
         recipients=[email],
         sender=settings.DEFAULT_FROM_EMAIL,
-        template_name=settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME,
+        template_name=template_name,
         context={
             **user_email_context(username=username, respect_privacy=False),
             **token_email_context(
-                url_name="password-reset-confirm",
-                url_key="reset_url",
-                token=make_password_reset_token(token_payload),
+                url_name=url_name,
+                url_key=url_key,
+                token=token,
                 ttl_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS,
             ),
         },
@@ -85,9 +120,20 @@ def send_password_reset_email(
         # Whoever marked one of our mails as spam (perhaps a flood a stranger requested) must not
         # lose the way back into their account. A bounced address still gets nothing.
         headers={SEND_DESPITE_COMPLAINT_HEADER: "1"},
-        # A reset mail that waited out an outage is worthless once its link has expired.
+        # A mail that waited out an outage is worthless once its link has expired.
         expires_at=timezone.now() + datetime.timedelta(seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS),
     )
+
+
+def account_link_mismatch(token: Mapping[str, object], user: FreeIPAUser) -> Literal["email", "password"] | None:
+    """What changed on the account since a mailed link was signed, if that voids the link."""
+    token_email = normalize_str(token.get("e")).lower()
+    user_email = normalize_str(user.email).lower()
+    if token_email and user_email and token_email != user_email:
+        return "email"
+    if normalize_last_password_change(token.get("lpc")) != normalize_last_password_change(user.last_password_change):
+        return "password"
+    return None
 
 
 def send_password_reset_success_email(*, username: str, email: str) -> None:

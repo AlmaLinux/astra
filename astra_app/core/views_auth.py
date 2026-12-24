@@ -1,8 +1,9 @@
 import hashlib
 import logging
 import secrets
+from collections.abc import Callable
 from functools import partial
-from typing import cast, override
+from typing import Protocol, cast, override
 
 import requests
 from django.conf import settings
@@ -60,7 +61,7 @@ from core.rate_limit import (
     request_client_ip,
 )
 from core.text import normalize_str
-from core.tokens import make_password_reset_token, read_password_reset_token
+from core.tokens import make_password_reset_token, read_browser_approval_token, read_password_reset_token
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
     get_username,
@@ -78,8 +79,10 @@ from .forms_auth import (
     SyncTokenForm,
 )
 from .password_reset import (
+    account_link_mismatch,
     find_user_for_password_reset,
     normalize_last_password_change,
+    send_browser_approval_email,
     send_password_reset_email,
     send_password_reset_success_email,
 )
@@ -145,7 +148,8 @@ def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] |
         return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
     user_email = normalize_str(user.email).lower()
-    if token_email and user_email and token_email != user_email:
+    mismatch = account_link_mismatch(token, user)
+    if mismatch == "email":
         logger.warning(
             "Password reset confirm rejected: token/user email mismatch username=%s token_email=%s user_email=%s",
             username,
@@ -155,7 +159,7 @@ def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] |
         return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
     user_lpc = normalize_last_password_change(user.last_password_change)
-    if token_lpc != user_lpc:
+    if mismatch == "password":
         logger.warning(
             "Password reset confirm rejected: token/user lpc mismatch "
             "username=%s token_email=%s user_email=%s token_lpc=%s user_lpc=%s",
@@ -210,21 +214,21 @@ def _password_reset_budget_spent(
     return True
 
 
-def _password_reset_mail_cooldown_spent(request: HttpRequest, *, username: str) -> bool:
-    """Charge one reset mail to `username`; True (and a denial log) when this one must not be sent.
+def _account_mail_cooldown_spent(request: HttpRequest, *, username: str, scope: str, endpoint: str) -> bool:
+    """Charge one mailed link to `username`; True (and a denial log) when this one must not be sent.
 
     Links do not invalidate each other, so a recent mail still serves the owner. A window allows
     two mails the first time (a quick retry), then one per window until a day has passed since a
     window's second mail. Whenever a request is refused, the newest mail is under one window old.
     """
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS
-    repeat_marker = _rate_limit_cache_key("auth.password_reset_target.repeat", [username])
+    repeat_marker = _rate_limit_cache_key(f"{scope}.repeat", [username])
     limit = 1 if is_claimed(repeat_marker) else 2
-    count = count_request(scope="auth.password_reset_target", key_parts=[username], window_seconds=window_seconds)
+    count = count_request(scope=scope, key_parts=[username], window_seconds=window_seconds)
     if count > limit:
         emit_rate_limit_denial_log(
             request,
-            endpoint="password-reset",
+            endpoint=endpoint,
             limit=limit,
             window_seconds=window_seconds,
             subject=username,
@@ -235,36 +239,35 @@ def _password_reset_mail_cooldown_spent(request: HttpRequest, *, username: str) 
     return False
 
 
-def _password_reset_confirm_rate_limit_error(
+def _link_budget_spent(
     request: HttpRequest,
     *,
     token_string: str,
-) -> tuple[int, str] | None:
+    read_token: Callable[[str], dict[str, object]],
+    scope: str,
+) -> bool:
     """Cheap per-link throttle that runs before any FreeIPA lookup.
 
-    Only bounds lookups for one link: fresh links are minted after each failure, so the
+    Only bounds lookups for one link: fresh reset links are minted after each failure, so the
     password-changing POST is charged per username and client by `_password_reset_confirm_post_error`.
     """
     normalized_token = normalize_str(token_string)
     if not normalized_token:
-        return None
+        return False
     try:
-        read_password_reset_token(normalized_token)
+        read_token(normalized_token)
     except signing.BadSignature:
-        # Not a link we issued (or expired): the state loader refuses it without any lookup, and a
-        # throttle row keyed on a string the client made up would only let it grow the table.
-        return None
+        # Not a link we issued (or expired): it is refused without any lookup, and a throttle row
+        # keyed on a string the client made up would only let it grow the table.
+        return False
 
-    scope = "auth.password_reset_confirm_post" if request.method == "POST" else "auth.password_reset_confirm_get"
-    if _password_reset_budget_spent(
+    return _password_reset_budget_spent(
         request,
-        scope=scope,
+        scope=f"{scope}_{'post' if request.method == 'POST' else 'get'}",
         key_parts=[request_client_ip(request), normalized_token],
         limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT,
         subject=normalized_token,
-    ):
-        return 429, _PASSWORD_RESET_THROTTLED_MESSAGE
-    return None
+    )
 
 
 def _password_reset_confirm_post_error(
@@ -378,9 +381,10 @@ class FreeIPALoginView(auth_views.LoginView):
                 ),
             )
             # Skip the invalid-credentials warning below: this guess never reached FreeIPA.
-            response = super().form_invalid(form)
-            response.status_code = 429
-            return response
+            # Offered for every throttle, so it says nothing about the account.
+            return self.render_to_response(
+                self.get_context_data(form=form, offer_browser_approval=True), status=429
+            )
 
         if getattr(request, "_freeipa_password_expired", False):
             logger.info(
@@ -466,9 +470,21 @@ class FreeIPALoginView(auth_views.LoginView):
         return response
 
 
-@json_methods_only("GET", "POST")
-@json_anonymous_only
-def password_reset_request_api(request: HttpRequest) -> HttpResponse:
+class _SendAccountLink(Protocol):
+    def __call__(self, *, username: str, email: str, last_password_change: str) -> None: ...
+
+
+def _account_link_request(
+    request: HttpRequest,
+    *,
+    endpoint: str,
+    request_scope: str,
+    cooldown_scope: str,
+    throttled_message: str,
+    success_message: str,
+    send_link: _SendAccountLink,
+) -> HttpResponse:
+    """Mail a link to whoever the typed username or email belongs to; the answer never says if anyone does."""
     if request.method == "GET":
         return JsonResponse({"form": _serialize_auth_recovery_form(form=PasswordResetRequestForm())})
 
@@ -478,13 +494,13 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
     # account it names, each costing FreeIPA lookups and a mail.
     if _password_reset_budget_spent(
         request,
-        scope="auth.password_reset_request",
+        scope=request_scope,
         key_parts=[request_client_ip(request)],
         limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT,
         subject=normalize_str(data.get("username_or_email")).lower(),
-    ) or freeipa_cost_budget_error(request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE):
+    ) or freeipa_cost_budget_error(request, endpoint=endpoint, message=throttled_message):
         # Not through the form: adding an error would validate what a refused client posted.
-        return json_error(_PASSWORD_RESET_THROTTLED_MESSAGE, status=429)
+        return json_error(throttled_message, status=429)
 
     if form.is_valid():
         identifier = form.cleaned_data["username_or_email"]
@@ -493,46 +509,128 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
             username = normalize_str(user.username)
             email = normalize_str(user.email)
             last_password_change = normalize_last_password_change(user.last_password_change)
-            pending_invitation_token = normalize_str(
-                request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY)
-            )
-            if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is None:
-                pending_invitation_token = ""
             # Per account, whatever name or address reached it. When spent, skip the mail but
             # answer as usual: a 429 here would tell the sender the account exists.
-            if username and email and not _password_reset_mail_cooldown_spent(request, username=username):
+            if (
+                username
+                and email
+                and not _account_mail_cooldown_spent(
+                    request, username=username, scope=cooldown_scope, endpoint=endpoint
+                )
+            ):
                 try:
-                    send_password_reset_email(
-                        username=username,
-                        email=email,
-                        last_password_change=last_password_change,
-                        invitation_token=pending_invitation_token or None,
-                    )
+                    send_link(username=username, email=email, last_password_change=last_password_change)
                     count_untrusted_mail()
-                    if pending_invitation_token:
-                        request.session.pop(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, None)
                 except Exception as error:
                     logger.exception(
-                        "Password reset email send failed username=%s",
+                        "Account link email send failed endpoint=%s username=%s",
+                        endpoint,
                         username,
                         extra=auth_log_extra(
-                            event="astra.auth.password_reset.email_send_failed",
+                            event=f"astra.auth.{endpoint.replace('-', '_')}.email_send_failed",
                             outcome="error",
                             username=username,
-                            endpoint="password-reset",
+                            endpoint=endpoint,
                             error=error,
                         ),
                     )
 
-        messages.success(
-            request,
-            "If an account exists for that username/email, a password reset email has been sent. "
-            "Reset links are valid for an hour; if you requested several, use the most recent one, "
-            "and check your spam folder. If nothing arrives, contact support.",
-        )
+        messages.success(request, success_message)
         return JsonResponse({"ok": True})
 
     return form_errors_response(form)
+
+
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def password_reset_request_api(request: HttpRequest) -> HttpResponse:
+    def send_link(*, username: str, email: str, last_password_change: str) -> None:
+        pending_invitation_token = normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
+        if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is None:
+            pending_invitation_token = ""
+        send_password_reset_email(
+            username=username,
+            email=email,
+            last_password_change=last_password_change,
+            invitation_token=pending_invitation_token or None,
+        )
+        if pending_invitation_token:
+            request.session.pop(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, None)
+
+    return _account_link_request(
+        request,
+        endpoint="password-reset",
+        request_scope="auth.password_reset_request",
+        cooldown_scope="auth.password_reset_target",
+        throttled_message=_PASSWORD_RESET_THROTTLED_MESSAGE,
+        success_message=(
+            "If an account exists for that username/email, a password reset email has been sent. "
+            "Reset links are valid for an hour; if you requested several, use the most recent one, "
+            "and check your spam folder. If nothing arrives, contact support."
+        ),
+        send_link=send_link,
+    )
+
+
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def browser_approval_request_api(request: HttpRequest) -> HttpResponse:
+    # Its own scopes: a stranger's approval requests must not hold back anyone's reset mail.
+    return _account_link_request(
+        request,
+        endpoint="browser-approval",
+        request_scope="auth.browser_approval_request",
+        cooldown_scope="auth.browser_approval_target",
+        throttled_message="Too many browser approval requests. Please try again later.",
+        success_message=(
+            "If an account exists for that username/email, an email with a link to approve this browser has been "
+            "sent. Open the link in the browser you want to sign in from. Check your spam folder; if nothing "
+            "arrives, contact support."
+        ),
+        send_link=send_browser_approval_email,
+    )
+
+
+@json_methods_only("GET", "POST")
+@json_anonymous_only
+def browser_approval_confirm_api(request: HttpRequest) -> HttpResponse:
+    """Approve this browser from a mailed link: GET names the account, POST sets its device cookie.
+
+    Only the POST changes anything, since mail scanners follow links. The cookie is the ordinary
+    device cookie, so it gets past a block and no further. Apart from this client's login attempts,
+    no count, block or session is touched.
+    """
+    token_string = normalize_str(request.GET.get("token"))
+    if _link_budget_spent(
+        request, token_string=token_string, read_token=read_browser_approval_token, scope="auth.browser_approval_confirm"
+    ):
+        return json_error("Too many browser approval attempts. Please try again later.", status=429)
+
+    refused = json_error("This link is invalid or has expired. Please request a new one.", status=400)
+    try:
+        token = read_browser_approval_token(token_string)
+    except signing.BadSignature:
+        return refused
+
+    username = normalize_str(token.get("u"))
+    if request.method == "POST":
+        # The cookie is bound to the password date, so a cached one must not decide.
+        invalidate_user_cache(username)
+    user = find_user_for_password_reset(username)
+    if user is None or account_link_mismatch(token, user) is not None:
+        logger.warning("Browser approval refused: the account no longer matches the link username=%s", username)
+        return refused
+
+    if request.method == "GET":
+        return JsonResponse({"username": user.username})
+
+    response = JsonResponse({"ok": True})
+    set_device_cookie(response, user)
+    # An owner who mistyped their way to this client's limit could otherwise not use the approval yet.
+    clear_client_attempts(request, user.username)
+    send_account_security_notice(username=user.username, change="A browser was approved to sign in to your account.")
+    messages.success(request, "This browser is approved. Please log in.")
+    return response
 
 
 def _password_reset_confirm_rejection(form: PasswordResetSetForm, *, token_string: str, status: int = 400) -> JsonResponse:
@@ -544,9 +642,10 @@ def _password_reset_confirm_rejection(form: PasswordResetSetForm, *, token_strin
 @json_anonymous_only
 def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
     token_string = normalize_str(request.GET.get("token"))
-    rate_limit_error = _password_reset_confirm_rate_limit_error(request, token_string=token_string)
-    if rate_limit_error is not None:
-        return json_error(rate_limit_error[1], status=rate_limit_error[0])
+    if _link_budget_spent(
+        request, token_string=token_string, read_token=read_password_reset_token, scope="auth.password_reset_confirm"
+    ):
+        return json_error(_PASSWORD_RESET_THROTTLED_MESSAGE, status=429)
 
     state = _load_password_reset_confirm_state(token_string)
     if isinstance(state, JsonResponse):

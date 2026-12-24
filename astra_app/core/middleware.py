@@ -440,6 +440,7 @@ class LoginRequiredMiddleware:
             settings.MEDIA_URL,
             "/register",
             "/password-reset",
+            "/browser-approval",
             "/admin/",
             "/api/v1/elections/ballot/verify",
             "/api/v1/auth/",

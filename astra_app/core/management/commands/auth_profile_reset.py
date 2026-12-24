@@ -28,6 +28,7 @@ from core.models import (
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
 from core.tokens import (
+    make_browser_approval_token,
     make_password_reset_token,
     make_registration_activation_token,
     make_settings_email_validation_token,
@@ -44,6 +45,8 @@ PROFILE_OWNER_USERNAME = "regular03"
 PRIVATE_PROFILE_USERNAME = "regular07"
 MEMBERSHIP_REVIEWER_USERNAME = "regular01"
 ACCOUNT_SETUP_USERNAME = "regular50"
+# Its own user: the spec blocks the account before approving the browser.
+BROWSER_APPROVAL_USERNAME = "regular23"
 
 
 class Command(E2EResetCommand):
@@ -108,6 +111,13 @@ class Command(E2EResetCommand):
                 "lpc": "",
             }
         )
+        browser_approval_token = make_browser_approval_token(
+            {
+                "u": BROWSER_APPROVAL_USERNAME,
+                "e": f"{BROWSER_APPROVAL_USERNAME}@example.test",
+                "lpc": "",
+            }
+        )
         settings_primary_validate_token = make_settings_email_validation_token(
             {
                 "u": EMAIL_VALIDATION_USERNAME,
@@ -133,6 +143,7 @@ class Command(E2EResetCommand):
             "regular01": self._actor_payload(username="regular01", password=REGULAR_PASSWORD),
             "regular02": self._actor_payload(username="regular02", password=REGULAR_PASSWORD),
             "account_setup": self._actor_payload(username=ACCOUNT_SETUP_USERNAME, password=REGULAR_PASSWORD),
+            "browser_approval": self._actor_payload(username=BROWSER_APPROVAL_USERNAME, password=REGULAR_PASSWORD),
             "admin": self._actor_payload(
                 username="admin",
                 password="admin-password",
@@ -156,6 +167,10 @@ class Command(E2EResetCommand):
                 "password_reset_confirm": self._token_route(
                     route_name="password-reset-confirm",
                     token=password_reset_token,
+                ),
+                "browser_approval_confirm": self._token_route(
+                    route_name="browser-approval-confirm",
+                    token=browser_approval_token,
                 ),
                 "password_expired": reverse("password-expired"),
                 "otp_sync": reverse("otp-sync"),

@@ -2,6 +2,8 @@ from django.urls import path
 
 from core import views_membership
 from core.views_auth import (
+    browser_approval_confirm_api,
+    browser_approval_request_api,
     otp_sync_api,
     password_expired_api,
     password_reset_confirm_api,
@@ -129,6 +131,8 @@ urlpatterns = [
     # Anonymous flows (LoginRequiredMiddleware exempts the "auth/" prefix); they refuse signed-in users.
     path("auth/password-reset", password_reset_request_api, name="api-password-reset-request"),
     path("auth/password-reset/confirm", password_reset_confirm_api, name="api-password-reset-confirm"),
+    path("auth/browser-approval", browser_approval_request_api, name="api-browser-approval-request"),
+    path("auth/browser-approval/confirm", browser_approval_confirm_api, name="api-browser-approval-confirm"),
     path("auth/password-expired", password_expired_api, name="api-password-expired"),
     path("auth/otp-sync", otp_sync_api, name="api-otp-sync"),
     path("auth/register", register_api, name="api-register"),

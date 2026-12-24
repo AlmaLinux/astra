@@ -1,11 +1,17 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import AccountLinkRequestPage from "../AccountLinkRequestPage.vue";
+import BrowserApprovalPage from "../BrowserApprovalPage.vue";
 import OtpSyncPage from "../OtpSyncPage.vue";
 import PasswordExpiredPage from "../PasswordExpiredPage.vue";
 import PasswordResetConfirmPage from "../PasswordResetConfirmPage.vue";
-import PasswordResetRequestPage from "../PasswordResetRequestPage.vue";
-import type { AuthRecoveryFormPageBootstrap, PasswordResetConfirmBootstrap } from "../types";
+import type {
+  AccountLinkRequestBootstrap,
+  AuthRecoveryFormPageBootstrap,
+  BrowserApprovalBootstrap,
+  PasswordResetConfirmBootstrap,
+} from "../types";
 
 function field(name: string, widget: string, value = "", attrs: Record<string, string> = {}) {
   return { name, id: `id_${name}`, widget, value, required: true, disabled: false, errors: [], attrs };
@@ -44,6 +50,15 @@ const formBootstrap: AuthRecoveryFormPageBootstrap = {
   csrfToken: "page-csrf",
 };
 
+const resetRequestBootstrap: AccountLinkRequestBootstrap = { ...formBootstrap, purpose: "password-reset" };
+
+const approvalBootstrap: BrowserApprovalBootstrap = {
+  apiUrl: "/api/v1/auth/browser-approval/confirm",
+  loginUrl: "/login/",
+  requestUrl: "/browser-approval/",
+  csrfToken: "page-csrf",
+};
+
 const confirmBootstrap: PasswordResetConfirmBootstrap = {
   apiUrl: "/api/v1/auth/password-reset/confirm",
   loginUrl: "/login/",
@@ -62,7 +77,7 @@ describe("auth recovery pages", () => {
       { body: { ok: true } },
     );
     const assign = stubLocation();
-    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap } });
+    const wrapper = mount(AccountLinkRequestPage, { props: { bootstrap: resetRequestBootstrap } });
     await wrapper.vm.$nextTick();
     expect(wrapper.text()).toContain("Loading password reset form");
     await flushPromises();
@@ -84,7 +99,7 @@ describe("auth recovery pages", () => {
   it("keeps an incomplete form on the page without calling the API", async () => {
     const fetchMock = stubApi({ body: { form: apiForm(field("username_or_email", "text")) } });
     const assign = stubLocation();
-    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap }, attachTo: document.body });
+    const wrapper = mount(AccountLinkRequestPage, { props: { bootstrap: resetRequestBootstrap }, attachTo: document.body });
     await flushPromises();
 
     await wrapper.get("form").trigger("submit");
@@ -101,7 +116,7 @@ describe("auth recovery pages", () => {
       { body: { ok: false, errors: { username_or_email: ["Enter a valid value."], __all__: ["Too many attempts."] } }, status: 429 },
     );
     const assign = stubLocation();
-    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap } });
+    const wrapper = mount(AccountLinkRequestPage, { props: { bootstrap: resetRequestBootstrap } });
     await flushPromises();
 
     await wrapper.get("#id_username_or_email").setValue("alice");
@@ -115,11 +130,73 @@ describe("auth recovery pages", () => {
 
   it("shows why the form could not be loaded", async () => {
     stubApi({ body: { ok: false, error: "Not available." }, status: 500 });
-    const wrapper = mount(PasswordResetRequestPage, { props: { bootstrap: formBootstrap } });
+    const wrapper = mount(AccountLinkRequestPage, { props: { bootstrap: resetRequestBootstrap } });
     await flushPromises();
 
     expect(wrapper.get('[role="alert"]').text()).toBe("Not available.");
     expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("asks for a browser approval link with its own wording", async () => {
+    const fetchMock = stubApi({ body: { form: apiForm(field("username_or_email", "text")) } }, { body: { ok: true } });
+    const assign = stubLocation();
+    const wrapper = mount(AccountLinkRequestPage, {
+      props: {
+        bootstrap: { ...formBootstrap, apiUrl: "/api/v1/auth/browser-approval", purpose: "browser-approval" as const },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.get("h2").text()).toBe("Approve this browser");
+    await wrapper.get("#id_username_or_email").setValue("alice");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/browser-approval");
+    expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  it("names the link's account and approves the browser only when the button is pressed", async () => {
+    const fetchMock = stubApi({ body: { username: "alice" } }, { body: { ok: true } });
+    const assign = stubLocation("?token=the-token");
+    const wrapper = mount(BrowserApprovalPage, { props: { bootstrap: approvalBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("alice");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get("button").trigger("click");
+    await flushPromises();
+
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/api/v1/auth/browser-approval/confirm?token=the-token");
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ "X-CSRFToken": "page-csrf" });
+    expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  it("explains a refused approval link and offers a new one", async () => {
+    stubApi({ body: { ok: false, error: "This link is invalid or has expired." }, status: 400 });
+    stubLocation("?token=old");
+    const wrapper = mount(BrowserApprovalPage, { props: { bootstrap: approvalBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("This link is invalid or has expired.");
+    expect(wrapper.find('a[href="/browser-approval/"]').exists()).toBe(true);
+    expect(wrapper.find("button").exists()).toBe(false);
+  });
+
+  it("stays on the page when the approval is rejected", async () => {
+    stubApi({ body: { username: "alice" } }, { body: { ok: false, error: "Too many attempts." }, status: 429 });
+    const assign = stubLocation("?token=the-token");
+    const wrapper = mount(BrowserApprovalPage, { props: { bootstrap: approvalBootstrap } });
+    await flushPromises();
+
+    await wrapper.get("button").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Too many attempts.");
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("prefills the password expired form and posts it", async () => {

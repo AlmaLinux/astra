@@ -64,6 +64,14 @@
               <a href="{% url 'password-reset' %}">Forgot password?</a>
             </small>
           </div>
+
+          {% if offer_browser_approval %}
+            <div class="d-flex justify-content-end mt-1">
+              <small class="text-muted">
+                <a href="{% url 'browser-approval' %}">Email me a link to approve this browser</a>
+              </small>
+            </div>
+          {% endif %}
         </div>
 
         <div class="card-footer d-flex justify-content-end">

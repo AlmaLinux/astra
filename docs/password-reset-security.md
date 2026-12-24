@@ -1,5 +1,26 @@
 # Password reset: security notes
 
+## A blocked owner on a new browser: approve it by mail
+
+Strangers' wrong passwords can block an account's password logins on every browser without its device cookie.
+The first way out leaves the password alone: a throttled login (any HTTP 429, so it says nothing about the
+account) offers "Email me a link to approve this browser".
+
+- `POST /api/v1/auth/browser-approval` takes a username or email and always answers the same. It has the reset
+  request's per-client limit, FreeIPA cost budget, account eligibility (administrators and service accounts are
+  excluded) and mail cooldown, each counted apart from reset mail.
+- The link is signed for this purpose alone, holds the username, email and password date, and is valid as long as
+  a reset link. A changed password or email voids it. It can be used more than once within that time.
+- Opening the link changes nothing, since mail scanners follow links. The button sets the ordinary device cookie,
+  read against a fresh copy of the account, and sends the owner a security notice.
+- The cookie only gets past a block, under the limits of any known device. The password and OTP are still
+  required.
+- Approving also clears this client's login attempts for the account (`AUTH_RATE_LIMIT_LOGIN_*`), as a completed
+  reset does, so an owner who mistyped up to that limit can use the approval at once. No account count, block,
+  session or other cookie is touched.
+
+A password reset (below) also ends a block, but changes the password and signs every other browser out.
+
 ## Known trade-off: a reset link alone can replace the password with a random one
 
 On the confirm endpoint (`password_reset_confirm_api` in `astra_app/core/views_auth.py`), someone who holds a valid

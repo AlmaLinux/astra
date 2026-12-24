@@ -16,6 +16,12 @@ urlpatterns = [
     path('register/', include('core.urls_registration')),
     path('login/', FreeIPALoginView.as_view(), name='login'),
     path('otp/sync/', anonymous_shell_view('core/sync_token.html'), name='otp-sync'),
+    path('browser-approval/', anonymous_shell_view('core/browser_approval_request.html'), name='browser-approval'),
+    path(
+        'browser-approval/confirm/',
+        anonymous_shell_view('core/browser_approval_confirm.html'),
+        name='browser-approval-confirm',
+    ),
     path('password-reset/', anonymous_shell_view('core/password_reset_request.html'), name='password-reset'),
     path('password-reset/confirm/', anonymous_shell_view('core/password_reset_confirm.html'), name='password-reset-confirm'),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),

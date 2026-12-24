@@ -1061,6 +1061,10 @@ PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME = _env_str(
     "PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME",
     default="password-reset-success",
 )
+BROWSER_APPROVAL_EMAIL_TEMPLATE_NAME = _env_str(
+    "BROWSER_APPROVAL_EMAIL_TEMPLATE_NAME",
+    default="browser-approval",
+)
 ACCOUNT_SECURITY_CHANGE_EMAIL_TEMPLATE_NAME = _env_str(
     "ACCOUNT_SECURITY_CHANGE_EMAIL_TEMPLATE_NAME",
     default="account-security-change",

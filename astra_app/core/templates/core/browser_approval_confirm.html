@@ -1,0 +1,26 @@
+{% extends 'core/base.html' %}
+
+{% load django_vite %}
+
+{% block title %}Approve this browser{% endblock %}
+
+{% block extra_head %}
+  {{ block.super }}
+  {% vite_asset 'src/entrypoints/authRecovery.ts' %}
+{% endblock %}
+
+{% block header %}{% endblock %}
+
+{% block sentry_replay_integration %}{% endblock %}
+
+{% block content %}
+<div
+  data-auth-recovery-browser-approval-confirm-root=""
+  data-auth-recovery-browser-approval-confirm-api-url="{% url 'api-browser-approval-confirm' %}"
+  data-auth-recovery-browser-approval-confirm-login-url="{% url 'login' %}"
+  data-auth-recovery-browser-approval-confirm-request-url="{% url 'browser-approval' %}"
+  data-auth-recovery-browser-approval-confirm-csrf-token="{{ csrf_token }}"
+>
+  <div class="text-muted">Loading browser approval...</div>
+</div>
+{% endblock %}

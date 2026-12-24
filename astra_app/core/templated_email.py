@@ -148,6 +148,7 @@ def configured_email_template_names() -> frozenset[str]:
             settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME,
             settings.PASSWORD_RESET_SUCCESS_EMAIL_TEMPLATE_NAME,
             settings.ACCOUNT_SECURITY_CHANGE_EMAIL_TEMPLATE_NAME,
+            settings.BROWSER_APPROVAL_EMAIL_TEMPLATE_NAME,
             settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME,
             settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME,
             settings.REGISTRATION_EMAIL_TEMPLATE_NAME,

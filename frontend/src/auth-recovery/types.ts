@@ -6,6 +6,16 @@ export interface AuthRecoveryFormPageBootstrap {
   csrfToken: string;
 }
 
+export interface AccountLinkRequestBootstrap extends AuthRecoveryFormPageBootstrap {
+  // Which kind of link is being asked for; picks the page's wording.
+  purpose: "password-reset" | "browser-approval";
+}
+
+export interface BrowserApprovalBootstrap extends AuthRecoveryFormPageBootstrap {
+  // Where to ask for a new link when this one is refused.
+  requestUrl: string;
+}
+
 export interface PasswordResetConfirmBootstrap extends AuthRecoveryFormPageBootstrap {
   // Where to ask for a new link when this one is refused.
   resetUrl: string;
@@ -25,8 +35,23 @@ function readFormPageBootstrap(root: HTMLElement, prefix: string): AuthRecoveryF
   return { apiUrl, loginUrl, csrfToken };
 }
 
-export function readPasswordResetRequestBootstrap(root: HTMLElement): AuthRecoveryFormPageBootstrap | null {
-  return readFormPageBootstrap(root, "authRecoveryPasswordReset");
+export function readPasswordResetRequestBootstrap(root: HTMLElement): AccountLinkRequestBootstrap | null {
+  const base = readFormPageBootstrap(root, "authRecoveryPasswordReset");
+  return base === null ? null : { ...base, purpose: "password-reset" };
+}
+
+export function readBrowserApprovalRequestBootstrap(root: HTMLElement): AccountLinkRequestBootstrap | null {
+  const base = readFormPageBootstrap(root, "authRecoveryBrowserApproval");
+  return base === null ? null : { ...base, purpose: "browser-approval" };
+}
+
+export function readBrowserApprovalBootstrap(root: HTMLElement): BrowserApprovalBootstrap | null {
+  const base = readFormPageBootstrap(root, "authRecoveryBrowserApprovalConfirm");
+  const requestUrl = readDatasetString(root.dataset.authRecoveryBrowserApprovalConfirmRequestUrl);
+  if (base === null || !requestUrl) {
+    return null;
+  }
+  return { ...base, requestUrl };
 }
 
 export function readPasswordExpiredBootstrap(root: HTMLElement): AuthRecoveryFormPageBootstrap | null {
