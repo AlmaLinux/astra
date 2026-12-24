@@ -135,6 +135,26 @@ describe("registration pages", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it("shows why a throttled registration was refused", async () => {
+    stubApi(
+      { body: { registration_open: true, form: registerForm } },
+      { body: { ok: false, error: "Too many registration attempts. Please try again later." }, status: 429 },
+    );
+    const { assign } = stubLocation();
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap }, attachTo: document.body });
+    await flushPromises();
+    for (const [id, value] of [["#id_username", "alice"], ["#id_first_name", "A"], ["#id_last_name", "S"], ["#id_email", "a@example.test"]]) {
+      await wrapper.get(id).setValue(value);
+    }
+    await wrapper.get("#id_over_16").setValue(true);
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toContain("Too many registration attempts.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("says registration is closed instead of showing the form", async () => {
     stubApi({ body: { registration_open: false, form: registerForm } });
     stubLocation();

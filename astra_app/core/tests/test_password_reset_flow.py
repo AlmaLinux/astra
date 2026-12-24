@@ -1730,6 +1730,12 @@ class PasswordResetRequestThrottleTests(TestCase):
         self.assertEqual(statuses, [200] * 5 + [429])
         self.assertEqual(send_mock.call_count, 5)
 
+        # A throttled client is told only that; its input is not validated.
+        refused = self._post("", "198.51.100.80")
+        self.assertEqual(
+            refused.json(), {"ok": False, "error": "Too many password reset attempts. Please try again later."}
+        )
+
     def test_one_account_cannot_be_mailed_without_limit_from_many_clients(self) -> None:
         alice = _user("alice")
         with (

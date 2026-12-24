@@ -17,7 +17,7 @@ from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _users_list_cache_key
 from core.logging_extras import exception_log_fields
-from core.models import AccountInvitation
+from core.models import AccountInvitation, RateLimitCounter
 from core.tests.utils_test_data import (
     ensure_email_templates,
     login_as_freeipa,
@@ -513,6 +513,183 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(ipa_client.stageuser_add.call_count, 2)
+
+    @staticmethod
+    def _ipa_client_refusing_stage_users(error: exceptions.FreeIPAError) -> SimpleNamespace:
+        """stageuser_add raises `error` for usernames starting with "refused" and creates the rest."""
+
+        def _add(username: str, **_kwargs: object) -> dict[str, object]:
+            if username.startswith("refused"):
+                raise error
+            return {"result": {}}
+
+        return SimpleNamespace(user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(side_effect=_add))
+
+    def _assert_refused_stage_users_spend_nothing(self) -> None:
+        # A pending username or an email in use is a DuplicateEntry; FreeIPA also rejects some
+        # addresses the form accepts, such as an IP literal.
+        for index, error in enumerate(
+            (exceptions.DuplicateEntry("already registered", 4002), exceptions.ValidationError("invalid email", 3009))
+        ):
+            with (
+                self.subTest(error=type(error).__name__),
+                patch(
+                    "core.views_registration.FreeIPAUser.get_client",
+                    autospec=True,
+                    return_value=self._ipa_client_refusing_stage_users(error),
+                ),
+                patch("core.views_registration.queue_templated_email", autospec=True),
+            ):
+                RateLimitCounter.objects.all().delete()
+                inbox = f"victim{index}@example.com"
+                refused = [
+                    self._register_as("refusedname", inbox, f"198.51.100.{10 * index + attempt}") for attempt in range(3)
+                ]
+                free = self._register_as(f"freename{index}", inbox, f"198.51.100.{10 * index + 9}")
+
+                self.assertEqual(refused, [400, 400, 400])
+                self.assertEqual(free, 200)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=2,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=100,
+    )
+    def test_a_refused_stage_user_does_not_spend_the_site_wide_cap(self) -> None:
+        self._assert_refused_stage_users_spend_nothing()
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=100,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=2,
+    )
+    def test_a_refused_stage_user_does_not_spend_the_per_inbox_cap(self) -> None:
+        self._assert_refused_stage_users_spend_nothing()
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=1,
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=1,
+    )
+    def test_the_site_wide_cap_does_not_spend_the_per_inbox_cap(self) -> None:
+        cache.clear()
+        ipa_client = self._ipa_client_where_taken_names_exist()
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            self.assertEqual(self._register_as("firstname", "first@example.com", "198.51.100.1"), 200)
+            self.assertEqual(self._register_as("latename", "late@example.com", "198.51.100.2"), 429)
+            with self.settings(AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=0):
+                reopened = self._register_as("latename", "late@example.com", "198.51.100.2")
+
+        self.assertEqual(reopened, 200)
+
+    def _register_invited(self, username: str, email: str, token: str, address: str) -> int:
+        return self.client.post(
+            reverse("api-register"),
+            data={
+                "username": username,
+                "first_name": "Alice",
+                "last_name": "User",
+                "email": email,
+                "over_16": "on",
+                "invitation_token": token,
+            },
+            REMOTE_ADDR=address,
+        ).status_code
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=1,
+    )
+    def test_an_invitee_can_sign_up_when_strangers_have_spent_the_site_wide_cap(self) -> None:
+        cache.clear()
+        invitation = AccountInvitation.objects.create(email="Invitee@example.com", invited_by_username="committee")
+        token = str(invitation.invitation_token)
+        ipa_client = self._ipa_client_where_taken_names_exist()
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            self.assertEqual(self._register_as("stranger", "stranger@example.com", "198.51.100.1"), 200)
+            borrowed = self._register_invited("borrower", "other@example.com", token, "198.51.100.2")
+            invited = self._register_invited("invitee", "invitee@example.com", token, "198.51.100.3")
+
+        self.assertEqual(borrowed, 429)
+        self.assertEqual(invited, 200)
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=1,
+    )
+    def test_a_refused_invited_signup_does_not_refund_the_site_wide_cap(self) -> None:
+        cache.clear()
+        invitation = AccountInvitation.objects.create(email="invitee@example.com", invited_by_username="committee")
+        ipa_client = self._ipa_client_refusing_stage_users(exceptions.DuplicateEntry("already registered", 4002))
+
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            self.assertEqual(self._register_as("stranger", "stranger@example.com", "198.51.100.1"), 200)
+            refused = self._register_invited(
+                "refusedname", "invitee@example.com", str(invitation.invitation_token), "198.51.100.2"
+            )
+            next_stranger = self._register_as("stranger2", "stranger2@example.com", "198.51.100.3")
+
+        self.assertEqual(refused, 400)
+        self.assertEqual(next_stranger, 429)
+
+    def _assert_second_signup_is_refused_without_validation(self) -> None:
+        cache.clear()
+        ipa_client = self._ipa_client_where_taken_names_exist()
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            self.assertEqual(self._register_as("firstname", "first@example.com", "198.51.100.1"), 200)
+            with patch("core.forms_registration.RegistrationForm.clean_username", autospec=True) as clean_username_mock:
+                response = self.client.post(
+                    reverse("api-register"), data={"username": "probedname"}, REMOTE_ADDR="198.51.100.1"
+                )
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(
+            response.json(), {"ok": False, "error": "Too many registration attempts. Please try again later."}
+        )
+        clean_username_mock.assert_not_called()
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=1,
+    )
+    def test_a_throttled_signup_says_nothing_about_what_was_posted(self) -> None:
+        self._assert_second_signup_is_refused_without_validation()
+
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        TRUSTED_PROXY_HOPS=0,
+        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=100,
+        AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=1,
+    )
+    def test_a_signup_over_the_freeipa_budget_says_nothing_about_what_was_posted(self) -> None:
+        self._assert_second_signup_is_refused_without_validation()
 
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_register_post_dates_the_stage_user_for_cleanup(self) -> None:

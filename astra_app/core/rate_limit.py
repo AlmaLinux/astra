@@ -74,22 +74,33 @@ def clear_rate_limit(*, scope: str, key_parts: list[str]) -> None:
     RateLimitCounter.objects.filter(key=_rate_limit_cache_key(scope, key_parts)).delete()
 
 
+_VALIDATION_MAIL_SCOPE = "mail.validation_to"
+
+
+def _validation_mail_key_parts(address: str) -> list[str]:
+    """The canonical inbox (lowercase, no `+tag`), so `a+1@` and `a+2@` share one budget."""
+    local, at, domain = address.strip().lower().rpartition("@")
+    return [f"{local.partition('+')[0]}{at}{domain}"]
+
+
 def allow_validation_mail_to(address: str) -> bool:
     """Count one address-validation mail to `address` against its shared budget.
 
     Registration, resends and profile email changes all draw on the same budget, so
     neither many stage users nor many accounts can aim mail at one inbox.
-
-    The budget is keyed on the canonical inbox (lowercase, no `+tag`), so `a+1@` and `a+2@`
-    share it. The address mailed stays as typed.
+    The address mailed stays as typed.
     """
-    local, at, domain = address.strip().lower().rpartition("@")
     return allow_request(
-        scope="mail.validation_to",
-        key_parts=[f"{local.partition('+')[0]}{at}{domain}"],
+        scope=_VALIDATION_MAIL_SCOPE,
+        key_parts=_validation_mail_key_parts(address),
         limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
         window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
     )
+
+
+def refund_validation_mail_to(address: str) -> None:
+    """Take back an `allow_validation_mail_to` charge for a mail that will not be sent."""
+    refund_request(scope=_VALIDATION_MAIL_SCOPE, key_parts=_validation_mail_key_parts(address))
 
 
 def allow_request(

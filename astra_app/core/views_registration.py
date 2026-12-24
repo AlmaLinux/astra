@@ -14,6 +14,7 @@ from django.utils import timezone
 from python_freeipa import ClientMeta, exceptions
 
 from core.account_invitation_reconcile import (
+    invitation_is_for_email,
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
@@ -27,7 +28,15 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
-from core.rate_limit import allow_request, allow_validation_mail_to, claim_once, clear_rate_limit, request_client_ip
+from core.rate_limit import (
+    allow_request,
+    allow_validation_mail_to,
+    claim_once,
+    clear_rate_limit,
+    refund_request,
+    refund_validation_mail_to,
+    request_client_ip,
+)
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
@@ -41,7 +50,10 @@ logger = logging.getLogger(__name__)
 # Keyed on the username alone (see confirm_api): a short window that renews all day, and a long cap.
 _RESEND_SCOPE = "auth.registration_resend"
 _RESEND_LONG_SCOPE = "auth.registration_resend_long"
+# The site-wide cap on new stage users; keyed on nothing else.
+_GLOBAL_SCOPE = "auth.registration_global"
 
+REGISTRATION_THROTTLED_MESSAGE = "Too many registration attempts. Please try again later."
 REGISTRATION_TEMPORARILY_UNAVAILABLE_MESSAGE = (
     "Registration is temporarily unavailable. Please try again in a few minutes. "
     "If the problem continues, contact support."
@@ -227,8 +239,9 @@ def register_api(request: HttpRequest) -> HttpResponse:
         return json_error("Registration is closed at the moment.", status=403)
 
     data = request_data(request)
-    form = RegistrationForm(data)
 
+    # A throttled client gets only the message. Putting it on the form would validate the form,
+    # and so answer whether the posted username is available.
     limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
     window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
     # Keyed on the client alone: the username and email are the attacker's choice, so keying
@@ -239,7 +252,6 @@ def register_api(request: HttpRequest) -> HttpResponse:
         limit=limit,
         window_seconds=window_seconds,
     ):
-        form.add_error(None, "Too many registration attempts. Please try again later.")
         emit_rate_limit_denial_log(
             request,
             endpoint="register",
@@ -247,16 +259,14 @@ def register_api(request: HttpRequest) -> HttpResponse:
             window_seconds=window_seconds,
             subject=normalize_str(data.get("username")).lower() or normalize_str(data.get("email")).lower(),
         )
-        return form_errors_response(form, status=429)
+        return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
 
     # Before the form and every FreeIPA call it makes, like the other anonymous FreeIPA routes.
-    cost_error = freeipa_cost_budget_error(
-        request, endpoint="register", message="Too many registration attempts. Please try again later."
-    )
+    cost_error = freeipa_cost_budget_error(request, endpoint="register", message=REGISTRATION_THROTTLED_MESSAGE)
     if cost_error is not None:
-        form.add_error(None, cost_error[1])
-        return form_errors_response(form, status=cost_error[0])
+        return json_error(cost_error[1], status=cost_error[0])
 
+    form = RegistrationForm(data)
     if form.is_valid():
         username = form.cleaned_data["username"]
         first_name = form.cleaned_data["first_name"].strip()
@@ -274,6 +284,10 @@ def register_api(request: HttpRequest) -> HttpResponse:
         duplicate_entry_error: exceptions.DuplicateEntry | None = None
         username_taken = False
         budget_ok: bool | None = None
+        # An invitee signing up with the invited address is not held up by the site-wide cap,
+        # which strangers can spend. The per-client and per-inbox limits still apply.
+        invitation = load_account_invitation_from_token(invitation_token)
+        invited = invitation is not None and invitation_is_for_email(invitation, email)
 
         def _charge_registration_budgets() -> bool:
             """Spend the per-inbox and site-wide budgets; False once either is spent.
@@ -295,9 +309,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
             global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
             global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
-            if not allow_request(
-                scope="auth.registration_global", key_parts=[], limit=global_limit, window_seconds=global_window_seconds
+            if not invited and not allow_request(
+                scope=_GLOBAL_SCOPE, key_parts=[], limit=global_limit, window_seconds=global_window_seconds
             ):
+                # No mail will be sent, so retrying while the cap is spent must not use up the inbox.
+                refund_validation_mail_to(email)
                 emit_rate_limit_denial_log(
                     request, endpoint="register", limit=global_limit, window_seconds=global_window_seconds, subject=""
                 )
@@ -312,6 +328,14 @@ def register_api(request: HttpRequest) -> HttpResponse:
                     )
                 return False
             return True
+
+        def _refund_registration_budgets() -> None:
+            """Give back what was charged when FreeIPA refused the stage user: nothing was created."""
+            if not budget_ok:
+                return
+            refund_validation_mail_to(email)
+            if not invited:
+                refund_request(scope=_GLOBAL_SCOPE, key_parts=[])
 
         def _get_service_client() -> ClientMeta:
             nonlocal freeipa_phase, get_client_calls, last_unauthorized_phase
@@ -331,9 +355,9 @@ def register_api(request: HttpRequest) -> HttpResponse:
             freeipa_phase = "stageuser_add"
             stageuser_add_calls += 1
             try:
-                # stageuser_add only collides with other stage users, so without this a stranger
-                # could register an active user's uid (or a group's name, which activation also
-                # refuses because every user gets a private group of that name) and fail only then.
+                # stageuser_add does not check groups, and activation refuses a group's name because
+                # every user gets a private group of that name. Checking here, with active users,
+                # names the field instead of failing later.
                 for lookup in (client.user_show, client.group_show):
                     try:
                         lookup(username, o_all=False, o_no_members=True)
@@ -361,14 +385,19 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 last_unauthorized_phase = freeipa_phase
                 raise
             except exceptions.DuplicateEntry as e:
+                # A pending registration holds the name, or some account holds the email.
+                _refund_registration_budgets()
                 duplicate_entry_error = e
                 return duplicate_stageuser_result
+            except exceptions.ValidationError:
+                # FreeIPA is stricter than the form about some addresses (e.g. `a@[127.0.0.1]`).
+                _refund_registration_budgets()
+                raise
 
         try:
             result = with_freeipa_service_client_retry(_get_service_client, _create_stageuser)
             if budget_ok is False:
-                form.add_error(None, "Too many registration attempts. Please try again later.")
-                return form_errors_response(form, status=429)
+                return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
             if result is duplicate_stageuser_result and username_taken:
                 form.add_error("username", f"The username '{username}' is already taken.")
                 return form_errors_response(form)

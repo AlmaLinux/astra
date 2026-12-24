@@ -480,8 +480,8 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
         key_parts=[request_client_ip(request)],
         subject=normalize_str(data.get("username_or_email")).lower(),
     ) or freeipa_cost_budget_error(request, endpoint="password-reset", message=_PASSWORD_RESET_THROTTLED_MESSAGE):
-        form.add_error(None, _PASSWORD_RESET_THROTTLED_MESSAGE)
-        return form_errors_response(form, status=429)
+        # Not through the form: adding an error would validate what a refused client posted.
+        return json_error(_PASSWORD_RESET_THROTTLED_MESSAGE, status=429)
 
     if form.is_valid():
         identifier = form.cleaned_data["username_or_email"]

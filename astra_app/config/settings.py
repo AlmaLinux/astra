@@ -779,7 +779,8 @@ AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS = _env_int(
 )
 # Site-wide cap on registrations that create a stage user and send mail. Per-client limits do not
 # stop a pool of addresses; this bounds the bounce rate and FreeIPA writes they could cause, at the
-# price that an attacker can close registration for the window.
+# price that an attacker can close registration for the window. Invitees signing up with the
+# invited address are exempt.
 AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT = _env_int(
     "AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT",
     default=100,
