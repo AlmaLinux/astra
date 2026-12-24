@@ -31,19 +31,24 @@ site does not answer. Connect by the SSH name of the host, not the proxied site 
 
 ## Telling the cases apart
 
-The app's journal shows each event's message; Sentry also has its `event` name (issues for errors, Logs for
-everything else: search `event:<name>`). The site-wide events are errors, once per window or state change, so
-they open a Sentry issue. Every request answered 503 also logs `Service Unavailable: <path>` as an error.
+Each message in the app's journal below carries its event name; Sentry also has it as `event` (issues for
+errors, Logs for everything else: search `event:<name>`). The site-wide events are errors, once per window or
+state change, so they open a Sentry issue.
 
-| Case | Journal message (level) | Event | What users see |
-| --- | --- | --- | --- |
-| One account blocked for a day | `Password-guess budget exhausted` (ERROR) | `astra.security.auth.account_daily_budget_exhausted` | 429 at login for that account |
-| Short account block or client block | `Password-guess budget exhausted` (WARNING) | `astra.security.auth.account_budget_exhausted`, `astra.security.auth.client_budget_exhausted` | 429 at login |
-| Signup cap spent | `Site-wide registration cap reached` (ERROR) | `astra.security.registration.global_cap_exhausted` | 429 "Too many registration attempts" |
-| Mail caused by strangers | `High volume of mail caused by untrusted users` (ERROR) | `astra.security.mail.untrusted_volume_high` | Nothing |
-| FreeIPA down | `astra.freeipa.circuit_breaker.transition ... from_state=closed to_state=open` (ERROR), `FreeIPA unavailable during request` | same as the message; `astra.freeipa.unavailable` | 503 "temporarily unavailable" |
-| FreeIPA slow, or a flood of anonymous logins, signups or resets | `astra.freeipa.anonymous_cap_exhausted` (ERROR once an hour, then WARNING) | same | Anonymous requests get 503; signed-in users are served |
-| Flood | `Service Unavailable: <path>` (ERROR, from `django.request`) on many paths, 502 or 504 in Caddy's log, `Rate limit denied` | `astra.security.rate_limit.denied` | Slow pages, "The site is busy" messages |
+The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has
+those for a FreeIPA outage or a full anonymous cap (when a page had already made do without FreeIPA's answer, it
+shows the page's own status), but not dropped stale requests. Any other 5xx logs as an error from
+`django.request`.
+
+| Case | Journal message (level) | What users see |
+| --- | --- | --- |
+| One account blocked for a day | `Password-guess budget exhausted event=astra.security.auth.account_daily_budget_exhausted` (ERROR) | 429 at login for that account |
+| Short account block or client block | `Password-guess budget exhausted event=astra.security.auth.account_budget_exhausted` or `...client_budget_exhausted` (WARNING) | 429 at login |
+| Signup cap spent | `Site-wide registration cap reached event=astra.security.registration.global_cap_exhausted` (ERROR) | 429 "Too many registration attempts" |
+| Mail caused by strangers | `High volume of mail caused by untrusted users event=astra.security.mail.untrusted_volume_high` (ERROR) | Nothing |
+| FreeIPA down | `astra.freeipa.circuit_breaker.transition ... from_state=closed to_state=open` (ERROR), `FreeIPA unavailable during request ... event=astra.freeipa.unavailable` | 503 "temporarily unavailable" |
+| FreeIPA slow, or a flood of anonymous logins, signups or resets | `astra.freeipa.anonymous_cap_exhausted` (ERROR once an hour, then WARNING) | Anonymous requests get 503; signed-in users are served |
+| Flood | 503 in Caddy's access log with no `FreeIPA unavailable` in the app's log, 502 or 504; `Rate limit denied event=astra.security.rate_limit.denied` | Slow pages, "The site is busy" messages |
 
 Who is sending, and what is refused, over the last ten minutes:
 

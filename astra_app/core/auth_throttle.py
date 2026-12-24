@@ -310,7 +310,9 @@ class _FailureBudget:
         if newly_blocked:
             logger.log(
                 self.alert_level,
-                "Password-guess budget exhausted",
+                # The journal prints only the message: the event tells the budgets apart there.
+                "Password-guess budget exhausted event=%s",
+                self.alert_event,
                 extra={"event": self.alert_event, "component": "auth", "subject_hash": _hash(self.key)},
             )
 
@@ -525,7 +527,7 @@ def clear_account_block(uid: str, *, reason: str) -> None:
     for scope in _ACCOUNT_SCOPES:
         _clear_budget(scope, uid)
     logger.warning(
-        "Account login block cleared",
+        "Account login block cleared event=astra.security.auth.account_block_cleared",
         extra={
             "event": "astra.security.auth.account_block_cleared",
             "component": "auth",
@@ -577,4 +579,4 @@ def emit_rate_limit_denial_log(
     if subject:
         log_payload["subject_hash"] = _hash(subject)
 
-    logger.warning("Rate limit denied", extra=log_payload)
+    logger.warning("Rate limit denied event=astra.security.rate_limit.denied endpoint=%s", endpoint, extra=log_payload)

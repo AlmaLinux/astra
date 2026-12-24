@@ -293,6 +293,9 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual(events.count(("astra.security.auth.account_budget_exhausted", "WARNING")), 1)
         self.assertEqual(events.count(("astra.security.auth.client_budget_exhausted", "WARNING")), 1)
         self.assertNotIn("ERROR", [level for _, level in events])
+        # The journal prints only the message, so it has to tell the budgets apart.
+        for record in logs.records:
+            self.assertIn(record.event, record.getMessage())
 
     def test_password_change_failures_share_the_account_budget(self) -> None:
         new_password = "N3w-Correct-Horse-Battery"
