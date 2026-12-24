@@ -88,6 +88,25 @@ class SettingsShellApiTests(TestCase):
         self.assertNotIn("tab_labels", payload)
         self.assertEqual(api_response["Cache-Control"], "private, no-cache")
 
+    @override_settings(SETTINGS_VIEW_RATE_LIMIT_LIMIT=2)
+    def test_settings_detail_api_limits_each_user_before_asking_freeipa(self) -> None:
+        url = f'{reverse("api-settings-detail")}?tab=security'
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "fasstatusnote": ["US"]})
+
+        with (
+            patch_freeipa_users(self._fake_user(), bob),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+        ):
+            login_as_freeipa(self.client, "alice")
+            statuses = [self.client.get(url).status_code for _ in range(3)]
+            lookups = self.otp_tokens.call_count
+            login_as_freeipa(self.client, "bob")
+            other_user_status = self.client.get(url).status_code
+
+        self.assertEqual(statuses, [200, 200, 429])
+        self.assertEqual(lookups, 2)
+        self.assertEqual(other_user_status, 200)
+
     def test_settings_profile_select_value_is_the_selected_option(self) -> None:
         # The Vue page preselects the option whose value equals field.value, so it must be a string.
         login_as_freeipa(self.client, "alice")

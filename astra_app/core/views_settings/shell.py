@@ -36,6 +36,7 @@ from core.freeipa.utils import first_attr_ci
 from core.ipa_utils import bool_from_ipa
 from core.membership import get_valid_memberships
 from core.models import MembershipLog
+from core.rate_limit import allow_request
 from core.settings_tabs import is_settings_tab
 from core.text import normalize_str
 from core.views_settings._helpers import (
@@ -253,6 +254,15 @@ def settings_root(request: HttpRequest) -> HttpResponse:
 @cache_control(private=True, no_cache=True)
 @json_get_only
 def settings_detail_api(request: HttpRequest) -> HttpResponse:
+    # Charged first: the payload costs an uncached FreeIPA call and an object storage one.
+    if not allow_request(
+        scope="settings.view",
+        key_parts=[get_username(request)],
+        limit=settings.SETTINGS_VIEW_RATE_LIMIT_LIMIT,
+        window_seconds=settings.SETTINGS_VIEW_RATE_LIMIT_WINDOW_SECONDS,
+    ):
+        logger.warning("Settings view throttled username=%s", get_username(request))
+        return json_error("Too many requests. Please wait a moment and try again.", status=429)
     fu = _settings_user(request)
     if isinstance(fu, JsonResponse):
         return fu

@@ -850,6 +850,10 @@ AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS = _env_int("AVATAR_UPLOAD_RATE_LIMIT_WIN
 
 # Other users' profiles a logged-in account may open per window; slows bulk harvesting of
 # emails and keys. A person browsing profiles stays far below it.
+# Settings page data, per user: each load asks FreeIPA for the OTP tokens, which are never cached.
+SETTINGS_VIEW_RATE_LIMIT_LIMIT = _env_int("SETTINGS_VIEW_RATE_LIMIT_LIMIT", default=120)
+SETTINGS_VIEW_RATE_LIMIT_WINDOW_SECONDS = _env_int("SETTINGS_VIEW_RATE_LIMIT_WINDOW_SECONDS", default=10 * 60)
+
 USER_PROFILE_RATE_LIMIT_LIMIT = _env_int(
     "USER_PROFILE_RATE_LIMIT_LIMIT",
     default=120,
