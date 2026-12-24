@@ -1,5 +1,6 @@
 import datetime
 from io import StringIO
+from typing import override
 from unittest.mock import Mock, call, patch
 
 import requests
@@ -84,7 +85,6 @@ class OperationsDailyCommandTests(TestCase):
                 call("freeipa_membership_reconcile", report=True, dry_run=False),
                 call("freeipa_team_leads_sync", dry_run=False),
                 call("selfservice_lifecycle_cleanup", dry_run=False),
-                call("stageuser_cleanup", dry_run=False),
                 call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("disposable_email_domains_refresh", dry_run=False),
@@ -113,7 +113,6 @@ class OperationsDailyCommandTests(TestCase):
                 call("freeipa_membership_reconcile", report=True, dry_run=False),
                 call("freeipa_team_leads_sync", dry_run=False),
                 call("selfservice_lifecycle_cleanup", dry_run=False),
-                call("stageuser_cleanup", dry_run=False),
                 call("account_invitations_refresh", dry_run=False),
                 call("send_mail_attachments_cleanup", dry_run=False),
                 call("disposable_email_domains_refresh", dry_run=False),
@@ -138,7 +137,6 @@ class OperationsDailyCommandTests(TestCase):
                 call("freeipa_membership_reconcile", report=True, dry_run=True),
                 call("freeipa_team_leads_sync", dry_run=True),
                 call("selfservice_lifecycle_cleanup", dry_run=True),
-                call("stageuser_cleanup", dry_run=True),
                 call("account_invitations_refresh", dry_run=True),
                 call("send_mail_attachments_cleanup", dry_run=True),
                 call("disposable_email_domains_refresh", dry_run=True),
@@ -261,6 +259,15 @@ class OperationsWeeklyCommandTests(TestCase):
 
 
 class OperationsHourlyCommandTests(TestCase):
+    @override
+    def setUp(self) -> None:
+        # The hourly run sweeps stage users; there are none here.
+        client = Mock()
+        client.stageuser_find.return_value = {"result": []}
+        patcher = patch("core.freeipa.stageuser.FreeIPAUser.get_client", autospec=True, return_value=client)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_election_lifecycle_automation_reports_empty_scan(self) -> None:
         output = StringIO()
 
@@ -540,6 +547,7 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=False, dry_run=False, fix=True),
                 call("election_lifecycle_automation", dry_run=False),
+                call("stageuser_cleanup", dry_run=False),
                 call("purge_rate_limit_counters"),
             ],
         )
@@ -559,6 +567,7 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=True, dry_run=False, fix=True),
                 call("election_lifecycle_automation", dry_run=False),
+                call("stageuser_cleanup", dry_run=False),
                 call("purge_rate_limit_counters"),
             ],
         )
@@ -574,6 +583,7 @@ class OperationsHourlyCommandTests(TestCase):
             [
                 call("membership_mirror_validation", force=False, dry_run=True, fix=False),
                 call("election_lifecycle_automation", dry_run=True),
+                call("stageuser_cleanup", dry_run=True),
                 # purge_rate_limit_counters has no dry-run mode, so it is skipped.
             ],
         )

@@ -41,7 +41,8 @@ scheme, path or empty entry, and no repeats. Startup fails on a malformed list.
 - The CA bundle is `/etc/ipa/ca.crt` on the Astra host. The app unit mounts the host's `/etc/ipa` read-only, so a CA
   renewal (`ipa-certupdate`) needs only an app restart.
 
-Stage users that were never activated keep their uid reserved, and registration refuses a uid held by an active user.
-Astra removes stale stage users itself: the daily `stageuser_cleanup` job (run by `operations_daily`) deletes those
-older than `REGISTRATION_STAGE_USER_MAX_AGE_SECONDS`, and dates any stage user without a creation time so a later run
-can remove it. The service account therefore needs to find, modify and delete stage users.
+Stage users that were never activated keep their uid and email reserved, and registration refuses a uid held by an
+active user. Astra removes stale stage users itself: the `stageuser_cleanup` job (run by `operations_hourly`) deletes
+those older than `REGISTRATION_STAGE_USER_MAX_AGE_SECONDS` (one hour more than the activation link's lifetime, so 25
+hours by default), and dates any stage user without a creation time so a later run can remove it. The service account
+therefore needs to find, modify and delete stage users.

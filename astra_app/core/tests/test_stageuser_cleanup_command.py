@@ -13,6 +13,33 @@ def _stamp(age: datetime.timedelta) -> dict[str, str]:
     return {"__datetime__": f"{(timezone.now() - age).astimezone(datetime.UTC):%Y%m%d%H%M%S}Z"}
 
 
+class AbandonedSignupReleaseTests(TestCase):
+    def test_the_hourly_run_frees_a_name_soon_after_the_activation_link_expires(self) -> None:
+        client = SimpleNamespace(
+            stageuser_find=Mock(
+                return_value={
+                    "result": [
+                        {"uid": ["abandoned"], "fascreationtime": [_stamp(datetime.timedelta(hours=26))]},
+                        {"uid": ["justexpired"], "fascreationtime": [_stamp(datetime.timedelta(hours=24.5))]},
+                    ]
+                }
+            ),
+            stageuser_del=Mock(),
+        )
+
+        def _only_stageuser_cleanup(command_name: str, **kwargs: object) -> None:
+            if command_name == "stageuser_cleanup":
+                call_command(command_name, **kwargs)
+
+        with (
+            patch("core.freeipa.stageuser.FreeIPAUser.get_client", autospec=True, return_value=client),
+            patch("core.operations.call_command", side_effect=_only_stageuser_cleanup),
+        ):
+            call_command("operations_hourly")
+
+        client.stageuser_del.assert_called_once_with("abandoned")
+
+
 @override_settings(REGISTRATION_STAGE_USER_MAX_AGE_SECONDS=48 * 3600)
 class StageUserCleanupCommandTests(TestCase):
     def _run(self, stage_users: list[dict[str, object]], **options: object) -> SimpleNamespace:
@@ -25,7 +52,7 @@ class StageUserCleanupCommandTests(TestCase):
             call_command("stageuser_cleanup", **options)
         return client
 
-    def test_deletes_only_stage_users_older_than_token_ttl_plus_a_day(self) -> None:
+    def test_deletes_only_stage_users_older_than_the_max_age(self) -> None:
         client = self._run(
             [
                 {"uid": ["stale"], "fascreationtime": [_stamp(datetime.timedelta(hours=49))]},

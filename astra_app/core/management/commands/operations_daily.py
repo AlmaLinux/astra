@@ -33,7 +33,6 @@ class Command(OperationsCommand):
             ("freeipa_membership_reconcile", {"report": True, "dry_run": dry_run}),
             ("freeipa_team_leads_sync", {"dry_run": dry_run}),
             ("selfservice_lifecycle_cleanup", {"dry_run": dry_run}),
-            ("stageuser_cleanup", {"dry_run": dry_run}),
             ("account_invitations_refresh", {"dry_run": dry_run}),
             ("send_mail_attachments_cleanup", {"dry_run": dry_run}),
             ("disposable_email_domains_refresh", {"dry_run": dry_run}),

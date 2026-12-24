@@ -1484,9 +1484,9 @@ EMAIL_VALIDATION_TOKEN_TTL_SECONDS = _env_int(
     "EMAIL_VALIDATION_TOKEN_TTL_SECONDS",
     default=60 * 60 * 24,
 )
-# Stage users are deleted once their activation link has long expired; the extra day keeps
-# anyone who clicks near the deadline from finding their registration gone.
-REGISTRATION_STAGE_USER_MAX_AGE_SECONDS = EMAIL_VALIDATION_TOKEN_TTL_SECONDS + 24 * 60 * 60
+# A stage user holds its username and email, so the hourly cleanup deletes it soon after its
+# activation link expires. The extra hour covers someone who clicked just before the deadline.
+REGISTRATION_STAGE_USER_MAX_AGE_SECONDS = EMAIL_VALIDATION_TOKEN_TTL_SECONDS + 60 * 60
 REGISTRATION_EMAIL_TEMPLATE_NAME = "registration-email-validation"
 EMAIL_VALIDATION_EMAIL_TEMPLATE_NAME = "settings-email-validation"
 ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME = _env_str(
