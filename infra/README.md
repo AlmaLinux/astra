@@ -333,6 +333,15 @@ Cloudflare-resolved address), method, host, URI, status, duration and size.
   matching `HetrixAccessFilter` in the app's log; `infra/tests/test_caddyfile_render.sh` checks the two agree.
 - Nothing ships the journal off the host yet; journald keeps only the current boot.
 
+## Database timeouts
+
+Every process gives up connecting to the database after 5 s, and drops an open connection about 10 s after the
+server stops answering (`connect_timeout`, `tcp_user_timeout` and keepalive settings in `config/settings.py`;
+the same names in `DATABASE_URL`'s query string override them). Web workers also have PostgreSQL cancel any
+statement, a wait for a lock included, after 30 s: `gunicorn.conf.py` sets this, so migrations, tallies run by
+jobs and other commands have no limit. `DATABASE_WEB_STATEMENT_TIMEOUT_MS` in `astra.env` changes it (0 turns
+it off); don't set `DATABASE_STATEMENT_TIMEOUT_MS` there, which would limit commands too.
+
 ## Database TLS
 
 Outside `DEBUG`, Astra connects with `sslmode=verify-full` and `sslrootcert=/etc/ssl/rds/global-bundle.pem`.

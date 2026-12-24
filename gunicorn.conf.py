@@ -25,6 +25,9 @@ graceful_timeout = 30
 # four workers from restarting together. A restart costs a boot, so it must stay rare under load.
 max_requests = 10000
 max_requests_jitter = 1000
+# The database cancels a web request's statement after this long, so a runaway query or a stuck lock can't
+# hold a thread for good. Set here, before the app loads, so that only web workers have the limit.
+os.environ["DATABASE_STATEMENT_TIMEOUT_MS"] = os.environ.get("DATABASE_WEB_STATEMENT_TIMEOUT_MS", "30000")
 capture_output = True
 loglevel = "info"
 forwarded_allow_ips = "*"

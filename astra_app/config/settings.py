@@ -555,6 +555,18 @@ _database_options.setdefault("sslmode", _env_str("DATABASE_SSLMODE", default="pr
 _database_sslrootcert = _env_str("DATABASE_SSLROOTCERT", default=None if DEBUG else "/etc/ssl/rds/global-bundle.pem")
 if _database_sslrootcert:
     _database_options.setdefault("sslrootcert", _database_sslrootcert)
+# A database host that vanishes must not hold threads for the minutes Linux waits by default: give up
+# connecting after 5 s, and drop an open connection whose data goes unacknowledged for 10 s. A connection
+# only waiting for a reply has nothing unacknowledged, so keepalive probes (after 5 idle seconds) find it.
+_database_options.setdefault("connect_timeout", 5)
+_database_options.setdefault("tcp_user_timeout", 10_000)
+_database_options.setdefault("keepalives_idle", 5)
+_database_options.setdefault("keepalives_interval", 5)
+# Cancels a statement (waiting for a lock included) that runs longer, in ms; 0 is no limit. Only web
+# workers get one, set by gunicorn.conf.py: migrations, tallies and scheduled jobs may run long.
+_statement_timeout_ms = _env_int("DATABASE_STATEMENT_TIMEOUT_MS", default=0)
+if _statement_timeout_ms:
+    _database_options.setdefault("options", f"-c statement_timeout={_statement_timeout_ms}")
 
 # Admin sidebar sections by task rather than by Django app, listed first; other models keep
 # their app's section.
