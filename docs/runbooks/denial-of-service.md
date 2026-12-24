@@ -1,0 +1,193 @@
+# Runbook: denial of service and abuse
+
+For a site that is slow or unreachable, users who are refused, or mail caused by strangers. While an election is
+open, treat any of these as High severity and also follow scenario 7 of
+[elections-incident-response.md](elections-incident-response.md).
+
+Every lever in the next sections works from the host. Cloudflare changes are optional extras that only the zone
+admin can make.
+
+## First steps
+
+1. **Save the logs.** journald keeps only the current boot, so copy them before restarting or rebooting the
+   host. They hold addresses and usernames: keep them private.
+
+   ```
+   sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-caddy --since "6 hours ago" -o short-iso | gzip > ~/incident-$(date -u +%Y%m%dT%H%MZ).log.gz
+   ```
+
+2. Find the case in "Telling the cases apart".
+3. Afterwards, resolve the Sentry issue. Sentry notifies when an issue is new or comes back after being
+   resolved, so an issue left open hides the next attack.
+
+## Getting in when the site is saturated
+
+SSH and `podman exec` do not go through Caddy, the app's request threads or Cloudflare, so they work while the
+site does not answer. Connect by the SSH name of the host, not the proxied site name.
+
+- `systemctl status astra-app@1 astra-app@2 astra-caddy` and `sudo podman stats --no-stream`.
+- `sudo /usr/local/bin/astra-manage.sh <command>` runs a management command in a new process inside a running
+  app container.
+
+## Telling the cases apart
+
+The app's journal shows each event's message; Sentry also has its `event` name (issues for errors, Logs for
+everything else: search `event:<name>`). The site-wide events are errors, once per window or state change, so
+they open a Sentry issue. Every request answered 503 also logs `Service Unavailable: <path>` as an error.
+
+| Case | Journal message (level) | Event | What users see |
+| --- | --- | --- | --- |
+| One account blocked for a day | `Password-guess budget exhausted` (ERROR) | `astra.security.auth.account_daily_budget_exhausted` | 429 at login for that account |
+| Short account block or client block | `Password-guess budget exhausted` (WARNING) | `astra.security.auth.account_budget_exhausted`, `astra.security.auth.client_budget_exhausted` | 429 at login |
+| Signup cap spent | `Site-wide registration cap reached` (ERROR) | `astra.security.registration.global_cap_exhausted` | 429 "Too many registration attempts" |
+| Mail caused by strangers | `High volume of mail caused by untrusted users` (ERROR) | `astra.security.mail.untrusted_volume_high` | Nothing |
+| FreeIPA down | `astra.freeipa.circuit_breaker.transition ... from_state=closed to_state=open` (ERROR), `FreeIPA unavailable during request` | same as the message; `astra.freeipa.unavailable` | 503 "temporarily unavailable" |
+| FreeIPA slow, or a flood of anonymous logins, signups or resets | `astra.freeipa.anonymous_cap_exhausted` (ERROR once an hour, then WARNING) | same | Anonymous requests get 503; signed-in users are served |
+| Flood | `Service Unavailable: <path>` (ERROR, from `django.request`) on many paths, 502 or 504 in Caddy's log, `Rate limit denied` | `astra.security.rate_limit.denied` | Slow pages, "The site is busy" messages |
+
+Who is sending, and what is refused, over the last ten minutes:
+
+```
+# Status codes, top client addresses and top paths, as Caddy saw them.
+sudo journalctl -u astra-caddy --since "10 min ago" -o cat | grep -o '"status":[0-9]*' | sort | uniq -c | sort -rn
+sudo journalctl -u astra-caddy --since "10 min ago" -o cat | grep -o '"client_ip":"[^"]*"' | sort | uniq -c | sort -rn | head
+sudo journalctl -u astra-caddy --since "10 min ago" -o cat | grep -o '"uri":"[^"?]*' | sort | uniq -c | sort -rn | head
+# Refused by the app's throttles: address, method and path.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "10 min ago" -o cat | grep '" 429 ' | awk '{print $1, $6, $7}' | sort | uniq -c | sort -rn | head
+```
+
+An IPv6 sender can rotate addresses inside its prefix: count and block the /64, or the /48 if that is not enough.
+
+## Levers on the host
+
+### Block a source address range
+
+In the site block of `accounts.almalinux.org` in `/etc/astra/Caddyfile`, after `import access_log`:
+
+```
+    @abuse client_ip 203.0.113.0/24 2001:db8::/48
+    abort @abuse
+```
+
+Then `sudo systemctl reload astra-caddy`. It drops no other connection, and a file Caddy cannot load leaves the
+running configuration in place and fails the command. `client_ip` is the visitor's address as Cloudflare reports
+it. Remove the lines when the attack ends; re-rendering the Caddyfile also removes them.
+
+### Close signup
+
+Set `REGISTRATION_OPEN=False` in `/etc/astra/astra.env`, then `sudo /usr/local/bin/astra-rolling-restart.sh`.
+Every change to `astra.env` needs this restart.
+
+### Restart the app
+
+`sudo /usr/local/bin/astra-rolling-restart.sh` restarts one instance at a time and waits for the first to answer
+before it touches the second. If it times out, look at that instance's log before restarting the other by hand
+(`sudo systemctl restart astra-app@2`). A restart lifts no login block and no cap: those are in the database.
+
+### Take the app offline
+
+`sudo systemctl stop astra-app@1 astra-app@2`, later `start`. Visitors get errors from Caddy. Scheduled jobs and
+management commands need a running app container, so mail, election jobs and `clear_login_block` wait as well.
+
+## Each case
+
+### Login blocks
+
+Signals: users refused at login with "Too many login attempts" while the site is otherwise healthy. Someone is
+spending the failure budgets.
+
+| Block | Trips at | Ends |
+| --- | --- | --- |
+| Client (address, IPv6 /64; the /48 has a higher limit) | 20 wrong passwords in 15 minutes | after 15 minutes |
+| Account, short | 4 wrong passwords | 75 seconds after the last one |
+| Account, daily | 30 wrong passwords in 24 hours | 24 hours after the one that tripped it |
+
+- A browser holding the account's device cookie (from an earlier login) still signs in with the right password.
+  During a short block, all of an account's trusted browsers share one wrong password per window.
+- A client block also refuses other people behind that address, except signed-in users re-entering their password
+  and browsers with a device cookie for the account.
+- The owner's way out, in order: "Email me a link to approve this browser", offered on the refused login (keeps
+  the password and other browsers; see [password-reset-security.md](../password-reset-security.md)); a password
+  reset (ends the account's blocks); or you run `sudo /usr/local/bin/astra-manage.sh clear_login_block <username>`
+  (logged as `astra.security.auth.account_block_cleared`). Administrators and service accounts get no approval or
+  reset mail, so use the command. No command lifts a client block.
+- A daily block means someone was slowly guessing: tell the account's owner each time.
+- If the guesses keep coming, block the source range.
+
+### Signup cap
+
+100 signups an hour for the whole site (`AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT`,
+`AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS`). It protects the SES bounce rate and FreeIPA; while it is
+spent nobody can sign up except invitees using their invited address. It opens again when the window ends.
+
+Check the stage users created in that window. Many made-up addresses is an attack: block the source ranges or
+close signup. For a real surge, raise the limit and restart; refused attempts count towards it too, so raise it
+generously.
+
+### Slow or unavailable FreeIPA
+
+The circuit breaker opens after failures in a row, probes FreeIPA again after a cooldown and closes by itself.
+Slow answers that still succeed do not open it: then only the anonymous cap reports it. Each app worker lets two
+anonymous requests use FreeIPA at a time, and another waits `FREEIPA_ANONYMOUS_WAIT_SECONDS` (1) before it is
+refused.
+
+Check the FreeIPA servers. If the refusals come from a flood of anonymous requests instead, block the source
+ranges.
+
+### Mail volume
+
+`astra.security.mail.untrusted_volume_high` means that signups, resends, password resets and email changes
+together queued `MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD` mails (300) within an hour. Nothing is refused. SES
+reviews or pauses accounts whose bounce or complaint rate climbs, and a pause also stops election credentials
+and password resets, so act before it does:
+
+1. Check the bounce and complaint rates in the SES console (Reputation metrics).
+2. In the post_office Email table, see which template and which recipients dominate. Many made-up addresses is
+   an attack; a real surge of signups is not.
+3. For an attack, block the source ranges. For signups, closing signup also works.
+
+### Flood
+
+The app serves a few hundred cheap requests a second in total and sheds the rest: a request that waited more than
+`REQUEST_QUEUE_MAX_SECONDS` (5; `REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS`, 15, with a session cookie) for a thread
+gets an empty 503. This relies on the `header_up X-Request-Start {time.now.unix_ms}` line in the host's Caddyfile.
+A database statement that runs longer than `DATABASE_WEB_STATEMENT_TIMEOUT_MS` (30 s) is cancelled and logged as
+an error.
+
+1. Block the source ranges, if the addresses are few.
+2. Close signup if the flood is on signup.
+3. If the flood comes from too many addresses to block and the host itself is struggling, take the app offline
+   until it passes.
+4. Check that the origin answers only through Cloudflare: from elsewhere,
+   `curl -v --resolve accounts.almalinux.org:443:<origin-ip> https://accounts.almalinux.org/` must get no
+   response. If it answers, the per-address limits can be bypassed: fix the security group first
+   ([infra/README.md](../../infra/README.md)).
+
+## Cloudflare (zone admin only, optional)
+
+- Zone admin: `______________________`
+- Backup contact: `______________________`
+
+Block a source range (Security > WAF > Custom rules, action Block):
+
+```
+ip.src in {203.0.113.0/24 2001:db8::/48}
+```
+
+Challenge visitors to signup (custom rule, action Managed Challenge). The page's API calls cannot solve a
+challenge themselves; they pass with the clearance cookie the visitor got on the page:
+
+```
+starts_with(http.request.uri.path, "/register") or starts_with(http.request.uri.path, "/api/v1/auth/register")
+```
+
+Under Attack mode for everything but the SES webhook, which Amazon calls and cannot solve a challenge
+(Rules > Configuration Rules, setting Security Level "I'm Under Attack"):
+
+```
+not starts_with(http.request.uri.path, "/ses/event-webhook/")
+```
+
+While it is on, uptime checks and scripts that fetch the public election files are challenged too. Remove these
+rules when the attack ends. The zone's standing rate-limiting rule is described in
+[infra/README.md](../../infra/README.md).

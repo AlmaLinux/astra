@@ -92,7 +92,7 @@ A permanent bounce or a spam complaint puts the address on Astra's blacklist, wi
 
 1. Check the bounce and complaint rates in the SES console (Reputation metrics).
 2. In the post_office Email table, see which template and which recipients dominate. Many made-up addresses is an attack; a real surge of sign-ups is not.
-3. For an attack, block the source ranges in Cloudflare. For signups, lowering `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT` or setting `REGISTRATION_OPEN=False` also works.
+3. For an attack, block the source ranges ([denial-of-service.md](denial-of-service.md)). For signups, lowering `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT` or setting `REGISTRATION_OPEN=False` also works.
 
 ### 4) Suspected ballot stuffing or abnormal voting patterns
 Signals:
@@ -129,20 +129,12 @@ Actions:
 6. If it continues to fail, escalate to maintainers.
 
 ### 7) DDoS or abusive traffic
-Signals:
-- The site is slow or unreachable, or `astra-app@N` workers are saturated.
-- Many requests from a few addresses or to a single path in the logs.
+Follow [denial-of-service.md](denial-of-service.md). While an election is open, also:
 
-Actions:
-1. Treat as High severity while an election is open.
-2. Turn on Cloudflare "Under Attack" mode (Security > Settings) for the site, or add a rate-limit or block rule for the abusive path or address range.
-3. Check that the origin only answers through Cloudflare (a direct request to the origin IP must time out). If it answers, the per-IP throttles can be bypassed: fix the firewall first.
-4. If voters could not reach the site, extend the election (see `elections-extend.md`) and communicate the new deadline.
-5. Keep the logs from the incident window (see "Where to find logs").
-
-Many voters refused at login (HTTP 429 with "Too many login attempts") while the site is otherwise healthy means someone is spending the per-account failure budgets: the logs show a burst of `astra.security.auth.account_budget_exhausted` events and a client block (`astra.security.auth.client_budget_exhausted`, one per address block or, for IPv6, per /64 and per /48). An account block lasts 75 seconds from the last wrong password, and a client block 15 minutes. During an account block the owner still signs in from a browser holding the account's device cookie with the right password, but after one wrong password there has to wait for the block to end. A client block refuses everyone behind that address, except signed-in users re-entering their password and browsers holding a device cookie for the account they sign in to. An `astra.security.auth.account_daily_budget_exhausted` event means one account took 30 wrong passwords in 24 hours (`AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT`): slow guessing that stays under the short budget. That account then refuses password logins for 24 hours from the failure that tripped it, except from browsers holding its device cookie, so alert on every occurrence and contact the account's owner. Their first way out is "Email me a link to approve this browser", offered on the refused login: it lets that browser past the block, clears the login attempts counted against their address, and keeps their password, sessions and other browsers. They can also reset their password (a completed reset ends the block and gives the browser they reset from a fresh device cookie), or you can lift the block yourself with `python manage.py clear_login_block <username>` (logged as `astra.security.auth.account_block_cleared`, `reason=admin`). Voters holding a device cookie from an earlier login get through with the right password, and each completed login starts the daily count again. If the guesses keep coming, block the source range in Cloudflare (an IPv6 attacker is limited per /48, so block the /48), then ask affected voters to retry.
-
-New members refused at registration (HTTP 429 with "Too many registration attempts") from many different addresses means the site-wide registration cap is spent: the logs show `astra.security.registration.global_cap_exhausted`, once per window, plus `astra.security.rate_limit.denied` events with `endpoint=register`. The cap is `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT` per `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS` (100 per hour). It protects the SES bounce rate and FreeIPA, at the price that registration stays closed until the window ends for everyone but invitees signing up with their invited address. Check the stage users created in that window (many made-up addresses is an attack; a real surge of sign-ups is not), block the source ranges in Cloudflare, or raise the limit for a legitimate surge.
+1. Treat as High severity.
+2. If voters could not reach the site, extend the election (see `elections-extend.md`) and communicate the new deadline.
+3. Keep the logs from the incident window until the election is closed and reviewed.
+4. Voters refused at login who hold a device cookie from an earlier login get through with the right password. Send the others to "Email me a link to approve this browser", then ask them to retry.
 
 ### 8) Database loss or corruption (restore from backup)
 The production database is on Amazon RDS/Aurora, which keeps automated backups and supports point-in-time restore.
@@ -181,7 +173,7 @@ Actions:
 ## Emergency levers
 - Stop new sign-ups: set `REGISTRATION_OPEN=False` in `/etc/astra/astra.env` and restart `astra-app@1` and `astra-app@2` one after the other.
 - Give voters more time, or end voting: extend or close the election (`elections-extend.md`, `elections-close.md`). Closing is irreversible.
-- Absorb abusive traffic: Cloudflare "Under Attack" mode or a rate-limit rule.
+- Absorb abusive traffic: see [denial-of-service.md](denial-of-service.md).
 - Take the app offline: `sudo systemctl stop astra-app@1 astra-app@2`.
 
 ## Communications templates (short)

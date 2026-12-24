@@ -24,7 +24,8 @@ Settings to keep (nothing enforces them, so recheck them after any console chang
 - Media bucket: no public access except what the app serves intentionally; versioning enabled (it holds
   sponsorship invoices and election artefacts); the IAM key in `astra.env` scoped to that bucket.
 - Alarms: instance status checks, Aurora CPU and storage, SES bounces and complaints, and an external
-  uptime check on `/readyz`.
+  uptime check on `/login/` (Caddy answers 404 to `/healthz` and `/readyz` from outside). What to do about an
+  attack is in [docs/runbooks/denial-of-service.md](../docs/runbooks/denial-of-service.md).
 - Off-host backup of `/etc/astra`, especially `rekor-signing-key.pem` (losing it breaks verification of
   election audit signatures) and `invoices/payment-details.txt`.
 - Do not replace the instance without migrating `/etc/astra` and `/var/lib/caddy`.
