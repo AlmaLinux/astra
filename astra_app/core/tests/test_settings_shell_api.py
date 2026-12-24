@@ -96,6 +96,7 @@ class SettingsShellApiTests(TestCase):
         with (
             patch_freeipa_users(self._fake_user(), bob),
             patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            self.assertLogs("core.auth_throttle", "WARNING") as denials,
         ):
             login_as_freeipa(self.client, "alice")
             statuses = [self.client.get(url).status_code for _ in range(3)]
@@ -106,6 +107,11 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(lookups, 2)
         self.assertEqual(other_user_status, 200)
+        # Alerts are built on this event.
+        self.assertEqual(
+            [(record.event, record.endpoint) for record in denials.records],
+            [("astra.security.rate_limit.denied", "settings-detail")],
+        )
 
     def test_settings_profile_select_value_is_the_selected_option(self) -> None:
         # The Vue page preselects the option whose value equals field.value, so it must be a string.

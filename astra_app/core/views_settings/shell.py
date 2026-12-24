@@ -18,6 +18,7 @@ from core.agreements import (
     list_agreements_for_user,
     render_agreement_markdown,
 )
+from core.auth_throttle import emit_rate_limit_denial_log
 from core.form_payloads import TEXT_INPUT_ATTRS, form_field_payload, form_payload
 from core.forms_selfservice import (
     AccountDeletionRequestForm,
@@ -255,13 +256,13 @@ def settings_root(request: HttpRequest) -> HttpResponse:
 @json_get_only
 def settings_detail_api(request: HttpRequest) -> HttpResponse:
     # Charged first: the payload costs an uncached FreeIPA call and an object storage one.
-    if not allow_request(
-        scope="settings.view",
-        key_parts=[get_username(request)],
-        limit=settings.SETTINGS_VIEW_RATE_LIMIT_LIMIT,
-        window_seconds=settings.SETTINGS_VIEW_RATE_LIMIT_WINDOW_SECONDS,
-    ):
-        logger.warning("Settings view throttled username=%s", get_username(request))
+    username = get_username(request)
+    limit = settings.SETTINGS_VIEW_RATE_LIMIT_LIMIT
+    window_seconds = settings.SETTINGS_VIEW_RATE_LIMIT_WINDOW_SECONDS
+    if not allow_request(scope="settings.view", key_parts=[username], limit=limit, window_seconds=window_seconds):
+        emit_rate_limit_denial_log(
+            request, endpoint="settings-detail", limit=limit, window_seconds=window_seconds, subject=username
+        )
         return json_error("Too many requests. Please wait a moment and try again.", status=429)
     fu = _settings_user(request)
     if isinstance(fu, JsonResponse):
