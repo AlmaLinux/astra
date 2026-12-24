@@ -1,8 +1,10 @@
+import datetime
 import json
 import re
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import requests
 from django.conf import settings
@@ -10,6 +12,7 @@ from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from python_freeipa import exceptions
 
 from core import views_registration
@@ -274,7 +277,6 @@ class RegistrationFlowTests(TestCase):
         REGISTRATION_OPEN=True,
         DEFAULT_FROM_EMAIL="noreply@example.com",
         AUTH_RATE_LIMIT_REGISTRATION_LIMIT=100,
-        AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT=3,
         AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=100,
     )
     def test_confirm_resend_is_capped_over_the_long_window(self) -> None:
@@ -513,6 +515,50 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(ipa_client.stageuser_add.call_count, 2)
+
+    def _resend_for_stage_user_aged(self, age: datetime.timedelta) -> Mock:
+        """Resend for a stage user created `age` ago; returns the queue mock."""
+        created = (timezone.now() - age).astimezone(datetime.UTC)
+        ipa_client = SimpleNamespace(
+            stageuser_show=lambda *args, **kwargs: {
+                "result": {
+                    "uid": ["alice"],
+                    "mail": ["alice@example.com"],
+                    "fascreationtime": [{"__datetime__": f"{created:%Y%m%d%H%M%S}Z"}],
+                }
+            }
+        )
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
+        ):
+            response = self.client.post(f'{reverse("api-register-confirm")}?username=alice', data={"username": "alice"})
+
+        self.assertEqual((response.status_code, response.json()), (200, {"ok": True}))
+        return queue_email_mock
+
+    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
+    def test_a_resent_link_dies_with_the_stage_user(self) -> None:
+        # Deleted 25 hours after signup, so two hours remain; a fresh link would claim 24.
+        context = self._resend_for_stage_user_aged(datetime.timedelta(hours=23)).call_args.kwargs["context"]
+
+        self.assertIn(context["ttl_minutes"], (119, 120))
+        token = unquote(context["activate_url"].split("token=")[1])
+        activate_url = f'{reverse("api-register-activate")}?token={quote(token)}'
+        with patch("core.tokens.time.time", return_value=time.time() + 2 * 3600 + 60):
+            response = self.client.get(activate_url)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "This token is no longer valid, please register again.")
+
+    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
+    def test_a_resend_early_in_the_registration_has_the_full_link_lifetime(self) -> None:
+        context = self._resend_for_stage_user_aged(datetime.timedelta(minutes=30)).call_args.kwargs["context"]
+
+        self.assertEqual(context["ttl_minutes"], 24 * 60)
+
+    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
+    def test_no_link_is_resent_for_a_stage_user_that_is_due_for_deletion(self) -> None:
+        self._resend_for_stage_user_aged(datetime.timedelta(hours=25, minutes=30)).assert_not_called()
 
     @staticmethod
     def _ipa_client_refusing_stage_users(error: exceptions.FreeIPAError) -> SimpleNamespace:

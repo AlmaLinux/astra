@@ -1,5 +1,6 @@
 import logging
 import re
+import time
 from functools import partial
 from smtplib import SMTPRecipientsRefused
 from urllib.parse import quote
@@ -23,7 +24,7 @@ from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import is_freeipa_availability_error
 from core.freeipa.client import build_freeipa_client, with_freeipa_service_client_retry
-from core.freeipa.stageuser import stage_creation_timestamp
+from core.freeipa.stageuser import stage_creation_timestamp, stage_user_expires_at
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_users_list_cache
 from core.logging_extras import exception_log_fields
@@ -33,6 +34,7 @@ from core.rate_limit import (
     allow_validation_mail_to,
     claim_once,
     clear_rate_limit,
+    count_untrusted_mail,
     refund_request,
     refund_validation_mail_to,
     request_client_ip,
@@ -180,9 +182,11 @@ def _send_registration_email(
     email: str,
     first_name: str,
     last_name: str,
+    ttl_seconds: int,
     invitation_token: str | None = None,
 ) -> None:
-    payload = {"u": username, "e": email}
+    # "exp" ends the link with the stage user, which a resent link would otherwise outlive.
+    payload: dict[str, str | int] = {"u": username, "e": email, "exp": int(time.time()) + ttl_seconds}
     if invitation_token:
         payload["i"] = invitation_token
     queue_templated_email(
@@ -200,11 +204,12 @@ def _send_registration_email(
                 url_name="register-activate",
                 url_key="activate_url",
                 token=make_registration_activation_token(payload),
-                ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
+                ttl_seconds=ttl_seconds,
             ),
         },
         priority="high",
     )
+    count_untrusted_mail()
 
 
 def _load_registration_invitation_token(request: HttpRequest) -> str:
@@ -478,6 +483,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 email=email,
                 first_name=first_name,
                 last_name=last_name,
+                ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
                 invitation_token=invitation_token,
             )
         except (ConnectionRefusedError, SMTPRecipientsRefused) as e:
@@ -582,10 +588,18 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
         first_name = (stage_data.get("givenname") or [None])[0] if isinstance(stage_data.get("givenname"), list) else stage_data.get("givenname")
         last_name = (stage_data.get("sn") or [None])[0] if isinstance(stage_data.get("sn"), list) else stage_data.get("sn")
 
+        # A resent link must not outlive the stage user, which the sweep may not have reached yet.
+        ttl_seconds = settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS
+        expires_at = stage_user_expires_at(stage_data)
+        if expires_at is not None:
+            ttl_seconds = min(ttl_seconds, int((expires_at - timezone.now()).total_seconds()))
+
         # Other stage users may target the same inbox. Answering differently would reveal that
         # a registration is pending, so the send is skipped silently.
-        if not email or not allow_validation_mail_to(email):
-            logger.warning("Registration resend skipped by the per-address mail limit username=%s", username)
+        if ttl_seconds <= 0 or not email or not allow_validation_mail_to(email):
+            logger.warning(
+                "Registration resend skipped (expired registration or per-address mail limit) username=%s", username
+            )
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
             return JsonResponse({"ok": True})
 
@@ -599,6 +613,7 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
                 email=(email or ""),
                 first_name=(first_name or ""),
                 last_name=(last_name or ""),
+                ttl_seconds=ttl_seconds,
                 invitation_token=invitation_token,
             )
         except Exception as e:

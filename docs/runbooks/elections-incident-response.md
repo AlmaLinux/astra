@@ -76,6 +76,24 @@ Actions:
    - Resend credentials.
    - Provide voters guidance on verifying their receipt in the UI.
 
+#### One person receives nothing (blacklisted address)
+
+A permanent bounce or a spam complaint puts the address on Astra's blacklist, with no expiry. Mail to it then fails at once: the log shows `astra.email.ses.send_failed` with `exception_type=BlacklistedRecipientsError` and the address in `recipient_addresses`, and the post_office Log in the Django admin shows the same. The pages that send mail still answer as usual, so the person only sees that nothing arrives. After a complaint, password-reset mail alone is still sent; after a bounce, nothing is.
+
+1. Find out why the address was listed: `python manage.py blacklist -s <address>` (via `astra-manage.sh` in production), or Blacklisted emails in the Django admin. The reason starts with `Complaint` or `Bounce`; an entry without a reason is treated as a bounce.
+2. Make sure the person wants the mail and that the address accepts it (mailbox exists, not full, no block on our sender). Removing an address that still bounces or complains harms the SES account.
+3. Remove the entry: `python manage.py blacklist -d <address>` (the address in lowercase), or delete the row in the admin.
+4. Check SES's own account-level suppression list as well (SES console, Suppression list; or `aws sesv2 get-suppressed-destination --email-address <address>`). It blocks independently of Astra, including password resets after a complaint if the account suppresses complaints. Remove the address there with `aws sesv2 delete-suppressed-destination --email-address <address>`.
+5. Mail that failed is not retried: ask the person to request it again, or resend it.
+
+#### High volume of mail caused by strangers
+
+`astra.security.mail.untrusted_volume_high` means that signups, resends, password resets and email changes together queued `MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD` mails (300) within an hour. Nothing is refused. SES reviews or pauses accounts whose bounce or complaint rate climbs, and a pause also stops election credentials and password resets, so act before it does:
+
+1. Check the bounce and complaint rates in the SES console (Reputation metrics).
+2. In the post_office Email table, see which template and which recipients dominate. Many made-up addresses is an attack; a real surge of sign-ups is not.
+3. For an attack, block the source ranges in Cloudflare. For signups, lowering `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT` or setting `REGISTRATION_OPEN=False` also works.
+
 ### 4) Suspected ballot stuffing or abnormal voting patterns
 Signals:
 - Ballot submissions much higher than expected.

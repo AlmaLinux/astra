@@ -52,6 +52,7 @@ from core.rate_limit import (
     allow_request,
     claim_once,
     count_request,
+    count_untrusted_mail,
     is_claimed,
     release_claim,
     request_client_ip,
@@ -505,6 +506,7 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
                         last_password_change=last_password_change,
                         invitation_token=pending_invitation_token or None,
                     )
+                    count_untrusted_mail()
                     if pending_invitation_token:
                         request.session.pop(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, None)
                 except Exception as error:
@@ -524,7 +526,7 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
             request,
             "If an account exists for that username/email, a password reset email has been sent. "
             "Reset links are valid for an hour; if you requested several, use the most recent one, "
-            "and check your spam folder.",
+            "and check your spam folder. If nothing arrives, contact support.",
         )
         return JsonResponse({"ok": True})
 

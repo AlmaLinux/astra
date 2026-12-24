@@ -69,11 +69,15 @@ def make_registration_activation_token(payload: Mapping[str, Any]) -> str:
 
 
 def read_registration_activation_token(token: str) -> dict[str, Any]:
-    return _loads(
+    """Verify an activation link. An `exp` in the payload can only shorten the usual lifetime."""
+    payload = _loads(
         purpose=_REGISTRATION_ACTIVATION_TOKEN_PURPOSE,
         token=token,
         max_age_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS,
     )
+    if "exp" in payload and time.time() > payload["exp"]:
+        raise signing.SignatureExpired("Activation link expired")
+    return payload
 
 
 def make_settings_email_validation_token(payload: Mapping[str, Any]) -> str:

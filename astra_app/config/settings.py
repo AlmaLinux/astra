@@ -793,10 +793,12 @@ AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS = _env_int(
     default=60 * 60,
 )
 # A pending registration's resend page is open to anyone and the short window above renews all
-# day, so this long cap is what bounds the mail one stage user can generate.
+# day, so this long cap is what bounds the mail one stage user can generate. It multiplies the
+# site-wide cap: at most (1 + this) x 100, about 400 signup mails an hour. Kept above zero so a
+# lost mail can be replaced; a stranger who spends the resends leaves the first link working.
 AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT = _env_int(
     "AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT",
-    default=10,
+    default=3,
 )
 AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS",
@@ -825,6 +827,12 @@ AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS",
     default=60 * 60,
 )
+
+# Mails per hour, site-wide, that anonymous visitors and self-registered accounts can cause (signup,
+# resend, password reset, email change) before the log raises an alert. Nothing is ever refused.
+# The default is what resends alone can queue under the signup cap (100 x 3), so it fires before
+# such an attack reaches its ceiling of 400. 0 disables the alert.
+MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD = _env_int("MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD", default=300)
 
 # Bounds for user-uploaded images (avatars, organization logos), checked before Pillow decodes any
 # pixels. The pixel budget is width * height, so a small file can't declare a huge canvas.

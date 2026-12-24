@@ -43,6 +43,14 @@ def _created_at(entry: dict[str, object]) -> datetime.datetime | None:
         return None
 
 
+def stage_user_expires_at(entry: dict[str, object]) -> datetime.datetime | None:
+    """When the sweep may delete the stage user, or None when it has no creation time yet."""
+    created_at = _created_at(entry)
+    if created_at is None:
+        return None
+    return created_at + datetime.timedelta(seconds=settings.REGISTRATION_STAGE_USER_MAX_AGE_SECONDS)
+
+
 def _uid(entry: dict[str, object]) -> str:
     uid = entry["uid"]
     return str(uid[0] if isinstance(uid, list) else uid)
@@ -62,7 +70,6 @@ def sweep_stage_users(*, dry_run: bool) -> StageSweepResult:
     be aged, so they are stamped with the current time and age out on a later sweep.
     """
     now = timezone.now()
-    cutoff = now - datetime.timedelta(seconds=settings.REGISTRATION_STAGE_USER_MAX_AGE_SECONDS)
     deleted: list[str] = []
     stamped: list[str] = []
 
@@ -70,13 +77,13 @@ def sweep_stage_users(*, dry_run: bool) -> StageSweepResult:
         entries = client.stageuser_find(o_all=True, o_sizelimit=0, o_timelimit=0)["result"]
         for entry in entries:
             username = _uid(entry)
-            created_at = _created_at(entry)
+            expires_at = stage_user_expires_at(entry)
             try:
-                if created_at is None:
+                if expires_at is None:
                     stamped.append(username)
                     if not dry_run:
                         client.stageuser_mod(username, **{CREATION_TIME_ATTR: stage_creation_timestamp(now)})
-                elif created_at < cutoff:
+                elif expires_at < now:
                     deleted.append(username)
                     if not dry_run:
                         client.stageuser_del(username)

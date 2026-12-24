@@ -1760,6 +1760,8 @@ class PasswordResetRequestThrottleTests(TestCase):
         self.assertTrue(
             any(m.startswith("If an account exists for that username/email, a password reset email has been sent.") for m in last_messages)
         )
+        # An address SES has blacklisted gets nothing, and this page is all that user sees.
+        self.assertTrue(any("If nothing arrives, contact support." in m for m in last_messages))
 
 
 @override_settings(

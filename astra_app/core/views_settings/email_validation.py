@@ -14,7 +14,7 @@ from core.account_security import send_email_change_notice
 from core.email_context import token_email_context, user_email_context
 from core.ipa_user_attrs import _update_user_attrs
 from core.logging_extras import exception_log_fields
-from core.rate_limit import claim_once
+from core.rate_limit import claim_once, count_untrusted_mail
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
 from core.tokens import make_settings_email_validation_token, read_settings_email_validation_token
@@ -57,6 +57,7 @@ def _send_email_validation_email(
         },
         priority="high",
     )
+    count_untrusted_mail()
 
 
 def _load_settings_email_validation_state(request: HttpRequest, *, token_string: str) -> dict[str, str] | JsonResponse:

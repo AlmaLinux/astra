@@ -1,5 +1,6 @@
 import hashlib
 import ipaddress
+import logging
 from datetime import timedelta
 
 from django.conf import settings
@@ -12,6 +13,7 @@ from core.models import RateLimitCounter
 from core.text import normalize_str
 
 _TABLE = connection.ops.quote_name(RateLimitCounter._meta.db_table)
+logger = logging.getLogger(__name__)
 
 
 def request_client_ip(request: HttpRequest) -> str:
@@ -101,6 +103,26 @@ def allow_validation_mail_to(address: str) -> bool:
 def refund_validation_mail_to(address: str) -> None:
     """Take back an `allow_validation_mail_to` charge for a mail that will not be sent."""
     refund_request(scope=_VALIDATION_MAIL_SCOPE, key_parts=_validation_mail_key_parts(address))
+
+
+def count_untrusted_mail() -> None:
+    """Count one queued mail that an anonymous visitor or a self-registered account caused.
+
+    Such mail decides the SES bounce and complaint rates, and SES pauses an account that lets them
+    climb. This only alerts, once per hourly window: refusing here would let a stranger cut off
+    everyone's password resets.
+    """
+    threshold = settings.MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD
+    # The upsert hands each count to one caller, so exactly one of them sees the threshold.
+    if count_request(scope="mail.untrusted_volume", key_parts=[], window_seconds=60 * 60) == threshold:
+        logger.warning(
+            "High volume of mail caused by untrusted users",
+            extra={
+                "event": "astra.security.mail.untrusted_volume_high",
+                "component": "email",
+                "mails_in_window": threshold,
+            },
+        )
 
 
 def allow_request(
