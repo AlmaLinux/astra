@@ -32,9 +32,15 @@ def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
         cn,
         user_groups=fu.groups_list,
     )
-    if shared_agreement is not None and shared_agreement.signed:
+    # Only listed agreements are looked up: a miss is cached per name, so looking up whatever was
+    # posted would cost a FreeIPA call for every new name.
+    if shared_agreement is None:
+        return json_error("Agreement not found.", status=404)
+    if shared_agreement.signed:
         return already_signed
 
+    # The listed spelling, so casing variants of one cn share a cached entry.
+    cn = shared_agreement.cn
     agreement_obj = FreeIPAFASAgreement.get(cn)
     if not agreement_obj or not agreement_obj.enabled:
         return json_error("Agreement not found.", status=404)

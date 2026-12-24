@@ -14,7 +14,7 @@ from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import patch_freeipa_users, request_with_session
+from core.tests.utils_test_data import make_freeipa_user, patch_freeipa_users, request_with_session
 from core.views_settings.agreements import settings_agreement_sign_api
 from core.views_settings.shell import settings_detail_api
 
@@ -489,7 +489,7 @@ class AgreementsSelfServiceTests(TestCase):
         with (
             patch_freeipa_users(fu),
             patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=True),
-            patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=None),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]),
             patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement),
             patch.object(agreement, "add_user", autospec=True, side_effect=RuntimeError("boom")),
         ):
@@ -533,6 +533,27 @@ class AgreementsSelfServiceTests(TestCase):
 
                 self.assertEqual(resp.status_code, 404)
                 self.assertEqual(json.loads(resp.content), {"ok": False, "error": "Agreement not found."})
+
+    def test_settings_agreement_sign_api_asks_freeipa_only_about_listed_agreements(self):
+        # Misses are cached per name, so looking up whatever is posted would cost a FreeIPA call per new name.
+        fu = make_freeipa_user("alice")
+        listed = FreeIPAFASAgreement("cla", {"cn": ["cla"], "ipaenabledflag": ["TRUE"]})
+
+        for posted, expected_status, expected_lookups in (("made-up", 404, []), ("CLA", 200, ["cla"])):
+            with self.subTest(posted=posted):
+                request = RequestFactory().post(reverse("api-settings-agreement-sign"), data={"cn": posted})
+                request.user = self._auth_user("alice")
+                with (
+                    patch_freeipa_users(fu),
+                    patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[listed]),
+                    patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=listed) as get,
+                    patch.object(listed, "add_user", autospec=True),
+                ):
+                    response = settings_agreement_sign_api(request)
+
+                self.assertEqual(response.status_code, expected_status)
+                # One spelling, so that casing variants share one cached entry.
+                self.assertEqual([call.args[0] for call in get.call_args_list], expected_lookups)
 
     def test_settings_agreement_sign_api_rejects_non_post(self):
         request = RequestFactory().get(reverse("api-settings-agreement-sign"))

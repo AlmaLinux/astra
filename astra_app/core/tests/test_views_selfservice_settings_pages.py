@@ -1120,11 +1120,13 @@ class SelfServiceSettingsPagesTests(TestCase):
         request = self._api_post("/api/v1/settings/agreements/sign", {"cn": "coc"})
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"]})
         signed_by: list[str] = []
-        agreement = SimpleNamespace(enabled=True, users=[], add_user=signed_by.append)
+        agreement = SimpleNamespace(
+            cn="coc", description="", groups=[], enabled=True, users=[], add_user=signed_by.append
+        )
 
         with patch_freeipa_users(fake_user):
             with patch("core.views_settings.agreements.has_enabled_agreements", return_value=True):
-                with patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=None):
+                with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]):
                     with patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=agreement):
                         response = settings_agreement_sign_api(request)
 
