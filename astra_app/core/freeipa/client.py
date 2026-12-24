@@ -3,6 +3,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import override
 
 import requests
@@ -27,6 +28,61 @@ logger = logging.getLogger("core.backends")
 
 _service_client_local = threading.local()
 _viewer_username_local = threading.local()
+
+# Threads of one worker that may serve anonymous requests needing FreeIPA: half of gunicorn's `threads`,
+# so a slow FreeIPA and strangers' requests together always leave the rest to signed-in users.
+_anonymous_slots = threading.BoundedSemaphore(2)
+# Per thread, the current web request: unset outside one, so commands and startup are never capped.
+_web_request_local = threading.local()
+
+
+@dataclass
+class WebRequestFreeIPA:
+    """What one web request holds of the anonymous FreeIPA cap."""
+
+    holds_slot: bool = False
+    refused: bool = False
+
+
+@contextmanager
+def freeipa_web_request() -> Iterator[WebRequestFreeIPA]:
+    """Scope one web request for the anonymous cap.
+
+    The first FreeIPA call of an anonymous request takes a slot and keeps it until the request ends, so
+    a request is only ever refused before it has changed anything in FreeIPA, never between two writes.
+    """
+    if hasattr(_web_request_local, "state"):
+        # A request made from inside another on this thread (the test client) shares its slot.
+        yield _web_request_local.state
+        return
+    state = WebRequestFreeIPA()
+    _web_request_local.state = state
+    try:
+        yield state
+    finally:
+        del _web_request_local.state
+        if state.holds_slot:
+            _anonymous_slots.release()
+
+
+def _take_anonymous_slot() -> None:
+    """Admit this thread's FreeIPA call, or raise FreeIPAUnavailableError when the cap stays full."""
+    if not hasattr(_web_request_local, "state") or _get_current_viewer_username() is not None:
+        return
+    state: WebRequestFreeIPA = _web_request_local.state
+    if state.holds_slot:
+        return
+    # A refusal is final for the request: a later call must not succeed after a skipped one.
+    if not state.refused:
+        if _anonymous_slots.acquire(timeout=settings.FREEIPA_ANONYMOUS_WAIT_SECONDS):
+            state.holds_slot = True
+            return
+        state.refused = True
+        logger.warning(
+            "astra.freeipa.anonymous_cap_exhausted",
+            extra={"event": "astra.freeipa.anonymous_cap_exhausted", "component": "freeipa", "outcome": "refused"},
+        )
+    raise FreeIPAUnavailableError("Too many anonymous requests are waiting on FreeIPA")
 
 
 def _freeipa_rpc_span_data_from_body(body: object) -> dict[str, object] | None:
@@ -120,6 +176,8 @@ def freeipa_user_call() -> Iterator[None]:
     These calls can't go through `with_freeipa_service_client_retry`, which would re-login as the
     service account on `Unauthorized`. Logging is left to the caller, who knows the context.
     """
+    # Before the breaker: a refused call must neither count as a failure nor keep the half-open probe.
+    _take_anonymous_slot()
     if not freeipa_breaker.allow_request():
         raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
 
@@ -310,6 +368,7 @@ def with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], f
     Re-logs in once when the cached session has expired, and feeds the
     circuit breaker so callers fail fast while FreeIPA is unreachable.
     """
+    _take_anonymous_slot()
     if not freeipa_breaker.allow_request():
         raise FreeIPAUnavailableError("FreeIPA circuit breaker is open")
 
@@ -349,6 +408,7 @@ __all__ = [
     "clear_freeipa_service_client_cache",
     "freeipa_request_timeout",
     "freeipa_user_call",
+    "freeipa_web_request",
     "is_connect_failure",
     "set_current_viewer_username",
     "try_freeipa_hosts",

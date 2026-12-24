@@ -31,6 +31,7 @@ from core.freeipa.circuit_breaker import freeipa_breaker, is_freeipa_availabilit
 from core.freeipa.client import (
     clear_current_viewer_username,
     clear_freeipa_service_client_cache,
+    freeipa_web_request,
     set_current_viewer_username,
 )
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
@@ -266,6 +267,9 @@ class FreeIPAServiceClientReuseMiddleware:
     Service-account operations can happen multiple times per request
     (profile page + groups + permissions, etc.). Reusing the logged-in client
     reduces repeated logins, but we must prevent reuse across requests.
+
+    It also scopes the anonymous FreeIPA cap (`freeipa_web_request`): a refused request is answered 503
+    whatever the view made of it, since a swallowed refusal would read as "no such account".
     """
 
     def __init__(self, get_response):
@@ -279,10 +283,48 @@ class FreeIPAServiceClientReuseMiddleware:
         if not settings.FREEIPA_SERVICE_CLIENT_REUSE_ACROSS_REQUESTS:
             clear_freeipa_service_client_cache()
         try:
-            return self.get_response(request)
+            with freeipa_web_request() as freeipa:
+                response = self.get_response(request)
+            return _freeipa_unavailable_response(request) if freeipa.refused else response
         finally:
             if not settings.FREEIPA_SERVICE_CLIENT_REUSE_ACROSS_REQUESTS:
                 clear_freeipa_service_client_cache()
+
+
+class StaleRequestMiddleware:
+    """Drop a request that already waited too long for an app thread, before any work is done for it.
+
+    Under overload the queue would otherwise be served in order, mostly to clients that gave up.
+    Signed-in users may wait longer, so they are served first; the cookie is not checked, as it only
+    decides who is shed first. The reverse proxy stamps `X-Request-Start` (Unix milliseconds); without
+    a usable one nothing is dropped.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not self._waited_too_long(request):
+            return self.get_response(request)
+
+        response = HttpResponse(status=503)
+        response["Retry-After"] = str(settings.REQUEST_QUEUE_MAX_SECONDS)
+        return response
+
+    @staticmethod
+    def _waited_too_long(request: HttpRequest) -> bool:
+        try:
+            started_ms = int(request.META.get("HTTP_X_REQUEST_START", ""))
+        except ValueError:
+            return False
+
+        max_seconds = (
+            settings.REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS
+            if settings.SESSION_COOKIE_NAME in request.COOKIES
+            else settings.REQUEST_QUEUE_MAX_SECONDS
+        )
+        # Integers on the left: an absurd header value must not overflow a float.
+        return time.time_ns() // 1_000_000 - started_ms > max_seconds * 1000
 
 
 class PasswordGuessReservationMiddleware:
@@ -570,16 +612,20 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
             }
             | exception_log_fields(exception),
         )
-        if _wants_json_response(request):
-            return json_error("AlmaLinux Accounts is temporarily unavailable. Please try again later.", status=503)
+        return _freeipa_unavailable_response(request)
 
-        html = (
-            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<title>Service Unavailable</title></head><body>"
-            "<main style=\"max-width:40rem;margin:4rem auto;font-family:sans-serif;\">"
-            "<h1>Service unavailable</h1>"
-            "<p>AlmaLinux Accounts is temporarily unavailable. Please try again later.</p>"
-            "</main></body></html>"
-        )
-        return HttpResponse(html, status=503)
+
+def _freeipa_unavailable_response(request: HttpRequest) -> HttpResponse:
+    if _wants_json_response(request):
+        return json_error("AlmaLinux Accounts is temporarily unavailable. Please try again later.", status=503)
+
+    html = (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        "<title>Service Unavailable</title></head><body>"
+        "<main style=\"max-width:40rem;margin:4rem auto;font-family:sans-serif;\">"
+        "<h1>Service unavailable</h1>"
+        "<p>AlmaLinux Accounts is temporarily unavailable. Please try again later.</p>"
+        "</main></body></html>"
+    )
+    return HttpResponse(html, status=503)

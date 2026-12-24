@@ -4,7 +4,8 @@
 # infra/systemd/caddy.env in front of two upstreams that behave like gunicorn answering a refused upload,
 # and times a GET after two concurrent anonymous 10 MB uploads. It also checks, with the test client as a
 # trusted proxy (as Cloudflare is in production), which client address the upstream is told when a request
-# carries a Cloudflare CF-Connecting-IP and a forged X-Forwarded-For. Needs ansible and podman, plus the
+# carries a Cloudflare CF-Connecting-IP and a forged X-Forwarded-For, and that X-Request-Start is Caddy's
+# own, stamped after a slow upload has arrived. Needs ansible and podman, plus the
 # astra-web image for its python; binds no host ports (everything shares one pod).
 # Run from anywhere: infra/tests/test_caddy_upload_stall.sh
 set -uo pipefail

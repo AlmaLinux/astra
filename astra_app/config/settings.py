@@ -425,6 +425,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First: a request it drops must cost nothing.
+    'core.middleware.StaleRequestMiddleware',
     'core.middleware.FreeIPAUnavailableMiddleware',
     'core.middleware.ApiJsonErrorMiddleware',
     'core.middleware.PasswordGuessReservationMiddleware',
@@ -663,6 +665,17 @@ FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS = _env_int(
 # connect timeout instead of the full read timeout.
 FREEIPA_CONNECT_TIMEOUT_SECONDS = _env_int("FREEIPA_CONNECT_TIMEOUT_SECONDS", default=3)
 FREEIPA_REQUEST_TIMEOUT_SECONDS = _env_int("FREEIPA_REQUEST_TIMEOUT_SECONDS", default=10)
+
+# Overload limits. All fit inside the 30 s the proxy gives a read or sign-in request once it has sent it
+# to the app (response_header_timeout in Caddyfile.j2; Cloudflare's 100 s is longer): after that the client
+# has an error while the thread works on. A FreeIPA call takes up to 13 s (the two timeouts above), so:
+# - an anonymous request is dropped after queueing 5 s, which with the slot wait and one call is 20 s;
+# - a signed-in one after 15 s, which with one call is 28 s.
+# The slot wait is how long an anonymous request waits for the per-worker FreeIPA cap (core.freeipa.client)
+# before it is refused: long enough to ride out a burst of logins while FreeIPA is healthy.
+FREEIPA_ANONYMOUS_WAIT_SECONDS = _env_float("FREEIPA_ANONYMOUS_WAIT_SECONDS", default=2.0)
+REQUEST_QUEUE_MAX_SECONDS = _env_int("REQUEST_QUEUE_MAX_SECONDS", default=5)
+REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS = _env_int("REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS", default=15)
 
 # Geocoding configuration
 GEOCODING_ENDPOINT = _env_str("GEOCODING_ENDPOINT", default="https://photon.komoot.io/api/")

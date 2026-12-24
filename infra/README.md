@@ -117,6 +117,17 @@ clients (`infra/systemd/Caddyfile.j2`):
   gunicorn does not kill a slow request (its `timeout` only watches the worker heartbeat), so a
   membership CSV confirm that outlasts the limit shows the admin a gateway error but keeps running to
   the end; re-importing the same file afterwards is safe.
+- Overload is shed by the app, not queued:
+  - Caddy stamps `X-Request-Start` on each attempt it sends to an instance, after it has read the body, so
+    neither a slow upload nor the wait for a restarting instance counts. A request that then waited more
+    than `REQUEST_QUEUE_MAX_SECONDS` (5) for a thread, or `REQUEST_QUEUE_MAX_SIGNED_IN_SECONDS` (15) with a
+    session cookie, gets an empty 503 with `Retry-After` before any work is done. Without the header nothing
+    is dropped. These 503s show in Caddy's access log only.
+  - In each worker, at most 2 of the 4 threads may serve anonymous requests that need FreeIPA. Another one
+    waits `FREEIPA_ANONYMOUS_WAIT_SECONDS` (2) and is then answered 503
+    (`astra.freeipa.anonymous_cap_exhausted`). Signed-in users and management commands are not capped.
+  - Workers restart after about 10000 requests (`max_requests` in `gunicorn.conf.py`); `--memory` is the
+    backstop for growth.
 
 Browser Sentry events are posted to `/_ci/envelope/`, which Caddy rewrites to
 `/api/<project id>/envelope/` on the DSN's ingest host, without cookies, the page URL (`Referer`) or the visitor's address. The

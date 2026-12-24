@@ -122,6 +122,10 @@
         # Exactly one entry, so the app's TRUSTED_PROXY_HOPS = 1 reads the client Caddy resolved.
         # Caddy's default would append the proxy's address after the client's.
         header_up X-Forwarded-For {client_ip}
+        # The app drops requests that then waited too long for a thread (REQUEST_QUEUE_MAX_SECONDS).
+        # header_up runs on each attempt, after request_buffers has read the body, so neither an upload
+        # nor the lb_try_duration wait during a restart counts; a client-sent value is replaced.
+        header_up X-Request-Start {time.now.unix_ms}
         # Gunicorn would otherwise honour client-sent underscore headers as the WSGI path prefix.
         header_up -SCRIPT_NAME
         header_up -PATH_INFO

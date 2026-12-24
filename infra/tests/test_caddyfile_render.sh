@@ -156,6 +156,16 @@ if [[ -f "$work/production.Caddyfile" ]]; then
     | jq -r '[.. | objects | select(.handler? == "reverse_proxy" and .upstreams[0].dial == "127.0.0.1:8001")
         | (.health_checks.passive.fail_duration // 0) / 1000000000] | join(",")')
   [[ "$passive" == "0,0,0,0,5,5" ]] || fail "passive fail_duration per upstream route is '$passive', want 0,0,0,0,5,5 (uploads, writes, catch-all)"
+
+  # Every route stamps the time it sends a request on, replacing whatever the client sent: the app drops
+  # requests that then waited too long (core.middleware.StaleRequestMiddleware).
+  stamps=$(podman run --rm -v "$work/production.Caddyfile:/etc/caddy/Caddyfile:ro,z" "$CADDY_IMAGE" \
+    caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
+    | jq -r '[.. | objects | select(.handler? == "reverse_proxy" and .upstreams[0].dial == "127.0.0.1:8001")
+        | .headers.request.set["X-Request-Start"] // ["none"] | .[0]] | join(",")')
+  want=$(printf '{http.time.now.unix_ms},%.0s' 1 2 3 4 5 6)
+  [[ "$stamps," == "$want" || "$stamps," == "${want//http./}" ]] \
+    || fail "X-Request-Start per upstream route is '$stamps', want {time.now.unix_ms} on all six"
 fi
 
 # HetrixTools' page checks stay out of Caddy's log, the same requests config.logging_filters.HetrixAccessFilter

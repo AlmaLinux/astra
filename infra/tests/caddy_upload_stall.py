@@ -10,10 +10,18 @@ import ssl
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from http.client import HTTPSConnection
 
 UPLOAD_PATH = "/api/v1/email-tools/send-mail/attachments"
 UPLOAD_BYTES = 10 * 1024 * 1024
+SLOW_UPLOAD_PATH = "/login/"
+SLOW_UPLOAD_SECONDS = 3
+
+
+def header_value(head: bytes, name: bytes) -> bytes:
+    prefix = name + b":"
+    return next((line.split(b":", 1)[1].strip() for line in head.split(b"\r\n") if line.lower().startswith(prefix)), b"")
 
 
 def serve(port: int) -> None:
@@ -27,14 +35,20 @@ def serve(port: int) -> None:
                 if not chunk:
                     return
                 head += chunk
-            if head.startswith(b"POST"):
+            if head.startswith(b"POST " + SLOW_UPLOAD_PATH.encode()):
+                # Answers with the start time it was told and its own clock when the headers arrived.
+                arrived_ms = int(time.time() * 1000)
+                reply = b"%s %d" % (header_value(head, b"x-request-start"), arrived_ms)
+                length = int(header_value(head, b"content-length"))
+                body = head.split(b"\r\n\r\n", 1)[1]
+                while len(body) < length:
+                    body += conn.recv(65536)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(reply), reply))
+            elif head.startswith(b"POST"):
                 conn.sendall(b"HTTP/1.1 302 Found\r\nLocation: /login/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             else:
                 # Reads answer with the X-Forwarded-For they received: the client address the app would trust.
-                forwarded = next(
-                    (line.split(b":", 1)[1].strip() for line in head.split(b"\r\n") if line.lower().startswith(b"x-forwarded-for:")),
-                    b"",
-                )
+                forwarded = header_value(head, b"x-forwarded-for")
                 conn.sendall(
                     b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(forwarded), forwarded)
                 )
@@ -82,6 +96,26 @@ def client_ip_probe() -> int:
     return failed
 
 
+def request_start_probe() -> int:
+    """The app drops requests by the age of X-Request-Start, so it must be stamped by Caddy after the body
+    has arrived: a slow upload is not time spent waiting for an app thread."""
+
+    def slow_body() -> Iterator[bytes]:
+        for _ in range(SLOW_UPLOAD_SECONDS):
+            time.sleep(1)
+            yield b"x" * 1024
+
+    connection = HTTPSConnection("localhost", 443, context=ssl._create_unverified_context(), timeout=60)
+    headers = {"Content-Length": str(SLOW_UPLOAD_SECONDS * 1024), "X-Request-Start": "1"}
+    connection.request("POST", SLOW_UPLOAD_PATH, body=slow_body(), headers=headers)
+    reply = connection.getresponse().read().decode().split()
+    connection.close()
+    age = (int(reply[1]) - int(reply[0])) / 1000 if len(reply) == 2 else None
+    ok = age is not None and 0 <= age < 1
+    print(f"{'ok' if ok else 'FAIL'}: X-Request-Start after a {SLOW_UPLOAD_SECONDS}s upload is {age}s old on arrival")
+    return not ok
+
+
 def probe() -> int:
     body = b"x" * UPLOAD_BYTES
     results: list[tuple[int | str, float, str]] = []
@@ -95,7 +129,7 @@ def probe() -> int:
     if status != 200 or waited > 1.0:
         print("FAIL: a request after two refused uploads must be served at once")
         return 1
-    return client_ip_probe()
+    return client_ip_probe() | request_start_probe()
 
 
 if __name__ == "__main__":
