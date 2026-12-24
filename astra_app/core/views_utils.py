@@ -34,15 +34,22 @@ logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def advisory_xact_lock(key: str) -> Iterator[None]:
+def advisory_xact_lock(key: str, *, wait: bool = True) -> Iterator[bool]:
     """Run the block in a transaction holding a PostgreSQL advisory lock named `key`.
 
-    Concurrent holders of the same key wait, so a check and the write it guards cannot interleave.
+    One holder per key at a time, so a check and the write it guards cannot interleave.
     The lock is released when the transaction ends.
+
+    Yields whether the lock is held. That is always true with `wait`; without it, a block that
+    finds the lock taken gets False at once and must not do the guarded work.
     """
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
-        yield
+        if wait:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+            yield True
+        else:
+            cursor.execute("SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))", [key])
+            yield cursor.fetchone()[0]
 
 
 _SETTINGS_HIGHLIGHTS: frozenset[str] = frozenset({"country_code"})

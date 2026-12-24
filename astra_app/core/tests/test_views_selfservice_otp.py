@@ -9,12 +9,14 @@ from unittest.mock import patch
 
 import pyotp
 from django.core.cache import cache
+from django.db import DEFAULT_DB_ALIAS, connection, connections
 from django.http import HttpResponse
 from django.test import RequestFactory, TestCase, override_settings
 from python_freeipa import exceptions
 
 from core.forms_security import make_otp_field
 from core.forms_selfservice import OTPAddForm, PasswordChangeFreeIPAForm
+from core.rate_limit import clear_rate_limit
 from core.tests.utils_test_data import request_with_session
 from core.views_settings.otp import (
     OTP_KEY_LENGTH,
@@ -431,10 +433,10 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         seen: dict[str, list[str]] = {}
 
         @contextmanager
-        def recording_lock(key: str) -> Iterator[None]:
+        def recording_lock(key: str, *, wait: bool = True) -> Iterator[bool]:
             seen["key"] = [key]
             seen["on_acquire"] = [call[0] for call in self.client_mock.method_calls]
-            yield
+            yield True
             seen["on_release"] = [call[0] for call in self.client_mock.method_calls]
 
         for view, write in ((settings_otp_delete_api, "otptoken_del"), (settings_otp_disable_api, "otptoken_mod")):
@@ -535,6 +537,54 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
         self.assertEqual(statuses, [400, 400, 429])
         self.client_mock.otptoken_del.assert_not_called()
+
+    @override_settings(AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT=2)
+    def test_a_spent_write_budget_stops_token_actions_before_any_freeipa_lookup(self):
+        # An unknown token id must cost budget too, or looping on one loads FreeIPA without limit.
+        for view in (
+            settings_otp_rename_api,
+            settings_otp_enable_api,
+            settings_otp_disable_api,
+            settings_otp_delete_api,
+        ):
+            with self.subTest(view=view.__name__):
+                clear_rate_limit(scope="settings.freeipa_write", key_parts=["alice"])
+                data = {"token": "bobs-token", "description": "mine now"}
+                statuses = [self._call(view, data).status_code for _ in range(2)]
+
+                response = self._call(view, data)
+
+                self.assertEqual([*statuses, response.status_code], [404, 404, 429])
+                self.client_mock.otptoken_find.assert_not_called()
+
+    @override_settings(AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT=1)
+    def test_an_invalid_token_action_does_not_spend_the_write_budget(self):
+        self.assertEqual(self._call(settings_otp_enable_api, {}).status_code, 400)
+
+        self.assertEqual(self._call(settings_otp_enable_api, {"token": "t1"}).status_code, 200)
+
+    def test_token_change_is_refused_at_once_while_another_one_is_running(self):
+        # Waiting for the lock would hold an app thread for as long as FreeIPA takes to answer the holder.
+        other_connection = connections.create_connection(DEFAULT_DB_ALIAS)
+        self.addCleanup(other_connection.close)
+        other_connection.set_autocommit(False)
+        with other_connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ["otp_token:alice"])
+        with connection.cursor() as cursor:
+            # A request that does wait fails here instead of hanging the suite.
+            cursor.execute("SET LOCAL lock_timeout = '2s'")
+
+        for view in (settings_otp_enable_api, settings_otp_disable_api, settings_otp_delete_api):
+            with self.subTest(view=view.__name__):
+                response = self._call(view, {"token": "t1"}, tokens=(("t1", False), ("t2", False)))
+
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(
+                    self._json(response),
+                    {"ok": False, "error": "Another change to your tokens is in progress. Please try again."},
+                )
+                self.assertEqual(self.client_mock.method_calls, [])
+                self.reauth_client.assert_not_called()
 
     def test_token_actions_require_token(self):
         for view in (

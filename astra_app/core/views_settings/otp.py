@@ -4,7 +4,7 @@ import logging
 import os
 import time
 from base64 import b32encode
-from contextlib import AbstractContextManager
+from collections.abc import Callable
 from typing import Final
 
 import pyotp
@@ -12,7 +12,7 @@ import qrcode
 from django import forms
 from django.conf import settings
 from django.http import HttpRequest, JsonResponse
-from python_freeipa import exceptions
+from python_freeipa import ClientMeta, exceptions
 
 from core.account_deletion import invalidate_sessions_for_freeipa_username
 from core.account_security import send_account_security_notice
@@ -126,13 +126,27 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
     return JsonResponse({"ok": True})
 
 
-def _otp_token_action_form[F: forms.Form](
-    request: HttpRequest, form_class: type[F], *, protects_last_token_verb: str | None = None
-) -> F | JsonResponse:
-    """Validate a token action; `protects_last_token_verb` ("delete"/"disable") refuses it for the last enabled token."""
+def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type[F]) -> F | JsonResponse:
+    """Validate a token action and charge it to the write budget.
+
+    Both come before any FreeIPA call or lock, so looping on a token action that fails later
+    (an unknown token id, say) is throttled like one that writes.
+    """
     form = form_class(request.POST)
     if not form.is_valid():
         return form_errors_response(form)
+    if (throttled := _freeipa_write_budget_error(get_username(request))) is not None:
+        return throttled
+    return form
+
+
+def _otp_token_action_error(
+    request: HttpRequest, form: forms.Form, *, protects_last_token_verb: str | None = None
+) -> JsonResponse | None:
+    """Check a charged token action against the user's tokens.
+
+    `protects_last_token_verb` ("delete"/"disable") refuses it for the last enabled token.
+    """
     blocked = _otp_country_code_missing(request)
     if blocked is not None:
         return blocked
@@ -142,8 +156,6 @@ def _otp_token_action_form[F: forms.Form](
     owned_token_ids = {normalize_str(first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens}
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
-    if (throttled := _freeipa_write_budget_error(get_username(request))) is not None:
-        return throttled
     if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
         return reauth_error
 
@@ -156,7 +168,7 @@ def _otp_token_action_form[F: forms.Form](
         }
         if enabled_token_ids == {form.cleaned_data["token"]}:
             return json_error(f"Sorry, you cannot {protects_last_token_verb} your last active token.", status=400)
-    return form
+    return None
 
 
 def _rotate_session(request: HttpRequest, *, end_others: bool) -> None:
@@ -170,28 +182,49 @@ def _rotate_session(request: HttpRequest, *, end_others: bool) -> None:
         invalidate_sessions_for_freeipa_username(get_username(request), keep_session_key=request.session.session_key)
 
 
-def _otp_last_token_lock(request: HttpRequest) -> AbstractContextManager[None]:
-    """Serialise a user's token changes, so the last-token check and the write it guards cannot interleave."""
-    return advisory_xact_lock(f"otp_token:{get_username(request)}")
+def _otp_locked_token_write(
+    request: HttpRequest,
+    *,
+    protects_last_token_verb: str | None,
+    write: Callable[[ClientMeta, str], object],
+    failure_message: Callable[[exceptions.FreeIPAError], str],
+) -> JsonResponse | None:
+    """Run a password-confirmed token write; return the error response if it was not made.
 
+    One token change per user runs at a time, so the last-token check and the write it guards
+    cannot interleave. A second one is refused rather than queued: each waiter would hold an app
+    thread for as long as FreeIPA takes to answer the first.
+    """
+    form = _otp_token_action_form(request, OTPTokenActionForm)
+    if isinstance(form, JsonResponse):
+        return form
 
-def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
-    with _otp_last_token_lock(request):
-        form = _otp_token_action_form(
-            request, OTPTokenActionForm, protects_last_token_verb="disable" if disable else None
-        )
-        if isinstance(form, JsonResponse):
-            return form
+    with advisory_xact_lock(f"otp_token:{get_username(request)}", wait=False) as locked:
+        if not locked:
+            return json_error("Another change to your tokens is in progress. Please try again.", status=409)
+        error_response = _otp_token_action_error(request, form, protects_last_token_verb=protects_last_token_verb)
+        if error_response is not None:
+            return error_response
 
         try:
             with_freeipa_service_client_retry(
-                FreeIPAUser.get_client,
-                lambda client: client.otptoken_mod(
-                    a_ipatokenuniqueid=form.cleaned_data["token"], o_ipatokendisabled=disable
-                ),
+                FreeIPAUser.get_client, lambda client: write(client, form.cleaned_data["token"])
             )
         except exceptions.FreeIPAError as error:
-            return json_error(f"Cannot {'disable' if disable else 'enable'} the token. {error}", status=502)
+            return json_error(failure_message(error), status=502)
+    return None
+
+
+def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
+    verb = "disable" if disable else "enable"
+    error_response = _otp_locked_token_write(
+        request,
+        protects_last_token_verb=verb if disable else None,
+        write=lambda client, token: client.otptoken_mod(a_ipatokenuniqueid=token, o_ipatokendisabled=disable),
+        failure_message=lambda error: f"Cannot {verb} the token. {error}",
+    )
+    if error_response is not None:
+        return error_response
     _rotate_session(request, end_others=disable)
     send_account_security_notice(
         username=get_username(request),
@@ -212,18 +245,14 @@ def settings_otp_disable_api(request: HttpRequest) -> JsonResponse:
 
 @json_post_only
 def settings_otp_delete_api(request: HttpRequest) -> JsonResponse:
-    with _otp_last_token_lock(request):
-        form = _otp_token_action_form(request, OTPTokenActionForm, protects_last_token_verb="delete")
-        if isinstance(form, JsonResponse):
-            return form
-
-        try:
-            with_freeipa_service_client_retry(
-                FreeIPAUser.get_client,
-                lambda client: client.otptoken_del(a_ipatokenuniqueid=form.cleaned_data["token"]),
-            )
-        except exceptions.FreeIPAError:
-            return json_error("Cannot delete the token.", status=502)
+    error_response = _otp_locked_token_write(
+        request,
+        protects_last_token_verb="delete",
+        write=lambda client, token: client.otptoken_del(a_ipatokenuniqueid=token),
+        failure_message=lambda _error: "Cannot delete the token.",
+    )
+    if error_response is not None:
+        return error_response
     _rotate_session(request, end_others=True)
     send_account_security_notice(username=get_username(request), change="An OTP token on your account was deleted.")
     return JsonResponse({"ok": True})
@@ -234,6 +263,8 @@ def settings_otp_rename_api(request: HttpRequest) -> JsonResponse:
     form = _otp_token_action_form(request, OTPTokenRenameForm)
     if isinstance(form, JsonResponse):
         return form
+    if (error_response := _otp_token_action_error(request, form)) is not None:
+        return error_response
 
     try:
         with_freeipa_service_client_retry(
