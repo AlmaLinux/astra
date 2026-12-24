@@ -17,7 +17,9 @@ def healthz(_request: HttpRequest) -> JsonResponse:
 @require_GET
 def readyz(_request: HttpRequest) -> JsonResponse:
     try:
-        connection.ensure_connection()
+        # A query: an already open connection to a database that is gone still counts as "ensured".
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
     except Exception:
         logger.exception(
             "Health check readyz failed",
