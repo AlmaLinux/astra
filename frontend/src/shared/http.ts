@@ -26,13 +26,25 @@ export class HttpError extends Error {
 }
 
 /**
+ * A 429 or 503 without a JSON body comes from Cloudflare, the proxy or an overloaded app, so ask
+ * the user to wait: "try again" would add to the load.
+ */
+function bareFallback(status: number, payload: unknown, fallback: string): string {
+  return payload === null && (status === 429 || status === 503)
+    ? "The site is busy or you've made too many requests. Please wait a minute and try again."
+    : fallback;
+}
+
+/**
  * A failure payload's `error` message. Takes the payload or what `getJson` threw; anything
  * else (e.g. a network error) gives `fallback`.
  */
 export function errorMessage(failure: unknown, fallback: string): string {
-  const payload = failure instanceof HttpError ? failure.payload : failure;
-  if (payload !== null && typeof payload === "object" && !(payload instanceof Error)) {
-    const { error } = payload as { error?: unknown };
+  if (failure instanceof HttpError) {
+    return errorMessage(failure.payload, bareFallback(failure.status, failure.payload, fallback));
+  }
+  if (failure !== null && typeof failure === "object" && !(failure instanceof Error)) {
+    const { error } = failure as { error?: unknown };
     if (typeof error === "string" && error) {
       return error;
     }
@@ -102,7 +114,7 @@ async function send<T>(
     ok: false,
     data: payload,
     // Field errors already explain a rejection, so the fallback is only for bare failures.
-    error: fieldErrors ? (payload?.error ?? "") : errorMessage(payload, fallbackError),
+    error: fieldErrors ? (payload?.error ?? "") : errorMessage(payload, bareFallback(response.status, payload, fallbackError)),
     errors: fieldErrors ?? {},
   };
 }

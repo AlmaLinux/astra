@@ -35,7 +35,7 @@ async function load(): Promise<void> {
         { "X-CSRFToken": props.bootstrap.csrfToken },
       );
       if (!response.ok || response.data === null) {
-        // A rate-limited lookup is a 429 that says when to retry.
+        // Keep the response's own message: a rate-limited lookup (429) says why it was refused.
         failure = response.error;
         throw new Error(failure);
       }

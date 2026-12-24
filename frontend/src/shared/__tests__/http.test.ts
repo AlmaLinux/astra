@@ -54,6 +54,22 @@ describe("postForm", () => {
     expect(result.errors).toEqual({ name: ["Required."], __all__: ["Bad."] });
   });
 
+  it("asks to wait when a proxy or an overloaded app refuses without JSON, and keeps a JSON error", async () => {
+    const busy = "The site is busy or you've made too many requests. Please wait a minute and try again.";
+    for (const status of [429, 503]) {
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("<html>Blocked</html>", { status })));
+      expect((await postForm("/api/v1/thing", new FormData(), "Could not save.")).error).toBe(busy);
+      const failure = await getJson("/api/v1/thing").catch((caught: unknown) => caught);
+      expect(errorMessage(failure, "Unable to load.")).toBe(busy);
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockImplementation(async () => new Response(JSON.stringify({ ok: false, error: "Try in an hour." }), { status })),
+      );
+      expect((await postJson("/api/v1/thing", {})).error).toBe("Try in an hour.");
+    }
+  });
+
   it("treats non-JSON error responses and network failures as failures with a generic message", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>500</html>", { status: 500 })));
     expect(await postForm("/api/v1/thing", new FormData(), "Could not save.")).toEqual({
