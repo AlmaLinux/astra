@@ -8,6 +8,9 @@ import { expectMailProgressToComplete, selectFromSelect2 } from "../support/ui";
 const resetState = readElectionsResetState();
 
 const CREDENTIAL_EMAILS_SENT = /\d+ of \d+ credential emails? queued/;
+// How long a large-electorate mail run may take, within the 30 s test timeout. It normally needs
+// well under half of this, so running out means delivery got much slower.
+const LARGE_RUN_TIMEOUT_MS = 20_000;
 
 test.describe.configure({ mode: "serial" });
 
@@ -122,7 +125,7 @@ test("elections-start-large-electorate-progress reports credential delivery prog
   await expect(progressModal.locator(".modal-title")).toHaveText("Starting election...");
 
   const continueButton = page.locator("[data-mail-progress-continue]");
-  await expect(continueButton).toBeEnabled({ timeout: 300_000 });
+  await expect(continueButton).toBeEnabled({ timeout: LARGE_RUN_TIMEOUT_MS });
   await expect(progressModal.locator(".modal-title")).toHaveText("Election started");
   await expect(progressModal.locator(".progress-bar")).toHaveText("100%");
   await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails queued`);
@@ -338,7 +341,7 @@ test("elections-remind-large-electorate-progress reports reminder delivery progr
   await expect(allButton).toBeDisabled();
 
   const continueButton = controls.locator("[data-mail-progress-continue]");
-  await expect(continueButton).toBeEnabled({ timeout: 300_000 });
+  await expect(continueButton).toBeEnabled({ timeout: LARGE_RUN_TIMEOUT_MS });
   await expect(controls.locator(".modal-title")).toHaveText("Reminders queued");
   await expect(controls.locator(".progress-bar")).toHaveText("100%");
   await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails queued`);

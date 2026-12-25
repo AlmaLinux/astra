@@ -13,7 +13,7 @@ CURL_BIN="${ASTRA_E2E_CURL_BIN:-curl}"
 PODMAN_BIN="${ASTRA_E2E_PODMAN_BIN:-podman}"
 BROWSER_CACHE_DIR="${ASTRA_E2E_BROWSER_CACHE_DIR:-${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}}"
 BROWSER_SENTINEL_PATH="$BROWSER_CACHE_DIR/.astra-playwright-chromium-version"
-SERVICES=(db minio minio_init web)
+SERVICES=(db minio minio_init web mailpit)
 DETECTABLE_PROJECT_SERVICES=(db minio minio_init web mailpit vite)
 AUTH_THEME="auth"
 COMMITTEE_THEME="membership-committee"
@@ -411,6 +411,9 @@ restart_web_service_for_runtime_state() {
 ensure_stack() {
   if stack_running; then
     echo "Reusing astra-e2e stack"
+    # DEBUG sends mail inline: without the sink every message waits for a lookup of "mailpit" to
+    # fail, so bulk runs would take as long as the host's DNS resolver does.
+    compose up -d --no-deps mailpit
   else
     echo "Starting astra-e2e stack"
     compose up -d "${SERVICES[@]}"

@@ -227,7 +227,7 @@ class AuthProfileE2EScriptTests(unittest.TestCase):
     def _default_run_expected_command_fragments(self) -> list[str]:
         return [
             "podman\tps --filter label=io.podman.compose.project=astra-e2e --filter label=io.podman.compose.service=web --format {{.ID}}",
-            "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d db minio minio_init web",
+            "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d db minio minio_init web mailpit",
             "curl\t--retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:18000/readyz",
             "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml exec -T web python manage.py auth_profile_reset",
             "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml exec -T web python manage.py membership_committee_reset",
@@ -429,7 +429,7 @@ class AuthProfileE2EScriptTests(unittest.TestCase):
         startup_index = next(
             index
             for index, line in enumerate(log_lines)
-            if line == "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d db minio minio_init web"
+            if line == "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d db minio minio_init web mailpit"
         )
         rebuild_index = next(
             index
@@ -460,6 +460,11 @@ class AuthProfileE2EScriptTests(unittest.TestCase):
             log_lines,
         )
         self.assertFalse(any(" up -d db minio minio_init web" in line for line in log_lines), log_lines)
+        # A reused stack may lack the mail sink, without which every send waits on a failing lookup.
+        self.assertIn(
+            "podman-compose\t-p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --no-deps mailpit",
+            log_lines,
+        )
         self.assertEqual(sum("auth_profile_reset" in line for line in log_lines), 1, log_lines)
         self.assertEqual(sum("membership_committee_reset" in line for line in log_lines), 1, log_lines)
         self.assertEqual(sum("account_invitations_reset" in line for line in log_lines), 1, log_lines)
