@@ -10,6 +10,7 @@ from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import (
     ensure_email_templates,
     login_as_freeipa,
+    make_freeipa_user,
     no_such_group,
     no_such_user,
     patch_freeipa_users,
@@ -51,12 +52,16 @@ class UntrustedMailVolumeTests(TestCase):
             ).status_code
 
     def _request_reset(self, identifier: str) -> int:
-        def _find(name: str) -> SimpleNamespace | None:
-            if name != "resetter":
-                return None
-            return SimpleNamespace(username=name, email="resetter@example.com", last_password_change="")
+        user = make_freeipa_user("resetter", email="resetter@example.com")
 
-        with patch("core.views_auth.find_user_for_password_reset", autospec=True, side_effect=_find):
+        def _find(name: str) -> FreeIPAUser | None:
+            return user if name == user.username else None
+
+        # The email's context looks the user up again.
+        with (
+            patch("core.views_auth.find_user_for_password_reset", autospec=True, side_effect=_find),
+            patch_freeipa_users(user),
+        ):
             return self.client.post(
                 reverse("api-password-reset-request"), data={"username_or_email": identifier}
             ).status_code

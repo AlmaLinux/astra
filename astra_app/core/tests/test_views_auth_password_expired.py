@@ -7,6 +7,7 @@ from django.urls import reverse
 from python_freeipa import exceptions
 
 from core.freeipa.utils import _user_cache_key
+from core.tests.utils_test_data import make_freeipa_user, patch_freeipa_users
 
 
 class PasswordExpiredViewTests(TestCase):
@@ -56,6 +57,8 @@ class PasswordExpiredViewTests(TestCase):
         with (
             patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
             patch("core.views_auth.send_account_security_notice", autospec=True) as notice,
+            # The device cookie is set from a fresh lookup.
+            patch_freeipa_users(make_freeipa_user("alice")),
         ):
             mocked_build.return_value.change_password.return_value = None
             response = self._post()
