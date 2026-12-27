@@ -88,7 +88,12 @@ client.transport.capture_envelope = lambda envelope: sent.extend(
 request = RequestFactory().post(
     "/organizations/claim/CLAIM-SECRET/?token=TOKEN-SECRET&receipt=RECEIPT-SECRET"
     "&next=/organizations/claim/NEXT-SECRET/&page=kept-query",
-    data={"username": "kept-user", "new_password": "BODY-SECRET", "first_code": "OTP-SECRET"},
+    data={
+        "username": "kept-user",
+        "new_password": "BODY-SECRET",
+        "first_code": "OTP-SECRET",
+        "reason_text": "REASON-SECRET",
+    },
     headers={
         "Referer": "https://h/password-reset/confirm/?token=REFERER-SECRET",
         "Authorization": "Bearer AUTH-SECRET",
@@ -175,6 +180,8 @@ class TestSentryWirePayload(unittest.TestCase):
             "NEXT-SECRET",
             "BODY-SECRET",
             "OTP-SECRET",
+            # Why someone leaves or asks to be deleted: only Astra administrators may read it.
+            "REASON-SECRET",
             "REFERER-SECRET",
             "AUTH-SECRET",
             "CSRF-SECRET",

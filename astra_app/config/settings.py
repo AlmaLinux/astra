@@ -187,6 +187,9 @@ if _sentry_dsn:
         "first_code",
         "second_code",
         "invite",
+        # --- Why a member leaves or asks to be deleted: only Astra administrators may read it, and
+        # it is wiped after a while, so no copy may outlive that here ---
+        "reason_text",
         # --- Client-supplied addresses: core.middleware tags the trusted one as client_ip ---
         "x_forwarded_for",
         "x_real_ip",
