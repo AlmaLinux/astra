@@ -131,8 +131,8 @@ function validateMirrorFields(): void {
 
 const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(validateMirrorFields);
 
-function fieldClasses(field: MembershipRequestFormField): string {
-  return fieldClass(field, field.widget === "select" ? "form-select" : "form-control");
+function fieldClasses(field: MembershipRequestFormField): Array<string | Record<string, boolean>> {
+  return [fieldClass(field, field.widget === "select" ? "form-select" : "form-control"), { "is-invalid": field.errors.length > 0 }];
 }
 
 function fieldRows(field: MembershipRequestFormField): number {
@@ -169,9 +169,12 @@ async function handleSubmit(): Promise<void> {
   isSubmitting.value = true;
   submitError.value = "";
   existingRequestUrl.value = "";
+  const body = new FormData(form);
+  // Cleared first, so a field refused again is marked again (see useFormValidation).
+  applyFieldErrors(payload.value.form.fields, {});
   const result = await postForm<MembershipRequestSubmitResponse>(
     props.bootstrap.submitUrl,
-    new FormData(form),
+    body,
     "Unable to submit membership request right now.",
   );
   isSubmitting.value = false;

@@ -411,6 +411,11 @@ async function save(): Promise<void> {
   successMessage.value = "";
   const body = new FormData(formEl.value);
   body.set("email_save_mode", emailSaveMode.value);
+  // Cleared first, so a field refused again is marked again (see useFormValidation).
+  fieldErrors.value = {};
+  for (const row of [...candidateRows.value, ...groupRows.value]) {
+    row.errors = {};
+  }
   const result = await postForm<ElectionSaveRejection & { election?: { id: number } }>(
     props.bootstrap.saveApiUrl,
     body,

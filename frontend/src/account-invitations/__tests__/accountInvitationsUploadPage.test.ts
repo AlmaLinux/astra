@@ -90,8 +90,22 @@ describe("AccountInvitationsUploadPage", () => {
     await flushPromises();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(wrapper.get("form[data-test='upload-form']").classes()).toContain("was-validated");
+    expect(wrapper.get('input[name="csv_file"]').classes()).toContain("is-invalid");
     expect(wrapper.get("label[for='id_csv_file']").text()).toContain("Required");
+  });
+
+  it("marks the file again when its replacement is refused too", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, errors: { csv_file: ["CSV file must be UTF-8 encoded."] } }, 400)));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+    await uploadCsv(wrapper);
+    const input = wrapper.get('input[name="csv_file"]');
+
+    await input.trigger("change");
+    expect(input.classes()).not.toContain("is-invalid");
+    await wrapper.get("form[data-test='upload-form']").trigger("submit");
+    await flushPromises();
+
+    expect(input.classes()).toContain("is-invalid");
   });
 
   it("shows CSV validation errors on the file field", async () => {

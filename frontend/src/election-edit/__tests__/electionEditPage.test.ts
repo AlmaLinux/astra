@@ -307,7 +307,8 @@ describe("ElectionEditPage", () => {
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
     expect(assign).not.toHaveBeenCalled();
-    expect(wrapper.get("form#election-edit-form").classes()).toContain("was-validated");
+    expect(wrapper.get("#id_name").classes()).toContain("is-invalid");
+    expect(wrapper.get("#id_description").classes()).not.toContain("is-invalid");
     expect(wrapper.get("label[for='id_name']").text()).toContain("Required");
 
     await wrapper.get("#id_name").setValue("Board election");
@@ -343,6 +344,24 @@ describe("ElectionEditPage", () => {
     expect(wrapper.get("#groups-formset-body").text()).toContain("Group name taken.");
     // Rejected groups are shown even if the operator never opened the section.
     expect(wrapper.get("#exclusion-groups-collapse").classes()).toContain("show");
+  });
+
+  it("marks a field again when its new value is refused too", async () => {
+    stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? { status: 400, body: { ok: false, errors: { name: ["Name taken."], subject: ["Subject too long."] } } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+    const form = wrapper.get("form#election-edit-form");
+    await form.trigger("submit");
+    await flushPromises();
+    expect(wrapper.get("#id_subject").classes()).toContain("is-invalid");
+
+    await wrapper.get("#id_name").setValue("Another name");
+    expect(wrapper.get("#id_name").classes()).not.toContain("is-invalid");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#id_name").classes()).toContain("is-invalid");
   });
 
   it("asks how to save the email when the template selection changed, and posts the choice", async () => {

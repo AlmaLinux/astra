@@ -167,7 +167,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                     v-model="subject"
                     type="text"
                     name="subject"
-                    :class="subjectField.cssClass"
+                    :class="[subjectField.cssClass, { 'is-invalid': subjectField.errors.length }]"
                     :disabled="subjectField.disabled || undefined"
                     :required="subjectField.required || undefined"
                     v-bind="subjectField.attrs"

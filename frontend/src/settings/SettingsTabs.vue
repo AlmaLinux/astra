@@ -271,6 +271,10 @@ async function submitSettings<T>(url: string, source: Event | FormData, form: Se
   const body = source instanceof FormData ? source : new FormData(source.target as HTMLFormElement);
   submitting.value = true;
   notices.value = [];
+  if (form !== null) {
+    // Cleared first, so a field refused again is marked again (see useFormValidation).
+    applyFieldErrors(form.fields, {});
+  }
   const result = await postForm<T>(url, body);
   submitting.value = false;
   if (form !== null) {

@@ -141,9 +141,12 @@ async function handleSubmit(): Promise<void> {
 
   isSubmitting.value = true;
   submitError.value = "";
+  const body = new FormData(form);
+  // Cleared first, so a field refused again is marked again (see useFormValidation).
+  applyFieldErrors(payload.value.form.fields, {});
   const result = await postForm<OrganizationFormSubmitResponse>(
     props.bootstrap.submitUrl,
-    new FormData(form),
+    body,
     "Unable to save the organization right now.",
   );
   if (result.ok && result.data?.id) {

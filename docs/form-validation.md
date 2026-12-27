@@ -47,11 +47,16 @@ const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(applyCusto
 <form novalidate @submit.prevent="submit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
 ```
 
-- `validateForm(form)` gates a submit: it adds `was-validated`, focuses the first invalid control
-  and returns whether the browser's constraint checks (`required`, `type`, `pattern`, `min`, ...)
-  pass. Submit handlers return early when it is false.
+- `validateForm(form)` gates a submit: it gives the invalid controls `is-invalid`, focuses the
+  first one and returns whether the browser's constraint checks (`required`, `type`, `pattern`,
+  `min`, ...) pass. Submit handlers return early when it is false.
 - `onFieldBlur` / `onFieldInput` give a field `is-invalid` once the user has left it, then follow
-  every edit (invalid-only styling, no `is-valid`).
+  every edit.
+- Only wrong fields are styled. Never add `was-validated` or `is-valid`: Bootstrap's success
+  styling would also cover the fields the server refused.
+- A refused field keeps its `is-invalid` until it is edited. Every control therefore binds the
+  class to its server errors (as above), and the page clears those errors before posting again
+  (`applyFieldErrors(fields, {})`), so that a repeated refusal marks the field again.
 - The optional callback runs before every check; use it for page rules via `setCustomValidity()`
   (e.g. the mirror membership domain and pull request URLs).
 

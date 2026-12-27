@@ -143,7 +143,8 @@ describe("MembershipManageModal", () => {
     await flushPromises();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(form.classes()).toContain("was-validated");
+    expect(form.get('input[name="expires_on"]').classes()).toContain("is-invalid");
+    expect(form.get('textarea[name="expiration_reason"]').classes()).not.toContain("is-invalid");
   });
 
   it("treats typing the standard price as no dues change", async () => {

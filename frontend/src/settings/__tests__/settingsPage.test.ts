@@ -276,7 +276,24 @@ describe("SettingsTabs", () => {
     await flushPromises();
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(emailsForm.classes()).toContain("was-validated");
+    expect(wrapper.get("#id_mail").classes()).toContain("is-invalid");
+    expect(wrapper.get("#id_fasRHBZEmail").classes()).not.toContain("is-invalid");
+  });
+
+  it("marks a field again when its new value is refused too", async () => {
+    const refusal: [unknown, number] = [{ ok: false, errors: { mail: ["Enter a valid email address."] } }, 400];
+    stubFetch(refusal, refusal);
+    const wrapper = mountWith({});
+    const emailsForm = wrapper.get('[data-settings-tab-pane="emails"] form');
+    await emailsForm.trigger("submit");
+    await flushPromises();
+
+    await wrapper.get("#id_mail").setValue("other@example.test");
+    expect(wrapper.get("#id_mail").classes()).not.toContain("is-invalid");
+    await emailsForm.trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#id_mail").classes()).toContain("is-invalid");
   });
 
   it("reports a pending email validation after saving the emails tab", async () => {

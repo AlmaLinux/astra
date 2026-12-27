@@ -106,7 +106,7 @@ describe("auth recovery pages", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(wrapper.get("form").classes()).toContain("was-validated");
+    expect(wrapper.get("#id_username_or_email").classes()).toContain("is-invalid");
     expect(assign).not.toHaveBeenCalled();
   });
 

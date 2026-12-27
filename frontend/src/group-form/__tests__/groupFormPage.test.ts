@@ -226,7 +226,8 @@ describe("GroupFormPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(wrapper.get("form").classes()).toContain("was-validated");
+    expect(wrapper.get('input[name="fas_url"]').classes()).toContain("is-invalid");
+    expect(wrapper.get('input[name="fas_discussion_url"]').classes()).not.toContain("is-invalid");
     wrapper.unmount();
   });
 });

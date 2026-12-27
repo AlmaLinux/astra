@@ -290,6 +290,25 @@ describe("MembershipRequestFormPage", () => {
     expect(assign).not.toHaveBeenCalled();
     expect(wrapper.get('[role="alert"]').text()).toBe("Invalid membership type.");
     expect(wrapper.get('[data-test="questions-individual"] .invalid-feedback').text()).toBe("This field is required.");
+    expect(wrapper.get("#id_q_contributions").classes()).toContain("is-invalid");
+    expect(wrapper.get("#id_membership_type").classes()).not.toContain("is-invalid");
+  });
+
+  it("marks a field again when its new value is refused too", async () => {
+    stubLocation();
+    const refusal: [number, object] = [400, { ok: false, errors: { q_contributions: ["Too short."] } }];
+    const { wrapper } = await mountPage(formPayload, {}, refusal, refusal);
+    const contributions = wrapper.get("#id_q_contributions");
+    await contributions.setValue("Work");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    await contributions.setValue("More work");
+    expect(contributions.classes()).not.toContain("is-invalid");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(contributions.classes()).toContain("is-invalid");
   });
 
   it("links to the request already pending in the category", async () => {

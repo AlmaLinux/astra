@@ -90,6 +90,8 @@ async function upload(event: Event): Promise<void> {
   }
   alerts.value = [];
   busy.value = true;
+  // Cleared first, so a file refused again is marked again (see useFormValidation).
+  fileErrors.value = [];
   const result = await postForm<InvitationPreview>(props.bootstrap.uploadApiUrl, body);
   busy.value = false;
   fileErrors.value = result.errors.csv_file ?? [];

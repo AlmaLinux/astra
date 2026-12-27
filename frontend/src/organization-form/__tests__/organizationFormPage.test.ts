@@ -176,6 +176,21 @@ describe("OrganizationFormPage", () => {
     expect(wrapper.get('[data-contact-pane="technical"]').classes()).toContain("show");
   });
 
+  it("marks a field again when its new value is refused too", async () => {
+    stubApi(detailPayload(), { status: 400, body: { ok: false, errors: { country_code: ["Enter a valid 2-letter ISO country code."] } } });
+    const wrapper = await mountPage(createBootstrap);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    const country = wrapper.get("#id_country_code");
+
+    await country.setValue("QQ");
+    expect(country.classes()).not.toContain("is-invalid");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(country.classes()).toContain("is-invalid");
+  });
+
   it("shows why the API refused the submission", async () => {
     stubApi(detailPayload(), { status: 403, body: { ok: false, error: "You already represent an organization." } });
     const wrapper = await mountPage(createBootstrap);
@@ -196,7 +211,8 @@ describe("OrganizationFormPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(wrapper.get("form").classes()).toContain("was-validated");
+    expect(wrapper.get("#id_technical_contact_email").classes()).toContain("is-invalid");
+    expect(wrapper.get("#id_technical_contact_name").classes()).not.toContain("is-invalid");
     expect(wrapper.get('[data-contact-tab="technical"]').classes()).toEqual(expect.arrayContaining(["active", "alx-tab-error"]));
     expect(document.activeElement?.id).toBe("id_technical_contact_email");
   });

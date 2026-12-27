@@ -34,6 +34,8 @@ export function useAnonymousForm<Extra extends object = Record<never, never>>(ap
       form.fields.map((field) => [field.name, field.widget === "checkbox" ? Boolean(field.checked) : field.value]),
     );
     isSubmitting.value = true;
+    // Cleared first, so a field refused again is marked again (see useFormValidation).
+    applyFieldErrors(form.fields, {});
     const result = await postJson<T>(`${apiUrl}${query}`, body, undefined, "POST", { "X-CSRFToken": csrfToken });
     isSubmitting.value = false;
     if (!result.ok) {

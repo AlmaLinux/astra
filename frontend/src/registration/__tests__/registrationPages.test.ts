@@ -110,8 +110,35 @@ describe("registration pages", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(wrapper.get("form").classes()).toContain("was-validated");
+    for (const id of ["#id_username", "#id_first_name", "#id_email", "#id_over_16"]) {
+      expect(wrapper.get(id).classes()).toContain("is-invalid");
+    }
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("marks only the field the server refuses, again when the next value is refused too", async () => {
+    const refusal = { body: { ok: false, errors: { username: ["Already taken."] } }, status: 400 };
+    stubApi({ body: { registration_open: true, form: registerForm } }, refusal, refusal);
+    stubLocation();
+    const wrapper = mount(RegistrationPage, { props: { bootstrap: registerBootstrap }, attachTo: document.body });
+    await flushPromises();
+    for (const [id, value] of [["#id_username", "alice"], ["#id_first_name", "A"], ["#id_last_name", "S"], ["#id_email", "a@example.test"]]) {
+      await wrapper.get(id).setValue(value);
+    }
+    await wrapper.get("#id_over_16").setValue(true);
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#id_username").classes()).toContain("is-invalid");
+    expect(wrapper.get("#id_email").classes()).not.toContain("is-invalid");
+
+    await wrapper.get("#id_username").setValue("alice2");
+    expect(wrapper.get("#id_username").classes()).not.toContain("is-invalid");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get("#id_username").classes()).toContain("is-invalid");
+    wrapper.unmount();
   });
 
   it("shows the server's rejection of a registration", async () => {
