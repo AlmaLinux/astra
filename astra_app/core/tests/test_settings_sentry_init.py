@@ -446,6 +446,23 @@ class TestSentryWirePayload(unittest.TestCase):
                 ]
                 self.assertEqual(leaks, [])
 
+    def test_prefixed_form_fields_are_filtered_like_their_plain_names(self) -> None:
+        result = _run_with_sentry_settings(
+            """
+            import json
+
+            data = {"confirm-code": "735914", "confirm-label": "kept-label", "country_code": "CH"}
+            event = {"request": {"data": data}}
+            print(json.dumps(sentry_sdk.get_client().options["before_send"](event, {})))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout.strip().splitlines()[-1])["request"]["data"],
+            {"confirm-code": "[Filtered]", "confirm-label": "kept-label", "country_code": "CH"},
+        )
+
     def test_traced_freeipa_calls_work_and_send_the_rpc_method_only(self) -> None:
         result = _run_with_sentry_settings(_TRACED_FREEIPA_CALLS)
 

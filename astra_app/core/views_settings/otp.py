@@ -101,7 +101,8 @@ def settings_otp_confirm_api(request: HttpRequest) -> JsonResponse:
     if (throttled := _freeipa_write_budget_error(get_username(request))) is not None:
         return throttled
 
-    # Single use: the secret is spent whether or not FreeIPA accepts the token.
+    # Single use once a token is made. Django saves no session for a 5xx, so after a failed write
+    # below the secret stays until it expires.
     del request.session[_OTP_PENDING_SESSION_KEY]
     try:
         with_freeipa_service_client_retry(

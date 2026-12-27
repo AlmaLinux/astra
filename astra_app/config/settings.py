@@ -245,6 +245,8 @@ if _sentry_dsn:
                 key: "[Filtered]"
                 if (name := str(key).lower().replace("-", "_").removeprefix("http_")) in _SENTRY_SECRET_NAMES
                 or any(fragment in name for fragment in fragments)
+                # Request bodies also name fields with their form's prefix, as in confirm-code.
+                or (fragments and str(key).lower().rpartition("-")[2] in _SENTRY_SECRET_NAMES)
                 else _scrub_sentry_value(item, fragments)
                 for key, item in value.items()
             }
