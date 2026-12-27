@@ -33,9 +33,54 @@ test("settings-profile tabs expose the seeded profile editors and avatar control
   await page.goto(`${authResetState.routes.settings_profile}&highlight=country_code`);
   await page.getByRole("button", { name: /change avatar/i }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("link", { name: /manage at provider/i })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^change it on /i })).toBeVisible();
   await page.getByRole("button", { name: /close/i }).click();
   await expect(page.getByRole("button", { name: /^save$/i })).toBeVisible();
+});
+
+// As a user whose save is refused, I keep everything I typed and see which field to correct.
+test("settings-profile keeps what was typed when a save is refused", async ({ page }) => {
+  const actor = authResetState.actors.regular06;
+
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_profile);
+
+  const profile = page.locator('[data-settings-tab-pane="profile"]');
+  const websites = profile.getByLabel("Website or Blog URL");
+  await profile.getByLabel(/^First Name/).fill("Robin");
+  await profile.getByLabel("Timezone").fill("Madrid");
+  await profile.getByRole("button", { name: "Add website URL" }).click();
+  await websites.nth(1).fill("https://robin.example.test");
+  await profile.getByRole("button", { name: /^save$/i }).click();
+
+  await expect(profile.getByRole("alert")).toHaveText("Your changes are not saved yet. Check Timezone below.");
+  await expect(profile.getByLabel(/^First Name/)).toHaveValue("Robin");
+  await expect(profile.getByLabel("Timezone")).toHaveValue("Madrid");
+  await expect(websites.nth(1)).toHaveValue("https://robin.example.test");
+  await expect(profile.locator(".is-invalid")).toHaveCount(1);
+});
+
+// As a user, saving one section leaves what I typed in another, and tells me it is still unsaved.
+test("settings keeps unsaved edits of one section through a save in another", async ({ page }) => {
+  const actor = authResetState.actors.regular06;
+
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_emails);
+
+  const bugzilla = page.getByLabel("Red Hat Bugzilla Email");
+  const emailsTab = page.locator('[data-settings-tab="emails"]');
+  await bugzilla.fill("typed.regular06@example.test");
+  await page.locator('[data-settings-tab="privacy"]').click();
+  const privacy = page.locator('[data-settings-tab-pane="privacy"]');
+  await privacy.getByLabel("Hide profile details").click();
+  await privacy.getByRole("button", { name: "Save privacy settings" }).click();
+
+  await expect(privacy.getByText("Privacy settings saved.")).toBeVisible();
+  await expect(privacy.getByText("You have unsaved changes in Emails.")).toBeVisible();
+  await expect(emailsTab.locator("[data-settings-unsaved]")).toBeVisible();
+
+  await emailsTab.click();
+  await expect(bugzilla).toHaveValue("typed.regular06@example.test");
 });
 
 // As a user, I can manage email and bugzilla email fields.
