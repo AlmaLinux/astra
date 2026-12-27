@@ -106,6 +106,87 @@ describe("ElectionsPage", () => {
     expect(wrapper.get(".badge").text()).toBe("Draft");
   });
 
+  function item(id: number, status: string, endDatetime = "2999-04-10T10:00:00+00:00") {
+    return {
+      id,
+      name: `Election ${id}`,
+      description: "",
+      status,
+      start_datetime: "2026-04-01T10:00:00+00:00",
+      end_datetime: endDatetime,
+    };
+  }
+
+  async function mountList(items: ReturnType<typeof item>[], numPages = 1) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      items,
+      pagination: { count: items.length, page: numPages, num_pages: numPages, page_size: 30 },
+    }))));
+    const wrapper = mount(ElectionsPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+    return wrapper;
+  }
+
+  const cardTitles = (wrapper: Awaited<ReturnType<typeof mountList>>) =>
+    wrapper.findAll(".card-title").map((title) => title.text());
+
+  it("keeps drafts in a card of their own, with their planned start", async () => {
+    const wrapper = await mountList([item(1, "open"), item(2, "draft")]);
+
+    expect(cardTitles(wrapper)).toEqual(["Open elections", "Drafts"]);
+    const [open, drafts] = wrapper.findAll(".card");
+    expect(open.text()).not.toContain("Election 2");
+    expect(drafts.text()).toContain("Only election managers see these");
+    expect(drafts.text()).toContain("Planned start Apr 1, 2026");
+    // The API sends members no drafts.
+    expect(cardTitles(await mountList([item(1, "open")]))).toEqual(["Open elections"]);
+  });
+
+  it("flags an open election whose end date has passed", async () => {
+    const wrapper = await mountList([
+      item(1, "open", "2026-04-10T10:00:00+00:00"),
+      item(2, "open"),
+      item(3, "closed", "2026-04-10T10:00:00+00:00"),
+    ]);
+
+    expect(wrapper.findAll(".badge").map((badge) => badge.text())).toEqual(["Past end date", "Open", "Closed"]);
+    expect(wrapper.text()).toContain("Apr 1, 2026 to Apr 10, 2026");
+  });
+
+  it.each([
+    ["only past elections", "tallied", ["Past elections"]],
+    ["only open elections", "open", ["Open elections"]],
+  ])("keeps the pagination on a page with %s", async (_label, status, titles) => {
+    const wrapper = await mountList([item(31, status)], 2);
+
+    expect(cardTitles(wrapper)).toEqual(titles);
+    expect(wrapper.find(".pagination").exists()).toBe(true);
+  });
+
+  it("says there are no elections in one line, without cards", async () => {
+    const wrapper = await mountList([]);
+
+    expect(wrapper.text()).toBe("No elections yet.");
+    expect(wrapper.find(".card").exists()).toBe(false);
+  });
+
+  it("says once that the list is loading, and once that it failed", async () => {
+    let fail: (reason: Error) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((_resolve, reject) => {
+      fail = reject;
+    })));
+    const wrapper = mount(ElectionsPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.text()).toBe("Loading elections...");
+
+    fail(new TypeError("network down"));
+    await flushPromises();
+    await flushPromises();
+    expect(wrapper.text()).toBe("Unable to load elections right now.");
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load elections right now.");
+  });
+
   it("renders pagination and loads the chosen page", async () => {
     window.history.replaceState(null, "", "/elections/");
     const pageItem = (id: number) => ({

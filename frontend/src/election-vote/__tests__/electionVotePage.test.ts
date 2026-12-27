@@ -65,10 +65,10 @@ describe("ElectionVotePage", () => {
 
     expect(wrapper.text()).toContain("Alice User (alice)");
     expect(wrapper.text()).toContain("Individual member");
-    // The ranking list is named by its "Ranking" label for assistive technology.
+    // The ranking list is named by its step's heading for assistive technology.
     const rankingList = wrapper.get("#election-ranking-list");
     expect(rankingList.attributes("role")).toBe("group");
-    expect(wrapper.get(`#${rankingList.attributes("aria-labelledby")}`).text()).toBe("Ranking");
+    expect(wrapper.get(`#${rankingList.attributes("aria-labelledby")}`).text()).toBe("1. Rank the candidates");
 
     await wrapper.get('button.btn-outline-primary').trigger("click");
     await wrapper.get('#election-credential').setValue("cred-1");
@@ -92,7 +92,7 @@ describe("ElectionVotePage", () => {
     expect(wrapper.text()).not.toContain("Submission Nonce");
     expect(wrapper.text()).not.toContain("Previous chain hash");
     expect(wrapper.text()).not.toContain("Chain hash");
-    expect(wrapper.text()).toContain("No-JS fallback");
+    expect(wrapper.text()).toContain("Type the ranking instead");
     // Everything the later checks need, not just the nonce.
     expect(wrapper.text()).toContain("Keep these values, your voting credential and the ranking you submitted.");
     expect(wrapper.text()).toContain("Meek STV (PR Foundation reference rule, with exclusion groups), version 2.0");
@@ -510,13 +510,77 @@ describe("ElectionVotePage", () => {
     });
   });
 
+  async function mountBallot(overrides: Record<string, unknown> = {}): Promise<VueWrapper> {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
+      election: {
+        id: 1,
+        name: "Board election",
+        start_datetime: "2026-04-01T10:00:00+00:00",
+        end_datetime: "2026-04-10T10:00:00+00:00",
+        can_submit_vote: true,
+        voter_votes: 1,
+      },
+      vote_weight_breakdown: [],
+      credential_sent_to: null,
+      candidates: [
+        { id: 11, username: "alice", full_name: "alice" },
+        { id: 12, username: "bob", full_name: "bob" },
+      ],
+      ...overrides,
+    }))));
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+    return wrapper;
+  }
+
+  it.each([
+    ["voter@example.com", "It was emailed to voter@example.com. Keep it private."],
+    [null, "Paste the credential you received. Keep it private."],
+  ])("explains where the credential is when it was sent to %s", async (address, help) => {
+    const wrapper = await mountBallot({ credential_sent_to: address });
+
+    const field = wrapper.get("#election-credential").element.parentElement;
+    expect(field?.querySelector(".form-text")?.textContent).toBe(help);
+  });
+
+  it("asks for the ranking first and the credential second", async () => {
+    const wrapper = await mountBallot();
+
+    const [rank, submit] = wrapper.get("#election-vote-form").findAll(".card");
+    expect(rank.get(".card-title").text()).toBe("1. Rank the candidates");
+    expect(rank.findAll('[data-action="election-add"]')).toHaveLength(2);
+    expect(submit.get(".card-title").text()).toBe("2. Submit");
+    expect(submit.find("#election-credential").exists()).toBe(true);
+    expect(submit.find("#election-submit-button").exists()).toBe(true);
+    expect(submit.text()).toContain("You can vote again until voting closes. Only your latest ballot counts.");
+    expect(submit.get("summary").text()).toBe("Type the ranking instead");
+  });
+
+  it("lists a candidate either in the ranking or among those still to add", async () => {
+    const wrapper = await mountBallot();
+    const toAdd = () => wrapper.findAll('[data-action="election-add"]').map((button) => button.attributes("data-candidate-label"));
+    const arrows = () => wrapper.findAll("#election-ranking-list button[aria-label]").map((button) => button.attributes("aria-label"));
+
+    await wrapper.get('[data-action="election-add"][data-candidate-id="12"]').trigger("click");
+    expect(toAdd()).toEqual(["alice"]);
+    // One candidate has nowhere to move.
+    expect(arrows()).toEqual([]);
+
+    await wrapper.get('[data-action="election-add"][data-candidate-id="11"]').trigger("click");
+    expect(toAdd()).toEqual([]);
+    expect(arrows()).toEqual(["Move bob up", "Move bob down", "Move alice up", "Move alice down"]);
+
+    await wrapper.get('#election-ranking-list button[aria-label="Move alice up"]').trigger("click");
+    expect(arrows()).toEqual(["Move alice up", "Move alice down", "Move bob up", "Move bob down"]);
+  });
+
   it("shows a loading message while the ballot is being fetched", async () => {
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
     const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
     await flushPromises();
 
     expect(wrapper.text()).toContain("Loading ballot...");
-    expect(wrapper.text()).toContain("Loading candidates...");
   });
 
   it("shows the server's reason when the ballot cannot be loaded", async () => {

@@ -27,6 +27,7 @@ const loadError = ref("");
 const election = ref<ElectionVotePayload["election"] | null>(null);
 const candidates = ref<ElectionVoteCandidate[]>([]);
 const voteWeightBreakdown = ref<VoteBreakdownRow[]>([]);
+const credentialSentTo = ref<string | null>(null);
 const credentialPublicId = ref("");
 const ranking = ref<ElectionVoteCandidate[]>([]);
 const rankingUsernameFallback = ref("");
@@ -44,6 +45,11 @@ const availableCandidates = computed(() =>
   candidates.value.filter((candidate) => !ranking.value.some((rankedCandidate) => rankedCandidate.id === candidate.id)),
 );
 const hasReceipt = computed(() => ballotHash.value !== "");
+const credentialHelp = computed(() =>
+  credentialSentTo.value
+    ? `It was emailed to ${credentialSentTo.value}. Keep it private.`
+    : "Paste the credential you received. Keep it private.",
+);
 const deadlinePassed = computed(() => election.value !== null && new Date(election.value.end_datetime) < new Date());
 const hasRankingInput = computed(() => ranking.value.length > 0 || rankingUsernameFallback.value.trim() !== "");
 
@@ -158,6 +164,7 @@ async function load(): Promise<void> {
     election.value = payload.election;
     candidates.value = payload.candidates;
     voteWeightBreakdown.value = payload.vote_weight_breakdown;
+    credentialSentTo.value = payload.credential_sent_to;
   } catch (error) {
     // The API explains refusals (code of conduct, election closed); show that reason.
     loadError.value = errorMessage(error, "Unable to load the ballot right now.");
@@ -206,29 +213,78 @@ onMounted(async () => {
 
 <template>
   <div data-election-vote-vue-root>
-    <div class="row">
-      <div class="col-lg-7">
-        <div class="card card-primary">
-          <div class="card-header">
-            <h3 class="card-title">Ballot</h3>
-          </div>
-          <div class="card-body">
-            <div v-if="isLoading" class="text-muted">Loading ballot...</div>
-            <div v-else-if="loadError" class="alert alert-danger mb-3">{{ loadError }}</div>
-            <template v-else-if="election !== null">
-              <div class="text-muted small mb-3">
-                Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
-                <br />
-                Note: Election administrators may extend the end date if quorum is not reached.
-              </div>
-              <!-- The API serves open elections only, and a manager closes them: the end date alone does not. -->
-              <div v-if="deadlinePassed" class="alert alert-warning" role="status" data-election-deadline-passed>
-                Voting was scheduled to end at {{ formatUtcDateTime(election.end_datetime) }} and is still open.
-                Ballots are accepted until an election administrator concludes the election.
-              </div>
+    <div v-if="isLoading" class="text-muted mb-3">Loading ballot...</div>
+    <div v-else-if="loadError" class="alert alert-danger">{{ loadError }}</div>
+    <template v-else-if="election !== null">
+      <div class="text-muted small mb-3">
+        Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
+        <br />
+        Note: Election administrators may extend the end date if quorum is not reached.
+      </div>
+      <!-- The API serves open elections only, and a manager closes them: the end date alone does not. -->
+      <div v-if="deadlinePassed" class="alert alert-warning" role="status" data-election-deadline-passed>
+        Voting was scheduled to end at {{ formatUtcDateTime(election.end_datetime) }} and is still open.
+        Ballots are accepted until an election administrator concludes the election.
+      </div>
 
-              <form id="election-vote-form" @submit.prevent="submitVote">
-              <FormField label="Voting credential" input-id="election-credential" required help-text="Paste the credential you received. Keep it private.">
+      <form id="election-vote-form" class="row" @submit.prevent="submitVote">
+        <div class="col-lg-6">
+          <div class="card">
+            <div class="card-header">
+              <h3 id="election-ranking-label" class="card-title">1. Rank the candidates</h3>
+            </div>
+            <div class="card-body p-0">
+              <div id="election-ranking-list" class="list-group list-group-flush" role="group" aria-labelledby="election-ranking-label">
+                <div v-for="(candidate, index) in ranking" :key="candidate.id" class="list-group-item d-flex align-items-center gap-2">
+                  <span class="fw-bold flex-shrink-0" style="width: 1.5rem">{{ index + 1 }}</span>
+                  <span class="flex-grow-1 text-break">{{ userLabel(candidate.username, candidate.full_name) }}</span>
+                  <div class="d-flex flex-shrink-0 gap-1">
+                    <template v-if="ranking.length > 1">
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} up`"
+                        @click="moveCandidate(index, -1)"
+                      >↑</button>
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-outline-secondary"
+                        :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} down`"
+                        @click="moveCandidate(index, 1)"
+                      >↓</button>
+                    </template>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="removeCandidate(candidate.id)">Remove</button>
+                  </div>
+                </div>
+              </div>
+              <div class="list-group list-group-flush" :class="{ 'border-top': ranking.length > 0 && availableCandidates.length > 0 }">
+                <div v-for="candidate in availableCandidates" :key="candidate.id" class="list-group-item d-flex align-items-center gap-2">
+                  <span class="flex-shrink-0" style="width: 1.5rem"></span>
+                  <span class="flex-grow-1 text-break">{{ userLabel(candidate.username, candidate.full_name) }}</span>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline-primary flex-shrink-0"
+                    data-action="election-add"
+                    :data-candidate-id="candidate.id"
+                    :data-candidate-label="userLabel(candidate.username, candidate.full_name)"
+                    @click="addCandidate(candidate)"
+                  >
+                    Add to ranking
+                  </button>
+                </div>
+              </div>
+              <input id="election-ranking-input" type="hidden" name="ranking" :value="ranking.map((candidate) => candidate.id).join(',')" />
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-6">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">2. Submit</h3>
+            </div>
+            <div class="card-body">
+              <FormField label="Voting credential" input-id="election-credential" required :help-text="credentialHelp">
                 <input
                   id="election-credential"
                   v-model="credentialPublicId"
@@ -240,10 +296,6 @@ onMounted(async () => {
                 />
               </FormField>
               <div class="mb-3">
-                <small class="form-text text-muted mb-3">
-                  Submitting again replaces your previous ballot. Only your latest ballot submitted before voting closes is counted.
-                </small>
-
                 <template v-if="election.voter_votes !== null">
                   <p v-if="election.voter_votes > 0" class="form-text mb-0">
                     You have <strong>{{ election.voter_votes }}</strong> {{ plural(election.voter_votes ?? 0, "vote") }} for this election.
@@ -300,30 +352,6 @@ onMounted(async () => {
                 </template>
               </div>
 
-              <div class="mb-3">
-                <span id="election-ranking-label" class="form-label d-block">Ranking</span>
-                <div id="election-ranking-list" class="mb-2" role="group" aria-labelledby="election-ranking-label">
-                  <div
-                    v-for="(candidate, index) in ranking"
-                    :key="candidate.id"
-                    class="d-flex align-items-center justify-content-between border rounded px-2 py-1 mb-2"
-                  >
-                    <div class="d-flex align-items-center text-truncate pe-2">
-                      <span class="badge text-bg-secondary me-2">{{ index + 1 }}</span>
-                      <span class="text-truncate">{{ userLabel(candidate.username, candidate.full_name) }}</span>
-                    </div>
-                    <div>
-                      <button type="button" class="btn btn-sm btn-outline-secondary me-1" @click="moveCandidate(index, -1)">↑</button>
-                      <button type="button" class="btn btn-sm btn-outline-secondary me-1" @click="moveCandidate(index, 1)">↓</button>
-                      <button type="button" class="btn btn-sm btn-outline-danger" @click="removeCandidate(candidate.id)">Remove</button>
-                    </div>
-                  </div>
-                </div>
-                <input id="election-ranking-input" type="hidden" name="ranking" :value="ranking.map((candidate) => candidate.id).join(',')" />
-                <div id="election-ranking-hint" class="text-muted small" :class="{ 'd-none': hasRankingInput }">Add a candidate to your ranking from the "Candidates" box.</div>
-                <div id="election-ranking-order" class="text-muted small" :class="{ 'd-none': !hasRankingInput }">Use the buttons on the right to order your ranking.</div>
-              </div>
-
               <div id="election-vote-result" :class="['alert', resultMessage === '' ? 'd-none' : '', resultIsError ? 'alert-danger' : 'alert-success']" role="alert">
                 {{ resultMessage }}
               </div>
@@ -372,96 +400,65 @@ onMounted(async () => {
                 {{ submitLabel }}
               </GuardedButton>
 
-              <div class="mt-3">
-                <details>
-                  <summary class="text-muted">No-JS fallback</summary>
-                  <p class="text-muted mb-2">If you can't use the ranking UI, enter usernames as comma-separated values (first choice first).</p>
-                  <input v-model="rankingUsernameFallback" class="form-control" type="text" name="ranking_usernames" placeholder="e.g. alice,bob,charlie" />
-                </details>
-              </div>
-              </form>
-            </template>
+              <p class="text-muted small mt-3 mb-2">You can vote again until voting closes. Only your latest ballot counts.</p>
+
+              <details>
+                <summary class="small link-primary">Type the ranking instead</summary>
+                <p class="text-muted mt-2 mb-2">If you can't use the ranking UI, enter usernames as comma-separated values (first choice first).</p>
+                <input v-model="rankingUsernameFallback" class="form-control" type="text" name="ranking_usernames" placeholder="e.g. alice,bob,charlie" />
+              </details>
+            </div>
           </div>
         </div>
-      </div>
+      </form>
+    </template>
 
-      <div class="col-lg-5">
-        <div class="card card-primary">
+    <div class="row">
+      <div class="col-12 col-md-6">
+        <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Candidates</h3>
+            <h3 class="card-title">How ranking works</h3>
           </div>
           <div class="card-body">
-            <div v-if="isLoading" class="text-muted">Loading candidates...</div>
-            <template v-else-if="election !== null">
-              <div v-for="candidate in candidates" :key="candidate.id" class="d-flex align-items-center justify-content-between mb-2">
-                <div class="text-truncate pe-2">
-                  <div class="fw-bold">{{ userLabel(candidate.username, candidate.full_name) }}</div>
-                </div>
-                <button
-                  type="button"
-                  class="btn btn-sm btn-outline-primary"
-                  data-action="election-add"
-                  :data-candidate-id="candidate.id"
-                  :data-candidate-label="userLabel(candidate.username, candidate.full_name)"
-                  title="Add this candidate to your ranking"
-                  :disabled="!availableCandidates.some((availableCandidate) => availableCandidate.id === candidate.id)"
-                  @click="addCandidate(candidate)"
-                >
-                  Add to ranking
-                </button>
-              </div>
-            </template>
+            <p class="mb-2">Rank candidates in order of preference.</p>
+            <ul>
+              <li>Your 1st choice counts first.</li>
+              <li>If your top choice is elected with enough support, or is eliminated, your vote can transfer to your next ranked choice.</li>
+              <li>If you stop ranking, your vote will no longer transfer.</li>
+              <li>All rankings are treated equally: ranking additional candidates does not disadvantage your higher preferences.</li>
+            </ul>
+            <p class="mt-2 mb-2">Votes are weighted according to membership or sponsorship level. You submit one ranked ballot, and all rankings follow the same rules.</p>
+            <p class="mb-0 text-muted">
+              Ballots are published without names, but each one is published together with its weight so anyone can recount the result.
+              A ballot with an uncommon weight, such as one carrying a sponsorship level's votes, may therefore be traceable to the sponsor's representative.
+            </p>
           </div>
         </div>
       </div>
 
-      <div class="row">
-        <div class="col-12 col-md-6">
-          <div class="card card-outline card-info">
-            <div class="card-header">
-              <h3 class="card-title">How ranking works</h3>
-            </div>
-            <div class="card-body">
-              <p class="mb-2">Rank candidates in order of preference.</p>
-              <ul>
-                <li>Your 1st choice counts first.</li>
-                <li>If your top choice is elected with enough support, or is eliminated, your vote can transfer to your next ranked choice.</li>
-                <li>If you stop ranking, your vote will no longer transfer.</li>
-                <li>All rankings are treated equally: ranking additional candidates does not disadvantage your higher preferences.</li>
-              </ul>
-              <p class="mt-2 mb-2">Votes are weighted according to membership or sponsorship level. You submit one ranked ballot, and all rankings follow the same rules.</p>
-              <p class="mb-0 text-muted">
-                Ballots are published without names, but each one is published together with its weight so anyone can recount the result.
-                A ballot with an uncommon weight, such as one carrying a sponsorship level's votes, may therefore be traceable to the sponsor's representative.
-              </p>
-            </div>
+      <div class="col-12 col-md-6">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">How winners are chosen</h3>
           </div>
-        </div>
-
-        <div class="col-12 col-md-6">
-          <div class="card card-outline card-info">
-            <div class="card-header">
-              <h3 class="card-title">How winners are chosen</h3>
-            </div>
-            <div class="card-body">
-              <p class="mb-2">
-                This election uses a ranked-choice system called
-                <strong><a href="https://en.wikipedia.org/wiki/Single_transferable_vote">Single Transferable Vote (STV)</a></strong>,
-                designed to select multiple winners fairly.
-              </p>
-              <ul class="mb-3">
-                <li>A candidate is elected once their support passes the quota, a share of the votes that depends on the number of seats.</li>
-                <li>If a candidate has more support than needed, the extra portion of votes is shared with voters' next choices.</li>
-                <li>If a candidate is eliminated, their votes are transferred to the next ranked candidates.</li>
-                <li>This continues until all seats are filled or no candidates remain. A seat can stay empty, for example when an exclusion group limit applies.</li>
-              </ul>
-              <p v-if="election" class="mb-0">
-                Votes are counted using <strong>{{ election.algorithm_name }}, version {{ election.algorithm_version }}</strong>.
-                Vote shares are calculated to 9 decimal places exactly as the published PR Foundation reference rule specifies, and ties are settled by a lot drawn when the election started. The same ballots always give the same result.
-                Once the election is concluded, the ballots (without names) and every step of the count are published so that anyone can check them.
-                See <a :href="electionAlgorithmUrl(election.algorithm_version)">how the count works and how to check it</a>.
-              </p>
-            </div>
+          <div class="card-body">
+            <p class="mb-2">
+              This election uses a ranked-choice system called
+              <strong><a href="https://en.wikipedia.org/wiki/Single_transferable_vote">Single Transferable Vote (STV)</a></strong>,
+              designed to select multiple winners fairly.
+            </p>
+            <ul class="mb-3">
+              <li>A candidate is elected once their support passes the quota, a share of the votes that depends on the number of seats.</li>
+              <li>If a candidate has more support than needed, the extra portion of votes is shared with voters' next choices.</li>
+              <li>If a candidate is eliminated, their votes are transferred to the next ranked candidates.</li>
+              <li>This continues until all seats are filled or no candidates remain. A seat can stay empty, for example when an exclusion group limit applies.</li>
+            </ul>
+            <p v-if="election" class="mb-0">
+              Votes are counted using <strong>{{ election.algorithm_name }}, version {{ election.algorithm_version }}</strong>.
+              Vote shares are calculated to 9 decimal places exactly as the published PR Foundation reference rule specifies, and ties are settled by a lot drawn when the election started. The same ballots always give the same result.
+              Once the election is concluded, the ballots (without names) and every step of the count are published so that anyone can check them.
+              See <a :href="electionAlgorithmUrl(election.algorithm_version)">how the count works and how to check it</a>.
+            </p>
           </div>
         </div>
       </div>

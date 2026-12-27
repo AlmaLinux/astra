@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import { electionStatusLabel, type ElectionsBootstrap, type ElectionsResponse, type ElectionListItem } from "./types";
 import PaginationNav from "../shared/components/PaginationNav.vue";
 import { useRoutedList } from "../shared/composables/useRoutedList";
-import { formatUtcDateTime } from "../shared/dateFormatting";
+import { formatUtcDate } from "../shared/dateFormatting";
 import type { PaginationPayload } from "../shared/pagination";
 import { readPageParam } from "../shared/routeQuery";
 import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
@@ -30,8 +30,16 @@ const { isLoading, error, routeUrl, load } = useRoutedList<ElectionsResponse>({
   errorMessage: "Unable to load elections right now.",
 });
 
-const openRows = computed(() => rows.value.filter((row) => row.status === "open" || row.status === "draft"));
-const pastRows = computed(() => rows.value.filter((row) => row.status === "closed" || row.status === "tallied"));
+// The API pages the whole list, so a page may hold none of a card's elections; such a card is left out.
+const cards = computed(() =>
+  [
+    { title: "Open elections", statuses: ["open"] },
+    { title: "Drafts", statuses: ["draft"] },
+    { title: "Past elections", statuses: ["closed", "tallied"] },
+  ]
+    .map((card) => ({ ...card, rows: rows.value.filter((row) => card.statuses.includes(row.status)) }))
+    .filter((card) => card.rows.length > 0),
+);
 
 function pageHref(page: number): string {
   return routeUrl({ page });
@@ -50,93 +58,64 @@ function electionHref(row: ElectionListItem): string {
   return electionDetailUrl(row.id);
 }
 
-function formatWindow(row: ElectionListItem): string {
-  return `${formatUtcDateTime(row.start_datetime)} → ${formatUtcDateTime(row.end_datetime)}`;
+function dateLine(row: ElectionListItem): string {
+  if (row.status === "draft") {
+    return `Planned start ${formatUtcDate(row.start_datetime)}`;
+  }
+  return `${formatUtcDate(row.start_datetime)} to ${formatUtcDate(row.end_datetime)}`;
 }
 
-function statusBadgeClass(status: string): string {
-  if (status === "draft") {
-    return "badge text-bg-warning";
+function badge(row: ElectionListItem): { label: string; class: string } {
+  if (row.status === "open") {
+    // Voting stays open past the end date until a manager closes the election.
+    return new Date(row.end_datetime) < new Date()
+      ? { label: "Past end date", class: "text-bg-warning" }
+      : { label: electionStatusLabel(row.status), class: "text-bg-success" };
   }
-  if (status === "open") {
-    return "badge text-bg-success";
-  }
-  return "badge text-bg-secondary";
+  return { label: electionStatusLabel(row.status), class: "text-bg-secondary" };
 }
-
 </script>
 
 <template>
   <div data-elections-vue-root>
-    <div class="row">
-      <div class="col-lg-12">
-        <div class="card card-outline card-primary">
-          <div class="card-header">
-            <h3 class="card-title">Open elections</h3>
-          </div>
-          <div class="card-body">
-            <div class="list-group">
-              <div v-if="error" class="list-group-item text-muted mb-0">{{ error }}</div>
-              <div v-else-if="isLoading" class="list-group-item text-muted mb-0">Loading elections...</div>
-              <template v-else-if="openRows.length > 0">
-                <a
-                  v-for="election in openRows"
-                  :key="election.id"
-                  class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                  :href="electionHref(election)"
-                >
-                  <div>
-                    <div class="fw-bold">{{ election.name }}</div>
-                    <div class="text-muted small">{{ formatWindow(election) }}</div>
-                  </div>
-                  <span :class="statusBadgeClass(election.status)">{{ electionStatusLabel(election.status) }}</span>
-                </a>
-              </template>
-              <div v-else class="list-group-item text-muted mb-0">No open elections.</div>
-            </div>
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-else-if="isLoading || pagination === null" class="text-muted mb-3">Loading elections...</div>
+    <div v-else-if="rows.length === 0" class="text-muted mb-3">No elections yet.</div>
+    <template v-else>
+      <div v-for="card in cards" :key="card.title" class="card">
+        <div class="card-header">
+          <h3 class="card-title">{{ card.title }}</h3>
 
-            <div class="text-muted small mb-2">
-              Note: Election administrators may extend the end date if quorum is not reached.
-            </div>
+          <div v-if="card.title === 'Drafts'" class="card-tools small text-muted">Only election managers see these</div>
+          <div v-if="card.title === 'Past elections'" class="card-tools">
+            <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Show or hide past elections">
+              <i data-lte-icon="expand" class="fas fa-plus"></i>
+              <i data-lte-icon="collapse" class="fas fa-minus"></i>
+            </button>
           </div>
         </div>
-
-        <div class="card card-outline card-secondary mb-0">
-          <div class="card-header">
-            <h3 class="card-title">Past elections</h3>
-
-            <div class="card-tools">
-              <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Show or hide past elections">
-                <i data-lte-icon="expand" class="fas fa-plus"></i>
-                <i data-lte-icon="collapse" class="fas fa-minus"></i>
-              </button>
-            </div>
+        <div class="card-body p-0">
+          <div class="list-group list-group-flush">
+            <a
+              v-for="election in card.rows"
+              :key="election.id"
+              class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-2"
+              :href="electionHref(election)"
+            >
+              <div>
+                <div class="fw-bold">{{ election.name }}</div>
+                <div class="text-muted small">{{ dateLine(election) }}</div>
+              </div>
+              <span class="badge" :class="badge(election).class">{{ badge(election).label }}</span>
+            </a>
           </div>
-          <div class="card-body">
-            <div class="list-group">
-              <div v-if="error" class="list-group-item text-muted mb-0">{{ error }}</div>
-              <div v-else-if="isLoading" class="list-group-item text-muted mb-0">Loading elections...</div>
-              <template v-else-if="pastRows.length > 0">
-                <a
-                  v-for="election in pastRows"
-                  :key="election.id"
-                  class="list-group-item list-group-item-action d-flex justify-content-between align-items-center"
-                  :href="electionHref(election)"
-                >
-                  <div>
-                    <div class="fw-bold">{{ election.name }}</div>
-                    <div class="text-muted small">{{ formatWindow(election) }}</div>
-                  </div>
-                  <span class="badge text-bg-secondary">{{ electionStatusLabel(election.status) }}</span>
-                </a>
-              </template>
-              <div v-else class="list-group-item text-muted mb-0">No past elections.</div>
-            </div>
-            <!-- The API pages the whole list, open and past elections together, newest first. -->
-            <PaginationNav class="mt-2" :pagination="pagination" :build-page-href="pageHref" @page-change="onPageChange" />
-          </div>
+        </div>
+        <div v-if="card.title === 'Open elections'" class="card-footer text-muted small">
+          Note: Election administrators may extend the end date if quorum is not reached.
         </div>
       </div>
-    </div>
+    </template>
+    <!-- The API pages the whole list, all three cards together, newest first. -->
+    <PaginationNav class="mb-3" :pagination="pagination" :build-page-href="pageHref" @page-change="onPageChange" />
   </div>
 </template>

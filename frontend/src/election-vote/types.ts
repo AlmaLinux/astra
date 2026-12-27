@@ -25,6 +25,8 @@ export interface ElectionVotePayload {
     algorithm_version: string;
   };
   vote_weight_breakdown: VoteBreakdownRow[];
+  // Where the voter's credential email really went; null when none is known to have arrived.
+  credential_sent_to: string | null;
   candidates: ElectionVoteCandidate[];
 }
 
