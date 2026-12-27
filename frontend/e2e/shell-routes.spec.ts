@@ -80,3 +80,12 @@ test("shell-routes-notifications-and-sidebar", async ({ page }) => {
   await expect(page.locator('footer a[href^="mailto:"]')).toBeVisible();
   await expect(page.locator('form[action="/logout/"] button')).toBeVisible();
 });
+// The sidebar's logo box and the top bar sit side by side, so their bottom lines must read as one.
+test("shell-routes-header-line runs level across the sidebar and the top bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await loginViaForm(page, "regular01", "password");
+  await expect(page.locator(".sidebar-brand")).toBeVisible();
+
+  const bottom = (selector: string) => page.locator(selector).evaluate((element) => element.getBoundingClientRect().bottom);
+  expect(await bottom(".sidebar-brand")).toBe(await bottom(".app-header"));
+});

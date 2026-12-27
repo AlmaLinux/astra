@@ -230,8 +230,8 @@ h6 {
   display: inline-block;
   line-height: 1;
 }
-/* Real-time field validation sets .is-invalid per control before submit.
-   These rules make Bootstrap feedback visible without requiring .was-validated on the form. */
+/* Field validation marks controls with .is-invalid; these also show the feedback of the layouts
+   Bootstrap's own sibling rule misses. */
 .form-control.is-invalid ~ .invalid-feedback,
 .form-check-input.is-invalid ~ .invalid-feedback,
 .input-group .form-control.is-invalid ~ .invalid-feedback,
@@ -322,8 +322,9 @@ h6 {
 
 .alx-sidebar-brand {
   justify-content: flex-start;
-  height: auto;
-  min-height: 57px;
+  /* The top bar's height, both borders included, so their bottom lines meet. */
+  height: calc(3.5rem + 1px);
+  padding-block: 0;
   background: var(--alx-navy);
   border-bottom: 1px solid var(--al-c-black-pearl-light);
 }
@@ -496,6 +497,13 @@ a.badge {
    were designed around. */
 .card {
   margin-bottom: 1rem;
+}
+
+/* AdminLTE clears floats in card headers and footers with ::after, which a flex layout counts as an
+   item of its own, leaving the last button mid-bar. */
+.card-header.d-flex::after,
+.card-footer.d-flex::after {
+  content: none;
 }
 
 /* AdminLTE floats .card-title; without this, body text squeezes beside short titles. */

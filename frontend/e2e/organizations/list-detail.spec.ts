@@ -533,3 +533,21 @@ test("organizations-inkind-representative sees the discount but cannot change or
   await expect(page.locator('[name="dues_usd"]')).toHaveCount(0);
   await expect(page.getByText(/discount|dues waiver/i)).toHaveCount(0);
 });
+
+// The footer is a flex row: AdminLTE's float clearing must not count as an item and pull Save inwards.
+test("organizations-form-footer ends Save at the footer's right edge", async ({ page }) => {
+  const resetState = readOrganizationsResetState();
+  const observer = resetState.actors.representative_observer;
+
+  await loginViaForm(page, observer.username, observer.password);
+  await page.goto(`/organization/${resetState.organizations.my_org.organization_id}/edit/`);
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeVisible();
+
+  const gap = await save.evaluate((button) => {
+    const footer = button.closest(".card-footer")!;
+    const contentRight = footer.getBoundingClientRect().right - parseFloat(getComputedStyle(footer).paddingRight);
+    return contentRight - button.getBoundingClientRect().right;
+  });
+  expect(Math.abs(gap)).toBeLessThan(1);
+});

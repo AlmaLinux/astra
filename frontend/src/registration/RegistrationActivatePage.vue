@@ -58,8 +58,8 @@ async function onSubmit(event: Event): Promise<void> {
               <ServerFormFields :form="page.form" :labels="fieldLabels" :help-texts="fieldHelpTexts" />
             </div>
             <div class="card-footer d-flex justify-content-between align-items-center">
-              <button type="submit" class="btn btn-primary" title="Activate account and set password" :disabled="isSubmitting">Activate</button>
               <a :href="bootstrap.startOverUrl" class="btn btn-link" title="Return to registration">Start over</a>
+              <button type="submit" class="btn btn-primary" title="Activate account and set password" :disabled="isSubmitting">Activate</button>
             </div>
           </form>
         </div>
