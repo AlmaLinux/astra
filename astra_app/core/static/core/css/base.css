@@ -922,6 +922,8 @@ a:not(.alx-status-badge):hover {
 }
 
 .profile-page .profile-group-icon {
+  /* A wrapping name must not squeeze the icon, or the lines of the card stop lining up. */
+  flex-shrink: 0;
   width: 1.15rem;
   text-align: center;
   margin-right: 0.6rem;
