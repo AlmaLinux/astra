@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, watch } from "vue";
 
 import type { ChatKind } from "../chatLinks";
-import { parseChatLine, storeChatLine, type ChatDefaults, type ChatScheme } from "../chatListCodec";
+import type { ChatDefaults, ChatScheme } from "../chatListCodec";
+import { formatListValue, parseListValue } from "../listValue";
 
 // Edits a multi-value field (stored one entry per line) as a list of rows. Chat lists add a
 // protocol picker per row and show entries in their short form.
@@ -22,6 +23,8 @@ const props = withDefaults(
     // Plain lists only: commas also separate entries (pasted URL lists).
     splitComma?: boolean;
     chat?: { kind: ChatKind; defaults: ChatDefaults };
+    // The server refused the list without saying which entry, so every row is marked.
+    invalid?: boolean;
   }>(),
   { inputId: undefined, addTitle: undefined, name: undefined, inputType: "text", placeholder: "", splitComma: false, chat: undefined },
 );
@@ -44,25 +47,11 @@ function newRow(scheme: ChatScheme = "mattermost", value = ""): Row {
 }
 
 function seed(stored: string): void {
-  const lines = stored.replaceAll("\r", "").split("\n");
-  const { chat } = props;
-  const seeded = chat
-    ? lines.flatMap((line) => parseChatLine(chat.kind, line, chat.defaults) ?? []).map((row) => newRow(row.scheme, row.value))
-    : lines
-      .flatMap((line) => (props.splitComma ? line.split(",") : [line]))
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((entry) => newRow("mattermost", entry));
+  const seeded = parseListValue(stored, props).map((row) => newRow(row.scheme, row.value));
   rows.value = seeded.length > 0 ? seeded : [newRow()];
 }
 
-const stored = computed(() => {
-  const { chat } = props;
-  return rows.value
-    .map((row) => (chat ? storeChatLine(chat.kind, row, chat.defaults) : row.value.replaceAll("\r", "").trim()))
-    .filter(Boolean)
-    .join("\n");
-});
+const stored = computed(() => formatListValue(rows.value, props));
 
 seed(props.modelValue);
 watch(stored, (value) => emit("update:modelValue", value), { immediate: true });
@@ -114,6 +103,7 @@ function removeRow(row: Row): void {
               ref="inputs"
               v-model="row.value"
               class="form-control form-control-sm font-monospace"
+              :class="{ 'is-invalid': invalid }"
               rows="2"
               :placeholder="placeholderFor(row)"
               :aria-label="label"
@@ -125,7 +115,7 @@ function removeRow(row: Row): void {
               v-model="row.value"
               :type="inputType"
               class="form-control form-control-sm"
-              :class="{ 'font-monospace': !chat }"
+              :class="{ 'font-monospace': !chat, 'is-invalid': invalid }"
               :placeholder="placeholderFor(row)"
               :aria-label="label"
             >
