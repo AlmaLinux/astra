@@ -1537,6 +1537,28 @@ describe("Agreements", () => {
   });
 });
 
+describe("Settings password rules", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  function newPasswordHelp(attrs: Record<string, string>): string {
+    const passwordForm = form(
+      ["current_password", "new_password", "confirm_new_password"].map((name) => field(name, "password", { attrs })),
+    );
+    const wrapper = mountWith({ activeTab: "security", security: { ...buildPayload().security, password: { form: passwordForm } } });
+    return wrapper.get("#id_new_password").element.parentElement!.querySelector(".form-text")!.textContent!.trim();
+  }
+
+  it("states the rules under the new password, with the length the server enforces", () => {
+    expect(newPasswordHelp({ minlength: "12" })).toBe("At least 12 characters. Not only numbers, not a common password.");
+  });
+
+  it("names no length when the server has none", () => {
+    expect(newPasswordHelp({})).toBe("Not only numbers, not a common password.");  });
+});
+
 describe("Settings email addresses", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -104,7 +104,6 @@ def make_otp_field(
 class PasswordConfirmationMixin(forms.Form):
     password_field_name: str = "new_password"
     confirm_password_field_name: str = "confirm_new_password"
-    password_mismatch_error_message: str = "Passwords must match"
     # False for accounts FreeIPA cannot look up yet (stage users): their per-user policy
     # lookup always fails, so the global policy is the one that will apply on activation.
     password_policy_is_per_user: bool = True
@@ -127,10 +126,9 @@ class PasswordConfirmationMixin(forms.Form):
     def clean(self) -> dict[str, object]:
         cleaned = super().clean()
         clean_password_confirm(
-            cleaned,
+            self,
             password_field=self.password_field_name,
             confirm_field=self.confirm_password_field_name,
-            error_message=self.password_mismatch_error_message,
         )
         password = cleaned.get(self.password_field_name)
         if password:

@@ -52,20 +52,16 @@ def validate_http_urls(value: str, *, field_label: str) -> str:
 
 
 def clean_password_confirm(
-    cleaned_data: dict[str, object],
+    form: forms.Form,
     *,
     password_field: str = "new_password",
     confirm_field: str = "confirm_new_password",
-    error_message: str = "Passwords must match",
 ) -> None:
-    """Raise ValidationError if password and confirm fields don't match.
-
-    Mutates nothing; raises forms.ValidationError on mismatch.
-    """
-    pw = cleaned_data.get(password_field)
-    pw2 = cleaned_data.get(confirm_field)
+    """Mark the confirmation field of `form` if it doesn't repeat the password field; call from `clean`."""
+    pw = form.cleaned_data.get(password_field)
+    pw2 = form.cleaned_data.get(confirm_field)
     if pw and pw2 and pw != pw2:
-        raise forms.ValidationError(error_message)
+        form.add_error(confirm_field, "This does not match the new password.")
 
 
 # --- Shared FAS group field validators ---

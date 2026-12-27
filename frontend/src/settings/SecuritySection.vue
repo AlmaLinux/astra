@@ -58,6 +58,12 @@ const lastEnabledTokenId = computed(() => {
   return enabled.length === 1 ? enabled[0].uniqueId : null;
 });
 
+// The length is FreeIPA's, as the server put it on the field; the other rules are Django's validators.
+const newPasswordRules = computed(() => {
+  const minLength = findField(security.data.password.form, "new_password")?.attrs.minlength;
+  return `${minLength ? `At least ${minLength} characters. ` : ""}Not only numbers, not a common password.`;
+});
+
 function showOtpRename(token: SettingsOtpToken): void {
   renamingTokenId.value = token.uniqueId;
   otpRenameDrafts.value[token.uniqueId] = otpRenameDrafts.value[token.uniqueId] ?? token.description;
@@ -135,12 +141,14 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
         <FormField v-if="security.data.usingOtp" id="otpinput" :field="findField(security.data.password.form, 'otp')" :label="fieldLabels.otp" help-text="Your account has OTP enabled; enter your current OTP.">
           <input :id="findField(security.data.password.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.password.form, 'otp'))">
         </FormField>
-        <FormField :field="findField(security.data.password.form, 'new_password')" :label="fieldLabels.new_password">
-          <input :id="findField(security.data.password.form, 'new_password')?.id || 'id_new_password'" name="new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'new_password'))">
-        </FormField>
-        <FormField :field="findField(security.data.password.form, 'confirm_new_password')" :label="fieldLabels.confirm_new_password">
-          <input :id="findField(security.data.password.form, 'confirm_new_password')?.id || 'id_confirm_new_password'" name="confirm_new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'confirm_new_password'))">
-        </FormField>
+        <div class="row gx-3">
+          <FormField class="col-md-6" :field="findField(security.data.password.form, 'new_password')" :label="fieldLabels.new_password" :help-text="newPasswordRules">
+            <input :id="findField(security.data.password.form, 'new_password')?.id || 'id_new_password'" name="new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'new_password'))">
+          </FormField>
+          <FormField class="col-md-6" :field="findField(security.data.password.form, 'confirm_new_password')" :label="fieldLabels.confirm_new_password">
+            <input :id="findField(security.data.password.form, 'confirm_new_password')?.id || 'id_confirm_new_password'" name="confirm_new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'confirm_new_password'))">
+          </FormField>
+        </div>
         <template #footer>
           <button type="submit" class="btn btn-primary" title="Update your password" :disabled="submitting">Change password</button>
         </template>

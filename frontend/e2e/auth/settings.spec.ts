@@ -176,6 +176,17 @@ test("settings-security exposes password fields, no-token state, and the add-tok
   await expect(page.getByLabel(/^Confirm new password/)).toBeVisible();
   await expect(page.getByRole("button", { name: /change password/i })).toBeVisible();
   await expect(page.getByText("You have no OTP tokens")).toBeVisible();
+  await expect(page.getByText(/Not only numbers, not a common password\./)).toBeVisible();
+
+  // A mistyped confirmation is refused by the server before FreeIPA is asked anything.
+  await page.getByLabel(/^Current password/).fill(actor.password);
+  await page.getByLabel(/^New password/).fill("first-Passw0rd-typed");
+  await page.getByLabel(/^Confirm new password/).fill("second-Passw0rd-typed");
+  await page.getByRole("button", { name: "Change password" }).click();
+  // Scoped: the page's live region repeats errors.
+  const security = page.locator('[data-settings-tab-pane="security"]');
+  await expect(security.getByText("This does not match the new password.")).toBeVisible();
+  await expect(page.getByLabel(/^Confirm new password/)).toHaveClass(/is-invalid/);
 
   await page.getByRole("button", { name: /add otp token/i }).click();
   const modal = page.locator("#add-token-modal");
