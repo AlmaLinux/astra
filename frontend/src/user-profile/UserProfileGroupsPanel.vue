@@ -23,7 +23,8 @@ function agreementDetailUrl(agreementCn: string): string {
   <div class="card profile-memberships" data-user-profile-groups-root-vue>
     <div class="card-header">
       <h3 class="card-title">Groups</h3>
-      <div class="card-tools">
+      <!-- me-0 lines the count up with the badges in the rows below. -->
+      <div class="card-tools me-0">
         <span class="badge text-bg-secondary">{{ bootstrap.groups.length }}</span>
       </div>
     </div>
