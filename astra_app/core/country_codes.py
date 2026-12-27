@@ -28,6 +28,15 @@ def normalize_country_alpha2(value: object) -> str:
     return _first_value(value).upper()
 
 
+def get_country_choices() -> list[tuple[str, str]]:
+    """The country select's choices, the same wherever a country is picked."""
+    countries = sorted(
+        [(c.alpha_2, f"{c.name} - {c.alpha_2}") for c in pycountry.countries],
+        key=lambda x: x[1],
+    )
+    return [("", "Select a country..."), *countries]
+
+
 def is_valid_country_alpha2(code: str) -> bool:
     c = (code or "").strip().upper()
     if len(c) != 2 or not c.isalpha():

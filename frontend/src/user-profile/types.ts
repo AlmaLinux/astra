@@ -96,6 +96,7 @@ export interface UserProfileBootstrap {
   membershipNotes: MembershipCardNotes | null;
   agreementsUrlTemplate: string;
   agreementDetailUrlTemplate: string;
+  groupsUrl: string;
 }
 
 export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstrap | null {
@@ -119,6 +120,7 @@ export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstra
   const membershipNotesCanWrite = readDatasetBoolean(root.dataset.userProfileMembershipNotesCanWrite);
   const agreementsUrlTemplate = readDatasetString(root.dataset.userProfileAgreementsUrlTemplate);
   const agreementDetailUrlTemplate = readDatasetString(root.dataset.userProfileAgreementDetailUrlTemplate);
+  const groupsUrl = readDatasetString(root.dataset.userProfileGroupsUrl);
   if (
     !apiUrl
     || !chatIrcDefaultServer
@@ -137,6 +139,7 @@ export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstra
     || !membershipNotesAddUrl
     || !agreementsUrlTemplate
     || !agreementDetailUrlTemplate
+    || !groupsUrl
   ) {
     return null;
   }
@@ -169,5 +172,6 @@ export function readUserProfileBootstrap(root: HTMLElement): UserProfileBootstra
       : null,
     agreementsUrlTemplate,
     agreementDetailUrlTemplate,
+    groupsUrl,
   };
 }

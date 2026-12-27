@@ -11,6 +11,7 @@ from django.urls import reverse
 from PIL import Image
 
 from core.forms_organizations import OrganizationEditForm
+from core.forms_selfservice import ProfileForm
 from core.freeipa.user import FreeIPAUser
 from core.membership import FreeIPARepresentativeSyncError, FreeIPARepresentativeSyncJournal
 from core.models import MembershipLog, MembershipRequest, MembershipType, Note, Organization
@@ -91,7 +92,6 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
         self.assertNotIn("representative", field_names)
         self.assertTrue(self._field(payload, "business_contact_email")["required"])
         self.assertFalse(self._field(payload, "technical_contact_email")["required"])
-        self.assertEqual(self._field(payload, "country_code")["attrs"]["maxlength"], "2")
         self.assertEqual(payload["logo_url"], "")
 
     def test_create_detail_offers_the_representative_picker_to_membership_admins(self) -> None:
@@ -450,6 +450,65 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
         self.assertEqual(kwargs["sender"], Organization)
         self.assertEqual((kwargs["old_country"], kwargs["new_country"], kwargs["actor"]), ("US", "DE", "bob"))
         self.assertEqual(kwargs["organization"].country_code, "DE")
+
+    def _country_field(self, url_name: str, *args: int) -> dict[str, object]:
+        response = self.client.get(reverse(url_name, args=args))
+        self.assertEqual(response.status_code, 200)
+        return self._field(response.json(), "country_code")
+
+    def _store_country(self, code: str) -> None:
+        Organization.objects.filter(pk=self.organization.pk).update(country_code=code)
+
+    def test_form_offers_the_same_countries_as_settings(self) -> None:
+        login_as_freeipa(self.client, "bob")
+        expected = [{"value": value, "label": label} for value, label in ProfileForm().fields["country_code"].choices]
+
+        for url_name, args in (
+            ("api-organization-edit-detail", [self.organization.pk]),
+            ("api-organization-create-detail", []),
+        ):
+            with self.subTest(url_name):
+                if not args:
+                    Organization.objects.filter(pk=self.organization.pk).delete()
+                field = self._country_field(url_name, *args)
+                self.assertEqual(field["widget"], "select")
+                self.assertEqual(field["options"], expected)
+                self.assertIn({"value": "US", "label": "United States - US"}, field["options"])
+
+    def test_edit_detail_offers_a_stored_country_that_is_not_in_the_list(self) -> None:
+        self._store_country("XK")
+        login_as_freeipa(self.client, "bob")
+
+        field = self._country_field("api-organization-edit-detail", self.organization.pk)
+
+        self.assertEqual(field["value"], "XK")
+        self.assertEqual(field["options"][-1], {"value": "XK", "label": "XK"})
+
+    def test_editing_another_field_keeps_a_stored_country_that_is_not_in_the_list(self) -> None:
+        self._store_country("XK")
+        login_as_freeipa(self.client, "bob")
+        payload = _valid_payload(name="AlmaLinux")
+        payload["country_code"] = "XK"
+        payload["city"] = "Prishtina"
+
+        response = self._edit(self.organization, payload)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.organization.refresh_from_db()
+        self.assertEqual((self.organization.city, self.organization.country_code), ("Prishtina", "XK"))
+
+    def test_edit_refuses_a_new_unknown_country_even_when_the_stored_one_is_unlisted(self) -> None:
+        self._store_country("XK")
+        login_as_freeipa(self.client, "bob")
+        payload = _valid_payload(name="AlmaLinux")
+        payload["country_code"] = "ZZ"
+
+        response = self._edit(self.organization, payload)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["errors"], {"country_code": ["Enter a valid 2-letter ISO country code."]})
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.country_code, "XK")
 
     def test_edit_reports_errors_on_every_contact_tab(self) -> None:
         login_as_freeipa(self.client, "bob")

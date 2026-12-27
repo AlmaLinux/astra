@@ -6,7 +6,7 @@ import WidgetGrid from "../shared/components/WidgetGrid.vue";
 import WidgetOrganization from "../shared/components/WidgetOrganization.vue";
 import { useRoutedList } from "../shared/composables/useRoutedList";
 import { readPageParam } from "../shared/routeQuery";
-import { organizationDetailUrl } from "../shared/urlTemplates";
+import { organizationDetailUrl, organizationEditUrl } from "../shared/urlTemplates";
 import type { OrganizationCardItem, OrganizationsBootstrap, OrganizationsCardPayload, OrganizationsResponse } from "./types";
 
 const props = defineProps<{
@@ -15,7 +15,8 @@ const props = defineProps<{
 
 type OrganizationsCard = "sponsor" | "mirror";
 
-const myOrganization = ref<OrganizationCardItem | null>(null);
+// Undefined until the API says whether the viewer has one, so the creation notice can't flash by.
+const myOrganization = ref<OrganizationCardItem | null | undefined>(undefined);
 const sponsorCard = ref<OrganizationsCardPayload | null>(null);
 const mirrorCard = ref<OrganizationsCardPayload | null>(null);
 const canManageMemberships = ref(false);
@@ -102,25 +103,34 @@ async function onMirrorSearch(): Promise<void> {
 
 <template>
   <div data-organizations-vue-root>
-    <div class="card">
+    <div v-if="myOrganization !== undefined || isLoading" class="card">
       <div class="card-header">
-        <h3 class="card-title mb-0">My Organization</h3>
+        <h3 class="card-title mb-0">My organization</h3>
       </div>
       <div class="card-body">
-        <div class="alert alert-info">
-          Create an organization profile only if you are an employee or authorized representative of the organization applying to sponsor AlmaLinux.
-        </div>
-
+        <span v-if="myOrganization === undefined" class="spinner-border spinner-border-sm text-muted" role="status" aria-label="Loading" />
+        <!-- The viewer is its representative, whom the edit page always admits. -->
         <WidgetOrganization
-          v-if="myOrganization"
+          v-else-if="myOrganization"
+          plain
           :name="myOrganization.name"
           :status="myOrganization.status"
           :detail-url="organizationDetailUrl(myOrganization.id)"
           :logo-url="myOrganization.logo_url"
           :link-to-detail="myOrganization.link_to_detail"
           :memberships="myOrganization.memberships"
-        />
-        <a v-else :href="bootstrap.createUrl" class="btn btn-primary" title="Create a new organization">Create organization</a>
+        >
+          <div class="small text-muted mt-1">You are its representative</div>
+          <template #action>
+            <a :href="organizationEditUrl(myOrganization.id)" class="btn btn-sm btn-outline-primary">Edit details</a>
+          </template>
+        </WidgetOrganization>
+        <template v-else>
+          <div class="alert alert-info">
+            Create an organization profile only if you are an employee or authorized representative of the organization applying to sponsor AlmaLinux.
+          </div>
+          <a :href="bootstrap.createUrl" class="btn btn-primary" title="Create a new organization">Create organization</a>
+        </template>
       </div>
     </div>
 

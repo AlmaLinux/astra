@@ -1,12 +1,13 @@
 
 from django.test import SimpleTestCase
 
-from core.forms_selfservice import ProfileForm, _get_country_choices
+from core.country_codes import get_country_choices
+from core.forms_selfservice import ProfileForm
 
 
 class ProfileFormValidationTests(SimpleTestCase):
     def test_country_code_choices_include_placeholder_and_us(self):
-        choices = _get_country_choices()
+        choices = get_country_choices()
         self.assertGreater(len(choices), 1)
         self.assertEqual(choices[0], ("", "Select a country..."))
         self.assertTrue(any(code == "US" and label.endswith(" - US") for code, label in choices))

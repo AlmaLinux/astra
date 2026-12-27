@@ -9,6 +9,7 @@ enableAutoUnmount(afterEach);
 const SITE_URL_TEMPLATES = {
   user_profile: "/user/__username__/",
   organization_detail: "/organization/__organization_id__/",
+  organization_edit: "/organization/__organization_id__/edit/",
   organization_invoice: "/organization/__organization_id__/invoice/__invoice_number__/",
   membership_request_detail: "/membership/request/__request_id__/",
   group_detail: "/group/__group_name__/",

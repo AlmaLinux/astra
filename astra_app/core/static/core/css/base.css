@@ -921,15 +921,6 @@ a:not(.alx-status-badge):hover {
   overflow-x: auto;
 }
 
-.profile-page .profile-memberships {
-  border-radius: .25rem;
-}
-
-.profile-page .profile-memberships-header {
-  background: var(--bs-tertiary-bg);
-  padding: 0.6rem 0.9rem;
-}
-
 .profile-page .profile-group-icon {
   width: 1.15rem;
   text-align: center;
@@ -939,6 +930,8 @@ a:not(.alx-status-badge):hover {
 
 .profile-page .profile-group-name {
   font-weight: 600;
+  /* Long group and agreement names wrap instead of pushing the badge out of the card. */
+  overflow-wrap: anywhere;
 }
 
 .profile-page .profile-memberships .profile-group-name > a {

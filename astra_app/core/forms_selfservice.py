@@ -6,12 +6,11 @@ from functools import lru_cache
 from typing import Any, override
 from urllib.parse import urlparse
 
-import pycountry
 import pyotp
 from django import forms
 
 from core.chatnicknames import normalize_chat_nicknames_text
-from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
+from core.country_codes import get_country_choices, is_valid_country_alpha2, normalize_country_alpha2
 from core.disposable_email import validate_permanent_email
 from core.form_validators import validate_http_urls
 from core.forms_base import StyledForm, validate_person_name
@@ -167,15 +166,6 @@ def _is_valid_locale_code(value: str) -> bool:
     return any(c in aliases for c in candidates)
 
 
-def _get_country_choices() -> list[tuple[str, str]]:
-    choices = [("", "Select a country...")]
-    countries = sorted(
-        [(c.alpha_2, f"{c.name} - {c.alpha_2}") for c in pycountry.countries],
-        key=lambda x: x[1],
-    )
-    return choices + countries
-
-
 class FasProfileCleanMixin:
     """Validation for the freeipa-fas profile attributes, shared by self-service and the admin.
 
@@ -281,7 +271,7 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
     country_code = forms.ChoiceField(
         label="Country",
         required=True,
-        choices=_get_country_choices(),
+        choices=get_country_choices(),
         help_text="Required for compliance checks.",
         widget=forms.Select(attrs={"autocomplete": "country"}),
     )

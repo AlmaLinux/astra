@@ -70,10 +70,20 @@ function detailPayload({ representative, logoUrl = "" }: { representative?: stri
     form: {
       is_bound: false,
       non_field_errors: [],
-      fields: Object.entries(values).map(([name, value]) => formField(name, value)),
+      fields: Object.entries(values).map(([name, value]) =>
+        name === "country_code"
+          ? { ...formField(name, value), widget: "select", options: COUNTRY_OPTIONS }
+          : formField(name, value),
+      ),
     },
   };
 }
+
+const COUNTRY_OPTIONS = [
+  { value: "", label: "Select a country..." },
+  { value: "CA", label: "Canada - CA" },
+  { value: "US", label: "United States - US" },
+];
 
 function stubApi(detail: object, submit?: { status: number; body: object }, detailStatus = 200) {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -120,6 +130,22 @@ describe("OrganizationFormPage", () => {
     expect(wrapper.get('[data-contact-tab="business"]').classes()).toContain("active");
     expect(wrapper.get('button[type="submit"]').text()).toBe("Create");
     expect(wrapper.get('a[href="/privacy-policy/"]').text()).toBe("AlmaLinux OS Foundation Privacy Policy");
+  });
+
+  it("picks the country from the API's list", async () => {
+    const { fetchMock } = stubApi(detailPayload(), { status: 200, body: { ok: true, id: 7 } });
+    const wrapper = await mountPage(editBootstrap);
+    const country = wrapper.get<HTMLSelectElement>('select[name="country_code"]');
+
+    expect(wrapper.get('label[for="id_country_code"]').text()).toContain("Country");
+    expect(wrapper.text()).not.toContain("2-letter ISO country code");
+    expect(country.element.value).toBe("US");
+    expect(country.get("option:checked").text()).toBe("United States - US");
+    await country.setValue("CA");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(postedForm(fetchMock)[1].get("country_code")).toBe("CA");
   });
 
   it("sends a creator who becomes the representative on to request a membership", async () => {
@@ -183,7 +209,7 @@ describe("OrganizationFormPage", () => {
     await flushPromises();
     const country = wrapper.get("#id_country_code");
 
-    await country.setValue("QQ");
+    await country.setValue("CA");
     expect(country.classes()).not.toContain("is-invalid");
     await wrapper.get("form").trigger("submit");
     await flushPromises();

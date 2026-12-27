@@ -59,8 +59,10 @@ describe("OrganizationsPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalled();
-    expect(wrapper.text()).toContain("My Organization");
+    expect(wrapper.text()).toContain("My organization");
+    expect(wrapper.text()).toContain("Create an organization profile only if you are an employee");
     expect(wrapper.text()).toContain("Create organization");
+    expect(wrapper.text()).not.toContain("You are its representative");
     expect(wrapper.text()).toContain("AlmaLinux Sponsor Members");
     expect(wrapper.text()).toContain("Mirror Sponsor Members");
     expect(wrapper.text()).toContain("Sponsor Org");
@@ -121,6 +123,33 @@ describe("OrganizationsPage", () => {
 
     const renderedText = wrapper.text();
     expect(renderedText.indexOf("Sponsor")).toBeLessThan(renderedText.indexOf("Mirror"));
+  });
+
+  it("offers the representative their organization's details instead of the creation notice", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            can_manage_memberships: false,
+            my_organization: org(1, "Alice Org", ["gold"], true),
+            sponsor_card: card([]),
+            mirror_card: card([]),
+          }),
+        ),
+      ),
+    );
+
+    const wrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    // Nothing about creating one before the answer says whether there is one.
+    expect(wrapper.text()).not.toContain("Create an organization");
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain("Create an organization");
+    expect(wrapper.text()).not.toContain("Create organization");
+    expect(wrapper.text()).toContain("You are its representative");
+    expect(wrapper.get('a[href="/organization/1/edit/"]').text()).toBe("Edit details");
   });
 
   it("keeps mirror card visible while sponsor search is loading", async () => {

@@ -13,16 +13,18 @@ const props = defineProps<{
   logoUrl?: string;
   linkToDetail: boolean;
   memberships: WidgetOrganizationMembership[];
+  // Drops the widget's own card, for a page that already puts it in one.
+  plain?: boolean;
 }>();
 </script>
 
 <template>
-  <div class="card card-body mb-4 px-2 py-3 card-widget widget-user position-relative">
+  <div :class="{ 'card card-body mb-4 px-2 py-3 card-widget widget-user position-relative': !props.plain }">
     <div v-if="props.status === 'unclaimed'" class="ribbon-wrapper organization-status-ribbon-widget">
       <div class="ribbon text-bg-warning">Unclaimed</div>
     </div>
     <div class="d-flex align-items-center">
-      <div class="flex-shrink-0 ms-1 me-3">
+      <div class="flex-shrink-0 me-3" :class="{ 'ms-1': !props.plain }">
         <!-- Logos keep a white tile in both themes: transparent ones are drawn for a light background. -->
         <template v-if="props.linkToDetail">
           <a :href="props.detailUrl">
@@ -61,7 +63,7 @@ const props = defineProps<{
       </div>
 
       <div class="flex-grow-1 ms-2">
-        <div class="my-0 fw-bold">
+        <div class="my-0 fw-bold text-break">
           <a v-if="props.linkToDetail" :href="props.detailUrl">{{ props.name }}</a>
           <template v-else>{{ props.name }}</template>
         </div>
@@ -72,6 +74,11 @@ const props = defineProps<{
             :class="[membershipTierClass(membership.code), 'rounded-pill p-2 organization-widget-badge']"
           >{{ membership.name }}</span>
         </div>
+        <slot />
+      </div>
+
+      <div v-if="$slots.action" class="flex-shrink-0 ms-3">
+        <slot name="action" />
       </div>
     </div>
   </div>

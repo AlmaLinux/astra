@@ -75,6 +75,7 @@ def site_url_templates(_request) -> dict[str, object]:
         "site_url_templates": {
             "user_profile": url_template("user-profile", username="username"),
             "organization_detail": url_template("organization-detail", organization_id="organization_id"),
+            "organization_edit": url_template("organization-edit", organization_id="organization_id"),
             "organization_invoice": url_template(
                 "organization-sponsorship-invoice", organization_id="organization_id", number="invoice_number"
             ),

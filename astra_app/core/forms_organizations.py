@@ -4,7 +4,7 @@ from django import forms
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import UploadedFile
 
-from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
+from core.country_codes import get_country_choices, normalize_country_alpha2
 from core.forms_base import StyledModelForm
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import normalize_freeipa_name
@@ -46,7 +46,19 @@ def clean_logo_upload(value: object) -> object:
         raise forms.ValidationError(str(error), code="invalid_image") from error
 
 
+class _CountryField(forms.ChoiceField):
+    @override
+    def to_python(self, value: object) -> str:
+        # Normalized before the choice check, so "ca" is accepted as CA.
+        return normalize_country_alpha2(super().to_python(value))
+
+
 class OrganizationEditForm(StyledModelForm):
+    country_code = _CountryField(
+        label="Country",
+        widget=forms.Select(attrs={"autocomplete": "country"}),
+        error_messages={"invalid_choice": "Enter a valid 2-letter ISO country code."},
+    )
     # Picked through the representative search; clean_representative() checks the user exists.
     representative = forms.CharField(required=False)
 
@@ -96,7 +108,14 @@ class OrganizationEditForm(StyledModelForm):
         self.fields["city"].required = False
         self.fields["state"].required = False
         self.fields["postal_code"].required = False
-        self.fields["country_code"].required = True
+        choices = get_country_choices()
+        stored = normalize_country_alpha2(self.instance.country_code)
+        if stored:
+            self.initial["country_code"] = stored
+            if stored not in dict(choices):
+                # Imports and the admin can hold codes the list lacks; editing another field must keep them.
+                choices.append((stored, stored))
+        self.fields["country_code"].choices = choices
 
         self.fields["website"].widget = forms.URLInput(attrs={"class": "form-control", "placeholder": "https://…"})
         self.fields["website_logo"].widget = forms.URLInput(attrs={"class": "form-control", "placeholder": "https://…"})
@@ -107,15 +126,6 @@ class OrganizationEditForm(StyledModelForm):
         self.fields["city"].widget = forms.TextInput(attrs={"class": "form-control", "autocomplete": "address-level2"})
         self.fields["state"].widget = forms.TextInput(attrs={"class": "form-control", "autocomplete": "address-level1"})
         self.fields["postal_code"].widget = forms.TextInput(attrs={"class": "form-control", "autocomplete": "postal-code"})
-        self.fields["country_code"].widget = forms.TextInput(
-            attrs={
-                "class": "form-control",
-                "maxlength": "2",
-                "autocomplete": "country",
-                "placeholder": "US",
-            }
-        )
-
         if not self.can_select_representatives or (self.instance.pk and self.is_bound and "representative" not in self.data):
             # Representative is defaulted to the creator; only membership admins can change. An edit
             # that doesn't post the key (a partial post) keeps it rather than clearing it.
@@ -123,16 +133,6 @@ class OrganizationEditForm(StyledModelForm):
         else:
             # Not a model field, so ModelForm doesn't take its initial value from the instance.
             self.initial.setdefault("representative", self.instance.representative)
-
-    def clean_country_code(self) -> str:
-        normalized = normalize_country_alpha2(self.cleaned_data.get("country_code"))
-        if not normalized:
-            raise forms.ValidationError("This field is required.")
-
-        if not is_valid_country_alpha2(normalized):
-            raise forms.ValidationError("Enter a valid 2-letter ISO country code.")
-
-        return normalized
 
     def clean_logo(self) -> object:
         return clean_logo_upload(self.cleaned_data["logo"])

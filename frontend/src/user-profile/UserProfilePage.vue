@@ -220,6 +220,7 @@ onBeforeUnmount(() => {
             :bootstrap="payload.groups"
             :agreements-url-template="bootstrap.agreementsUrlTemplate"
             :agreement-detail-url-template="bootstrap.agreementDetailUrlTemplate"
+            :groups-url="bootstrap.groupsUrl"
           />
         </div>
       </div>

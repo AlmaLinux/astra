@@ -35,6 +35,7 @@ describe("mountUserProfilePage", () => {
     root.setAttribute("data-user-profile-membership-notes-can-write", "false");
     root.setAttribute("data-user-profile-agreements-url-template", "/settings/?tab=agreements&agreement=__agreement_cn__");
     root.setAttribute("data-user-profile-agreement-detail-url-template", "/agreements/__agreement_cn__/");
+    root.setAttribute("data-user-profile-groups-url", "/groups/");
     document.body.appendChild(root);
 
     const app = mountUserProfilePage(root);

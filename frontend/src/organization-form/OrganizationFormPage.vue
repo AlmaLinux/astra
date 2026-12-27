@@ -245,11 +245,7 @@ onMounted(async () => {
           <OrganizationFormField :field="field('city')" label="City" />
           <OrganizationFormField :field="field('state')" label="State / Province / Region" />
           <OrganizationFormField :field="field('postal_code')" label="Postal code" />
-          <OrganizationFormField
-            :field="field('country_code')"
-            label="Country code"
-            help-text="Use a 2-letter ISO country code, for example US, CA, or DE."
-          />
+          <OrganizationFormField :field="field('country_code')" label="Country" type="select" />
           <OrganizationFormField
             :field="field('billing_notes')"
             label="Billing notes"

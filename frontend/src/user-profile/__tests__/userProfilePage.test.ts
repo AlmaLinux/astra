@@ -25,6 +25,7 @@ const bootstrap: UserProfileBootstrap = {
   membershipNotes: null,
   agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
   agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
+  groupsUrl: "/groups/",
 };
 
 function makePayload(overrides: Partial<UserProfileResponse> = {}): UserProfileResponse {

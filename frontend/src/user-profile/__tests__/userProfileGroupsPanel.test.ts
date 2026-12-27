@@ -12,53 +12,75 @@ const bootstrap: UserProfileGroupsBootstrap = {
   is_self: true,
 };
 
-describe("UserProfileGroupsPanel", () => {
-  it("renders groups and agreement statuses", () => {
-    const wrapper = mount(UserProfileGroupsPanel, {
-      props: {
-        bootstrap,
-        agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
-        agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
-      },
-    });
+function mountPanel(overrides: Partial<UserProfileGroupsBootstrap> = {}) {
+  return mount(UserProfileGroupsPanel, {
+    props: {
+      bootstrap: { ...bootstrap, ...overrides },
+      agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
+      agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
+      groupsUrl: "/groups/",
+    },
+  });
+}
 
-    expect(wrapper.text()).toContain("Group");
-    expect(wrapper.text()).toContain("Signed");
-    expect(wrapper.text()).toContain("Required");
-    expect(wrapper.text()).toContain("infra");
-    expect(wrapper.text()).toContain("sig-core");
+describe("UserProfileGroupsPanel", () => {
+  it("titles the card and counts only the groups", () => {
+    const wrapper = mountPanel();
+
+    expect(wrapper.get(".card-title").text()).toBe("Groups");
+    expect(wrapper.get(".card-header .badge").text()).toBe("2");
+    expect(wrapper.text()).not.toContain("1 Signed Agreement");
+  });
+
+  it("lists missing agreements and groups above one line per signed agreement", () => {
+    const wrapper = mountPanel({ agreements: ["Code of Conduct", "Export Terms"] });
+
+    const rows = wrapper.findAll("li").map((row) => row.text());
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toContain("Export Policy");
+    expect(rows[0]).toContain("Required for: infra");
+    expect(rows[0]).toContain("Required");
+    expect(rows[1]).toContain("infra");
+    expect(rows[2]).toContain("sig-core");
+    expect(rows[2]).toContain("Team Lead");
+    const signed = wrapper
+      .findAll(".card-footer li")
+      .map((row) => [row.get("a").element.parentElement?.textContent, row.get(".badge").text()]);
+    expect(signed).toEqual([
+      ["Agreement: Code of Conduct", "Signed"],
+      ["Agreement: Export Terms", "Signed"],
+    ]);
     expect(wrapper.find('a[href="/group/infra/"]').exists()).toBe(true);
-    expect(wrapper.findAll("a").some((link) => link.attributes("href") === "/settings/?tab=agreements&agreement=Export%20Policy")).toBe(true);
+    expect(wrapper.find('a[href="/settings/?tab=agreements&agreement=Export%20Policy"]').exists()).toBe(true);
   });
 
   it("links signed agreements to their document for any viewer", () => {
-    const wrapper = mount(UserProfileGroupsPanel, {
-      props: {
-        bootstrap: { ...bootstrap, is_self: false },
-        agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
-        agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
-      },
-    });
+    const wrapper = mountPanel({ is_self: false });
 
-    const link = wrapper.findAll("a").find((candidate) => candidate.attributes("href") === "/agreements/Code%20of%20Conduct/");
-    expect(link?.text()).toBe("Code of Conduct");
+    expect(wrapper.get('a[href="/agreements/Code%20of%20Conduct/"]').text()).toBe("Code of Conduct");
+    expect(wrapper.text()).not.toContain("not in any group");
   });
 
-  it("shows empty state when no groups or agreements exist", () => {
-    const wrapper = mount(UserProfileGroupsPanel, {
-      props: {
-        bootstrap: {
-          username: "alice",
-          groups: [],
-          agreements: [],
-          missing_agreements: [],
-          is_self: false,
-        } satisfies UserProfileGroupsBootstrap,
-        agreementsUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
-        agreementDetailUrlTemplate: "/agreements/__agreement_cn__/",
-      },
-    });
+  it("has no footer without signed agreements", () => {
+    const wrapper = mountPanel({ agreements: [] });
 
-    expect(wrapper.text()).toContain("alice has no group memberships");
+    expect(wrapper.find(".card-footer").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Agreement:");
+  });
+
+  it("points you to the groups list when you are in none, keeping your agreements", () => {
+    const wrapper = mountPanel({ groups: [], missing_agreements: [] });
+
+    expect(wrapper.text()).toContain("You are not in any group yet.");
+    expect(wrapper.get('a[href="/groups/"]').text()).toBe("Browse groups");
+    expect(wrapper.get(".card-header .badge").text()).toBe("0");
+    expect(wrapper.get(".card-footer").text()).toContain("Code of Conduct");
+  });
+
+  it("says someone else is in no group without sending you to the groups list", () => {
+    const wrapper = mountPanel({ groups: [], agreements: [], missing_agreements: [], is_self: false });
+
+    expect(wrapper.text()).toContain("alice is not in any group.");
+    expect(wrapper.find('a[href="/groups/"]').exists()).toBe(false);
   });
 });

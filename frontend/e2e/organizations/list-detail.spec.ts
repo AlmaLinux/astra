@@ -25,7 +25,7 @@ async function pdfText(data: Buffer): Promise<string> {
 test("organizations-list-shell renders the real organizations shell with deterministic sponsor and mirror cards", async ({ page }) => {
   const resetState = readOrganizationsResetState();
   const observer = resetState.actors.representative_observer;
-  const myOrganizationCard = cardByHeading(page, /^My Organization$/);
+  const myOrganizationCard = cardByHeading(page, /^My organization$/);
 
   await loginViaForm(page, observer.username, observer.password);
 
@@ -37,8 +37,11 @@ test("organizations-list-shell renders the real organizations shell with determi
   await expect(page.locator("[data-organizations-root]")).toBeVisible();
   await organizationsResponse;
 
-  await expect(page.getByRole("heading", { name: "My Organization", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My organization", exact: true })).toBeVisible();
   await expect(myOrganizationCard.getByRole("link", { name: resetState.organizations.my_org.name, exact: true })).toBeVisible();
+  await expect(myOrganizationCard.getByText("You are its representative", { exact: true })).toBeVisible();
+  await expect(myOrganizationCard.getByRole("link", { name: "Edit details", exact: true })).toBeVisible();
+  await expect(page.getByText(/Create an organization profile only if/)).toHaveCount(0);
   await expect(page.getByText(resetState.organizations.sponsor_shell_observer.name, { exact: true })).toBeVisible();
   await expect(page.getByText(resetState.organizations.mirror_shell_observer.name, { exact: true })).toBeVisible();
   await expect(page.locator("[data-organizations-root] table")).toHaveCount(0);
@@ -120,6 +123,7 @@ test("organizations-list-pagination-and-create-cta paginates sponsor and mirror 
   await page.goto("/organizations/");
   await expect(page.locator("[data-organizations-root]")).toBeVisible();
   await expect(page.getByRole("link", { name: "Create organization", exact: true })).toBeVisible();
+  await expect(page.getByText(/Create an organization profile only if/)).toBeVisible();
 
   const sponsorPageTwoResponse = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/organizations?page_sponsor=2") && response.request().method() === "GET";
@@ -153,6 +157,7 @@ test("organizations-create-form renders the dedicated organization form for a us
   await expect(page.locator("[data-organization-form-root]")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Create organization", exact: true })).toBeVisible();
   await expect(page.getByText(/Create an organization profile only if you are an employee or authorized representative/i)).toBeVisible();
+  await page.locator('select[name="country_code"]').selectOption({ label: "United States - US" });
   await expect(page.getByRole("link", { name: "AlmaLinux OS Foundation Privacy Policy", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Create", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Cancel", exact: true })).toBeVisible();

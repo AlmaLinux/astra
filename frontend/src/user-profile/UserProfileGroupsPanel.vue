@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { plural } from "../shared/plural";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
 
 import type { UserProfileGroupsBootstrap } from "./types";
@@ -8,6 +7,7 @@ const props = defineProps<{
   bootstrap: UserProfileGroupsBootstrap;
   agreementsUrlTemplate: string;
   agreementDetailUrlTemplate: string;
+  groupsUrl: string;
 }>();
 
 function agreementSettingsUrl(agreementCn: string): string {
@@ -20,20 +20,19 @@ function agreementDetailUrl(agreementCn: string): string {
 </script>
 
 <template>
-  <ul class="list-group profile-memberships" data-user-profile-groups-root-vue>
-    <li class="list-group-item profile-memberships-header text-end">
-      <strong>
-        {{ bootstrap.groups.length }} {{ plural(bootstrap.groups.length, "Group") }}
-        <template v-if="bootstrap.agreements.length">, {{ bootstrap.agreements.length }} Signed {{ plural(bootstrap.agreements.length, "Agreement") }}</template>
-        <template v-if="bootstrap.missing_agreements.length">, {{ bootstrap.missing_agreements.length }} Missing {{ plural(bootstrap.missing_agreements.length, "Agreement") }}</template>
-      </strong>
-    </li>
+  <div class="card profile-memberships" data-user-profile-groups-root-vue>
+    <div class="card-header">
+      <h3 class="card-title">Groups</h3>
+      <div class="card-tools">
+        <span class="badge text-bg-secondary">{{ bootstrap.groups.length }}</span>
+      </div>
+    </div>
 
-    <template v-if="bootstrap.groups.length || bootstrap.agreements.length || bootstrap.missing_agreements.length">
+    <ul class="list-group list-group-flush">
       <li
         v-for="agreement in bootstrap.missing_agreements"
         :key="`missing-${agreement.cn}`"
-        class="list-group-item d-flex justify-content-between align-items-center"
+        class="list-group-item d-flex justify-content-between align-items-center gap-2"
       >
         <div class="d-flex align-items-center">
           <i class="fas fa-exclamation-triangle profile-group-icon" />
@@ -47,21 +46,9 @@ function agreementDetailUrl(agreementCn: string): string {
       </li>
 
       <li
-        v-for="agreement in bootstrap.agreements"
-        :key="`signed-${agreement}`"
-        class="list-group-item d-flex justify-content-between align-items-center"
-      >
-        <div class="d-flex align-items-center">
-          <i class="fa fa-check-circle profile-group-icon" />
-          <div class="profile-group-name"><a :href="agreementDetailUrl(agreement)">{{ agreement }}</a></div>
-        </div>
-        <span class="badge text-bg-success">Signed</span>
-      </li>
-
-      <li
         v-for="group in bootstrap.groups"
         :key="`group-${group.cn}`"
-        class="list-group-item d-flex justify-content-between align-items-center"
+        class="list-group-item d-flex justify-content-between align-items-center gap-2"
       >
         <div class="d-flex align-items-center">
           <i class="fas fa-users profile-group-icon" />
@@ -72,10 +59,25 @@ function agreementDetailUrl(agreementCn: string): string {
         <span v-if="group.role === 'sponsor'" class="badge text-bg-primary">Team Lead</span>
         <span v-else class="badge text-bg-secondary">Member</span>
       </li>
-    </template>
 
-    <li v-else class="list-group-item text-muted text-center py-5">
-      {{ bootstrap.username }} has no group memberships
-    </li>
-  </ul>
+      <li v-if="!bootstrap.groups.length" class="list-group-item text-muted">
+        <template v-if="bootstrap.is_self">You are not in any group yet. <a :href="groupsUrl">Browse groups</a></template>
+        <template v-else>{{ bootstrap.username }} is not in any group.</template>
+      </li>
+    </ul>
+
+    <ul v-if="bootstrap.agreements.length" class="card-footer list-unstyled mb-0">
+      <li
+        v-for="agreement in bootstrap.agreements"
+        :key="`signed-${agreement}`"
+        class="d-flex justify-content-between align-items-center gap-2 py-1"
+      >
+        <div class="d-flex align-items-center">
+          <i class="far fa-file-alt profile-group-icon" />
+          <span class="profile-group-name fw-normal small">Agreement: <a :href="agreementDetailUrl(agreement)">{{ agreement }}</a></span>
+        </div>
+        <span class="badge text-bg-success">Signed</span>
+      </li>
+    </ul>
+  </div>
 </template>
