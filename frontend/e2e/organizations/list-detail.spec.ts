@@ -5,7 +5,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 import { readOrganizationsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";
-import { cardByHeading, cardWithCount, selectableRow, selectionCheckbox } from "../support/ui";
+import { cardByHeading, requestCard, requestsSection } from "../support/ui";
 
 // The E2E stack prints the bank details from this file (see docker-compose.yml).
 const PAYMENT_DETAILS_FILE = new URL("../../../docker/invoice-payment-details.example.txt", import.meta.url);
@@ -480,11 +480,11 @@ test("organizations-inkind-renewal-review keeps discounted renewals out of bulk 
 
   await loginViaForm(page, observer.username, observer.password);
   await page.goto("/membership/requests/?filter=sponsorships");
-  const pending = cardWithCount(page, "Pending");
-  const row = selectableRow(pending, requestId);
+  const pending = requestsSection(page, "pending");
+  const row = requestCard(pending, requestId);
   await expect(row.getByText("In-kind", { exact: true })).toHaveAttribute("title", "Pays $5,000 of $20,000");
 
-  await selectionCheckbox(pending, requestId).check();
+  await row.getByRole("checkbox").check();
   await pending.locator('select[name="bulk_action"]').selectOption("accept");
   await pending.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(pending.getByText(`Skipped 1 discounted renewal (#${requestId})`)).toBeVisible();

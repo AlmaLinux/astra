@@ -2,7 +2,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { expect, test } from "../support/test";
 
 import { loginViaForm } from "../support/auth";
-import { cardWithCount, selectableRow, selectionCheckbox } from "../support/ui";
+import { requestCard, requestsSection } from "../support/ui";
 
 type MembershipRequestRow = {
   request_id: number;
@@ -72,8 +72,17 @@ function findRequestId(rows: MembershipRequestRow[], username: string, membershi
   return row.request_id;
 }
 
-async function expectCheckedCount(card: Locator, checkboxClass: string, count: number): Promise<void> {
-  await expect(card.locator(`tbody input.${checkboxClass}:checked`)).toHaveCount(count);
+function selectionCheckbox(section: Locator, requestId: number): Locator {
+  return requestCard(section, requestId).getByRole("checkbox", { name: `Select request #${requestId}` });
+}
+
+async function expectCheckedCount(section: Locator, count: number): Promise<void> {
+  await expect(section.locator('[data-membership-request] input[type="checkbox"][name="selected"]:checked')).toHaveCount(count);
+}
+
+async function openIgnore(card: Locator, requestId: number): Promise<void> {
+  await card.getByRole("button", { name: `More actions for request #${requestId}` }).click();
+  await card.getByRole("button", { name: "Ignore", exact: true }).click();
 }
 
 // As a committee operator, I can view separate pending and on-hold queues.
@@ -81,30 +90,67 @@ test("committee-queue-shell renders the queue shell with table-scoped selection 
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const onHold = cardWithCount(page, "On hold");
+  const pending = requestsSection(page, "pending");
+  const onHold = requestsSection(page, "on_hold");
   const pendingShellObserverId = findRequestId(queue.pendingRows, "regular02", "mirror");
   const onHoldShellObserverId = findRequestId(queue.onHoldRows, "regular03", "mirror");
 
   await expect(page.getByRole("heading", { name: /membership requests/i })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /waiting for requester response/i })).toBeVisible();
-  await expect(pending.getByText(/Pending:\s*\d+/)).toBeVisible();
-  await expect(onHold.getByText(/On hold:\s*\d+/)).toBeVisible();
-  await expect(pending.locator('input[aria-label="Select all requests"]')).toBeVisible();
-  await expect(onHold.locator('input[aria-label="Select all requests"]')).toBeVisible();
-  await expect(pending.locator('tbody input.request-checkbox--pending[type="checkbox"]').first()).toBeVisible();
-  await expect(onHold.locator('tbody input.request-checkbox--on-hold[type="checkbox"]').first()).toBeVisible();
-  await expect(selectableRow(pending, pendingShellObserverId)).toBeVisible();
+  await expect(pending.getByRole("heading", { name: /^Pending\s*\d+$/ })).toBeVisible();
+  await expect(onHold.getByRole("heading", { name: /^On hold\s*\d+$/ })).toBeVisible();
+  await expect(pending.getByLabel("Select all pending")).toBeVisible();
+  await expect(onHold.getByLabel("Select all on hold")).toBeVisible();
+  await expect(selectionCheckbox(pending, pendingShellObserverId)).toBeVisible();
+  await expect(selectionCheckbox(onHold, onHoldShellObserverId)).toBeVisible();
   await expect(requestIdLink(pending, pendingShellObserverId)).toBeVisible();
-  await expect(selectableRow(pending, pendingShellObserverId).locator('a[href="/user/regular02/"]').first()).toBeVisible();
-  await expect(selectableRow(onHold, onHoldShellObserverId)).toBeVisible();
+  await expect(requestCard(pending, pendingShellObserverId).locator('a[href="/user/regular02/"]').first()).toBeVisible();
   await expect(requestIdLink(onHold, onHoldShellObserverId)).toBeVisible();
-  await expect(selectableRow(onHold, onHoldShellObserverId).locator('a[href="/user/regular03/"]').first()).toBeVisible();
+  await expect(requestCard(onHold, onHoldShellObserverId).locator('a[href="/user/regular03/"]').first()).toBeVisible();
   await expect(pending.getByText("Renewal", { exact: true }).first()).toBeVisible();
-  await expect(selectableRow(pending, pendingShellObserverId).getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-  await expect(selectableRow(pending, pendingShellObserverId).getByRole("button", { name: "Request for Information" })).toBeVisible();
-  await expect(selectableRow(onHold, onHoldShellObserverId).getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-  await expect(selectableRow(onHold, onHoldShellObserverId).getByRole("button", { name: "Ignore", exact: true })).toBeVisible();
+  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: "Ask for info", exact: true })).toBeVisible();
+  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: "Ask for info", exact: true })).toHaveCount(0);
+});
+
+// As a committee operator on a phone, I can read the queue without sideways scrolling and reach Ignore by keyboard.
+test("committee-queue-narrow fits a phone and offers ignore through a keyboard menu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, "regular01", "password");
+  const queue = await gotoCommitteeQueue(page);
+  const requestId = findRequestId(queue.pendingRows, "regular02", "mirror");
+  const card = requestCard(requestsSection(page, "pending"), requestId);
+  const noteTitle = card.getByRole("heading", { name: "Membership Committee Notes" });
+
+  await expect(noteTitle).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  expect(await noteTitle.evaluate((title) => title.scrollWidth - title.clientWidth)).toBeLessThanOrEqual(0);
+
+  const toggle = card.getByRole("button", { name: `More actions for request #${requestId}` });
+  const ignore = card.getByRole("button", { name: "Ignore", exact: true });
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(ignore).toBeInViewport({ ratio: 1 });
+
+  await page.keyboard.press("Escape");
+  await expect(ignore).toBeHidden();
+  await expect(toggle).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(ignore).toBeFocused();
+  await page.keyboard.press("Enter");
+  const modal = page.locator('.modal[aria-modal="true"]');
+  await expect(modal.getByRole("heading", { name: /ignore mirror request/i })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect(toggle).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(ignore).toBeHidden();
 });
 
 // As a committee operator, I can view separate pending and on-hold queues.
@@ -112,8 +158,8 @@ test("committee-pending-filter-renewals preserves on-hold pagination while filte
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const onHold = cardWithCount(page, "On hold");
+  const pending = requestsSection(page, "pending");
+  const onHold = requestsSection(page, "on_hold");
   const renewalRequestId = findRequestId(queue.pendingRows, "regular04", "mirror");
   const nonRenewalRequestId = findRequestId(queue.pendingRows, "regular05", "mirror");
   const onHoldPageTwoResponse = page.waitForResponse((response) => {
@@ -136,13 +182,13 @@ test("committee-pending-filter-renewals preserves on-hold pagination while filte
 
   await expect(page).toHaveURL(/filter=renewals/);
   await expect(page).toHaveURL(/on_hold_page=2/);
-  await expect(selectableRow(pending, renewalRequestId)).toBeVisible();
-  await expect(selectableRow(pending, nonRenewalRequestId)).toHaveCount(0);
-  await expect(selectableRow(pending, renewalRequestId).getByText("Renewal", { exact: true })).toBeVisible();
+  await expect(requestCard(pending, renewalRequestId)).toBeVisible();
+  await expect(requestCard(pending, nonRenewalRequestId)).toHaveCount(0);
+  await expect(requestCard(pending, renewalRequestId).getByText("Renewal", { exact: true })).toBeVisible();
   await expect(onHold.locator(".page-item.active").getByRole("link", { name: "2", exact: true })).toBeVisible();
-  await expect(onHold.locator("tbody tr")).toHaveCount(onHoldPageTwoPayload.data.length);
+  await expect(onHold.locator("[data-membership-request]")).toHaveCount(onHoldPageTwoPayload.data.length);
   for (const row of onHoldPageTwoPayload.data) {
-    await expect(selectableRow(onHold, row.request_id)).toBeVisible();
+    await expect(requestCard(onHold, row.request_id)).toBeVisible();
   }
 
   const clearFilterResponse = page.waitForResponse((response) => {
@@ -154,8 +200,8 @@ test("committee-pending-filter-renewals preserves on-hold pagination while filte
   await clearFilterResponse;
 
   await expect(page).not.toHaveURL(/filter=renewals/);
-  await expect(selectableRow(cardWithCount(page, "Pending"), renewalRequestId)).toBeVisible();
-  await expect(selectableRow(cardWithCount(page, "Pending"), nonRenewalRequestId)).toBeVisible();
+  await expect(requestCard(pending, renewalRequestId)).toBeVisible();
+  await expect(requestCard(pending, nonRenewalRequestId)).toBeVisible();
 });
 
 // As a committee operator, I can inspect request detail, compliance warnings, notes, contact action, and reopen ignored requests.
@@ -163,7 +209,7 @@ test("committee-request-detail covers compliance warning notes contact and reope
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
+  const pending = requestsSection(page, "pending");
   const detailRequestId = findRequestId(queue.pendingRows, "regular06", "mirror");
   const complianceWarningText = /This user's declared country, .+ \([A-Z]{2}\), is on the list of embargoed countries\./;
 
@@ -221,16 +267,16 @@ test("committee-pending-row-actions uses the canonical modal path and refreshes 
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
+  const pending = requestsSection(page, "pending");
   const targetRequestId = findRequestId(queue.pendingRows, "regular06", "mirror");
-  const targetRow = selectableRow(pending, targetRequestId);
+  const targetCard = requestCard(pending, targetRequestId);
   const ignoreResponse = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/request/")
       && response.url().endsWith("/ignore")
       && response.request().method() === "POST";
   });
 
-  await targetRow.getByRole("button", { name: "Ignore", exact: true }).click();
+  await openIgnore(targetCard, targetRequestId);
 
   const modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
@@ -241,8 +287,8 @@ test("committee-pending-row-actions uses the canonical modal path and refreshes 
   await ignoreResponse;
 
   await expect(modal).toHaveCount(0);
-  await expect(targetRow).toHaveCount(0);
-  await expect(selectableRow(pending, findRequestId(queue.pendingRows, "regular04", "mirror"))).toBeVisible();
+  await expect(targetCard).toHaveCount(0);
+  await expect(requestCard(pending, findRequestId(queue.pendingRows, "regular04", "mirror"))).toBeVisible();
 });
 
 // As a committee operator, I can perform bulk actions.
@@ -250,8 +296,8 @@ test("committee-pending-bulk-accept isolates pending selection and refreshes awa
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const onHold = cardWithCount(page, "On hold");
+  const pending = requestsSection(page, "pending");
+  const onHold = requestsSection(page, "on_hold");
   const filterResponse = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/requests/pending") && response.url().includes("queue_filter=individuals");
   });
@@ -267,15 +313,15 @@ test("committee-pending-bulk-accept isolates pending selection and refreshes awa
 
   const applyButton = pending.getByRole("button", { name: "Apply", exact: true });
   await expect(applyButton).toBeDisabled();
-  await expect(selectableRow(pending, pendingPrimaryId)).toBeVisible();
-  await expect(selectableRow(pending, pendingSecondaryId)).toBeVisible();
-  await expect(selectableRow(pending, pendingExtraId)).toBeVisible();
+  await expect(requestCard(pending, pendingPrimaryId)).toBeVisible();
+  await expect(requestCard(pending, pendingSecondaryId)).toBeVisible();
+  await expect(requestCard(pending, pendingExtraId)).toBeVisible();
 
   await selectionCheckbox(pending, pendingPrimaryId).check();
   await selectionCheckbox(pending, pendingSecondaryId).check();
   await selectionCheckbox(pending, pendingExtraId).check();
-  await expectCheckedCount(pending, "request-checkbox--pending", 3);
-  await expectCheckedCount(onHold, "request-checkbox--on-hold", 0);
+  await expectCheckedCount(pending, 3);
+  await expectCheckedCount(onHold, 0);
   await expect(pending.getByText(/Selected:\s*3/)).toBeVisible();
 
   const bulkResponse = page.waitForResponse((response) => {
@@ -287,9 +333,9 @@ test("committee-pending-bulk-accept isolates pending selection and refreshes awa
 
   await bulkResponse;
 
-  await expect(selectableRow(pending, pendingPrimaryId)).toHaveCount(0);
-  await expect(selectableRow(pending, pendingSecondaryId)).toHaveCount(0);
-  await expect(selectableRow(pending, pendingExtraId)).toHaveCount(0);
+  await expect(requestCard(pending, pendingPrimaryId)).toHaveCount(0);
+  await expect(requestCard(pending, pendingSecondaryId)).toHaveCount(0);
+  await expect(requestCard(pending, pendingExtraId)).toHaveCount(0);
   await expect(pending.getByText(/^Selected:/)).toHaveCount(0);
 
   const resetFilterResponse = page.waitForResponse((response) => {
@@ -298,9 +344,9 @@ test("committee-pending-bulk-accept isolates pending selection and refreshes awa
   await pending.getByLabel("Filter requests").selectOption("all");
   await resetFilterResponse;
 
-  await expect(selectableRow(pending, pendingShellObserverId)).toBeVisible();
-  await expect(selectableRow(pending, pendingRenewalId)).toBeVisible();
-  await expect(selectableRow(onHold, onHoldPrimaryId)).toBeVisible();
+  await expect(requestCard(pending, pendingShellObserverId)).toBeVisible();
+  await expect(requestCard(pending, pendingRenewalId)).toBeVisible();
+  await expect(requestCard(onHold, onHoldPrimaryId)).toBeVisible();
 });
 
 // As a committee operator, I can perform bulk actions.
@@ -308,8 +354,8 @@ test("committee-on-hold-bulk-approve reuses one justification for selected rows 
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const onHold = cardWithCount(page, "On hold");
+  const pending = requestsSection(page, "pending");
+  const onHold = requestsSection(page, "on_hold");
   const pendingObserverId = findRequestId(queue.pendingRows, "regular02", "mirror");
   const selectedIds = [
     findRequestId(queue.onHoldRows, "regular10", "individual"),
@@ -323,8 +369,8 @@ test("committee-on-hold-bulk-approve reuses one justification for selected rows 
     await selectionCheckbox(onHold, requestId).check();
   }
 
-  await expectCheckedCount(pending, "request-checkbox--pending", 1);
-  await expectCheckedCount(onHold, "request-checkbox--on-hold", 3);
+  await expectCheckedCount(pending, 1);
+  await expectCheckedCount(onHold, 3);
   await expect(pending.getByText(/Selected:\s*1/)).toBeVisible();
   await expect(onHold.getByText(/Selected:\s*3/)).toBeVisible();
 
@@ -350,9 +396,9 @@ test("committee-on-hold-bulk-approve reuses one justification for selected rows 
 
   await expect(modal).toHaveCount(0);
   for (const requestId of selectedIds) {
-    await expect(selectableRow(onHold, requestId)).toHaveCount(0);
+    await expect(requestCard(onHold, requestId)).toHaveCount(0);
   }
-  await expect(selectableRow(onHold, findRequestId(queue.onHoldRows, "regular03", "mirror"))).toBeVisible();
+  await expect(requestCard(onHold, findRequestId(queue.onHoldRows, "regular03", "mirror"))).toBeVisible();
 });
 
 // As a committee operator, I can open per-row actions for approve, reject, RFI, ignore, and approve-on-hold.
@@ -360,8 +406,8 @@ test("committee-row-actions execute approve reject rfi and on-hold approve throu
   await loginViaForm(page, "regular01", "password");
   const queue = await gotoCommitteeQueue(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const onHold = cardWithCount(page, "On hold");
+  const pending = requestsSection(page, "pending");
+  const onHold = requestsSection(page, "on_hold");
   const approveRequestId = findRequestId(queue.pendingRows, "regular11", "mirror");
   const rejectRequestId = findRequestId(queue.pendingRows, "regular12", "mirror");
   const rfiRequestId = findRequestId(queue.pendingRows, "regular13", "mirror");
@@ -371,41 +417,41 @@ test("committee-row-actions execute approve reject rfi and on-hold approve throu
     return response.url().includes(`/api/v1/membership/request/${approveRequestId}/approve`)
       && response.request().method() === "POST";
   });
-  await selectableRow(pending, approveRequestId).getByRole("button", { name: "Approve", exact: true }).click();
+  await requestCard(pending, approveRequestId).getByRole("button", { name: "Approve", exact: true }).click();
   let modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.getByRole("button", { name: "Approve", exact: true }).click();
   await approveResponse;
-  await expect(selectableRow(pending, approveRequestId)).toHaveCount(0);
+  await expect(requestCard(pending, approveRequestId)).toHaveCount(0);
 
   const rejectResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/membership/request/${rejectRequestId}/reject`)
       && response.request().method() === "POST";
   });
-  await selectableRow(pending, rejectRequestId).getByRole("button", { name: "Reject", exact: true }).click();
+  await requestCard(pending, rejectRequestId).getByRole("button", { name: "Reject", exact: true }).click();
   modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.getByRole("button", { name: "Reject", exact: true }).click();
   await rejectResponse;
-  await expect(selectableRow(pending, rejectRequestId)).toHaveCount(0);
+  await expect(requestCard(pending, rejectRequestId)).toHaveCount(0);
 
   const rfiResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/membership/request/${rfiRequestId}/rfi`)
       && response.request().method() === "POST";
   });
-  await selectableRow(pending, rfiRequestId).getByRole("button", { name: "Request for Information" }).click();
+  await requestCard(pending, rfiRequestId).getByRole("button", { name: "Ask for info", exact: true }).click();
   modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.locator("#membership-request-action-text").fill("Need one more operator detail before approval.");
-  await modal.getByRole("button", { name: "Send RFI", exact: true }).click();
+  await modal.getByRole("button", { name: "Send question", exact: true }).click();
   await rfiResponse;
-  await expect(selectableRow(pending, rfiRequestId)).toHaveCount(0);
+  await expect(requestCard(pending, rfiRequestId)).toHaveCount(0);
 
   const onHoldApproveResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/membership/request/${onHoldApproveRequestId}/approve-on-hold`)
       && response.request().method() === "POST";
   });
-  await selectableRow(onHold, onHoldApproveRequestId).getByRole("button", { name: "Approve", exact: true }).click();
+  await requestCard(onHold, onHoldApproveRequestId).getByRole("button", { name: "Approve", exact: true }).click();
   modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.locator("#membership-request-action-text").fill("Committee override approved after clarification.");
@@ -436,8 +482,8 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
     },
     {
       username: "regular21",
-      rowButton: "Request for Information",
-      customButton: "Send RFI with custom email",
+      rowButton: "Ask for info",
+      customButton: "Send question with custom email",
       message: "Please share the rsync endpoint for your mirror.",
       template: "membership-request-rfi",
       notice: "This request has already been placed on hold. No email has been sent yet.",
@@ -447,7 +493,7 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
   for (const action of cases) {
     const queue = await gotoCommitteeQueue(page);
     const requestId = findRequestId(queue.pendingRows, action.username, "mirror");
-    await selectableRow(cardWithCount(page, "Pending"), requestId).getByRole("button", { name: action.rowButton, exact: true }).click();
+    await requestCard(requestsSection(page, "pending"), requestId).getByRole("button", { name: action.rowButton, exact: true }).click();
 
     const modal = page.locator('.modal[aria-modal="true"]');
     await expect(modal).toBeVisible();

@@ -26,6 +26,15 @@ export function selectableRow(card: Locator, id: number): Locator {
   return card.locator(`tbody tr:has(input[type="checkbox"][name="selected"][value="${id}"])`);
 }
 
+// The committee's request queue: one section per status, one card per request.
+export function requestsSection(page: Page, scope: "pending" | "on_hold"): Locator {
+  return page.locator(`section[data-requests-section="${scope}"]`);
+}
+
+export function requestCard(section: Locator, id: number): Locator {
+  return section.locator(`[data-membership-request="${id}"]`);
+}
+
 export function profileRequestLink(page: Page, name: RegExp): Locator {
   return page.locator('a[href*="/membership/request/"]').filter({ hasText: name }).first();
 }
