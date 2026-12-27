@@ -123,6 +123,10 @@ async function submitOtpTokenAction(event: Event, form: SettingsForm): Promise<v
   noticeCard.value = "tokens";
   if (await page.submitAndReload(security, bootstrap.routeConfig[url], event, form, done)) {
     otpTokenAction.value = null;
+  } else if (action.kind === "enable" && form.nonFieldErrors.length) {
+    // The token may have changed all the same: show the list as it is now, with the error.
+    otpTokenAction.value = null;
+    await page.reloadWith(security, [{ level: "danger", text: form.nonFieldErrors.join(" ") }]);
   }
 }
 

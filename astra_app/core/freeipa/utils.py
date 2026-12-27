@@ -1,3 +1,4 @@
+import datetime
 import hashlib
 from collections.abc import Iterator
 from functools import lru_cache
@@ -11,6 +12,22 @@ from core.freeipa.exceptions import FreeIPAOperationFailed
 # How long "FreeIPA has no such entry" is remembered. Short, since only writes made through Astra
 # drop it early: an entry made elsewhere appears after this.
 _MISSING_CACHE_SECONDS = 60
+
+# LDAP generalized time: FreeIPA's DateTime params accept it on write (fractional seconds are
+# rejected) and return it on read, as {"__datetime__": "<value>"}.
+GENERALIZED_TIME_FORMAT = "%Y%m%d%H%M%SZ"
+
+
+def parse_freeipa_datetime(value: object) -> datetime.datetime | None:
+    """A date attribute as FreeIPA returns it, or None when it is missing or unreadable."""
+    if isinstance(value, list):
+        value = value[0] if value else None
+    if not isinstance(value, dict) or not isinstance(value.get("__datetime__"), str):
+        return None
+    try:
+        return datetime.datetime.strptime(value["__datetime__"], GENERALIZED_TIME_FORMAT).replace(tzinfo=datetime.UTC)
+    except ValueError:
+        return None
 
 
 def _clean_str_list(values: object) -> list[str]:

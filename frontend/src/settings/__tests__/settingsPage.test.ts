@@ -1650,6 +1650,24 @@ describe("Settings two-factor setup", () => {
     expect(modal.get(".invalid-feedback").text()).toBe("That code is wrong or has expired. Enter the current one.");
   });
 
+  it("shows the tokens as they are now after an enable fails", async () => {
+    const error = "The code could not be confirmed, so the token may now be on.";
+    const fetchMock = stubFetch([{ ok: false, error }, 502]);
+    const security = { ...buildPayload().security, otpTokens: [{ description: "Phone", uniqueId: "token-1", disabled: true }] };
+    const wrapper = mountWith({ activeTab: "security", security });
+    await wrapper.get('button[title="Enable this token"]').trigger("click");
+
+    await wrapper.get("#otp-token-action-modal form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.find("#otp-token-action-modal").exists()).toBe(false);
+    expect(wrapper.get('[data-settings-tab-pane="security"] [data-settings-notices]').text()).toContain(error);
+    // The list is the refetched one.
+    expect(fetchMock.mock.calls.at(-1)![1]?.method ?? "GET").toBe("GET");
+    expect(wrapper.text()).toContain("Key");
+    expect(wrapper.find('button[title="Enable this token"]').exists()).toBe(false);
+  });
+
   it("asks for the current OTP as before when another token is enabled", async () => {
     const modal = await askTokenAction("Enable", [false, true]);
 

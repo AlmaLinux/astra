@@ -2,7 +2,7 @@
 import json
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -101,7 +101,7 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertNotIn("secret", payload)
         self.assertTrue(payload["otp_qr_png_b64"])
         # The current OTP is appended to the password, as FreeIPA expects for OTP-enabled accounts.
-        reauth_client.assert_called_once_with("alice", "pw123456")
+        reauth_client.assert_called_once_with("alice", "pw123456", first_host=None)
 
     @override_settings(**FREEIPA_TEST_SETTINGS)
     def test_otp_add_api_rejects_incorrect_password_as_field_error(self):
@@ -357,16 +357,24 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         del_error: Exception | None = None,
         password: str | None = "pw",
         reauth_error: Exception | None = None,
-        tokens: tuple[tuple[str, bool], ...] = (("t1", False),),
+        tokens: tuple[tuple[Any, ...], ...] = (("t1", False),),
+        check_logins: bool = False,
     ):
-        """`tokens` is the user's tokens as (id, disabled) pairs."""
+        """`tokens` is the user's tokens as (id, disabled[, other attributes]).
+
+        `check_logins` runs the real `get_freeipa_client`, for a test that fakes the login itself.
+        """
         request = self.request = self._post(data if password is None else {"password": password, **data})
         self.session_key = request.session.session_key
         fake_user = _fake_freeipa_user(with_country=with_country)
         with (
             patch("core.freeipa.user.FreeIPAUser.get", autospec=True, return_value=fake_user),
             patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True) as get_client,
-            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=reauth_error) as reauth_client,
+            nullcontext()
+            if check_logins
+            else patch(
+                "core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=reauth_error
+            ) as reauth_client,
             patch("core.views_settings.otp.send_account_security_notice", autospec=True) as notice,
         ):
             self.notice = notice
@@ -374,9 +382,11 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
             self.client_mock = get_client.return_value
             self.client_mock.otptoken_find.return_value = {
                 "result": [
-                    {"ipatokenuniqueid": [token_id], "ipatokendisabled": [disabled]} for token_id, disabled in tokens
+                    {"ipatokenuniqueid": [token_id], "ipatokendisabled": [disabled], **(extra[0] if extra else {})}
+                    for token_id, disabled, *extra in tokens
                 ]
             }
+            self.client_mock.current_host = "ipa2.test"
             self.client_mock.otptoken_mod.side_effect = mod_error
             self.client_mock.otptoken_del.side_effect = del_error
             return view(request)
@@ -454,47 +464,131 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         for secret in ("918273", "S3cret-pass"):
             self.assertNotIn(secret, "\n".join(logs.output))
 
-    def test_reenabling_two_factor_says_so_when_the_token_cannot_be_disabled_again(self):
-        with self.assertLogs("core.views_settings.otp", level="ERROR") as logs:
-            response = self._reenable(
-                {"otp": "918273"},
-                password="S3cret-pass",
-                reauth_error=[None, exceptions.InvalidSessionPassword("bad", 401)],
-                mod_error=[None, exceptions.FreeIPAError("boom", 500)],
-            )
-
+    def _assert_left_maybe_on(self, response: HttpResponse) -> None:
         self.assertEqual(response.status_code, 502)
-        self.assertIn("it is now on", self._json(response)["error"])
-        self._assert_nothing_else_changed()
-        for secret in ("918273", "S3cret-pass"):
-            self.assertNotIn(secret, "\n".join(logs.output))
+        self.assertIn("may now be on", self._json(response)["error"])
+        # The account may have changed, so the owner is told as for any enabled token.
+        self.notice.assert_called_once_with(username="alice", change="An OTP token on your account was enabled.")
+        self.assertEqual(self.request.session.session_key, self.session_key)
 
-    def test_a_failed_enable_of_the_first_token_is_rolled_back(self):
-        # A lost connection leaves it unknown whether FreeIPA enabled the token; refusing the
-        # rollback because nothing had changed is as good as making it.
-        unchanged = exceptions.BadRequest("no modifications to be performed", 400)
-        for error in (exceptions.FreeIPAError("boom", 500), requests.exceptions.ConnectionError("down")):
-            with self.subTest(error=type(error).__name__):
-                response = self._reenable(mod_error=[error, unchanged])
+    def test_a_rollback_that_fails_may_have_left_the_token_on(self):
+        # "No modifications" too: a replica that has not seen the enable yet answers that.
+        for rollback_error in (
+            exceptions.FreeIPAError("boom", 500),
+            exceptions.BadRequest("no modifications to be performed", 4202),
+        ):
+            with (
+                self.subTest(error=str(rollback_error)),
+                self.assertLogs("core.views_settings.otp", level="ERROR") as logs,
+            ):
+                response = self._reenable(
+                    {"otp": "918273"},
+                    password="S3cret-pass",
+                    reauth_error=[None, exceptions.InvalidSessionPassword("bad", 401)],
+                    mod_error=[None, rollback_error],
+                )
+
+                self._assert_left_maybe_on(response)
+                for secret in ("918273", "S3cret-pass"):
+                    self.assertNotIn(secret, "\n".join(logs.output))
+
+    def test_an_enable_with_an_unknown_outcome_is_rolled_back(self):
+        for error in (
+            requests.exceptions.ConnectionError("dropped"),
+            requests.exceptions.ReadTimeout("slow"),
+            exceptions.FreeIPAError("Bad Gateway", 502),
+            exceptions.BadRequest("an internal error has occurred", 903),
+        ):
+            with self.subTest(error=str(error)):
+                response = self._reenable(mod_error=[error, None])
 
                 self.assertEqual(response.status_code, 502)
                 self.assertTrue(self._json(response)["error"].startswith("Cannot enable the token."))
-                self.assertNotIn("now on", self._json(response)["error"])
+                self.assertNotIn("now be on", self._json(response)["error"])
                 self._assert_token_writes(False, True)
                 self._assert_nothing_else_changed()
 
-    def test_an_unconfirmed_enable_that_cannot_be_rolled_back_may_have_left_the_token_on(self):
         with self.assertLogs("core.views_settings.otp", level="ERROR"):
             response = self._reenable(mod_error=requests.exceptions.ConnectionError("down"))
+        self._assert_left_maybe_on(response)
 
-        self.assertEqual(response.status_code, 502)
-        self.assertIn("may now be on", self._json(response)["error"])
+    def test_a_refused_enable_is_not_rolled_back(self):
+        for error in (
+            exceptions.Denied("Insufficient access", 2100),
+            exceptions.NotFound("token not found", 4001),
+            exceptions.ValidationError("invalid", 3009),
+            requests.exceptions.ConnectTimeout("never sent"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                response = self._reenable(mod_error=error)
+
+                self.assertEqual(response.status_code, 502)
+                self.assertTrue(self._json(response)["error"].startswith("Cannot enable the token."))
+                self.assertNotIn("now be on", self._json(response)["error"])
+                writes = self.client_mock.otptoken_mod.call_args_list
+                self.assertEqual({write.kwargs["o_ipatokendisabled"] for write in writes}, {False})
+                self._assert_nothing_else_changed()
+
+    def test_a_token_enabled_meanwhile_is_left_on(self):
+        # The owner elsewhere, or an admin, enabled it after the check: it is not ours to switch off.
+        response = self._reenable(mod_error=[exceptions.BadRequest("no modifications to be performed", 4202)])
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            self._json(response)["error"], "This token is already on. Reload the page to see its current state."
+        )
+        self._assert_token_writes(False)
+        self._assert_nothing_else_changed()
+
+    def test_the_code_is_checked_on_the_host_that_enabled_the_token(self):
+        # Another replica may not have the change yet, and would refuse the right code.
+        with (
+            override_settings(FREEIPA_HOST="ipa1.test,ipa2.test"),
+            patch("python_freeipa.ClientMeta._login", autospec=True) as login,
+        ):
+            hosts: list[str] = []
+            login.side_effect = lambda client, *_args: hosts.append(client.current_host)
+            response = self._reenable(check_logins=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(hosts, ["ipa1.test", "ipa2.test"])
+
+    def test_tokens_outside_their_validity_dates_do_not_count_as_enabled(self):
+        def moment(value: str) -> list[dict[str, str]]:
+            return [{"__datetime__": value}]
+
+        for case, dates, counts in (
+            ("expired", {"ipatokennotafter": moment("20210101000000Z")}, False),
+            ("not yet valid", {"ipatokennotbefore": moment("29990101000000Z")}, False),
+            (
+                "valid",
+                {
+                    "ipatokennotbefore": moment("20200101000000Z"),
+                    "ipatokennotafter": moment("29990101000000Z"),
+                },
+                True,
+            ),
+        ):
+            with self.subTest(case):
+                response = self._call(
+                    settings_otp_enable_api,
+                    {"token": "t1"},
+                    tokens=(("t1", True), ("t2", False, dates)),
+                )
+
+                # With no token that counts, the new token's code is asked for.
+                self.assertEqual(response.status_code, 200 if counts else 400)
+
+        # The last-token guard follows the same rule.
+        tokens = (("t1", False), ("t2", False, {"ipatokennotafter": moment("20210101000000Z")}))
+        self.assertEqual(self._call(settings_otp_disable_api, {"token": "t1"}, tokens=tokens).status_code, 400)
+        self.assertEqual(self._call(settings_otp_delete_api, {"token": "t2"}, tokens=tokens).status_code, 200)
 
     def test_enabling_next_to_an_enabled_token_asks_for_no_new_code(self):
         response = self._call(settings_otp_enable_api, {"token": "t1"}, tokens=(("t1", True), ("t2", False)))
 
         self.assertEqual(response.status_code, 200)
-        self.reauth_client.assert_called_once_with("alice", "pw")
+        self.reauth_client.assert_called_once_with("alice", "pw", first_host=None)
         self._assert_token_writes(False)
 
     @override_settings(AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=2, AUTH_RATE_LIMIT_LOGIN_LIMIT=100)
@@ -689,7 +783,7 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.reauth_client.assert_called_once_with("alice", "pw123456")
+        self.reauth_client.assert_called_once_with("alice", "pw123456", first_host=None)
 
     def test_rename_does_not_ask_for_the_password(self):
         response = self._call(

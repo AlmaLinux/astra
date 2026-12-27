@@ -225,7 +225,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self._json(response), {"ok": True})
-        reauth_client.assert_called_once_with("alice", "correct horse battery staple")
+        reauth_client.assert_called_once_with("alice", "correct horse battery staple", first_host=None)
         log = MembershipLog.objects.get(
             actor_username="alice",
             target_username="alice",

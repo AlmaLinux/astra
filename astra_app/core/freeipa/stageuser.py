@@ -14,38 +14,23 @@ from python_freeipa import ClientMeta, exceptions
 
 from core.freeipa.client import with_freeipa_service_client_retry
 from core.freeipa.user import FreeIPAUser
+from core.freeipa.utils import GENERALIZED_TIME_FORMAT, parse_freeipa_datetime
 
 logger = logging.getLogger(__name__)
 
 # Set by freeipa-fas; noggin writes it at registration the same way.
 CREATION_TIME_ATTR = "fascreationtime"
-# LDAP generalized time: FreeIPA's DateTime params accept it on write (fractional seconds are
-# rejected) and return it on read, as {"__datetime__": "<value>"}.
-_GENERALIZED_TIME_FORMAT = "%Y%m%d%H%M%SZ"
 
 
 def stage_creation_timestamp(now: datetime.datetime | None = None) -> str:
     """Return `now` as a `fascreationtime` value."""
     moment = now or timezone.now()
-    return moment.astimezone(datetime.UTC).strftime(_GENERALIZED_TIME_FORMAT)
-
-
-def _created_at(entry: dict[str, object]) -> datetime.datetime | None:
-    """The stage user's creation time, or None when it is missing or unreadable."""
-    value = entry.get(CREATION_TIME_ATTR)
-    if isinstance(value, list):
-        value = value[0] if value else None
-    if not isinstance(value, dict) or not isinstance(value.get("__datetime__"), str):
-        return None
-    try:
-        return datetime.datetime.strptime(value["__datetime__"], _GENERALIZED_TIME_FORMAT).replace(tzinfo=datetime.UTC)
-    except ValueError:
-        return None
+    return moment.astimezone(datetime.UTC).strftime(GENERALIZED_TIME_FORMAT)
 
 
 def stage_user_expires_at(entry: dict[str, object]) -> datetime.datetime | None:
     """When the sweep may delete the stage user, or None when it has no creation time yet."""
-    created_at = _created_at(entry)
+    created_at = parse_freeipa_datetime(entry.get(CREATION_TIME_ATTR))
     if created_at is None:
         return None
     return created_at + datetime.timedelta(seconds=settings.REGISTRATION_STAGE_USER_MAX_AGE_SECONDS)

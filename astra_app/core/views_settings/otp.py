@@ -12,6 +12,7 @@ import qrcode
 from django import forms
 from django.conf import settings
 from django.http import HttpRequest, JsonResponse
+from django.utils import timezone
 from python_freeipa import ClientMeta, exceptions
 
 from core.account_deletion import invalidate_sessions_for_freeipa_username
@@ -26,10 +27,11 @@ from core.forms_selfservice import (
     OTPTokenRenameForm,
     ReauthForm,
 )
-from core.freeipa.client import with_freeipa_service_client_retry
+from core.freeipa.client import is_connect_failure, with_freeipa_service_client_retry
+from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.hosts import parse_freeipa_hosts
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import first_attr_ci
+from core.freeipa.utils import first_attr_ci, parse_freeipa_datetime
 from core.ipa_utils import bool_from_ipa
 from core.logging_extras import exception_log_fields
 from core.text import normalize_str
@@ -143,6 +145,24 @@ def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type
     return form
 
 
+def _counts_for_login(token: dict[str, object]) -> bool:
+    """Whether FreeIPA takes this token's code at login: enabled, and inside its validity dates."""
+    now = timezone.now()
+    not_before = parse_freeipa_datetime(token.get("ipatokennotbefore"))
+    not_after = parse_freeipa_datetime(token.get("ipatokennotafter"))
+    return (
+        not bool_from_ipa(token.get("ipatokendisabled"))
+        and (not_before is None or not_before <= now)
+        and (not_after is None or now <= not_after)
+    )
+
+
+def _surely_not_written(error: Exception) -> bool:
+    """Whether a failed write cannot have changed anything; after any other error it may have."""
+    refusals = (exceptions.Unauthorized, exceptions.NotFound, exceptions.ValidationError, exceptions.UnknownOption)
+    return isinstance(error, (*refusals, FreeIPAUnavailableError)) or is_connect_failure(error)
+
+
 def _check_otp_token_action(
     request: HttpRequest,
     form: forms.Form,
@@ -165,9 +185,7 @@ def _check_otp_token_action(
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
     enabled_token_ids = {
-        normalize_str(first_attr_ci(token, "ipatokenuniqueid", ""))
-        for token in tokens
-        if not bool_from_ipa(token.get("ipatokendisabled"))
+        normalize_str(first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens if _counts_for_login(token)
     }
     if isinstance(form, ReauthForm):
         # With no token enabled, login takes the password alone and the code is the new token's.
@@ -203,45 +221,51 @@ def _turn_two_factor_on(
     request: HttpRequest,
     form: forms.Form,
     *,
-    enable: Callable[[], object],
+    enable: Callable[[], str],
     disable: Callable[[], object],
     failure_message: Callable[[exceptions.FreeIPAError], str],
 ) -> JsonResponse | None:
     """Enable a token while none is, and keep it only if its code then logs in.
 
     Without this, someone who no longer has that authenticator would be locked out at the next
-    login. FreeIPA is asked because Astra does not hold the token's key.
+    login. FreeIPA is asked because Astra does not hold the token's key. `enable` returns the host
+    that took the write.
     """
     username = get_username(request)
     enabled = False
     try:
-        enable()
+        host = enable()
         enabled = True
         # The password was just checked alone, so a refusal here is about the code.
-        failed = _reauthenticate(request, form, rejection=("otp", OTP_WRONG_CODE_MESSAGE))
+        failed = _reauthenticate(request, form, rejection=("otp", OTP_WRONG_CODE_MESSAGE), first_host=host)
     except Exception as error:
+        if not enabled and isinstance(error, exceptions.BadRequest) and "no modifications" in str(error).lower():
+            # Enabled by someone else since the check, so not ours to switch off.
+            return json_error("This token is already on. Reload the page to see its current state.", status=409)
         logger.exception("Failed to enable OTP token username=%s", username, extra=exception_log_fields(error))
         failed = json_error(
             failure_message(error) if isinstance(error, exceptions.FreeIPAError) else "Cannot enable the token.",
             status=502,
         )
+        if not enabled and _surely_not_written(error):
+            return failed
     if failed is None:
         return None
 
     try:
         disable()
     except Exception as error:
-        # FreeIPA refuses to disable a disabled token, which is the state wanted.
-        if not (isinstance(error, exceptions.BadRequest) and "no modifications" in str(error).lower()):
-            logger.exception(
-                "Unconfirmed OTP token may stay enabled username=%s", username, extra=exception_log_fields(error)
-            )
-            return json_error(
-                "The code could not be confirmed and the token could not be switched off again, so it "
-                f"{'is now' if enabled else 'may now be'} on. Your next login needs its code: if you cannot "
-                "get one, ask an administrator before you log out.",
-                status=502,
-            )
+        # Even "no modifications" proves nothing: a replica may not have the enable yet.
+        logger.exception(
+            "Unconfirmed OTP token may stay enabled username=%s", username, extra=exception_log_fields(error)
+        )
+        send_account_security_notice(username=username, change="An OTP token on your account was enabled.")
+        return json_error(
+            "The code could not be confirmed and the token could not be switched off again, so it may now "
+            "be on. Your next login would need its code: if you cannot get one, ask an administrator before "
+            "you log out.",
+            status=502,
+        )
     return failed
 
 
@@ -274,10 +298,14 @@ def _otp_locked_token_write(
         if isinstance(enabled_token_ids, JsonResponse):
             return enabled_token_ids
 
-        def run(step: Callable[[ClientMeta, str], object]) -> None:
-            with_freeipa_service_client_retry(
-                FreeIPAUser.get_client, lambda client: step(client, form.cleaned_data["token"])
-            )
+        def run(step: Callable[[ClientMeta, str], object]) -> str:
+            """Make the write and return the host that took it."""
+
+            def on_client(client: ClientMeta) -> str:
+                step(client, form.cleaned_data["token"])
+                return client.current_host
+
+            return with_freeipa_service_client_retry(FreeIPAUser.get_client, on_client)
 
         if undo is not None and not enabled_token_ids:
             return _turn_two_factor_on(

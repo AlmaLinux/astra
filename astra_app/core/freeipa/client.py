@@ -299,11 +299,12 @@ def build_freeipa_client(first_host: str | None = None) -> ClientMeta:
     return client
 
 
-def get_freeipa_client(username: str, password: str) -> ClientMeta:
+def get_freeipa_client(username: str, password: str, *, first_host: str | None = None) -> ClientMeta:
+    """Log in as the user; `first_host` as for `build_freeipa_client`."""
     if is_e2e_fake_freeipa_enabled():
         return get_e2e_auth_client(username=username, password=password)
 
-    client = build_freeipa_client()
+    client = build_freeipa_client(first_host)
     client.login(username, password)
     return client
 

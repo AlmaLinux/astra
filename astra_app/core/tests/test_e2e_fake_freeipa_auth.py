@@ -211,5 +211,5 @@ class E2EFakeFreeIPAAuthTests(TestCase):
         with patch("core.freeipa.client.build_freeipa_client", return_value=fake_client) as build_client:
             get_freeipa_client("regular", "real-password")
 
-        build_client.assert_called_once_with()
+        build_client.assert_called_once_with(None)
         fake_client.login.assert_called_once_with("regular", "real-password")

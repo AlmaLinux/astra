@@ -158,12 +158,14 @@ def _reauthenticate(
     password_field: str = "password",
     with_otp: bool = True,
     rejection: tuple[str, str] | None = None,
+    first_host: str | None = None,
 ) -> JsonResponse | None:
     """Re-check the session user's password (and current OTP, if the form has one) before a sensitive action.
 
     `form` must be valid. Returns the response to send when the check is throttled or fails, else None.
     `with_otp=False` sends the password alone. `rejection` is the (field, message) a refusal by
     FreeIPA puts on the form, for a check where the password is already known to be right.
+    `first_host` is the replica to ask first, for a check of something just written there.
     """
     username = get_username(request)
     throttled = _password_recheck_throttle_error(request, username)
@@ -174,7 +176,7 @@ def _reauthenticate(
     if with_otp:
         password += normalize_str(form.cleaned_data.get("otp"))
     try:
-        get_freeipa_client(username, password)
+        get_freeipa_client(username, password, first_host=first_host)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
         logger.info("Reauthentication rejected username=%s error=%s", username, error)
         record_password_failure(request, username)
