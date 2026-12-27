@@ -161,7 +161,7 @@ Pre-change checklist (must answer mentally before finishing):
 - You can smoke-test Django with: `podman-compose exec -T web python manage.py check`
 - Playwright auth/profile E2E contract for this repo:
   - Start the normal dev stack with: `podman-compose -p astra-dev up -d`
-  - Start the isolated E2E stack with: `podman-compose -p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d db minio minio_init web`
+  - Start the isolated E2E stack with: `podman-compose -p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d db minio minio_init web mailpit`
   - Reset the E2E auth/profile scenario with: `podman-compose -p astra-e2e --env-file .env.e2e -f docker-compose.yml -f docker-compose.e2e.yml exec -T web python manage.py auth_profile_reset`
   - Install the browser dependency from `frontend/` with: `npm ci && npm run e2e:install`
   - Run the checked-in Playwright spec from `frontend/` with: `cd frontend && npm run e2e:auth`
@@ -171,8 +171,9 @@ Pre-change checklist (must answer mentally before finishing):
   - The dev stack stays on `http://127.0.0.1:8000` with Vite on `http://127.0.0.1:5173`; the E2E stack uses the `.env.e2e` port block and serves built assets from `http://127.0.0.1:18000`
 - You can run more tests with: `podman-compose exec -T web python manage.py test --noinput`
   - IMPORTANT: There are a lot of tests and they take a while to run, plus it's hard to miss the relevant output.
-    Run the full test suite like this: `podman-compose exec -T web python manage.py test --keepdb 2>&1 | grep -E "^(FAIL|ERROR|OK|FAILED|Ran )"`. This will show you *which* tests fail and then you can run just those to see the details.
-    `--keepdb` may sometimes give stale results, use `podman-compose exec -T web python manage.py test --noinput 2>&1 | grep -E "^(FAIL|ERROR|OK|FAILED|Ran )"` to refresh the test db.
+    Run the full test suite like this: `podman-compose exec -T web python manage.py test --keepdb 2>&1 | grep -E "^(FAIL|ERROR|OK|FAILED|Ran | *Unmocked )"`. This will show you *which* tests fail and then you can run just those to see the details.
+    A run that lists `Unmocked FreeIPA call`s has failed (exit code 1, and red CI) even when it says `OK`: patch what the named tests look up.
+    `--keepdb` may sometimes give stale results, use `podman-compose exec -T web python manage.py test --noinput 2>&1 | grep -E "^(FAIL|ERROR|OK|FAILED|Ran | *Unmocked )"` to refresh the test db.
     Run a specific test like this: `podman-compose exec -T web python manage.py test --noinput -v 2 core.tests.test_elections_eligibility_org_reps`
 - Add ruff after you're done making changes: `podman-compose exec -T web ruff check --fix /app/astra_app`
 - Stop and restart everything: `podman-compose down && podman-compose up -d --build`. NEVER RUN `podman-compose down -v` as that will delete your database!
