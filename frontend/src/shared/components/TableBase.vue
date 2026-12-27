@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, useSlots, watch } from "vue";
+import { computed, useSlots } from "vue";
 
-import type { PaginationPayload } from "../pagination";
-import GuardedButton from "./GuardedButton.vue";
+import { useBulkSelection } from "../composables/useBulkSelection";
+import BulkActionForm, { type BulkActionOption } from "./BulkActionForm.vue";
 import PaginationNav from "./PaginationNav.vue";
 
 export interface ColumnDef {
@@ -11,11 +11,6 @@ export interface ColumnDef {
   width?: string;
   noWrap?: boolean;
   align?: "left" | "center" | "right";
-}
-
-export interface BulkActionOption {
-  value: string;
-  label: string;
 }
 
 export interface BulkSubmitPayload {
@@ -59,93 +54,29 @@ const emit = defineEmits<{
   (event: "bulk-submit", payload: BulkSubmitPayload): void;
 }>();
 
-const selectedIds = ref<string[]>([]);
-const selectedAction = ref("");
-const localBulkError = ref("");
 const slots = useSlots();
+
+const {
+  selectedIds, selectedAction, validationError, allSelected, blockedReason, pagination,
+  rowId: rowIdString, changePage: onPageChange, submit: submitBulkAction,
+} = useBulkSelection({
+  rows: () => props.rows,
+  getRowId: (row) => props.getRowId(row),
+  count: () => props.count,
+  currentPage: () => props.currentPage,
+  pageSize: () => props.pageSize,
+  submitting: () => props.bulkSubmitting,
+  validationMessage: () => props.bulkValidationMessage,
+  onPageChange: (page) => emit("page-change", page),
+  onSubmit: (action, ids) => emit("bulk-submit", { action, scope: props.bulkScope, selectedIds: ids }),
+});
 
 const showSelection = computed(() => props.showSelection);
 const colspan = computed(() => props.columns.length + (showSelection.value ? 1 : 0));
 const hasBulkActions = computed(() => (props.bulkActions?.length || 0) > 0);
-const bulkActionPlaceholder = computed(() => props.bulkActionPlaceholder || "Bulk action…");
-const bulkSubmitTitle = computed(() => props.bulkSubmitTitle || "Apply selected action to checked rows");
-
-const bulkBlockedReason = computed(() => {
-  if (selectedIds.value.length === 0) {
-    return "Select one or more rows first.";
-  }
-  return selectedAction.value ? "" : "Choose a bulk action first.";
-});
 const selectAllAriaLabel = computed(() => props.selectAllAriaLabel || "Select all rows");
-const effectiveBulkError = computed(() => props.bulkError || localBulkError.value);
-const pagination = computed<PaginationPayload>(() => ({
-  count: props.count,
-  page: props.currentPage,
-  num_pages: Math.max(1, Math.ceil(props.count / props.pageSize)),
-  page_size: props.pageSize,
-}));
+const effectiveBulkError = computed(() => props.bulkError || validationError.value);
 const showFooter = computed(() => props.count > 0 || Boolean(slots["footer-meta"]));
-
-function rowIdString(row: unknown): string {
-  return String(props.getRowId(row));
-}
-
-watch(
-  () => props.rows,
-  (rows) => {
-    const validIds = new Set(rows.map((row) => rowIdString(row)));
-    selectedIds.value = selectedIds.value.filter((selectedId) => validIds.has(selectedId));
-  },
-  { deep: true },
-);
-
-watch(selectedAction, () => {
-  if (localBulkError.value) {
-    localBulkError.value = "";
-  }
-});
-
-watch(
-  selectedIds,
-  () => {
-    if (localBulkError.value) {
-      localBulkError.value = "";
-    }
-  },
-  { deep: true },
-);
-
-const allSelected = computed({
-  get: () => props.rows.length > 0 && props.rows.every((row) => selectedIds.value.includes(rowIdString(row))),
-  set: (value: boolean) => {
-    if (value) {
-      selectedIds.value = props.rows.map((row) => rowIdString(row));
-      return;
-    }
-    selectedIds.value = [];
-  },
-});
-
-function onPageChange(pageNumber: number): void {
-  selectedIds.value = [];
-  emit("page-change", pageNumber);
-}
-
-function submitBulkAction(): void {
-  if (!selectedAction.value || selectedIds.value.length === 0 || props.bulkSubmitting) {
-    if (!selectedAction.value || selectedIds.value.length === 0) {
-      localBulkError.value = props.bulkValidationMessage || "Please select an action and at least one row.";
-    }
-    return;
-  }
-
-  localBulkError.value = "";
-  emit("bulk-submit", {
-    action: selectedAction.value,
-    scope: props.bulkScope,
-    selectedIds: [...selectedIds.value],
-  });
-}
 
 function alignClass(col: ColumnDef): string {
   if (col.align === "center") {
@@ -172,29 +103,19 @@ defineSlots<{
     <div class="card-header">
         <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: 0.5rem;">
           <div class="d-flex align-items-center flex-wrap" style="gap: 0.5rem;">
-            <form
+            <BulkActionForm
               v-if="hasBulkActions"
-              :id="bulkFormId"
-              class="d-flex flex-wrap align-items-center gap-2"
-              @submit.prevent="submitBulkAction"
-            >
-              <input v-if="bulkScope" type="hidden" name="bulk_scope" :value="bulkScope">
-              <div class="input-group input-group-sm w-auto">
-                <select v-model="selectedAction" name="bulk_action" class="form-select form-select-sm" aria-label="Bulk action">
-                  <option value="">{{ bulkActionPlaceholder }}</option>
-                  <option v-for="option in bulkActions" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                <GuardedButton
-                  type="submit"
-                  class="btn btn-outline-secondary"
-                  wrapper-class="d-flex"
-                  :blocked-reason="bulkBlockedReason"
-                  :busy="bulkSubmitting"
-                  :title="bulkSubmitTitle"
-                >Apply</GuardedButton>
-              </div>
-              <input v-for="rowId in selectedIds" :key="rowId" type="hidden" name="selected" :value="rowId">
-            </form>
+              v-model:action="selectedAction"
+              :actions="bulkActions!"
+              :selected-ids="selectedIds"
+              :blocked-reason="blockedReason"
+              :busy="bulkSubmitting"
+              :placeholder="bulkActionPlaceholder"
+              :submit-title="bulkSubmitTitle"
+              :form-id="bulkFormId"
+              :scope="bulkScope"
+              @submit="submitBulkAction"
+            />
             <div v-if="effectiveBulkError" class="small text-danger">{{ effectiveBulkError }}</div>
             <div v-if="headerError" class="small text-danger">{{ headerError }}</div>
             <div v-if="headerSuccess" class="small text-success">{{ headerSuccess }}</div>
