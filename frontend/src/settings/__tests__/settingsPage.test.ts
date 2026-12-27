@@ -1683,6 +1683,12 @@ describe("Settings two-factor setup", () => {
 
     expect(input.classes()).toContain("is-invalid");
     expect(wrapper.get("#add-token-modal .invalid-feedback").text()).toBe("Ensure this value is short enough.");
+
+    // A dialog opened again shows none of the last attempt's messages.
+    await wrapper.get('#add-token-modal button[aria-label="Close"]').trigger("click");
+    await wrapper.get('button[title="Add a new OTP token"]').trigger("click");
+
+    expect(wrapper.find("#add-token-modal .invalid-feedback").exists()).toBe(false);
   });
 
   it("copies the setup link without leaving it anywhere else", async () => {

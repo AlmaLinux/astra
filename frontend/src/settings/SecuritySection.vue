@@ -3,7 +3,6 @@ import { computed, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import VueModal from "../shared/components/VueModal.vue";
-import { applyFieldErrors } from "../shared/http";
 import { findField, invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
 import OtpEnrollmentDialog from "./OtpEnrollmentDialog.vue";
@@ -84,7 +83,7 @@ function hideOtpRename(): void {
 }
 
 function openAddTokenModal(): void {
-  page.clearNotices();
+  page.prepareDialog(security.data.otpAdd.form);
   addTokenModalOpen.value = true;
 }
 
@@ -94,13 +93,8 @@ async function addOtpToken(event: Event, form: SettingsForm): Promise<void> {
     return;
   }
   addTokenModalOpen.value = false;
-  clearErrors(security.data.otpConfirm.form);
+  page.prepareDialog(security.data.otpConfirm.form);
   otpEnrollment.value = enrollment;
-}
-
-/** Drop errors left in a dialog's form by an earlier attempt. */
-function clearErrors(form: SettingsForm): void {
-  form.nonFieldErrors = applyFieldErrors(form.fields, {});
 }
 
 async function changePassword(event: Event): Promise<void> {
@@ -116,8 +110,7 @@ async function confirmOtpToken(event: Event, form: SettingsForm): Promise<void> 
 }
 
 function askOtpTokenAction(kind: OtpTokenActionKind, token: SettingsOtpToken): void {
-  page.clearNotices();
-  clearErrors(security.data.otpTokenAction.form);
+  page.prepareDialog(security.data.otpTokenAction.form);
   otpTokenAction.value = { kind, token };
 }
 
