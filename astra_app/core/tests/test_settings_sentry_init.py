@@ -161,6 +161,103 @@ print(json.dumps(sent))
 """
 
 
+# Runs FreeIPA calls that carry credentials over a connection that breaks, and prints what would be sent.
+# Only the socket is fake: the leaks to look for are in the locals of the frames above it.
+_FAILING_FREEIPA_CALLS = """
+import io
+import json
+import logging
+import os
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
+project = config.settings
+project.CACHES = {
+    name: {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "LOCATION": name} for name in project.CACHES
+}
+project.FREEIPA_HOST = "ipa.example.test"
+project.FREEIPA_SERVICE_USER, project.FREEIPA_SERVICE_PASSWORD = "svc", "SERVICE-SECRET"
+
+from urllib3.connection import HTTPSConnection
+
+from core.freeipa import client as freeipa_client
+
+BROKEN_JSON = b'{"result": {"ipatokenotpkey": "SEED-SECRET", "uri": "otpauth://totp/x?secret=SEED-SECRET'
+OK = b'{"result": {}}'
+
+
+class Socket:
+    def __init__(self, failure):
+        self.failure = failure
+        self.failing = False
+
+    def sendall(self, data):
+        self.failing = b"SECRET" in bytes(data)
+        # Or this frame would hold what only the library's own frames should.
+        del data
+        if self.failing and self.failure == "send":
+            raise TimeoutError("write timed out")
+
+    def makefile(self, *args, **kwargs):
+        if self.failing and self.failure == "read":
+            raise TimeoutError("read timed out")
+        body = BROKEN_JSON if self.failure == "answer" else OK
+        return io.BytesIO(b"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\n\\r\\n" % len(body) + body)
+
+    def settimeout(self, timeout):
+        pass
+
+    def close(self):
+        pass
+
+
+def connect(connection):
+    connection.sock, connection.is_verified = Socket(failure), True
+
+
+HTTPSConnection.connect = connect
+
+sent = []
+client = sentry_sdk.get_client()
+client.transport.capture_envelope = lambda envelope: sent.extend(
+    item.get_bytes().decode() for item in envelope.items if item.type == "event"
+)
+
+
+def service_call():
+    freeipa_client.clear_freeipa_service_client_cache()
+    freeipa_client.with_freeipa_service_client_retry(freeipa_client._get_freeipa_service_client_cached, lambda _: None)
+
+
+calls = {
+    "login": lambda: freeipa_client.get_freeipa_client("alice", "LOGIN-SECRET"),
+    "service login": service_call,
+    "password change": lambda: freeipa_client.build_freeipa_client().change_password(
+        "alice", "NEW-SECRET", "OLD-SECRET", "OTP-SECRET"
+    ),
+    "new token": lambda: freeipa_client.build_freeipa_client().otptoken_add(o_ipatokenotpkey="SEED-SECRET"),
+}
+results = {}
+for call, failure in (
+    ("login", "read"),
+    ("login", "send"),
+    ("service login", "read"),
+    ("service login", "send"),
+    ("password change", "read"),
+    ("password change", "send"),
+    ("new token", "send"),
+    ("new token", "answer"),
+):
+    sent.clear()
+    try:
+        calls[call]()
+    except Exception:
+        logging.getLogger("core.example").exception("call failed")
+    client.flush()
+    results[f"{call}, {failure}"] = list(sent)
+print(json.dumps(results))
+"""
+
+
 class TestSentryWirePayload(unittest.TestCase):
     """What leaves the process, whatever SDK option or hook is responsible for it."""
 
@@ -227,6 +324,24 @@ class TestSentryWirePayload(unittest.TestCase):
             self.assertEqual(span["attributes"]["freeipa.rpc_method"]["value"], "user_mod")
             self.assertEqual(span["attributes"]["freeipa.rpc_option_keys"]["value"], ["userpassword"])
         self.assertNotIn("IPA-SECRET", result.stdout)
+
+    def test_a_failing_freeipa_call_sends_no_password_or_token_seed(self) -> None:
+        result = _run_with_sentry_settings(_FAILING_FREEIPA_CALLS)
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        for call, events in json.loads(result.stdout.strip().splitlines()[-1]).items():
+            with self.subTest(call):
+                self.assertTrue(events)
+                leaks = [
+                    f"{frame['module']}.{frame['function']}: {name}"
+                    for event in events
+                    for exception in json.loads(event)["exception"]["values"]
+                    for frame in exception["stacktrace"]["frames"]
+                    for name, value in frame.get("vars", {}).items()
+                    if "SECRET" in json.dumps(value)
+                ]
+                self.assertEqual(leaks, [])
+                self.assertNotIn("-SECRET", "".join(events))
 
     def test_without_default_pii_no_user_or_cookies_are_sent(self) -> None:
         payloads = "".join(payload for _kind, payload in self._sent({"SENTRY_SEND_DEFAULT_PII": "0"}))

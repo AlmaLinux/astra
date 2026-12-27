@@ -232,7 +232,9 @@ if _sentry_dsn:
         "password", "passwd", "token", "secret", "otp", "key", "credential", "seed", "cookie", "authorization",
     )
     # Their frames hold request bodies and credentials under names no rule can anticipate.
-    _SENTRY_OPAQUE_FRAME_MODULES = ("python_freeipa", "requests", "urllib3")
+    _SENTRY_OPAQUE_FRAME_MODULES = (
+        "core.freeipa.client", "python_freeipa", "requests", "urllib3", "http", "ssl", "json",
+    )
 
     def _scrub_sentry_value(value: object, fragments: tuple[str, ...] = ()) -> object:
         """Return `value` with secret-named entries filtered and URL secrets redacted in its strings."""
@@ -290,7 +292,8 @@ if _sentry_dsn:
                 for frame in (entry.get("stacktrace") or {}).get("frames", []):
                     if "vars" not in frame:
                         continue
-                    if str(frame.get("module", "")).split(".")[0] in _SENTRY_OPAQUE_FRAME_MODULES:
+                    module = str(frame.get("module", ""))
+                    if any(f"{module}.".startswith(f"{opaque}.") for opaque in _SENTRY_OPAQUE_FRAME_MODULES):
                         del frame["vars"]
                     else:
                         frame["vars"] = _scrub_sentry_value(frame["vars"], _SENTRY_SECRET_NAME_FRAGMENTS)
