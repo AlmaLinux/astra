@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, QuerySet, Sum
 from django.db.models.functions import TruncDay
 from post_office.models import STATUS as POST_OFFICE_STATUS
-from post_office.models import Email
+from post_office.models import Email, RecipientDeliveryStatus
 
 from core import signals as astra_signals
 from core.election_chain import (
@@ -573,27 +573,59 @@ def _populate_election_roll(*, election: Election) -> None:
         )
 
 
-def count_unreached_voters(*, election: Election) -> int:
-    """Voters due a credential email who have no delivered one for this election.
+def _voter_credential_emails(*, election: Election) -> QuerySet[Email]:
+    """The election's stored credential emails, each naming its voter in ``context["username"]``.
 
-    A voter is due one when any credential email names them (start, reminder or single resend) or
-    when a start or reminder run could not queue theirs (recipient ``pending`` or ``failed``). One
-    delivered email, from any path, reaches the voter. Credential emails are recognised by what
-    ``Email.context`` keeps (see ``PERSISTED_CONTEXT_KEYS``): the templated path stores the credential
-    ``template_name``, the composed path stores only ``{"election_id", "username"}``. Vote receipts also
-    carry both keys but name the receipt template, so they are excluded; so is anything without a
-    username. Credential-less sends only happen once the election is closed, so none exists while it is
-    open. Voters skipped for having no address are not counted: the start record already reports them.
+    They are recognised by what ``Email.context`` keeps (see ``PERSISTED_CONTEXT_KEYS``): the templated
+    path stores the credential ``template_name``, the composed path stores only
+    ``{"election_id", "username"}``. Vote receipts also carry both keys but name the receipt template,
+    so they are excluded; so is anything without a username. Credential-less sends only happen once the
+    election is closed, so none exists while it is open.
     """
-    emails = Email.objects.filter(
+    # ``context__election_id`` uses the expression index of migration 0148.
+    return Email.objects.filter(
         Q(context__template_name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME)
         | ~Q(context__has_key="template_name"),
         context__election_id=election.id,
         context__has_key="username",
     )
+
+
+def credential_sent_to(*, election: Election, username: str) -> str | None:
+    """The address of the voter's newest credential email that was sent and did not bounce.
+
+    While the election is open each of them carries the same credential, so an older one serves as
+    well as the newest. Closing the election deletes them.
+    """
+    recipient_lists = (
+        _voter_credential_emails(election=election)
+        .filter(context__username=username, status=POST_OFFICE_STATUS.sent)
+        # A bounce leaves ``status`` at sent.
+        .exclude(
+            recipient_delivery_status__in=[
+                RecipientDeliveryStatus.SOFT_BOUNCED,
+                RecipientDeliveryStatus.UNDETERMINED_BOUNCED,
+                RecipientDeliveryStatus.HARD_BOUNCED,
+            ]
+        )
+        .order_by("-pk")
+        .values_list("to", flat=True)
+    )
+    # With several recipients there is no telling which is the voter's, and the rest are not theirs to see.
+    return next((recipients[0] for recipients in recipient_lists if len(recipients) == 1), None)
+
+
+def count_unreached_voters(*, election: Election) -> int:
+    """Voters due a credential email who have no delivered one for this election.
+
+    A voter is due one when any credential email names them (start, reminder or single resend) or
+    when a start or reminder run could not queue theirs (recipient ``pending`` or ``failed``). One
+    delivered email, from any path, reaches the voter. Voters skipped for having no address are not
+    counted: the start record already reports them.
+    """
     reached: set[str] = set()
     due: set[str] = set()
-    for username, status in emails.values_list("context__username", "status"):
+    for username, status in _voter_credential_emails(election=election).values_list("context__username", "status"):
         due.add(username)
         if status == POST_OFFICE_STATUS.sent:
             reached.add(username)

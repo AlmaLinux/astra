@@ -17,7 +17,7 @@ from core.elections_services import (
     InvalidCredentialError,
     emails,
 )
-from core.elections_services.ballots import VOTE_SUBMIT_RATE_LIMIT_SCOPE, submit_ballot
+from core.elections_services.ballots import VOTE_SUBMIT_RATE_LIMIT_SCOPE, credential_sent_to, submit_ballot
 from core.elections_services.manifest import candidate_username_by_id_map, election_algorithm
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
@@ -263,6 +263,7 @@ def election_vote_api(request, election_id: int):
                 }
                 for line in breakdown
             ],
+            "credential_sent_to": credential_sent_to(election=election, username=username),
             "candidates": [
                 {
                     "id": candidate_id,
