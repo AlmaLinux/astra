@@ -101,8 +101,16 @@ export interface SettingsPayload {
     privacyWarnings: string[];
   };
   agreements?: {
-    agreement: { cn: string; descriptionHtml: string; groups: string[]; signed: boolean; required: boolean } | null;
-    agreements: Array<{ cn: string; groups: string[]; signed: boolean; required: boolean }>;
+    agreement: {
+      cn: string;
+      descriptionHtml: string;
+      groups: string[];
+      // Those of `groups` that have a page.
+      fasGroups: string[];
+      signed: boolean;
+      required: boolean;
+    } | null;
+    agreements: Array<{ cn: string; groups: string[]; fasGroups: string[]; signed: boolean; required: boolean }>;
   };
   membership: {
     reasonRetentionDays: number;
@@ -184,8 +192,15 @@ interface SettingsApiPayload {
   };
   // Absent when the viewer has no agreements tab.
   agreements?: {
-    agreement: { cn: string; description_html: string; groups: string[]; signed: boolean; required: boolean } | null;
-    agreements: Array<{ cn: string; groups: string[]; signed: boolean; required: boolean }>;
+    agreement: {
+      cn: string;
+      description_html: string;
+      groups: string[];
+      fas_groups: string[];
+      signed: boolean;
+      required: boolean;
+    } | null;
+    agreements: Array<{ cn: string; groups: string[]; fas_groups: string[]; signed: boolean; required: boolean }>;
   };
   membership: {
     reason_retention_days: number;
@@ -252,6 +267,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
                 cn: payload.agreements.agreement.cn,
                 descriptionHtml: payload.agreements.agreement.description_html,
                 groups: payload.agreements.agreement.groups || [],
+                fasGroups: payload.agreements.agreement.fas_groups || [],
                 signed: Boolean(payload.agreements.agreement.signed),
                 required: Boolean(payload.agreements.agreement.required),
               }
@@ -259,6 +275,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
           agreements: (payload.agreements.agreements || []).map((agreement) => ({
             cn: agreement.cn,
             groups: agreement.groups || [],
+            fasGroups: agreement.fas_groups || [],
             signed: Boolean(agreement.signed),
             required: Boolean(agreement.required),
           })),

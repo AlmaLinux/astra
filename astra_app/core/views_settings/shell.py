@@ -14,6 +14,7 @@ from django.views.decorators.http import require_GET
 from core.account_deletion import get_account_deletion_blockers
 from core.agreements import (
     AgreementForUser,
+    fas_group_cns,
     has_enabled_agreements,
     list_agreements_for_user,
     missing_group_agreements,
@@ -122,6 +123,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
     agreement: AgreementForUser | None = None
     agreements = []
     required_agreements: dict[str, set[str]] = {}
+    fas_group_keys: set[str] = set()
 
     try:
         show_agreements_tab = has_enabled_agreements()
@@ -139,6 +141,8 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                 applicable_only=False,
             )
             required_agreements = missing_group_agreements(agreements, user_groups=user_groups)
+            if any(item.groups for item in agreements):
+                fas_group_keys = {cn.lower() for cn in fas_group_cns()}
             if agreement_cn:
                 agreement_key = agreement_cn.lower()
                 agreement = next((item for item in agreements if item.cn.lower() == agreement_key), None)
@@ -227,25 +231,22 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         },
     }
     if show_agreements_tab:
+
+        def agreement_payload(item: AgreementForUser) -> dict[str, object]:
+            return {
+                "cn": item.cn,
+                "groups": list(item.groups),
+                "fas_groups": [cn for cn in item.groups if cn.lower() in fas_group_keys],
+                "signed": bool(item.signed),
+                "required": item.cn in required_agreements,
+            }
+
         payload["agreements"] = {
             "agreement": None
             if agreement is None
-            else {
-                "cn": agreement.cn,
-                "description_html": render_agreement_markdown(agreement.description),
-                "groups": list(agreement.groups),
-                "signed": bool(agreement.signed),
-                "required": agreement.cn in required_agreements,
-            },
-            "agreements": [
-                {
-                    "cn": item.cn,
-                    "groups": list(item.groups),
-                    "signed": bool(item.signed),
-                    "required": item.cn in required_agreements,
-                }
-                for item in agreements
-            ],
+            else agreement_payload(agreement)
+            | {"description_html": render_agreement_markdown(agreement.description)},
+            "agreements": [agreement_payload(item) for item in agreements],
         }
     return payload
 

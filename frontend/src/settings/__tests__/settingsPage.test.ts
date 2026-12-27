@@ -690,7 +690,7 @@ describe("SettingsTabs", () => {
   function withSignedAgreement(detail: typeof detailApiPayload): void {
     Object.assign(detail, {
       tabs: [...detail.tabs, "agreements"],
-      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true, required: false }] },
+      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: true, required: false }] },
     });
   }
 
@@ -702,8 +702,8 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false, required: false },
-        agreements: [{ cn: "cla", groups: [], signed: false, required: false }],
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], fasGroups: [], signed: false, required: false },
+        agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: false, required: false }],
       },
     });
 
@@ -722,8 +722,8 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionHtml: "<h2>Terms</h2>", groups: [], signed: false, required: false },
-        agreements: [{ cn: "cla", groups: [], signed: false, required: false }],
+        agreement: { cn: "cla", descriptionHtml: "<h2>Terms</h2>", groups: [], fasGroups: [], signed: false, required: false },
+        agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: false, required: false }],
       },
     });
 
@@ -993,8 +993,8 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: true, required: false },
-        agreements: [{ cn: "cla", groups: [], signed: true, required: false }],
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], fasGroups: [], signed: true, required: false },
+        agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: true, required: false }],
       },
     });
 
@@ -1013,7 +1013,7 @@ describe("Settings layout", () => {
   });
 
   const allTabs = ["profile", "emails", "keys", "security", "privacy", "agreements", "membership"];
-  const signedCla = { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true, required: false }] };
+  const signedCla = { agreement: null, agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: true, required: false }] };
   const link = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab="${tab}"]`);
   const pane = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab-pane="${tab}"]`);
   const currentSections = (wrapper: ReturnType<typeof mountWith>) =>
@@ -1196,7 +1196,7 @@ describe("Settings layout", () => {
   it("adds the agreements entry together with its section when a refresh brings it", async () => {
     Object.assign(stubFetch([{ ok: true, changed: true, skipped_fields: [] }]).detail, {
       tabs: allTabs,
-      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: false, required: false }] },
+      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: false, required: false }] },
     });
     const wrapper = mountWith({});
 
@@ -1213,7 +1213,7 @@ describe("Settings layout", () => {
     const wrapper = mountWith({
       activeTab: "agreements",
       tabs: allTabs,
-      agreements: { agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false, required: false }, agreements: [] },
+      agreements: { agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], fasGroups: [], signed: false, required: false }, agreements: [] },
     });
 
     await pane(wrapper, "agreements").get("form").trigger("submit");
@@ -1439,11 +1439,15 @@ describe("Agreements", () => {
 
   const tabs = ["profile", "emails", "agreements"];
 
-  const item = (cn: string, extra: { signed?: boolean; required?: boolean; groups?: string[] } = {}) => ({
+  const item = (
+    cn: string,
+    extra: { signed?: boolean; required?: boolean; groups?: string[]; fasGroups?: string[] } = {},
+  ) => ({
     cn,
     signed: false,
     required: false,
     groups: [],
+    fasGroups: extra.groups ?? [],
     ...extra,
   });
 
@@ -1476,6 +1480,19 @@ describe("Agreements", () => {
     ]);
     expect(pane.find("form").exists()).toBe(false);
     expect(pane.find("button").exists()).toBe(false);
+  });
+
+  it.each(["list", "detail"])("links only the groups that have a page (%s)", (view) => {
+    const cla = item("cla", { groups: ["docs", "ipausers"], fasGroups: ["docs"] });
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs,
+      agreements: { agreement: view === "detail" ? { ...cla, descriptionHtml: "Terms" } : null, agreements: [cla] },
+    });
+    const pane = wrapper.get('[data-settings-tab-pane="agreements"]');
+
+    expect(pane.text()).toContain("docs, ipausers");
+    expect(pane.findAll('a[href*="group"]').map((link) => link.text())).toEqual(["docs"]);
   });
 
   it.each([

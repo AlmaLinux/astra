@@ -2,8 +2,9 @@
 import { computed } from "vue";
 
 import GuardedButton from "../shared/components/GuardedButton.vue";
-import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
+import { fillUrlTemplate } from "../shared/urlTemplates";
 import AgreementBadge from "./AgreementBadge.vue";
+import AgreementGroups from "./AgreementGroups.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
 import UnsavedElsewhere from "./UnsavedElsewhere.vue";
@@ -39,7 +40,7 @@ async function signAgreement(event: Event): Promise<void> {
     <SettingsCard v-if="agreements.data?.agreement" :title="agreements.data.agreement.cn">
       <SectionNotices :notices="agreements.notices" />
       <div class="mb-2"><AgreementBadge :signed="agreements.data.agreement.signed" :required="agreements.data.agreement.required" /></div>
-      <div v-if="agreements.data.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <span v-for="(groupName, index) in agreements.data.agreement.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < agreements.data.agreement.groups.length - 1">, </span></span></div>
+      <div v-if="agreements.data.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <AgreementGroups :groups="agreements.data.agreement.groups" :fas-groups="agreements.data.agreement.fasGroups" /></div>
       <!-- eslint-disable-next-line vue/no-v-html -- sanitised server-side by render_agreement_markdown -->
       <div class="mb-3" data-agreement-description v-html="agreements.data.agreement.descriptionHtml"></div>
       <form novalidate @submit.prevent="signAgreement">
@@ -62,7 +63,7 @@ async function signAgreement(event: Event): Promise<void> {
                 <strong class="text-break">{{ item.cn }}</strong>
                 <AgreementBadge :signed="item.signed" :required="item.required" />
               </div>
-              <div v-if="item.groups.length" class="text-muted small mt-1">Needed for <span v-for="(groupName, index) in item.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < item.groups.length - 1">, </span></span></div>
+              <div v-if="item.groups.length" class="text-muted small mt-1">Needed for <AgreementGroups :groups="item.groups" :fas-groups="item.fasGroups" /></div>
             </div>
             <a class="btn btn-sm align-self-start align-self-sm-center flex-shrink-0" :class="item.signed ? 'btn-outline-secondary' : 'btn-outline-primary'" :href="agreementDetailUrl(item.cn)">{{ item.signed ? 'View' : 'Read and sign' }}</a>
           </li>

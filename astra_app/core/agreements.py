@@ -81,6 +81,11 @@ def list_agreements_for_user(
     return sorted(out, key=lambda a: a.cn.lower())
 
 
+def fas_group_cns() -> set[str]:
+    """CNs of the FAS groups: the only groups Astra shows a page for."""
+    return {group.cn for group in FreeIPAGroup.all() if group.fas_group}
+
+
 def missing_group_agreements(
     agreements: Iterable[AgreementForUser], *, user_groups: Iterable[str]
 ) -> dict[str, set[str]]:
@@ -96,7 +101,7 @@ def missing_group_agreements(
             needed[agreement.cn] = required_by
     if not needed:
         return {}
-    fas_cns = {group.cn for group in FreeIPAGroup.all() if group.fas_group}
+    fas_cns = fas_group_cns()
     return {cn: required_by for cn, groups in needed.items() if (required_by := groups & fas_cns)}
 
 

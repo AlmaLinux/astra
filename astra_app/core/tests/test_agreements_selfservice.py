@@ -27,6 +27,10 @@ class AgreementsSelfServiceTests(TestCase):
         self.enterContext(patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]))
         self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
 
+    def _packagers_is_a_fas_group(self) -> None:
+        packagers = FreeIPAGroup("packagers", {"cn": ["packagers"], "objectclass": ["fasgroup"]})
+        self.enterContext(patch("core.freeipa.group.FreeIPAGroup.all", autospec=True, return_value=[packagers]))
+
     def _auth_user(self, username: str = "alice"):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
@@ -220,6 +224,7 @@ class AgreementsSelfServiceTests(TestCase):
         self.assertEqual(agreement_list_reads(10), agreement_list_reads(1))
 
     def test_settings_agreements_lists_enabled_agreements(self):
+        self._packagers_is_a_fas_group()
         request = self._settings_detail_request("?tab=agreements")
 
         fu = SimpleNamespace(
@@ -269,6 +274,7 @@ class AgreementsSelfServiceTests(TestCase):
         self.assertEqual([agreement["cn"] for agreement in payload["agreements"]["agreements"]], ["cla"])
 
     def test_settings_agreements_renders_required_for_group_and_danger_not_signed_badge(self):
+        self._packagers_is_a_fas_group()
         request = self._settings_detail_request("?tab=agreements")
 
         fu = SimpleNamespace(
@@ -323,6 +329,7 @@ class AgreementsSelfServiceTests(TestCase):
                     {
                         "cn": "cla",
                         "groups": ["packagers"],
+                        "fas_groups": ["packagers"],
                         "signed": False,
                         "required": False,
                     }
@@ -331,6 +338,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
     def test_settings_agreement_detail_renders_required_for_group_and_danger_not_signed_badge(self):
+        self._packagers_is_a_fas_group()
         request = self._settings_detail_request("?tab=agreements&agreement=cla")
 
         fu = SimpleNamespace(
@@ -369,6 +377,7 @@ class AgreementsSelfServiceTests(TestCase):
                     "cn": "cla",
                     "description_html": "<h2>CLA</h2>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>",
                     "groups": ["packagers"],
+                    "fas_groups": ["packagers"],
                     "signed": False,
                     "required": False,
                 },
@@ -376,6 +385,7 @@ class AgreementsSelfServiceTests(TestCase):
                     {
                         "cn": "cla",
                         "groups": ["packagers"],
+                        "fas_groups": ["packagers"],
                         "signed": False,
                         "required": False,
                     }
@@ -384,6 +394,7 @@ class AgreementsSelfServiceTests(TestCase):
         )
 
     def test_settings_agreement_detail_and_sign_post_use_shared_signed_state(self):
+        self._packagers_is_a_fas_group()
         factory = RequestFactory()
         detail_request = factory.get("/api/v1/settings/detail?tab=agreements&agreement=cla")
         detail_request.user = self._auth_user("alice")
@@ -824,6 +835,36 @@ class AgreementsSelfServiceTests(TestCase):
             {"everyone": False, "needed": True, "other-group": False, "plain-group": False, "signed": False},
         )
         self.assertIs(payload["agreement"]["required"], True)
+
+    def test_settings_says_which_of_an_agreements_groups_are_fas_groups(self):
+        # Only FAS groups have a group page, so the others must not become links.
+        agreements = [
+            FreeIPAFASAgreement(
+                "cla",
+                {
+                    "cn": ["cla"],
+                    "ipaenabledflag": ["TRUE"],
+                    "member_group": ["Packagers", "ipausers", "gone"],
+                    "description": ["CLA text"],
+                },
+            )
+        ]
+        groups = [
+            FreeIPAGroup("packagers", {"cn": ["packagers"], "objectclass": ["fasgroup"]}),
+            FreeIPAGroup("ipausers", {"cn": ["ipausers"]}),
+        ]
+
+        with (
+            patch_freeipa_users(make_freeipa_user("alice")),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements),
+            patch("core.freeipa.group.FreeIPAGroup.all", autospec=True, return_value=groups),
+        ):
+            payload = self._settings_payload(
+                settings_detail_api(self._settings_detail_request("?tab=agreements&agreement=cla"))
+            )["agreements"]
+
+        self.assertEqual(payload["agreements"][0]["fas_groups"], ["Packagers"])
+        self.assertEqual(payload["agreement"]["fas_groups"], ["Packagers"])
 
     def test_settings_agreements_falls_back_to_profile_when_no_enabled_agreements(self):
         fu = SimpleNamespace(
