@@ -417,13 +417,13 @@ describe("ElectionDetailSummaryPage", () => {
     expect(document.querySelector('[data-election-detail-counting] a[href="/elections/algorithm/1.0/"]')).not.toBeNull();
     const cardText = (card: Element | undefined, selector: string): string =>
       (card?.querySelector(selector)?.textContent ?? "").replace(/\s+/g, " ").trim();
-    const candidateCards = [...document.querySelectorAll(".card.card-primary.h-100")];
-    expect(cardText(candidateCards[0], ".card-title")).toBe("Alice Example (alice)");
-    expect(cardText(candidateCards[0], "[data-candidate-nominator]")).toBe("Nominated by: Bob Example (bob)");
+    const candidateCards = [...document.querySelectorAll("[data-candidate-card]")];
+    expect(cardText(candidateCards[0], "[data-candidate-name]")).toBe("Alice Example (alice)");
+    expect(cardText(candidateCards[0], "[data-candidate-nominator]")).toBe("Nominated by Bob Example (bob)");
     // No "carol (carol)" when FreeIPA has no distinct full name.
-    expect(cardText(candidateCards[1], ".card-title")).toBe("carol");
+    expect(cardText(candidateCards[1], "[data-candidate-name]")).toBe("carol");
     // Organization nominators are named, without a profile link.
-    expect(cardText(candidateCards[1], "[data-candidate-nominator]")).toBe("Nominated by: Acme");
+    expect(cardText(candidateCards[1], "[data-candidate-nominator]")).toBe("Nominated by Acme");
     expect(candidateCards[1]?.querySelector("[data-candidate-nominator] a")).toBeNull();
     expect(document.querySelector("canvas")).not.toBeNull();
     expect(chartMock).toHaveBeenCalledOnce();
@@ -459,11 +459,9 @@ describe("ElectionDetailSummaryPage", () => {
     expect(statusCard.element.parentElement).toBe(root.element);
     const wideSections = document.querySelector("[data-election-detail-wide-sections]");
     expect(wideSections).not.toBeNull();
-    expect(document.querySelector(".card.card-outline.card-secondary")?.parentElement).toBe(wideSections?.children[1]);
-    expect(document.querySelector(".card.card-outline.card-success")?.parentElement).toBe(wideSections?.children[2]);
-    expect(document.querySelector(".card.card-primary.h-100")).not.toBeNull();
+    expect(document.querySelector("[data-election-participation-card]")?.parentElement).toBe(wideSections?.children[1]);
+    expect(document.querySelector("[data-election-candidates-card]")?.parentElement).toBe(wideSections?.children[2]);
     expect(document.querySelector('img.rounded-circle[src="/avatars/alice.png"]')).not.toBeNull();
-    expect(document.querySelector("hr.candidate-card-divider")).not.toBeNull();
   });
 
   it("renders a zero-filled turnout chart across the election range when turnout rows are empty", async () => {

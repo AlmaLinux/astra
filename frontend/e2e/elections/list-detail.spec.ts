@@ -21,6 +21,7 @@ test("elections-list-viewer-shell shows the seeded open and past sections withou
 
   await expect(page.getByText("Open elections", { exact: true })).toBeVisible();
   await expect(page.getByText("Past elections", { exact: true })).toBeVisible();
+  await expect(page.getByText("Drafts", { exact: true })).toHaveCount(0);
   await expect(page.locator(`a[href="${resetState.elections.open_list_election.route}"]`)).toBeVisible();
   await expect(page.locator(`a[href="${resetState.elections.past_list_election.route}"]`)).toBeVisible();
   await expect(page.locator(`a[href="${resetState.elections.draft_manager_election.route}"]`)).toHaveCount(0);
@@ -36,7 +37,9 @@ test("elections-list-manager-draft-routing routes draft rows to edit while keepi
   await page.goto(resetState.scenarios["elections-list-manager-draft-routing"].route_target);
   await expect(page.locator("[data-elections-vue-root]")).toBeVisible();
 
-  await expect(page.locator(`a[href="${resetState.elections.draft_manager_election.route}"]`)).toBeVisible();
+  const drafts = page.locator(".card", { has: page.getByRole("heading", { name: "Drafts", exact: true }) });
+  await expect(drafts.locator(`a[href="${resetState.elections.draft_manager_election.route}"]`)).toBeVisible();
+  await expect(drafts.locator(`a[href="${resetState.elections.manager_open_election.route}"]`)).toHaveCount(0);
   await expect(page.locator(`a[href="${resetState.elections.manager_open_election.route}"]`)).toBeVisible();
 });
 

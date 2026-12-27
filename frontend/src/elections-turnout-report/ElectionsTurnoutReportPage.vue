@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
     <div v-else>
       <div class="row">
         <div class="col-12">
-          <div class="card card-outline card-primary">
+          <div class="card">
             <div class="card-header">
               <h3 class="card-title">Cross-election turnout comparison</h3>
             </div>
@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
 
       <div v-if="rows.length > 0" class="row">
         <div class="col-12">
-          <div class="card card-outline card-secondary">
+          <div class="card">
             <div class="card-header">
               <h3 class="card-title">Turnout trend by election</h3>
             </div>

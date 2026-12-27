@@ -199,10 +199,11 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   await expect(page.getByLabel("Voting credential")).toHaveValue(credential);
   await expect.poll(async () => page.evaluate(() => window.location.hash)).toBe("");
 
+  // A ranked candidate leaves the list of those still to add.
   const addButtons = page.getByRole("button", { name: "Add to ranking", exact: true });
-  await addButtons.nth(0).click();
-  await addButtons.nth(1).click();
-  await page.locator("#election-ranking-list").getByRole("button", { name: "↑", exact: true }).last().click();
+  await addButtons.first().click();
+  await addButtons.first().click();
+  await page.locator("#election-ranking-list").getByRole("button", { name: /^Move .+ up$/ }).last().click();
 
   const submitResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/elections/${electionId}/vote/submit`) && response.request().method() === "POST";
@@ -229,6 +230,30 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   expect(new URL(page.url()).hash).toBe("");
 });
 
+// As a voter on a phone, I reach the candidates before the submit button.
+test("elections-vote-phone-order reaches Add to ranking before Submit with the keyboard", async ({ page }) => {
+  const manager = resetState.actors.manager;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, manager.username, manager.password);
+  await page.goto(resetState.routes.open_vote);
+
+  // A disabled Submit is not in the tab order: rank one candidate and fill the credential to enable it.
+  await page.getByRole("button", { name: "Add to ranking", exact: true }).first().click();
+  await page.getByLabel("Voting credential").fill("not-submitted");
+
+  await page.getByRole("link", { name: "Back to election detail", exact: true }).focus();
+  const reached: string[] = [];
+  for (let presses = 0; presses < 30 && reached.length < 2; presses += 1) {
+    await page.keyboard.press("Tab");
+    const focused = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+    if (focused === "Add to ranking" || focused === "Submit vote") {
+      reached.push(focused);
+    }
+  }
+  expect(reached).toEqual(["Add to ranking", "Submit vote"]);
+});
+
 // --- Election email send controls ---
 
 async function expandEligibleVotersCard(page: Page): Promise<void> {
@@ -238,8 +263,7 @@ async function expandEligibleVotersCard(page: Page): Promise<void> {
   const votersRoot = page.locator("[data-election-eligible-voters-vue-root]");
   await expect(votersRoot).toBeAttached();
 
-  // The eligible voters card is .card-primary (ineligible is .card-warning).
-  const eligibleCard = votersRoot.locator(".card-primary");
+  const eligibleCard = votersRoot.locator("#eligible-voters-card");
 
   // Click the AdminLTE collapse widget button to expand the card.
   await eligibleCard.locator("[data-lte-toggle='card-collapse']").click();

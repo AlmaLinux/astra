@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
     <div v-else class="row">
       <div class="col-lg-4">
-        <div class="card card-outline card-primary">
+        <div class="card">
           <div class="card-header">
             <h3 class="card-title">Election</h3>
           </div>
@@ -280,7 +280,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="bootstrap.status === 'tallied' && summary" class="card card-outline card-success">
+        <div v-if="bootstrap.status === 'tallied' && summary" class="card">
           <div class="card-header">
             <h3 class="card-title">Tally summary</h3>
           </div>
@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="card card-outline card-secondary" data-election-audit-verification>
+        <div class="card" data-election-audit-verification>
           <div class="card-header">
             <h3 class="card-title">Verify this election</h3>
           </div>
@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="col-lg-8">
-        <div class="card card-outline card-info">
+        <div class="card">
           <div class="card-header">
             <h3 class="card-title">Timeline</h3>
           </div>

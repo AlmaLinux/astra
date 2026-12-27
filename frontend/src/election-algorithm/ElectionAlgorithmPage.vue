@@ -24,7 +24,7 @@ const isRetired = computed(() => props.bootstrap.version !== props.bootstrap.ver
   <div data-election-algorithm-vue-root>
     <div class="row justify-content-center">
       <div class="col-md-10 col-lg-9">
-        <div class="card card-outline card-info">
+        <div class="card">
           <div class="card-header">
             <h3 class="card-title">{{ bootstrap.name }}, version {{ bootstrap.version }}</h3>
           </div>

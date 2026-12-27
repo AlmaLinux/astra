@@ -219,7 +219,7 @@ onBeforeUnmount(() => {
 
     <template v-else-if="election">
       <div data-election-detail-status-card>
-        <div class="card card-outline card-primary">
+        <div class="card">
           <div class="card-body">
             <dl class="row mb-0">
               <dt class="col-sm-4">Status</dt>
@@ -269,7 +269,7 @@ onBeforeUnmount(() => {
 
       <Teleport to="[data-election-detail-wide-sections]">
         <div v-if="election.status === 'tallied'" class="col-12">
-          <div class="card card-success">
+          <div class="card">
             <div class="card-header">
               <h3 class="card-title">Results</h3>
             </div>
@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="turnoutChartPayload(election).labels.length > 0" class="col-12">
-          <div class="card card-outline card-secondary">
+          <div class="card" data-election-participation-card>
             <div class="card-header">
               <h3 class="card-title">Participation{{ election.status === "open" ? " so far" : "" }}</h3>
             </div>
@@ -315,7 +315,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="col-12">
-          <div class="card card-outline card-success">
+          <div class="card" data-election-candidates-card>
             <div class="card-header">
               <h3 class="card-title">Candidates</h3>
             </div>
@@ -324,48 +324,46 @@ onBeforeUnmount(() => {
               <div v-else-if="candidatesLoading" class="text-muted">Loading candidates...</div>
               <div v-else class="row">
                 <div v-for="candidate in candidateRows" :key="candidate.id" class="col-12 col-md-6 col-xl-6 mb-3">
-                  <div class="card card-primary h-100">
-                    <div class="card-header">
-                      <h3 class="card-title mb-0">
-                        <UserNameLink :username="candidate.username" :full-name="candidate.full_name" :href="userProfileUrl(candidate.username)" />
-                      </h3>
-                    </div>
-                    <div class="card-body">
-                      <div v-if="candidate.avatar_url" style="float:left; margin-right:1rem; margin-bottom:0.5rem;">
-                        <img
-                          :src="candidate.avatar_url"
-                          class="rounded-circle"
-                          style="width:120px;height:120px;object-fit:cover;"
-                          alt="Avatar"
-                          :title="candidate.full_name"
-                        >
+                  <div class="card h-100" data-candidate-card>
+                    <div class="card-body d-flex align-items-start gap-3">
+                      <img
+                        v-if="candidate.avatar_url"
+                        :src="candidate.avatar_url"
+                        class="rounded-circle flex-shrink-0"
+                        style="width:64px;height:64px;object-fit:cover;"
+                        alt="Avatar"
+                        :title="candidate.full_name"
+                      >
+                      <div class="text-break" style="min-width: 0;">
+                        <h5 class="fw-bold mb-1" data-candidate-name>
+                          <UserNameLink :username="candidate.username" :full-name="candidate.full_name" :href="userProfileUrl(candidate.username)" />
+                        </h5>
+                        <p v-if="candidate.description" class="mb-1">
+                          <template v-for="(line, index) in descriptionLines(candidate.description)" :key="`${candidate.id}-${index}`">
+                            <br v-if="index > 0">
+                            {{ line }}
+                          </template>
+                        </p>
+
+                        <p v-if="candidate.url" class="mb-1">
+                          <ExternalLink :url="candidate.url" new-tab />
+                        </p>
+
+                        <p class="small text-muted mb-0" data-candidate-nominator>
+                          Nominated by <template v-if="candidate.nominator_kind === 'organization'">{{ candidate.nominator_name || candidate.nominated_by }}</template><UserNameLink
+                            v-else-if="candidate.nominated_by"
+                            :username="candidate.nominated_by"
+                            :full-name="candidate.nominator_name"
+                            :href="userProfileUrl(candidate.nominated_by)"
+                          />
+                        </p>
                       </div>
-                      <p v-if="candidate.description" class="mb-2">
-                        <template v-for="(line, index) in descriptionLines(candidate.description)" :key="`${candidate.id}-${index}`">
-                          <br v-if="index > 0">
-                          {{ line }}
-                        </template>
-                      </p>
-
-                      <p v-if="candidate.url" class="mb-2">
-                        <ExternalLink :url="candidate.url" new-tab />
-                      </p>
-
-                      <hr class="candidate-card-divider" />
-                      <p class="mb-0" data-candidate-nominator>
-                        <strong>Nominated by:</strong> <template v-if="candidate.nominator_kind === 'organization'">{{ candidate.nominator_name || candidate.nominated_by }}</template><UserNameLink
-                          v-else-if="candidate.nominated_by"
-                          :username="candidate.nominated_by"
-                          :full-name="candidate.nominator_name"
-                          :href="userProfileUrl(candidate.nominated_by)"
-                        />
-                      </p>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div v-if="election.exclusion_groups.length > 0" class="card card-outline card-danger mt-3">
+              <div v-if="election.exclusion_groups.length > 0" class="card mt-3">
                 <div class="card-body">
                   <p v-for="group in election.exclusion_groups" :key="group.name" class="mb-2">{{ exclusionGroupMessage(group) }}</p>
                 </div>
@@ -381,9 +379,3 @@ onBeforeUnmount(() => {
     </template>
   </div>
 </template>
-
-<style scoped>
-.candidate-card-divider {
-  clear: both;
-}
-</style>

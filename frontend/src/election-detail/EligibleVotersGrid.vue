@@ -216,7 +216,7 @@ onMounted(async () => {
   <div data-election-eligible-voters-vue-root>
     <div class="row">
       <div class="col-12">
-        <div class="card card-outline card-primary collapsed-card election-voter-card election-collapsible-card">
+        <div id="eligible-voters-card" class="card collapsed-card election-voter-card election-collapsible-card">
           <div class="card-header">
             <h3 class="card-title">Eligible voters</h3>
 
@@ -269,7 +269,7 @@ onMounted(async () => {
 
     <div class="row">
       <div class="col-12">
-        <div id="ineligible-voters-card" class="card card-outline card-warning collapsed-card election-voter-card election-collapsible-card">
+        <div id="ineligible-voters-card" class="card collapsed-card election-voter-card election-collapsible-card">
           <div class="card-header">
             <h3 class="card-title">Ineligible voters</h3>
 

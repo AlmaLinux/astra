@@ -472,7 +472,7 @@ onMounted(async () => {
 
       <div class="row">
         <div class="col-lg-9">
-          <div class="card card-outline card-primary">
+          <div class="card">
             <div class="card-header d-flex align-items-center">
               <h3 class="card-title mb-0">Election details</h3>
               <span class="badge text-bg-warning ms-auto">draft</span>
@@ -541,7 +541,7 @@ onMounted(async () => {
         </div>
 
         <div class="col-lg-3">
-          <div class="card card-outline card-secondary">
+          <div class="card">
             <div class="card-body">
               <button type="submit" class="btn btn-primary w-100" title="Save changes as a draft" :disabled="saving">Save Draft</button>
 
@@ -574,7 +574,7 @@ onMounted(async () => {
 
       <div class="row">
         <div class="col-lg-12">
-          <div class="card card-outline card-warning">
+          <div class="card">
             <div class="card-header">
               <h3 class="card-title">Candidates &amp; exclusion groups</h3>
             </div>
