@@ -69,6 +69,19 @@ async function signRequiredAgreement(page: Page): Promise<void> {
   await logoutViaForm(page);
 }
 
+// As a user on a phone, I can read the required agreement's name inside the group's information card.
+test("groups-detail-agreement-badge-stays-inside-its-card-on-a-phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, VIEWER.username, VIEWER.password);
+  await page.goto(`/group/${GROUPS.detailFocus}/`);
+
+  const card = cardByHeading(page, "Group info");
+  const badge = card.locator(".badge", { hasText: REQUIRED_AGREEMENT });
+  await expect(badge).toBeVisible();
+  const [cardBox, badgeBox] = [await card.boundingBox(), await badge.boundingBox()];
+  expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
+});
+
 // As a sponsor/team lead, I can inspect management controls, searchable select2 pickers, and agreement prerequisites before taking action.
 test("groups-detail-team-membership-controls expose select2 member and group pickers with agreement prerequisites", async ({ page }) => {
   await loginViaForm(page, SPONSOR.username, SPONSOR.password);

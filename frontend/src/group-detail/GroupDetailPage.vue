@@ -548,10 +548,11 @@ function confirmModalBody(): string {
 
               <li v-if="groupInfo.required_agreements.length" class="list-group-item d-flex justify-content-between">
                 <strong class="profile-attr-label" title="Required agreements"><i class="fas fa-file-signature"></i> Agreements</strong>
-                <div class="profile-attr-value text-end">
+                <!-- A badge never wraps by itself, and agreement names are long for a phone. -->
+                <div class="profile-attr-value text-end" style="min-width: 0;">
                   <div v-for="a in groupInfo.required_agreements" :key="a.cn" class="mb-1">
-                    <span v-if="a.signed" class="badge text-bg-success">{{ a.cn }} (Signed)</span>
-                    <a v-else :href="agreementDetailHref(a.cn)" class="badge text-bg-warning">{{ a.cn }} (Unsigned)</a>
+                    <span v-if="a.signed" class="badge text-bg-success text-wrap text-break">{{ a.cn }} (Signed)</span>
+                    <a v-else :href="agreementDetailHref(a.cn)" class="badge text-bg-warning text-wrap text-break">{{ a.cn }} (Unsigned)</a>
                   </div>
                   <div class="small text-muted mt-1">
                     Sign agreements in <a :href="bootstrap.agreementsListUrl">Settings → Agreements</a>.
