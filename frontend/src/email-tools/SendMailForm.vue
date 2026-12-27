@@ -421,7 +421,7 @@ onBeforeUnmount(cancelScheduledLoad);
 
       <div class="row">
         <div class="col-lg-12">
-          <div class="card card-outline card-primary">
+          <div class="card">
             <div class="card-header">
               <h3 class="card-title">Recipients</h3>
             </div>
