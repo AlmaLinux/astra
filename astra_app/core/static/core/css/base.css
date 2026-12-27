@@ -663,7 +663,8 @@ a:not(.alx-status-badge):hover {
 /* Focus border is a final property (no variable): --alx-primary-text stays legible in both modes. */
 .form-control:focus,
 .form-select:focus,
-.form-check-input:focus {
+/* Bootstrap gives a wrong checkbox no focus border of its own, so this one would paint over it. */
+.form-check-input:focus:not(.is-invalid) {
   border-color: var(--alx-primary-text);
 }
 

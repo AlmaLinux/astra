@@ -136,3 +136,17 @@ test("public-auth-register-activate can choose a password and activate the stage
 
   await loginViaForm(page, "signup-activate-01", ACTIVATED_PASSWORD);
 });
+// Submitting focuses the first wrong control; the focus colour must not paint over its invalid one.
+test("public-auth-register keeps a focused wrong checkbox marked as wrong", async ({ page }) => {
+  await page.goto("/register/");
+  await page.getByLabel("Username").fill("signup-focus-01");
+  await page.getByLabel("First name").fill("Sign");
+  await page.getByLabel("Last name").fill("Up");
+  await page.getByLabel("Email address").fill("signup-focus-01@example.test");
+  await page.getByRole("button", { name: "Register", exact: true }).click();
+
+  const checkbox = page.getByLabel(/I am over 16 years old/);
+  await expect(checkbox).toBeFocused();
+  const labelColour = await page.locator(".form-check-label").evaluate((label) => getComputedStyle(label).color);
+  await expect(checkbox).toHaveCSS("border-top-color", labelColour);
+});
