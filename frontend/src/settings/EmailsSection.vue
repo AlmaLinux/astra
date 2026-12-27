@@ -3,7 +3,7 @@ import { computed } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import { fieldAttrs } from "../shared/serverForm";
-import { fieldsByName, invalidFieldClass } from "./fields";
+import { invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
@@ -18,8 +18,12 @@ const fieldLabels: Record<string, string> = {
   mail: "Email address",
   fasRHBZEmail: "Red Hat Bugzilla email",
 };
+const fieldHelpTexts: Record<string, string> = {
+  mail: "We send account and membership notices here.",
+  fasRHBZEmail: "Only needed if your Bugzilla account uses another address.",
+};
 
-const emailsFields = computed(() => fieldsByName(emails.data.form));
+const pendingByField = computed(() => Object.fromEntries(emails.data.pending.map((entry) => [entry.attr, entry])));
 </script>
 
 <template>
@@ -33,14 +37,18 @@ const emailsFields = computed(() => fieldsByName(emails.data.form));
           <p class="mb-0">Please update your email address to a working one below.</p>
         </div>
         <FormAlerts :form="emails.data.form" :labels="fieldLabels" />
-        <FormField v-if="emailsFields.mail" :field="emailsFields.mail" :label="fieldLabels.mail">
-          <input :id="emailsFields.mail.id" v-model="emailsFields.mail.value" name="mail" type="email" :class="invalidFieldClass(emailsFields.mail)" v-bind="fieldAttrs(emailsFields.mail)">
-        </FormField>
-        <FormField v-if="emailsFields.fasRHBZEmail" :field="emailsFields.fasRHBZEmail" :label="fieldLabels.fasRHBZEmail">
-          <input :id="emailsFields.fasRHBZEmail.id" v-model="emailsFields.fasRHBZEmail.value" name="fasRHBZEmail" type="email" :class="invalidFieldClass(emailsFields.fasRHBZEmail)" v-bind="fieldAttrs(emailsFields.fasRHBZEmail)">
-        </FormField>
+        <template v-for="field in emails.data.form.fields" :key="field.name">
+          <FormField :field="field" :label="fieldLabels[field.name]" :help-text="fieldHelpTexts[field.name]">
+            <input :id="field.id" v-model="field.value" :name="field.name" type="email" :class="invalidFieldClass(field)" v-bind="fieldAttrs(field)">
+          </FormField>
+          <div v-if="pendingByField[field.name]" class="alert alert-warning text-break" :data-pending-email="field.name">
+            <strong>Confirm {{ pendingByField[field.name].address }}</strong><br>
+            We sent a link to that address.
+            <template v-if="pendingByField[field.name].current">Until you open it, we keep using {{ pendingByField[field.name].current }}.</template>
+          </div>
+        </template>
         <template #footer>
-          <button type="submit" class="btn btn-primary" title="Save email settings" :disabled="submitting">Save</button>
+          <button type="submit" class="btn btn-primary" title="Save email addresses" :disabled="submitting">Save email addresses</button>
         </template>
       </SettingsCard>
     </form>

@@ -88,7 +88,7 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         )
 
     def _settings_detail(self, tab: str) -> dict[str, object]:
-        request = self.factory.get(reverse("api-settings-detail"), {"tab": tab})
+        request = request_with_session(self.factory.get(reverse("api-settings-detail"), {"tab": tab}))
         request.user = self._auth_user("alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._fake_freeipa_user()):
             response = settings_detail_api(request)

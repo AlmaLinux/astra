@@ -35,7 +35,7 @@ class AgreementsSelfServiceTests(TestCase):
         return SimpleNamespace(is_authenticated=True, get_username=lambda: username)
 
     def _settings_detail_request(self, query: str) -> HttpRequest:
-        request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
+        request = request_with_session(RequestFactory().get(f"{reverse('api-settings-detail')}{query}"))
         request.user = self._auth_user("alice")
         return request
 
@@ -396,7 +396,7 @@ class AgreementsSelfServiceTests(TestCase):
     def test_settings_agreement_detail_and_sign_post_use_shared_signed_state(self):
         self._packagers_is_a_fas_group()
         factory = RequestFactory()
-        detail_request = factory.get("/api/v1/settings/detail?tab=agreements&agreement=cla")
+        detail_request = request_with_session(factory.get("/api/v1/settings/detail?tab=agreements&agreement=cla"))
         detail_request.user = self._auth_user("alice")
 
         post_request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})

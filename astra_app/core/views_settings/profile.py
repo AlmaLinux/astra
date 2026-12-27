@@ -39,7 +39,11 @@ from core.views_settings._helpers import (
     _skipped_field_names,
     _update_failed_response,
 )
-from core.views_settings.email_validation import _send_email_validation_email
+from core.views_settings.email_validation import (
+    _send_email_validation_email,
+    forget_pending_email,
+    remember_pending_email,
+)
 from core.views_utils import get_username, json_error, json_post_only
 
 logger = logging.getLogger(__name__)
@@ -492,11 +496,16 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
             skipped, applied = _update_user_attrs(
                 username, direct_updates=direct_updates, setattrs=setattrs, delattrs=delattrs,
             )
+            if "o_mail" in direct_updates:
+                forget_pending_email(request.session, "mail")
+            if setattrs or delattrs:
+                forget_pending_email(request.session, "fasRHBZEmail")
         # New addresses only reach FreeIPA once their owner follows the emailed validation link.
         for attr, address in pending_validations:
             _send_email_validation_email(
                 username=username, name=fu.full_name, attr=attr, email_to_validate=address,
             )
+            remember_pending_email(request.session, username=username, attr=attr, address=address)
     except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error
         return _update_failed_response(error, label="email settings", username=username)
 

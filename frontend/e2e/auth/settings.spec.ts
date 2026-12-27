@@ -135,6 +135,22 @@ test("settings-emails exposes both address fields and supports primary confirm p
   await expect(page).toHaveURL(/tab=emails/);
 });
 
+// As a user who asked for a new address, I still see that it waits for its link after a reload.
+test("settings-emails keeps showing an address that waits for its link", async ({ page }) => {
+  const actor = authResetState.actors.regular09;
+
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_emails);
+  await page.getByLabel(/^Email address/).fill("waiting-regular09@example.test");
+  await page.getByRole("button", { name: "Save email addresses" }).click();
+
+  const pending = page.locator('[data-pending-email="mail"]');
+  await expect(pending).toContainText("Confirm waiting-regular09@example.test");
+  await page.reload();
+  await expect(pending).toContainText("Until you open it, we keep using regular09@example.test.");
+  await expect(page.getByLabel(/^Email address/)).toHaveValue("regular09@example.test");
+});
+
 // As a user, I can manage keys.
 test("settings-keys lists the GPG and SSH keys as editable rows", async ({ page }) => {
   const actor = authResetState.actors.regular09;

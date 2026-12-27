@@ -6,6 +6,8 @@ from unittest.mock import patch
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 
+from core.tests.utils_test_data import request_with_session
+
 
 class UnifiedSettingsTests(TestCase):
     @override
@@ -39,7 +41,7 @@ class UnifiedSettingsTests(TestCase):
     def _settings_detail(self, query: str, fake_user: SimpleNamespace) -> dict[str, object]:
         from core.views_settings.shell import settings_detail_api
 
-        request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
+        request = request_with_session(RequestFactory().get(f"{reverse('api-settings-detail')}{query}"))
         request.user = self._auth_user("alice")
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=fake_user):
             response = settings_detail_api(request)

@@ -18,7 +18,7 @@ function buildPayload(): SettingsPayload {
     activeTab: "emails",
     tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
     profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "libravatar", avatarIsPrivate: false, highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, username: "alice", fullName: "Alice User" },
-    emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true },
+    emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true, pending: [] },
     keys: { form: form() },
     security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokenAction: { form: form([field("password", "password", { id: "id_password" }), field("otp", "text", { id: "id_otp" })]) }, otpTokens: [] },
     privacy: { form: form([field("fasIsPrivate", "checkbox", { attrs: { class: "form-check-input" }, checked: false })]), accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [], reasonRetentionDays: 30 },
@@ -34,7 +34,7 @@ const detailApiPayload = {
     form: apiForm(),
     chat_defaults: { mattermost_server: "chat.almalinux.org", mattermost_team: "almalinux", irc_server: "irc.libera.chat", matrix_server: "matrix.org" },
   },
-  emails: { form: apiForm(), email_is_blacklisted: false },
+  emails: { form: apiForm(), email_is_blacklisted: false, pending: [] as Array<{ attr: string; address: string }> },
   keys: { form: { is_bound: false, non_field_errors: [], fields: [] } },
   security: {
     using_otp: true,
@@ -1535,4 +1535,56 @@ describe("Agreements", () => {
     expect(postedBody(fetchMock).get("cn")).toBe("cla");
     expect(assign).toHaveBeenCalledWith(new URL("/membership/request/", originalLocation.origin).href);
   });
+});
+
+describe("Settings email addresses", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("says under the field which address is waiting and which one is used meanwhile", () => {
+    const wrapper = mountWith({
+      emails: {
+        ...buildPayload().emails,
+        pending: [
+          { attr: "mail", address: "<b>new</b>@example.test", current: "alice@example.org" },
+          { attr: "fasRHBZEmail", address: "bugs@example.test", current: "" },
+        ],
+      },
+    });
+
+    const mail = wrapper.get('[data-pending-email="mail"]');
+    expect(mail.get("strong").text()).toBe("Confirm <b>new</b>@example.test");
+    expect(mail.find("b").exists()).toBe(false);
+    expect(mail.text()).toContain("We sent a link to that address. Until you open it, we keep using alice@example.org.");
+    // There is no Bugzilla address in use to name.
+    const bugzilla = wrapper.get('[data-pending-email="fasRHBZEmail"]');
+    expect(bugzilla.text()).toContain("Confirm bugs@example.test");
+    expect(bugzilla.text()).not.toContain("keep using");
+  });
+
+  it("shows the waiting address as soon as the save that asked for it is reported", async () => {
+    const fetchMock = stubFetch([{ ok: true, changed: false, skipped_fields: [], validation_sent: true }]);
+    fetchMock.detail.emails = {
+      form: apiForm(apiField("mail", "email", "alice@example.org")),
+      email_is_blacklisted: false,
+      pending: [{ attr: "mail", address: "new@example.test" }],
+    };
+    const wrapper = mountWith({});
+
+    await wrapper.get('[data-settings-tab-pane="emails"] form').trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get('[data-pending-email="mail"]').text()).toContain("we keep using alice@example.org.");
+  });
+
+  it("explains both addresses", () => {
+    const emails = mountWith({}).get('[data-settings-tab-pane="emails"]');
+
+    expect(emails.text()).toContain("We send account and membership notices here.");
+    expect(emails.text()).toContain("Only needed if your Bugzilla account uses another address.");
+    expect(emails.get('button[type="submit"]').text()).toBe("Save email addresses");  });
 });

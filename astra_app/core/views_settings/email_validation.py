@@ -1,8 +1,12 @@
 import hashlib
 import logging
+import time
+from collections.abc import Mapping
+from typing import Final
 
 import requests
 from django.conf import settings
+from django.contrib.sessions.backends.base import SessionBase
 from django.core import signing
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -28,6 +32,44 @@ from core.views_utils import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Session slot for the addresses waiting for their link, by attribute. Only the signed link carries an
+# address otherwise, so Settings could not say that a change is under way.
+_PENDING_EMAILS_SESSION_KEY: Final[str] = "_pending_emails"
+
+
+def remember_pending_email(session: SessionBase, *, username: str, attr: str, address: str) -> None:
+    """Note that a validation mail for `address` was queued; a newer one for the attribute replaces it."""
+    session[_PENDING_EMAILS_SESSION_KEY] = {
+        **session.get(_PENDING_EMAILS_SESSION_KEY, {}),
+        attr: {"username": username, "address": address, "sent_at": time.time()},
+    }
+
+
+def forget_pending_email(session: SessionBase, attr: str) -> None:
+    """Drop the address waiting for `attr`, which another change has overtaken."""
+    pending = session.get(_PENDING_EMAILS_SESSION_KEY, {})
+    if attr in pending:
+        session[_PENDING_EMAILS_SESSION_KEY] = {key: entry for key, entry in pending.items() if key != attr}
+
+
+def pending_emails(session: SessionBase, *, username: str, current: Mapping[str, object]) -> list[dict[str, str]]:
+    """The addresses `username` is still waiting to confirm, given the `current` ones in FreeIPA.
+
+    The link may be opened in another browser, which leaves this session untouched, so an address
+    stops being pending by comparing it, and is then forgotten so that a later change cannot revive it.
+    """
+    pending = session.get(_PENDING_EMAILS_SESSION_KEY, {})
+    waiting = {
+        attr: entry
+        for attr, entry in pending.items()
+        if entry["username"] == username
+        and time.time() - entry["sent_at"] <= settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS
+        and entry["address"] != normalize_str(current.get(attr)).lower()
+    }
+    if waiting != pending:
+        session[_PENDING_EMAILS_SESSION_KEY] = waiting
+    return [{"attr": attr, "address": entry["address"]} for attr, entry in waiting.items()]
 
 
 def _send_email_validation_email(

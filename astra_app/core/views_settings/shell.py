@@ -48,6 +48,7 @@ from core.views_settings._helpers import (
     _settings_user,
 )
 from core.views_settings.avatar import _avatar_provider_code, _detect_avatar_provider
+from core.views_settings.email_validation import pending_emails
 from core.views_settings.profile import (
     _country_attr,
     _emails_initial,
@@ -184,6 +185,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
         "emails": {
             "form": _serialize_settings_form(form=EmailsForm(initial=_emails_initial(data))),
             "email_is_blacklisted": email_is_blacklisted,
+            "pending": pending_emails(request.session, username=username, current=_emails_initial(data)),
         },
         "keys": {"form": _serialize_settings_form(form=KeysForm(initial=_keys_initial(data)))},
         "security": {

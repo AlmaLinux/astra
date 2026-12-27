@@ -87,7 +87,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         return request
 
     def _settings_detail(self, fake_user: SimpleNamespace, query: str = "") -> dict[str, object]:
-        request = RequestFactory().get(f"{reverse('api-settings-detail')}{query}")
+        request = request_with_session(RequestFactory().get(f"{reverse('api-settings-detail')}{query}"))
         request.user = self._auth_user("alice")
         with patch_freeipa_users(fake_user):
             response = settings_detail_api(request)

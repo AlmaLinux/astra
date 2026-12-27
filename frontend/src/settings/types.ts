@@ -81,6 +81,8 @@ export interface SettingsPayload {
   emails: {
     form: SettingsForm;
     emailIsBlacklisted: boolean;
+    // Addresses still waiting for their validation link; `current` is the one in use meanwhile.
+    pending: Array<{ attr: string; address: string; current: string }>;
   };
   keys: {
     form: SettingsForm;
@@ -175,7 +177,11 @@ interface SettingsApiPayload {
     username: string;
     full_name: string;
   };
-  emails: { form: SettingsFormApiPayload; email_is_blacklisted: boolean };
+  emails: {
+    form: SettingsFormApiPayload;
+    email_is_blacklisted: boolean;
+    pending: Array<{ attr: string; address: string }>;
+  };
   keys: { form: SettingsFormApiPayload };
   security: {
     using_otp: boolean;
@@ -217,6 +223,20 @@ interface SettingsApiPayload {
   };
 }
 
+function normalizeEmails(payload: SettingsApiPayload["emails"]): SettingsPayload["emails"] {
+  const form = normalizeForm(payload.form);
+  return {
+    form,
+    emailIsBlacklisted: Boolean(payload.email_is_blacklisted),
+    // Read now: the form's values change as the user types.
+    pending: payload.pending.map(({ attr, address }) => ({
+      attr,
+      address,
+      current: form.fields.find((field) => field.name === attr)?.value ?? "",
+    })),
+  };
+}
+
 function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
   const profileChatDefaults = payload.profile.chat_defaults;
   return {
@@ -237,10 +257,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
       username: payload.profile.username,
       fullName: payload.profile.full_name,
     },
-    emails: {
-      form: normalizeForm(payload.emails.form),
-      emailIsBlacklisted: Boolean(payload.emails.email_is_blacklisted),
-    },
+    emails: normalizeEmails(payload.emails),
     keys: { form: normalizeForm(payload.keys.form) },
     security: {
       usingOtp: Boolean(payload.security.using_otp),
