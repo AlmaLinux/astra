@@ -181,6 +181,36 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
             response = settings_otp_confirm_api(request)
         return response, service_client.return_value
 
+    @override_settings(**FREEIPA_TEST_SETTINGS)
+    def test_otp_add_api_rejects_a_token_name_too_long_for_a_qr_code_on_the_field(self):
+        max_length = OTPAddForm.base_fields["description"].max_length
+        self.assertIsNotNone(max_length)
+        for length in (max_length + 1, 3000):
+            with self.subTest(length=length):
+                request = self._post({"add-description": "x" * length, "add-password": "pw"})
+                with patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth_client:
+                    response = settings_otp_add_api(request)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(list(self._json(response)["errors"]), ["description"])
+                reauth_client.assert_not_called()
+
+    def test_otp_add_api_fits_the_longest_token_name_and_issuer_in_a_qr_code(self):
+        # An emoji is 12 characters once percent-encoded, and the username is in the link twice.
+        username = "u" * 255
+        name = "\U0001f511" * OTPAddForm.base_fields["description"].max_length
+        request = self._post({"add-description": name, "add-password": "pw"})
+        request.user = self._auth_user(username)
+
+        with (
+            override_settings(**FREEIPA_TEST_SETTINGS | {"FREEIPA_HOST": f"ipa.{'a' * 60}.org"}),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True),
+        ):
+            response = settings_otp_add_api(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self._json(response)["otp_qr_png_b64"])
+
     @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)
     def test_otp_confirm_api_creates_token_from_the_server_issued_secret(self):
         add_request, secret = self._enrol("my phone")

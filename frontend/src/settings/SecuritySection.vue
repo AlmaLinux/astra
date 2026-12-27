@@ -179,7 +179,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
       <TwoFactorWarning v-if="turnsOnTwoFactor" />
       <form novalidate @submit.prevent="addOtpToken($event, security.data.otpAdd.form)">
         <FormField :field="findField(security.data.otpAdd.form, 'description')" :label="fieldLabels.description" help-text="Optional: helps you identify this token.">
-          <input :id="findField(security.data.otpAdd.form, 'description')?.id || 'id_add-description'" name="add-description" type="text" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'description'))">
+          <input :id="findField(security.data.otpAdd.form, 'description')?.id || 'id_add-description'" name="add-description" type="text" :maxlength="findField(security.data.otpAdd.form, 'description')?.attrs.maxlength" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'description'))">
         </FormField>
         <FormField :field="findField(security.data.otpAdd.form, 'password')" label="Enter your current password" help-text="Please reauthenticate so we know it is you.">
           <input :id="findField(security.data.otpAdd.form, 'password')?.id || 'id_add-password'" name="add-password" type="password" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'password'))">

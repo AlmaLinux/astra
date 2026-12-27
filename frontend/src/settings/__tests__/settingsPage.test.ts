@@ -1637,6 +1637,23 @@ describe("Settings two-factor setup", () => {
     expect(modal.text()).not.toContain(warning);
   });
 
+  it("limits the token name as the server does and shows its error there", async () => {
+    stubFetch([{ ok: false, errors: { description: ["Ensure this value is short enough."] } }, 400]);
+    const security = buildPayload().security;
+    security.otpAdd.form.fields[0].attrs.maxlength = "100";
+    const wrapper = mountWith({ activeTab: "security", security });
+    await wrapper.get('button[title="Add a new OTP token"]').trigger("click");
+    const input = wrapper.get('#add-token-modal input[name="add-description"]');
+
+    expect(input.attributes("maxlength")).toBe("100");
+
+    await wrapper.get("#add-token-modal form").trigger("submit");
+    await flushPromises();
+
+    expect(input.classes()).toContain("is-invalid");
+    expect(wrapper.get("#add-token-modal .invalid-feedback").text()).toBe("Ensure this value is short enough.");
+  });
+
   it("copies the setup link without leaving it anywhere else", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });

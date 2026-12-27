@@ -506,6 +506,8 @@ class OTPAddForm(ReauthForm):
     description = forms.CharField(
         label="Token name",
         required=False,
+        # The setup link must fit a QR code (2331 bytes), and one character can take 12 there.
+        max_length=100,
         help_text="Optional: helps you identify this token.",
     )
     field_order = ["description"]
