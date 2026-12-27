@@ -89,6 +89,24 @@ describe("GlobalSearch", () => {
     expect(groupsOnly.attributes("aria-label")).toBe("Search groups");
   });
 
+  it("shortens the hint on a narrow screen, and follows the screen's width", async () => {
+    const listeners: Array<(event: { matches: boolean }) => void> = [];
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 767.98px)",
+      addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => listeners.push(listener),
+      removeEventListener: () => {},
+    }));
+    const input = mount(GlobalSearch, { props: { bootstrap } }).get("#global-search-input");
+
+    expect(input.attributes("placeholder")).toBe("Search");
+    expect(input.attributes("aria-label")).toBe("Search users, groups and organizations");
+
+    listeners.forEach((listener) => listener({ matches: false }));
+    await flushPromises();
+
+    expect(input.attributes("placeholder")).toBe("Search users, groups and organizations...");
+  });
+
   it("says what it did not find", async () => {
     stubSearchApi({ users: [], groups: [], orgs: [] });
     const wrapper = mount(GlobalSearch, { props: { bootstrap } });

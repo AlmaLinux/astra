@@ -19,6 +19,10 @@ const SITE_URL_TEMPLATES = {
   logo: "/static/core/images/almalinux-logo.svg",
 };
 
+// jsdom has no media queries: every test runs on a wide screen unless it stubs this itself.
+window.matchMedia = () =>
+  ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList;
+
 // jsdom does no layout; CodeMirror (the compose card's editors) only needs these to answer "nothing measurable".
 Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect = () => new DOMRect();

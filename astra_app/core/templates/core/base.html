@@ -37,7 +37,6 @@
 
 <body class="{% if request.user.is_authenticated %}sidebar-expand-lg sidebar-mini{% else %}public-auth{% endif %}">
 
-{% with current_url_name=request.resolver_match.url_name %}
 <div class="app-wrapper">
   {% if request.user.is_authenticated %}
     <nav class="app-header navbar navbar-expand alx-app-header" data-bs-theme="dark">
@@ -110,8 +109,8 @@
             <form method="post" action="{% url 'logout' %}" class="m-0">
               {% csrf_token %}
               <button type="submit" class="btn btn-link nav-link p-0" aria-label="Logout" title="Sign out of your account">
-                Logout
-                <i class="fas fa-sign-out-alt ms-1"></i>
+                <span class="d-none d-md-inline me-1">Logout</span>
+                <i class="fas fa-sign-out-alt" aria-hidden="true"></i>
               </button>
             </form>
           </li>
@@ -167,7 +166,7 @@
         <nav class="mt-2">
           <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" role="menu" data-accordion="false">
             <li class="nav-item">
-              <a href="{% url 'user-profile' request.user.get_username %}" class="nav-link {% if profile_nav_active %}active{% endif %}">
+              <a href="{% url 'user-profile' request.user.get_username %}" class="nav-link {% if nav_section == 'user-profile' %}active{% endif %}">
                 <i class="nav-icon fas fa-user"></i>
                 <p>My Profile</p>
               </a>
@@ -175,7 +174,7 @@
 
             {% if perms.astra.view_user_directory %}
               <li class="nav-item">
-                <a href="{% url 'users' %}" class="nav-link {% if current_url_name == 'users' %}active{% endif %}">
+                <a href="{% url 'users' %}" class="nav-link {% if nav_section == 'users' %}active{% endif %}">
                   <i class="nav-icon fas fa-address-book"></i>
                   <p>Users</p>
                 </a>
@@ -183,32 +182,29 @@
             {% endif %}
 
             <li class="nav-item">
-              <a href="{% url 'groups' %}" class="nav-link {% if current_url_name == 'groups' or current_url_name == 'group-detail' %}active{% endif %}">
+              <a href="{% url 'groups' %}" class="nav-link {% if nav_section == 'groups' %}active{% endif %}">
                 <i class="nav-icon fas fa-people-group"></i>
                 <p>Groups</p>
               </a>
             </li>
 
             <li class="nav-item">
-              <a href="{% url 'organizations' %}" class="nav-link {% if current_url_name == 'organizations' or current_url_name == 'organization-detail' or current_url_name == 'organization-edit' %}active{% endif %}">
+              <a href="{% url 'organizations' %}" class="nav-link {% if nav_section == 'organizations' %}active{% endif %}">
                 <i class="nav-icon fas fa-building"></i>
                 <p>Organizations</p>
               </a>
             </li>
 
             <li class="nav-item">
-              <a
-                href="{% url 'elections' %}"
-                class="nav-link {% if current_url_name == 'elections' or current_url_name == 'election-detail' or current_url_name == 'election-vote' %}active{% endif %}"
-              >
+              <a href="{% url 'elections' %}" class="nav-link {% if nav_section == 'elections' %}active{% endif %}">
                 <i class="nav-icon fas fa-vote-yea"></i>
                 <p>Elections</p>
               </a>
             </li>
 
             {% if membership_can_add or membership_can_view %}
-              <li class="nav-item {% if membership_nav_active %}menu-open{% endif %}">
-                <a href="#" class="nav-link {% if membership_nav_active %}active{% endif %}">
+              <li class="nav-item {% if nav_section == 'membership' %}menu-open{% endif %}">
+                <a href="#" class="nav-link {% if nav_section == 'membership' %}active{% endif %}">
                   <i class="nav-icon fas fa-users-gear"></i>
                   <p>
                     Membership Management
@@ -219,7 +215,7 @@
                 <ul class="nav nav-treeview">
                   {% if membership_can_add %}
                     <li class="nav-item">
-                      <a href="{% url 'membership-requests' %}" class="nav-link {% if current_url_name == 'membership-requests' %}active{% endif %}">
+                      <a href="{% url 'membership-requests' %}" class="nav-link {% if nav_entry == 'membership-requests' %}active{% endif %}">
                         <i class="nav-icon fas fa-user-check"></i>
                         <p class="d-flex align-items-start justify-content-between">
                           <span class="me-2">Requests</span>
@@ -235,7 +231,7 @@
                     </li>
 
                     <li class="nav-item">
-                      <a href="{% url 'account-invitations' %}" class="nav-link {% if current_url_name == 'account-invitations' or current_url_name == 'account-invitations-upload' %}active{% endif %}">
+                      <a href="{% url 'account-invitations' %}" class="nav-link {% if nav_entry == 'account-invitations' %}active{% endif %}">
                         <i class="nav-icon fas fa-user-plus"></i>
                         <p class="d-flex align-items-start justify-content-between">
                           <span class="me-2">Invitations</span>
@@ -248,7 +244,7 @@
                   {% endif %}
 
                   <li class="nav-item">
-                    <a href="{% url 'membership-sponsors' %}" class="nav-link {% if current_url_name == 'membership-sponsors' %}active{% endif %}">
+                    <a href="{% url 'membership-sponsors' %}" class="nav-link {% if nav_entry == 'membership-sponsors' %}active{% endif %}">
                       <i class="nav-icon fas fa-building"></i>
                       <p>Sponsors</p>
                     </a>
@@ -256,14 +252,14 @@
 
                   {% if membership_can_view %}
                     <li class="nav-item">
-                      <a href="{% url 'membership-audit-log' %}" class="nav-link {% if current_url_name == 'membership-audit-log' %}active{% endif %}">
+                      <a href="{% url 'membership-audit-log' %}" class="nav-link {% if nav_entry == 'membership-audit-log' %}active{% endif %}">
                         <i class="nav-icon fas fa-clipboard-list"></i>
                         <p>Audit Log</p>
                       </a>
                     </li>
 
                     <li class="nav-item">
-                      <a href="{% url 'membership-minutes' %}" class="nav-link {% if current_url_name == 'membership-minutes' %}active{% endif %}">
+                      <a href="{% url 'membership-minutes' %}" class="nav-link {% if nav_entry == 'membership-minutes' %}active{% endif %}">
                         <i class="nav-icon fas fa-file-lines"></i>
                         <p>Minutes Generator</p>
                       </a>
@@ -271,7 +267,7 @@
                   {% endif %}
 
                   <li class="nav-item">
-                    <a href="{% url 'membership-stats' %}" class="nav-link {% if current_url_name == 'membership-stats' %}active{% endif %}">
+                    <a href="{% url 'membership-stats' %}" class="nav-link {% if nav_entry == 'membership-stats' %}active{% endif %}">
                       <i class="nav-icon fas fa-chart-pie"></i>
                       <p>Statistics</p>
                     </a>
@@ -282,8 +278,8 @@
             {% endif %}
 
             {% if send_mail_can_add %}
-              <li class="nav-item {% if mail_nav_active %}menu-open{% endif %}">
-                <a href="#" class="nav-link {% if mail_nav_active %}active{% endif %}">
+              <li class="nav-item {% if nav_section == 'mail' %}menu-open{% endif %}">
+                <a href="#" class="nav-link {% if nav_section == 'mail' %}active{% endif %}">
                   <i class="nav-icon fas fa-envelope-open-text"></i>
                   <p>
                     Mail Tools
@@ -293,21 +289,21 @@
 
                 <ul class="nav nav-treeview">
                   <li class="nav-item">
-                    <a href="{% url 'send-mail' %}" class="nav-link {% if current_url_name == 'send-mail' %}active{% endif %}">
+                    <a href="{% url 'send-mail' %}" class="nav-link {% if nav_entry == 'send-mail' %}active{% endif %}">
                       <i class="nav-icon fas fa-envelope"></i>
                       <p>Send Mail</p>
                     </a>
                   </li>
 
                   <li class="nav-item">
-                    <a href="{% url 'email-templates' %}" class="nav-link {% if current_url_name == 'email-templates' or current_url_name == 'email-template-create' or current_url_name == 'email-template-edit' %}active{% endif %}">
+                    <a href="{% url 'email-templates' %}" class="nav-link {% if nav_entry == 'email-templates' %}active{% endif %}">
                       <i class="nav-icon fas fa-file-alt"></i>
                       <p>Templates</p>
                     </a>
                   </li>
 
                   <li class="nav-item">
-                    <a href="{% url 'email-images' %}" class="nav-link {% if current_url_name == 'email-images' %}active{% endif %}">
+                    <a href="{% url 'email-images' %}" class="nav-link {% if nav_entry == 'email-images' %}active{% endif %}">
                       <i class="nav-icon fas fa-images"></i>
                       <p>Images</p>
                     </a>
@@ -387,7 +383,6 @@
     </div>
   </footer>
 </div>
-{% endwith %}
 
 {% block scripts %}
 <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>

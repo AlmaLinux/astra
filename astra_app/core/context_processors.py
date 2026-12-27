@@ -89,26 +89,72 @@ def site_url_templates(_request) -> dict[str, object]:
     }
 
 
-_MEMBERSHIP_NAV_URLS = frozenset({
-    "membership-requests", "account-invitations", "account-invitations-upload",
-    "membership-audit-log",
-    "membership-stats", "membership-sponsors", "membership-minutes",
-})
+# Sidebar entry (the URL name it links to) -> the other pages found under it.
+_SIDEBAR_CHILD_URLS: dict[str, tuple[str, ...]] = {
+    "user-profile": ("settings", "settings-email-validate", "membership-request"),
+    "users": (),
+    "groups": ("group-detail", "group-edit"),
+    "organizations": (
+        "organization-create",
+        "organization-claim",
+        "organization-detail",
+        "organization-edit",
+        "organization-membership-request",
+    ),
+    "elections": (
+        "election-detail",
+        "election-vote",
+        "election-edit",
+        "election-audit-log",
+        "ballot-verify",
+        "elections-turnout-report",
+        "election-algorithm",
+        "election-algorithm-version",
+    ),
+    "membership-requests": (),
+    "account-invitations": ("account-invitations-upload",),
+    "membership-sponsors": (),
+    "membership-audit-log": (),
+    "membership-minutes": (),
+    "membership-stats": (),
+    "send-mail": (),
+    "email-templates": ("email-template-create", "email-template-edit"),
+    "email-images": (),
+}
+_SIDEBAR_ENTRY_BY_URL: dict[str, str] = {
+    url_name: entry for entry, children in _SIDEBAR_CHILD_URLS.items() for url_name in (entry, *children)
+}
 
-_MAIL_NAV_URLS = frozenset({
-    "email-templates", "email-template-create", "email-template-edit",
-    "send-mail", "email-images",
-})
+# Entries inside a collapsible menu -> that menu.
+_SIDEBAR_MENUS: dict[str, str] = {
+    **dict.fromkeys(
+        (
+            "membership-requests",
+            "account-invitations",
+            "membership-sponsors",
+            "membership-audit-log",
+            "membership-minutes",
+            "membership-stats",
+        ),
+        "membership",
+    ),
+    **dict.fromkeys(("send-mail", "email-templates", "email-images"), "mail"),
+}
 
 
-def sidebar_active_flags(request) -> dict[str, bool]:
-    """Pre-compute sidebar section active flags to avoid repeating URL checks in base.html."""
+def sidebar_active_flags(request) -> dict[str, str]:
+    """The sidebar entry to highlight (`nav_entry`) and its top-level item (`nav_section`)."""
     resolver_match = getattr(request, "resolver_match", None)
     url_name = resolver_match.url_name if resolver_match else ""
-    return {
+    if url_name == "membership-request-detail":
+        # One URL for both audiences. Decided by the menu the viewer sees, not by looking the request up.
+        sees_menu = membership_review_permissions(user=request.user)["membership_can_view"]
+        entry = "membership-requests" if sees_menu else "user-profile"
+    elif url_name == "user-profile" and normalize_freeipa_name(resolver_match.kwargs["username"]) != get_username(
+        request
+    ):
         # Other users' profiles share the URL name; only the viewer's own is "My Profile".
-        "profile_nav_active": url_name == "user-profile"
-        and normalize_freeipa_name(resolver_match.kwargs["username"]) == get_username(request),
-        "membership_nav_active": url_name in _MEMBERSHIP_NAV_URLS,
-        "mail_nav_active": url_name in _MAIL_NAV_URLS,
-    }
+        entry = ""
+    else:
+        entry = _SIDEBAR_ENTRY_BY_URL.get(url_name, "")
+    return {"nav_entry": entry, "nav_section": _SIDEBAR_MENUS.get(entry, entry)}

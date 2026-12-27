@@ -22,6 +22,14 @@ const input = ref<HTMLInputElement | null>(null);
 const { isLoading, run } = useLatestRequest();
 let debounceTimer: number | undefined;
 
+// Below Bootstrap's md the box is too narrow for the full hint; its accessible name keeps it.
+const narrowScreen = window.matchMedia("(max-width: 767.98px)");
+const isNarrow = ref(narrowScreen.matches);
+
+function onWidthChange(event: MediaQueryListEvent): void {
+  isNarrow.value = event.matches;
+}
+
 function hide(): void {
   open.value = false;
 }
@@ -76,8 +84,10 @@ function onDocumentKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   document.addEventListener("click", onDocumentClick);
   document.addEventListener("keydown", onDocumentKeydown);
+  narrowScreen.addEventListener("change", onWidthChange);
 });
 onBeforeUnmount(() => {
+  narrowScreen.removeEventListener("change", onWidthChange);
   window.clearTimeout(debounceTimer);
   document.removeEventListener("click", onDocumentClick);
   document.removeEventListener("keydown", onDocumentKeydown);
@@ -101,7 +111,7 @@ onBeforeUnmount(() => {
         class="form-control alx-navbar-search-input"
         type="search"
         name="q"
-        :placeholder="bootstrap.hasDirectoryAccess ? 'Search users, groups and organizations...' : 'Search groups...'"
+        :placeholder="isNarrow ? 'Search' : bootstrap.hasDirectoryAccess ? 'Search users, groups and organizations...' : 'Search groups...'"
         :aria-label="bootstrap.hasDirectoryAccess ? 'Search users, groups and organizations' : 'Search groups'"
         autocomplete="off"
         spellcheck="false"

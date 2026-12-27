@@ -53,6 +53,28 @@ test("shell-routes-users-search-and-static-links", async ({ page }) => {
   await expect(page).toHaveURL(/\/(coc|agreements)\//);
 });
 
+// As a phone user, I get a top bar that stays on one line, as tall as the sidebar's logo box.
+test("shell-routes-phone-header-is-one-line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, "regular01", "password");
+
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    const header = page.locator(".app-header");
+    // A committee member has the most to fit: the notification bell too.
+    await expect(header.getByLabel("Notifications", { exact: true })).toBeVisible();
+    await expect(header.getByPlaceholder("Search", { exact: true })).toBeVisible();
+
+    const logout = header.getByRole("button", { name: "Logout", exact: true });
+    await expect(logout).toHaveText("");
+    const headerBox = (await header.boundingBox())!;
+    const logoBox = (await page.locator(".sidebar-brand").boundingBox())!;
+    expect(headerBox.height, `top bar height at ${width}px`).toBe(logoBox.height);
+    const logoutBox = (await logout.boundingBox())!;
+    expect(logoutBox.x + logoutBox.width).toBeLessThanOrEqual(width);
+  }
+});
+
 // As a membership operator, I can use the notifications dropdown as a cross-page entry point.
 // As an authenticated user, I can use the sidebar and footer as navigational workflows rather than treating them as passive chrome.
 test("shell-routes-notifications-and-sidebar", async ({ page }) => {
