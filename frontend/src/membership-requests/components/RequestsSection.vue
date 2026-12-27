@@ -145,7 +145,7 @@ function hasDetails(row: MembershipRequestRow): boolean {
 </script>
 
 <template>
-  <section :aria-labelledby="headingId" :data-requests-section="scope">
+  <section :aria-labelledby="headingId" :aria-busy="isLoading" :data-requests-section="scope">
     <h2 :id="headingId" class="h5">{{ words.heading }} <span class="badge text-bg-secondary">{{ count }}</span></h2>
 
     <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
@@ -168,7 +168,9 @@ function hasDetails(row: MembershipRequestRow): boolean {
     </div>
     <div v-if="bulkError || validationError" class="small text-danger mb-2" role="alert">{{ bulkError || validationError }}</div>
 
-    <div v-if="error || isLoading || rows.length === 0" class="card">
+    <!-- Cards stay mounted through a reload, keeping open notes and typed text. A failed load
+         empties the rows. -->
+    <div v-if="error || rows.length === 0" class="card">
       <div class="card-body text-muted">
         <template v-if="error">{{ error }}</template>
         <template v-else-if="isLoading">{{ words.loading }}</template>
