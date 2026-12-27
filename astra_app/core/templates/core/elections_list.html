@@ -9,10 +9,10 @@
 {% endblock %}
 
 {% block header %}
-  <div class="d-flex align-items-center justify-content-between">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h1 class="m-0">Elections</h1>
     {% if can_manage_elections %}
-      <div class="btn-group">
+      <div class="d-flex gap-2">
         <a class="btn btn-outline-secondary" href="{% url 'elections-turnout-report' %}" title="View turnout metrics across elections">Turnout report</a>
         <a class="btn btn-primary" href="{% url 'election-edit' 0 %}" title="Create a new election">New election</a>
       </div>

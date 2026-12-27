@@ -403,7 +403,8 @@ onMounted(async () => {
               <p class="text-muted small mt-3 mb-2">You can vote again until voting closes. Only your latest ballot counts.</p>
 
               <details>
-                <summary class="small link-primary">Type the ranking instead</summary>
+                <!-- The colour links have in both themes; .link-primary stays dark blue on the dark page. -->
+                <summary class="small" style="color: var(--bs-link-color)">Type the ranking instead</summary>
                 <p class="text-muted mt-2 mb-2">If you can't use the ranking UI, enter usernames as comma-separated values (first choice first).</p>
                 <input v-model="rankingUsernameFallback" class="form-control" type="text" name="ranking_usernames" placeholder="e.g. alice,bob,charlie" />
               </details>

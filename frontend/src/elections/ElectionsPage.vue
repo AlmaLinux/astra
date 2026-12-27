@@ -86,7 +86,7 @@ function badge(row: ElectionListItem): { label: string; class: string } {
         <div class="card-header">
           <h3 class="card-title">{{ card.title }}</h3>
 
-          <div v-if="card.title === 'Drafts'" class="card-tools small text-muted">Only election managers see these</div>
+          <div v-if="card.title === 'Drafts'" class="card-tools me-0 small text-muted">Only election managers see these</div>
           <div v-if="card.title === 'Past elections'" class="card-tools">
             <button type="button" class="btn btn-tool" data-lte-toggle="card-collapse" title="Show or hide past elections">
               <i data-lte-icon="expand" class="fas fa-plus"></i>
@@ -103,7 +103,7 @@ function badge(row: ElectionListItem): { label: string; class: string } {
               :href="electionHref(election)"
             >
               <div>
-                <div class="fw-bold">{{ election.name }}</div>
+                <div class="fw-bold text-body">{{ election.name }}</div>
                 <div class="text-muted small">{{ dateLine(election) }}</div>
               </div>
               <span class="badge" :class="badge(election).class">{{ badge(election).label }}</span>
