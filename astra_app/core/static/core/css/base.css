@@ -847,36 +847,37 @@ a:not(.alx-status-badge):hover {
   font-family: var(--bs-font-monospace);
 }
 
-/* Membership request action buttons.
-   The list view has a constrained column width, so we explicitly form a 2x2 grid
-   when the container is narrow; the request detail view stays single-row. */
+/* Membership request action buttons: the queue's cards wrap them, the request detail page
+   keeps them in one row. */
 .membership-request-actions {
   display: flex;
   gap: 0.5rem;
 }
 
-.membership-request-actions--list {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: flex-start;
-  container-type: inline-size;
+/* Membership request queue cards. */
+.membership-request-card > .card-header::after,
+.membership-request-card > .card-body::after {
+  /* AdminLTE's clearfix would become an extra flex or grid item. */
+  content: none;
 }
 
-@container (max-width: 360px) {
-  .membership-request-actions--list > .btn {
-    flex: 0 0 calc(50% - 0.25rem);
-  }
+/* Below this width the actions wrap under the name instead of squeezing it. */
+.membership-request-card-title {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 
-@supports not (container-type: inline-size) {
-  .membership-request-actions--list > .btn {
-    flex: 0 0 calc(50% - 0.25rem);
-  }
+/* Answers beside the committee notes, 3:2; stacked on narrow screens. */
+.membership-request-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
 }
 
-@media (max-width: 575.98px) {
-  .membership-request-actions--list > .btn {
-    flex: 0 0 calc(50% - 0.25rem);
+@media (min-width: 992px) {
+  .membership-request-card-body {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
 

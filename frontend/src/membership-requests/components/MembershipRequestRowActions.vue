@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
 import { fillUrlTemplate } from "../../shared/urlTemplates";
 import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap } from "../types";
@@ -17,6 +17,14 @@ const emit = defineEmits<{
 const requester = computed(() => {
   return membershipRequestTargetContext(props.row.target);
 });
+
+const menuToggle = ref<HTMLButtonElement | null>(null);
+
+function ignoreRequest(): void {
+  // The dialog gives focus back to what had it, and the menu's item is hidden by then.
+  menuToggle.value?.focus();
+  openAction("ignore", props.bootstrap.ignoreTemplate);
+}
 
 function actionUrl(template: string): string {
   return fillUrlTemplate(template, "__request_id__", props.row.request_id);
@@ -42,7 +50,7 @@ function openAction(
 </script>
 
 <template>
-  <div class="membership-request-actions membership-request-actions--list d-flex justify-content-end flex-wrap">
+  <div class="membership-request-actions flex-wrap justify-content-end">
     <button
       v-if="row.status === 'pending'"
       type="button"
@@ -61,7 +69,7 @@ function openAction(
     >Approve</button>
     <button
       type="button"
-      class="btn btn-sm btn-danger"
+      class="btn btn-sm btn-outline-danger"
       title="Reject this request"
       aria-label="Reject"
       @click="openAction('reject', bootstrap.rejectTemplate, true)"
@@ -71,15 +79,22 @@ function openAction(
       type="button"
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"
-      aria-label="Request for Information"
+      aria-label="Ask for info"
       @click="openAction('rfi', bootstrap.requestInfoTemplate, true)"
-    >RFI</button>
-    <button
-      type="button"
-      class="btn btn-sm btn-outline-secondary"
-      title="Ignore this request"
-      aria-label="Ignore"
-      @click="openAction('ignore', bootstrap.ignoreTemplate)"
-    >Ignore</button>
+    >Ask for info</button>
+    <div class="dropdown">
+      <button
+        ref="menuToggle"
+        type="button"
+        class="btn btn-sm btn-outline-secondary"
+        data-bs-toggle="dropdown"
+        aria-expanded="false"
+        title="More actions"
+        :aria-label="`More actions for request #${row.request_id}`"
+      ><i class="fas fa-ellipsis-h" aria-hidden="true"></i></button>
+      <div class="dropdown-menu dropdown-menu-end">
+        <button type="button" class="dropdown-item" title="Ignore this request" @click="ignoreRequest">Ignore</button>
+      </div>
+    </div>
   </div>
 </template>

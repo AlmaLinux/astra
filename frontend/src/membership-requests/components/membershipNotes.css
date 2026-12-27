@@ -21,20 +21,14 @@
 }
 
 [data-membership-notes-container] .membership-notes-title {
-  min-width: 0;
   /* Bootstrap 5's .small loses to AdminLTE's .card-title size; keep the compact header. */
   font-size: .875rem;
 }
 
-/* A zero base width keeps the truncated title from setting the width of a table column the
-   card sits in; it still grows into whatever room the header has. */
+/* The title takes the room the counts leave, and wraps rather than being cut. */
 [data-membership-notes-container] .membership-notes-header-compact .membership-notes-title {
   margin: 0;
   flex: 1 1 0;
-  width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 [data-membership-notes-container] .membership-notes-header-compact .card-tools {

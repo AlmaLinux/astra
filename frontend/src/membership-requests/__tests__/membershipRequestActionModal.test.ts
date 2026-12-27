@@ -24,7 +24,7 @@ describe("MembershipRequestActionModal", () => {
     const preset = wrapper.get("#membership-request-action-preset");
     const textarea = wrapper.get("#membership-request-action-text");
 
-    expect(wrapper.text()).toContain("RFI unanswered");
+    expect(wrapper.text()).toContain("No answer to our question");
     expect(wrapper.text()).toContain("Embargoed country");
     expect(wrapper.get("label[for='membership-request-action-preset']").text()).toBe("Quick responses");
     expect(wrapper.find("label[for='membership-request-action-text']").exists()).toBe(true);
@@ -206,8 +206,18 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("close")).toBeUndefined();
   });
 
-  it("labels the custom-email option for approvals and RFIs", () => {
-    for (const [actionKind, label] of [["approve", "Approve with custom email"], ["rfi", "Send RFI with custom email"]] as const) {
+  it("words the request for information as a question to the applicant", () => {
+    const wrapper = mount(MembershipRequestActionModal, {
+      props: { action: { ...rejectAction, actionKind: "rfi" } },
+    });
+
+    expect(wrapper.get("label[for='membership-request-action-text']").text()).toContain("Your question:");
+    expect(wrapper.text()).toContain("This text will be sent by email, and the request will be put on hold.");
+    expect(wrapper.text()).not.toContain("RFI");
+  });
+
+  it("labels the custom-email option for approvals and questions", () => {
+    for (const [actionKind, label] of [["approve", "Approve with custom email"], ["rfi", "Send question with custom email"]] as const) {
       const wrapper = mount(MembershipRequestActionModal, {
         props: {
           action: { ...rejectAction, actionKind, sendMailUrl: "/email-tools/send-mail/" },
@@ -217,7 +227,7 @@ describe("MembershipRequestActionModal", () => {
     }
   });
 
-  it("requires the RFI message for the standard email but not for a custom one", async () => {
+  it("requires the question for the standard email but not for a custom one", async () => {
     const { fetchMock } = stubCustomEmailAction({ ok: true, send_mail: { ...sendMail, cc: [], attachments: [] } });
     const wrapper = mount(MembershipRequestActionModal, {
       props: {
@@ -226,14 +236,14 @@ describe("MembershipRequestActionModal", () => {
     });
 
     // The standard email needs something to ask; a custom email is written in Send Mail.
-    expectBlocked(wrapper, "Send RFI", "Enter the RFI message first.");
-    expectEnabled(wrapper, "Send RFI with custom email");
+    expectBlocked(wrapper, "Send question", "Enter your question first.");
+    expectEnabled(wrapper, "Send question with custom email");
     await wrapper.get("#membership-request-action-text").setValue("Please share your mirror URL.");
-    expectEnabled(wrapper, "Send RFI");
+    expectEnabled(wrapper, "Send question");
 
     // Submitting disables every button, so the custom-email path is checked last.
     await wrapper.get("#membership-request-action-text").setValue("");
-    await buttonByText(wrapper, "Send RFI with custom email")!.trigger("click");
+    await buttonByText(wrapper, "Send question with custom email")!.trigger("click");
     await flushPromises();
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(Object.fromEntries((init.body as FormData).entries())).toEqual({ custom_email: "1" });

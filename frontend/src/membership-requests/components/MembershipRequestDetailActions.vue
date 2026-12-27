@@ -89,9 +89,9 @@ function onActionSuccess(payload: MembershipActionSuccessEventDetail): void {
       type="button"
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"
-      aria-label="Request for Information"
+      aria-label="Ask for info"
       @click="openAction('rfi', rfiUrl, true)"
-    >RFI</button>
+    >Ask for info</button>
 
     <button
       v-if="requestStatus === 'pending' || requestStatus === 'on_hold'"

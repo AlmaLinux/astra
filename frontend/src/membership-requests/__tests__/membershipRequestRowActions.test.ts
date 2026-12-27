@@ -64,6 +64,26 @@ describe("MembershipRequestRowActions", () => {
     return button;
   }
 
+  it("offers Ignore in a menu named after its request, and returns focus to the menu after it", async () => {
+    const wrapper = mount(MembershipRequestRowActions, {
+      props: { row: buildRow("pending"), bootstrap },
+      attachTo: document.body,
+    });
+
+    const toggle = wrapper.get('button[data-bs-toggle="dropdown"]');
+    expect(toggle.attributes("aria-label")).toBe("More actions for request #51");
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+
+    const ignore = wrapper.get(".dropdown-menu button.dropdown-item");
+    expect(ignore.text()).toBe("Ignore");
+    (ignore.element as HTMLElement).focus();
+    await ignore.trigger("click");
+
+    // The dialog returns focus to whatever had it; the menu's own item is hidden by then.
+    expect(document.activeElement).toBe(toggle.element);
+    wrapper.unmount();
+  });
+
   it("emits Vue action payloads for pending-row actions", async () => {
     const wrapper = mount(MembershipRequestRowActions, {
       props: {
@@ -74,10 +94,9 @@ describe("MembershipRequestRowActions", () => {
 
     expect(wrapper.attributes("style")).toBeUndefined();
 
-    const buttons = wrapper.findAll("button");
     const approve = buttonByLabel(wrapper, "Approve");
     const reject = buttonByLabel(wrapper, "Reject");
-    const rfi = buttonByLabel(wrapper, "RFI");
+    const rfi = buttonByLabel(wrapper, "Ask for info");
     const ignore = buttonByLabel(wrapper, "Ignore");
 
     await approve.trigger("click");
@@ -119,12 +138,11 @@ describe("MembershipRequestRowActions", () => {
     expect(reject.attributes("title")).toBe("Reject this request");
     expect(reject.attributes("aria-label")).toBe("Reject");
     expect(rfi.attributes("title")).toBe("Request information and put on hold");
-    expect(rfi.attributes("aria-label")).toBe("Request for Information");
+    expect(rfi.attributes("aria-label")).toBe("Ask for info");
     expect(ignore.attributes("title")).toBe("Ignore this request");
-    expect(ignore.attributes("aria-label")).toBe("Ignore");
 
-    for (const button of buttons) {
-      expect(button.attributes("data-bs-toggle")).toBeUndefined();
+    // The dialogs are Vue's: no button opens a Bootstrap modal.
+    for (const button of wrapper.findAll("button")) {
       expect(button.attributes("data-bs-target")).toBeUndefined();
     }
   });

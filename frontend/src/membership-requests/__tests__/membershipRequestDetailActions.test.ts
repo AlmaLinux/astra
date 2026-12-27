@@ -30,7 +30,7 @@ describe("MembershipRequestDetailActions", () => {
 
     expect(wrapper.text()).toContain("Approve");
     expect(wrapper.text()).toContain("Reject");
-    expect(wrapper.text()).toContain("RFI");
+    expect(wrapper.text()).toContain("Ask for info");
     expect(wrapper.text()).toContain("Ignore");
 
     await wrapper.get("button.btn-success").trigger("click");
@@ -115,7 +115,7 @@ describe("MembershipRequestDetailActions", () => {
     const expected: Array<[string, string]> = [
       ["Approve", "/email-tools/send-mail/"],
       ["Reject", "/email-tools/send-mail/"],
-      ["RFI", "/email-tools/send-mail/"],
+      ["Ask for info", "/email-tools/send-mail/"],
       ["Ignore", "none"],
     ];
     for (const [label, url] of expected) {
@@ -124,7 +124,7 @@ describe("MembershipRequestDetailActions", () => {
     }
   });
 
-  it("offers RFI without a custom email when Send Mail is unavailable", async () => {
+  it("offers a question without a custom email when Send Mail is unavailable", async () => {
     const wrapper = mount(MembershipRequestDetailActions, {
       props: {
         requestId: 42,
@@ -148,7 +148,7 @@ describe("MembershipRequestDetailActions", () => {
       },
     });
 
-    await wrapper.findAll("button").find((button) => button.text() === "RFI")!.trigger("click");
+    await wrapper.findAll("button").find((button) => button.text() === "Ask for info")!.trigger("click");
     expect(wrapper.get(".modal-stub").text()).toBe("none");
   });
 });

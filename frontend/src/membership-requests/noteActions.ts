@@ -59,8 +59,8 @@ const CONTACTED_LABELS: Record<string, string> = {
   approved: "Approval email sent",
   accepted: "Approval email sent",
   rejected: "Rejection email sent",
-  rfi: "RFI email sent",
-  on_hold: "RFI email sent",
+  rfi: "Asked for info",
+  on_hold: "Asked for info",
 };
 
 function normalized(value: string | undefined): string {

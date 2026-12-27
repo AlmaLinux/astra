@@ -4,8 +4,8 @@ import { onMounted, ref } from "vue";
 import { usePagedTable, type PagedTablePayload } from "../shared/composables/usePagedTable";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import MembershipRequestActionModal from "./components/MembershipRequestActionModal.vue";
-import PendingRequestsTable from "./components/PendingRequestsTable.vue";
-import OnHoldRequestsTable from "./components/OnHoldRequestsTable.vue";
+import PendingRequestsSection from "./components/PendingRequestsSection.vue";
+import OnHoldRequestsSection from "./components/OnHoldRequestsSection.vue";
 import type {
   MembershipActionSuccessEventDetail,
   MembershipRequestActionIntent,
@@ -184,7 +184,7 @@ async function onBulkSuccess(payload: { scope: TableScope }): Promise<void> {
 <template>
   <div data-membership-requests-vue-root>
     <div v-if="actionWarning" class="alert alert-warning" role="status" data-test="membership-requests-action-warning">{{ actionWarning }}</div>
-    <PendingRequestsTable
+    <PendingRequestsSection
       :bootstrap="bootstrap"
       :rows="pendingTable.rows.value"
       :count="pendingTable.totalRows.value"
@@ -199,8 +199,8 @@ async function onBulkSuccess(payload: { scope: TableScope }): Promise<void> {
       @bulk-success="onBulkSuccess"
       @open-action="onOpenAction"
     />
-    <h3 class="mt-4 mb-2">Waiting for requester response</h3>
-    <OnHoldRequestsTable
+    <OnHoldRequestsSection
+      class="mt-4"
       :bootstrap="bootstrap"
       :rows="onHoldTable.rows.value"
       :count="onHoldTable.totalRows.value"

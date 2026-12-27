@@ -202,7 +202,7 @@ function membershipRequestHref(group: NoteGroup): string {
         @keydown.enter.prevent="onToggle()"
         @keydown.space.prevent="onToggle()"
       >
-        <h3 class="card-title membership-notes-title text-truncate">Membership Committee Notes</h3>
+        <h3 class="card-title membership-notes-title">Membership Committee Notes</h3>
         <div class="card-tools">
           <span
             :class="['badge', isSummaryUnavailable ? 'text-bg-warning' : 'text-bg-primary']"

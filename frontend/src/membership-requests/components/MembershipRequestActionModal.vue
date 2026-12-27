@@ -17,7 +17,7 @@ import { buildSendMailUrl, bulkResultWarning, inKindDuesSummary } from "../types
 
 const REJECT_PRESETS: Array<{ label: string; value: string }> = [
   {
-    label: "RFI unanswered",
+    label: "No answer to our question",
     value: "We were unable to complete the approval process because we did not receive the additional information requested during our review.",
   },
   {
@@ -119,7 +119,7 @@ const submitLabel = computed(() => {
     return "Submit";
   }
   if (props.action.actionKind === "rfi") {
-    return "Send RFI";
+    return "Send question";
   }
   if (props.action.actionKind === "reject") {
     return "Reject";
@@ -193,7 +193,7 @@ const fieldLabel = computed(() => {
     return "Rejection reason (optional):";
   }
   if (props.action.actionKind === "rfi") {
-    return "RFI message:";
+    return "Your question:";
   }
   return "";
 });
@@ -210,8 +210,8 @@ const helpText = computed(() => {
   }
   if (props.action.actionKind === "rfi") {
     return props.action.sendMailUrl
-      ? "This text will be sent in the Request for Information email and the request will be put on hold. Optional with a custom email, which you write next."
-      : "This text will be sent in the Request for Information email and the request will be put on hold.";
+      ? "This text will be sent by email, and the request will be put on hold. Optional with a custom email, which you write next."
+      : "This text will be sent by email, and the request will be put on hold.";
   }
   return "";
 });
@@ -251,12 +251,12 @@ const currentDiscountText = computed(() => {
   return `${inKindDuesSummary(dues)} under an in-kind agreement, which renewing keeps. Confirm the agreement is still valid.`;
 });
 
-// Why the action can't be submitted yet, or "" when it can. A custom RFI email is written in
+// Why the action can't be submitted yet, or "" when it can. A custom question email is written in
 // Send Mail, so only the standard one needs the message here (the server applies the same rule).
 function blockedReasonFor(customEmail: boolean): string {
   const messageRequired = requiresMessage.value && !(customEmail && props.action?.actionKind === "rfi");
   if (messageRequired && !message.value.trim()) {
-    return props.action?.actionKind === "rfi" ? "Enter the RFI message first." : "Enter a justification for the override first.";
+    return props.action?.actionKind === "rfi" ? "Enter your question first." : "Enter a justification for the override first.";
   }
   const dues = props.action?.dues;
   const duesError = showsDues.value && dues ? duesAmountError(duesInput.value, dues.default_usd) : "";

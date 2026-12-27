@@ -11,7 +11,8 @@ describe("noteActionLabel", () => {
     [{ type: "vote", value: "disapprove" }, "Voted disapprove"],
     [{ type: "vote", value: "maybe" }, "Voted"],
     [{ type: "contacted", kind: "accepted" }, "Approval email sent"],
-    [{ type: "contacted", kind: "on_hold" }, "RFI email sent"],
+    [{ type: "contacted", kind: "on_hold" }, "Asked for info"],
+    [{ type: "contacted", kind: "rfi" }, "Asked for info"],
     [{ type: "contacted", kind: "submitted" }, "User contacted"],
     [{ type: "dues_changed", new_dues_usd: 20000, default_dues_usd: 20000, discount_percent: 0 }, "Dues set to the default $20,000"],
     [
