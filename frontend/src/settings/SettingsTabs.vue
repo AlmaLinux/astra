@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, toRaw, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
@@ -8,10 +8,13 @@ import VueModal from "../shared/components/VueModal.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { formatUtcDate, formatUtcDateTime } from "../shared/dateFormatting";
 import { applyFieldErrors, postForm } from "../shared/http";
+import type { ListOptions } from "../shared/listValue";
 import { membershipLogActionLabel } from "../shared/membershipPresentation";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
 import { avatarProviderInfo } from "./avatarProviders";
+import FormAlerts from "./FormAlerts.vue";
+import SectionNotices from "./SectionNotices.vue";
 import {
   fetchSettingsPayload,
   settingsTabLabels,
@@ -22,6 +25,8 @@ import {
   type SettingsPayload,
   type SettingsSaveResult,
 } from "./types";
+import UnsavedElsewhere from "./UnsavedElsewhere.vue";
+import { fieldValue, useSettingsSection, type Notice, type SectionName, type SettingsSection } from "./useSettingsSection";
 
 const props = defineProps<{
   bootstrap: SettingsBootstrap;
@@ -30,19 +35,36 @@ const props = defineProps<{
 
 type SettingsOtpToken = SettingsPayload["security"]["otpTokens"][number];
 type SettingsMembership = SettingsPayload["membership"]["activeMemberships"][number];
-type Notice = { level: "success" | "info" | "warning" | "danger"; text: string };
 
-// A copy: submits write field errors into it and refetches replace it, neither of which may touch the prop.
-const payload = ref<SettingsPayload>(structuredClone(toRaw(props.payload)));
-const loadError = ref("");
+const chatDefaults = props.payload.profile.chatDefaults;
+const profileLists: Record<string, ListOptions> = {
+  fasWebsiteUrl: { splitComma: true },
+  fasRssUrl: { splitComma: true },
+  fasIRCNick: { chat: { kind: "nickname", defaults: chatDefaults } },
+};
+const keysLists: Record<string, ListOptions> = { fasGPGKeyId: {}, ipasshpubkey: {} };
+
+// Each section owns its data, so saving one leaves unsaved edits in the others alone.
+const profile = useSettingsSection("profile", props.payload, (data) => ({ profile: data.form }), profileLists);
+const emails = useSettingsSection("emails", props.payload, (data) => ({ emails: data.form }));
+const keys = useSettingsSection("keys", props.payload, (data) => ({ keys: data.form }), keysLists);
+// Its forms hold only secrets, which stay in the inputs and never in state.
+const security = useSettingsSection("security", props.payload);
+const privacy = useSettingsSection("privacy", props.payload, (data) => ({ privacy: data.form, deletion: data.accountDeletionForm }));
+const agreements = useSettingsSection("agreements", props.payload);
+const membership = useSettingsSection("membership", props.payload, (data) =>
+  Object.fromEntries(data.activeMemberships.map((entry) => [entry.membershipTypeCode, entry.terminationForm])),
+);
+const sections: Record<SectionName, SettingsSection> = { profile, emails, keys, security, privacy, agreements, membership };
+
+const tabs = ref(props.payload.tabs);
 const activeTab = ref(props.payload.activeTab);
 const renamingTokenId = ref<string | null>(null);
 const otpRenameDrafts = ref<Record<string, string>>({});
-const notices = ref<Notice[]>([]);
 const submitting = ref(false);
-// Bumped after every successful submit: forms keyed on it re-render from the refetched payload, dropping typed input.
-const formVersion = ref(0);
 const avatarModalOpen = ref(false);
+// The avatar dialog shows only its own messages.
+const avatarDialog = reactive<{ notices: Notice[] }>({ notices: [] });
 const addTokenModalOpen = ref(false);
 const otpEnrollment = ref<SettingsOtpEnrollment | null>(null);
 const otpQrVisible = ref(false);
@@ -95,32 +117,45 @@ const accountDeletionStatusLabels: Record<string, string> = {
   completed: "Completed",
 };
 
-const tabs = computed(() => payload.value.tabs);
-const avatarProvider = computed(() => avatarProviderInfo(payload.value.profile.avatarProvider));
+function fieldsByName(form: SettingsForm | null): Record<string, SettingsField> {
+  return Object.fromEntries((form?.fields ?? []).map((field) => [field.name, field]));
+}
+
+const profileFields = computed(() => fieldsByName(profile.data.form));
+const emailsFields = computed(() => fieldsByName(emails.data.form));
+const keysFields = computed(() => fieldsByName(keys.data.form));
+const privacyFields = computed(() => fieldsByName(privacy.data.form));
+const deletionFields = computed(() => fieldsByName(privacy.data.accountDeletionForm));
+const exitFields = computed(() =>
+  Object.fromEntries(membership.data.activeMemberships.map((entry) => [entry.membershipTypeCode, fieldsByName(entry.terminationForm)])),
+);
+
+const avatarProvider = computed(() => avatarProviderInfo(profile.data.avatarProvider));
 // The server refuses to disable or delete the last enabled token, so don't offer it.
 const lastEnabledTokenId = computed(() => {
-  const enabled = payload.value.security.otpTokens.filter((token) => !token.disabled);
+  const enabled = security.data.otpTokens.filter((token) => !token.disabled);
   return enabled.length === 1 ? enabled[0].uniqueId : null;
 });
-const hasAgreementsTab = computed(() => tabs.value.includes("agreements") && payload.value.agreements !== undefined);
+const hasAgreementsTab = computed(() => tabs.value.includes("agreements") && agreements.data !== undefined);
+const renameUnsaved = computed(() =>
+  security.data.otpTokens.some(
+    (token) => token.uniqueId === renamingTokenId.value && otpRenameDrafts.value[token.uniqueId] !== token.description,
+  ),
+);
+
+function isUnsaved(tab: string): boolean {
+  return sections[tab as SectionName].unsaved || (tab === "security" && renameUnsaved.value);
+}
+
+function unsavedElsewhere(section: SettingsSection): string[] {
+  if (!section.justSaved) {
+    return [];
+  }
+  return tabs.value.filter((tab) => tab !== section.name && isUnsaved(tab)).map((tab) => settingsTabLabels[tab] || tab);
+}
 
 function findField(form: SettingsForm, name: string): SettingsField | null {
-  if (!form) {
-    return null;
-  }
-  return form.fields.find((field) => field.name === name) || null;
-}
-
-function accountDeletionField(name: string): SettingsField | null {
-  const form = payload.value.privacy.accountDeletionForm;
-  if (form === null || form === undefined) {
-    return null;
-  }
-  return findField(form, name);
-}
-
-function stringValue(field: SettingsField | null): string {
-  return field?.value || "";
+  return form?.fields.find((field) => field.name === name) || null;
 }
 
 function invalidFieldClass(field: SettingsField | null, fallback = "form-control"): string {
@@ -137,14 +172,6 @@ function hasFieldErrors(field: SettingsField | null): boolean {
   return (field?.errors.length ?? 0) > 0;
 }
 
-function isSelected(field: SettingsField | null, optionValue: string): boolean {
-  return stringValue(field) === optionValue;
-}
-
-function isChecked(field: SettingsField | null): boolean {
-  return Boolean(field?.checked);
-}
-
 function showOtpRename(token: SettingsOtpToken): void {
   renamingTokenId.value = token.uniqueId;
   otpRenameDrafts.value[token.uniqueId] = otpRenameDrafts.value[token.uniqueId] ?? token.description;
@@ -154,12 +181,12 @@ function hideOtpRename(): void {
   renamingTokenId.value = null;
 }
 
-function otpRenameValue(token: SettingsOtpToken): string {
-  return otpRenameDrafts.value[token.uniqueId] ?? token.description;
-}
-
-function updateOtpRenameValue(tokenId: string, event: Event): void {
-  otpRenameDrafts.value[tokenId] = (event.target as HTMLInputElement).value;
+/** Messages are about the last action: they go once the person moves on. */
+function clearNotices(): void {
+  for (const section of Object.values(sections)) {
+    section.clear();
+  }
+  avatarDialog.notices = [];
 }
 
 function tabHref(tab: string): string {
@@ -187,6 +214,9 @@ function activateTab(tab: string, event?: Event): void {
   if (event) {
     event.preventDefault();
   }
+  if (tab !== activeTab.value) {
+    clearNotices();
+  }
   activeTab.value = tab;
   if (window.history?.replaceState) {
     const url = new URL(window.location.href);
@@ -195,14 +225,12 @@ function activateTab(tab: string, event?: Event): void {
   }
 }
 
-
-
 function accountDeletionStatusLabel(status: string): string {
   return accountDeletionStatusLabels[status] || status;
 }
 
 function activeDeletionRequestCanBeCancelled(): boolean {
-  const status = payload.value.privacy.activeDeletionRequest?.status;
+  const status = privacy.data.activeDeletionRequest?.status;
   return status === "pending_review" || status === "pending_privilege_check";
 }
 
@@ -220,14 +248,14 @@ function toggleMembershipExit(code: string): void {
 
 function initEnhancements(): void {
   nextTick(() => {
-    if (payload.value.profile.highlight === "country_code") {
+    if (profile.data.highlight === "country_code") {
       document.getElementById("id_country_code")?.focus();
     }
   });
 }
 
-/** The detail endpoint for the tab being viewed, keeping the agreement and highlight the page was opened with. */
-function detailUrl(): string {
+/** The detail endpoint for a section, keeping the agreement and highlight the page was opened with. */
+function detailUrl(tab: SectionName): string {
   const url = new URL(props.bootstrap.apiUrl, window.location.origin);
   const pageParams = new URLSearchParams(window.location.search);
   for (const key of ["agreement", "highlight"]) {
@@ -236,69 +264,101 @@ function detailUrl(): string {
       url.searchParams.set(key, value);
     }
   }
-  url.searchParams.set("tab", activeTab.value);
+  url.searchParams.set("tab", tab);
   return `${url.pathname}${url.search}`;
 }
 
-async function loadPayload(): Promise<void> {
+// Forms can sit far from their messages (e.g. the end of the profile tab), so bring them into view.
+function reveal(element: Element | null | undefined): void {
+  nextTick(() => element?.scrollIntoView?.({ block: "nearest" }));
+}
+
+function revealNotices(section: SettingsSection): void {
+  reveal(document.querySelector(`[data-settings-tab-pane="${section.name}"] [data-settings-notices]`));
+}
+
+/** Refetch what a successful submit changed and report it in the section that was saved. */
+async function reloadWith(section: SettingsSection, list: Notice[], affected: SettingsSection[] = [section]): Promise<void> {
+  const shown = [...list];
   try {
-    payload.value = await fetchSettingsPayload(detailUrl());
+    const fresh = await fetchSettingsPayload(detailUrl(section.name));
+    tabs.value = fresh.tabs;
+    for (const changed of affected) {
+      changed.refresh(fresh);
+    }
   } catch {
-    loadError.value = "Unable to load settings right now.";
+    // The page stays as it is: replacing it would lose what was typed.
+    shown.push({ level: "danger", text: "Unable to load settings right now." });
   }
-}
-
-function showNotices(list: Notice[]): void {
-  notices.value = list;
-  // Forms can sit far below the notices (e.g. the end of the profile tab), so bring them into view.
-  nextTick(() => document.querySelector("[data-settings-notices]")?.scrollIntoView?.({ block: "nearest" }));
-}
-
-async function reloadWith(list: Notice[]): Promise<void> {
-  await loadPayload();
-  formVersion.value += 1;
-  showNotices(list);
+  section.notices = shown;
+  section.justSaved = true;
+  revealNotices(section);
 }
 
 /**
  * POST to a settings API endpoint, from a form's submit event or an explicit body. Rejections land on
- * `form` (the server-described form being submitted) when there is one, otherwise they become a notice.
+ * `form` (the server-described form being submitted) when there is one, otherwise in `report`.
  */
-async function submitSettings<T>(url: string, source: Event | FormData, form: SettingsForm | null = null): Promise<T | null> {
+async function submitSettings<T>(
+  url: string,
+  source: Event | FormData,
+  form: SettingsForm | null,
+  report: SettingsSection | { notices: Notice[] },
+): Promise<T | null> {
   if (source instanceof Event && !validateForm(source.target as HTMLFormElement)) {
     return null;
   }
-  const body = source instanceof FormData ? source : new FormData(source.target as HTMLFormElement);
+  const element = source instanceof Event ? (source.target as HTMLFormElement) : null;
+  const body = source instanceof FormData ? source : new FormData(element as HTMLFormElement);
+  const submitted = form?.fields.map(fieldValue) ?? [];
   submitting.value = true;
-  notices.value = [];
+  clearNotices();
   if (form !== null) {
     // Cleared first, so a field refused again is marked again (see useFormValidation).
-    applyFieldErrors(form.fields, {});
+    form.nonFieldErrors = applyFieldErrors(form.fields, {});
   }
   const result = await postForm<T>(url, body);
   submitting.value = false;
+  // Passwords and one-time codes are typed again, whatever the outcome.
+  for (const secret of element?.querySelectorAll<HTMLInputElement>('input[type="password"], input[autocomplete="one-time-code"]') ?? []) {
+    secret.value = "";
+  }
   if (form !== null) {
     form.nonFieldErrors = applyFieldErrors(form.fields, result.errors);
   }
   if (result.ok) {
+    form?.fields.forEach((field, index) => {
+      field.saved = submitted[index];
+    });
     return result.data;
   }
   if (form !== null) {
     if (result.error) {
       form.nonFieldErrors.push(result.error);
     }
+    reveal(element?.querySelector("[data-settings-form-alerts]"));
   } else {
-    showNotices([{ level: "danger", text: result.error || Object.values(result.errors).flat().join(" ") }]);
+    report.notices = [{ level: "danger", text: result.error || Object.values(result.errors).flat().join(" ") }];
+    if ("name" in report) {
+      revealNotices(report);
+    }
   }
   return null;
 }
 
-/** Submit, then refetch the page data and report `successText`; returns whether the submit succeeded. */
-async function submitAndReload(url: string, source: Event | FormData, form: SettingsForm | null, successText: string): Promise<boolean> {
-  if ((await submitSettings(url, source, form)) === null) {
+/** Submit, then refetch and report `successText`; returns whether the submit succeeded. */
+async function submitAndReload(
+  section: SettingsSection,
+  url: string,
+  source: Event | FormData,
+  form: SettingsForm | null,
+  successText: string,
+  affected?: SettingsSection[],
+): Promise<boolean> {
+  if ((await submitSettings(url, source, form, section)) === null) {
     return false;
   }
-  await reloadWith([{ level: "success", text: successText }]);
+  await reloadWith(section, [{ level: "success", text: successText }], affected);
   return true;
 }
 
@@ -327,7 +387,7 @@ function followReturnTarget(): boolean {
 function saveNotices(result: SettingsSaveResult, successText: string): Notice[] {
   const list: Notice[] = result.skipped_fields.map((name) => ({
     level: "warning",
-    text: `Saved, but '${fieldLabels[name] || name}' is not editable on this FreeIPA server.`,
+    text: `Saved, but '${fieldLabels[name] || name}' can't be changed here.`,
   }));
   if (result.changed) {
     list.push({ level: "success", text: successText });
@@ -341,30 +401,42 @@ function saveNotices(result: SettingsSaveResult, successText: string): Notice[] 
   return list;
 }
 
-async function saveTab(event: Event, url: string, form: SettingsForm, successText: string, followReturn = false): Promise<void> {
-  const result = await submitSettings<SettingsSaveResult>(url, event, form);
+async function saveTab(
+  section: SettingsSection,
+  event: Event,
+  url: string,
+  form: SettingsForm,
+  successText: string,
+  { affected, followReturn = false }: { affected?: SettingsSection[]; followReturn?: boolean } = {},
+): Promise<void> {
+  const result = await submitSettings<SettingsSaveResult>(url, event, form, section);
   if (result === null || (followReturn && result.changed && followReturnTarget())) {
     return;
   }
-  await reloadWith(saveNotices(result, successText));
+  await reloadWith(section, saveNotices(result, successText), affected);
 }
 
 async function signAgreement(event: Event): Promise<void> {
-  const result = await submitSettings<{ already_signed: boolean }>(props.bootstrap.routeConfig.agreementSignUrl, event);
+  const result = await submitSettings<{ already_signed: boolean }>(props.bootstrap.routeConfig.agreementSignUrl, event, null, agreements);
   if (result === null || followReturnTarget()) {
     return;
   }
   // Signing from the detail view lands back on the agreements list, as the old form redirect did.
   window.history.replaceState({}, "", props.bootstrap.routeConfig.agreementsUrl);
-  await reloadWith([
+  await reloadWith(agreements, [
     result.already_signed
       ? { level: "info", text: "You have already signed this agreement." }
       : { level: "success", text: "Agreement signed." },
   ]);
 }
 
+function openAddTokenModal(): void {
+  clearNotices();
+  addTokenModalOpen.value = true;
+}
+
 async function addOtpToken(event: Event, form: SettingsForm): Promise<void> {
-  const enrollment = await submitSettings<SettingsOtpEnrollment>(props.bootstrap.routeConfig.otpAddUrl, event, form);
+  const enrollment = await submitSettings<SettingsOtpEnrollment>(props.bootstrap.routeConfig.otpAddUrl, event, form, security);
   if (enrollment === null) {
     return;
   }
@@ -374,14 +446,15 @@ async function addOtpToken(event: Event, form: SettingsForm): Promise<void> {
 }
 
 async function confirmOtpToken(event: Event, form: SettingsForm): Promise<void> {
-  if (await submitAndReload(props.bootstrap.routeConfig.otpConfirmUrl, event, form, "The token has been created.")) {
+  if (await submitAndReload(security, props.bootstrap.routeConfig.otpConfirmUrl, event, form, "The token has been created.")) {
     otpEnrollment.value = null;
   }
 }
 
 function askOtpTokenAction(kind: OtpTokenActionKind, token: SettingsOtpToken): void {
+  clearNotices();
   // Drop errors left by an earlier attempt.
-  const form = payload.value.security.otpTokenAction.form;
+  const form = security.data.otpTokenAction.form;
   form.nonFieldErrors = applyFieldErrors(form.fields, {});
   otpTokenAction.value = { kind, token };
 }
@@ -392,42 +465,51 @@ async function submitOtpTokenAction(event: Event, form: SettingsForm): Promise<v
     return;
   }
   const { url, done } = otpTokenActionLabels[action.kind];
-  if (await submitAndReload(props.bootstrap.routeConfig[url], event, form, done)) {
+  if (await submitAndReload(security, props.bootstrap.routeConfig[url], event, form, done)) {
     otpTokenAction.value = null;
   }
 }
 
-async function changeAvatar(url: string, event: Event, successText: string): Promise<void> {
-  if (await submitAndReload(url, event, null, successText)) {
-    avatarModalOpen.value = false;
+async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
+  if (await submitAndReload(security, props.bootstrap.routeConfig.otpRenameUrl, event, null, "OTP token renamed.")) {
+    renamingTokenId.value = null;
+    delete otpRenameDrafts.value[tokenId];
   }
 }
 
+function openAvatarModal(): void {
+  clearNotices();
+  avatarModalOpen.value = true;
+}
+
+// Without a form to send (deleting), the body is empty.
+async function changeAvatar(url: string, successText: string, source: Event | FormData = new FormData()): Promise<void> {
+  if ((await submitSettings(url, source, null, avatarDialog)) === null) {
+    return;
+  }
+  avatarModalOpen.value = false;
+  await reloadWith(profile, [{ level: "success", text: successText }]);
+}
+
 async function requestAccountDeletion(event: Event, form: SettingsForm): Promise<void> {
-  const result = await submitSettings<{ created: boolean }>(props.bootstrap.routeConfig.accountDeletionSubmitUrl, event, form);
+  const result = await submitSettings<{ created: boolean }>(props.bootstrap.routeConfig.accountDeletionSubmitUrl, event, form, privacy);
   if (result === null) {
     return;
   }
-  await reloadWith([
+  await reloadWith(privacy, [
     result.created
       ? { level: "success", text: "Your account deletion request has been submitted for review." }
       : { level: "info", text: "Your existing account deletion request is still pending review." },
   ]);
 }
 
-async function leaveMembership(event: Event, membership: SettingsMembership): Promise<void> {
-  if (await submitAndReload(terminationUrl(membership.membershipTypeCode), event, membership.terminationForm, "Membership terminated.")) {
+async function leaveMembership(event: Event, entry: SettingsMembership): Promise<void> {
+  const url = terminationUrl(entry.membershipTypeCode);
+  // Memberships also decide the warnings on the privacy tab.
+  if (await submitAndReload(membership, url, event, entry.terminationForm, "Membership terminated.", [membership, privacy])) {
     openMembershipExit.value = null;
   }
 }
-
-watch(
-  () => payload.value,
-  (value) => {
-    activeTab.value = value.activeTab;
-    renamingTokenId.value = null;
-  },
-);
 
 onMounted(initEnhancements);
 </script>
@@ -435,13 +517,8 @@ onMounted(initEnhancements);
 <template>
   <!-- Field validation listens here once for every settings form, modals included. -->
   <div data-settings-page @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
-    <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-else class="settings-page">
+    <div class="settings-page">
       <h1 class="m-0 mb-3">Settings for <a :href="bootstrap.routeConfig.userProfileUrl">profile</a></h1>
-
-      <div data-settings-notices>
-        <div v-for="notice in notices" :key="notice.text" class="alert" :class="`alert-${notice.level}`" role="alert">{{ notice.text }}</div>
-      </div>
 
       <div class="card card-primary card-tabs settings-card mt-3">
         <div class="card-header p-0 pt-1">
@@ -454,7 +531,7 @@ onMounted(initEnhancements);
                 :data-settings-tab="tab"
                 role="tab"
                 @click="activateTab(tab, $event)"
-              >{{ settingsTabLabels[tab] || tab }}</a>
+              >{{ settingsTabLabels[tab] || tab }}<span v-if="isUnsaved(tab)" data-settings-unsaved title="Unsaved changes"><span class="d-inline-block rounded-circle bg-warning p-1 ms-2" aria-hidden="true"></span><span class="visually-hidden"> (unsaved changes)</span></span></a>
             </li>
           </ul>
         </div>
@@ -462,35 +539,34 @@ onMounted(initEnhancements);
         <div class="card-body">
           <div class="tab-content">
             <div class="tab-pane" :class="{ active: activeTab === 'profile' }" data-settings-tab-pane="profile" role="tabpanel">
-              <form novalidate class="m-0" @submit.prevent="saveTab($event, bootstrap.routeConfig.profileSubmitUrl, payload.profile.form, 'Profile updated in FreeIPA.', true)">
-                <div v-if="payload.profile.form.nonFieldErrors.length" class="alert alert-danger">
-                  <div v-for="errorItem in payload.profile.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
-                </div>
+              <SectionNotices :notices="profile.notices" />
+              <form novalidate class="m-0" @submit.prevent="saveTab(profile, $event, bootstrap.routeConfig.profileSubmitUrl, profile.data.form, 'Profile saved.', { followReturn: true })">
+                <FormAlerts :form="profile.data.form" :labels="fieldLabels" />
 
                 <div class="settings-form">
                   <div class="settings-profile-hero mb-4">
                     <div class="d-flex align-items-center">
                       <div class="settings-profile-avatar">
-                        <img :src="payload.profile.avatarUrl" class="img-fluid rounded-circle" style="width:96px;height:96px;object-fit:cover;" alt="Avatar">
+                        <img :src="profile.data.avatarUrl" class="img-fluid rounded-circle" style="width:96px;height:96px;object-fit:cover;" alt="Avatar">
                       </div>
                       <div class="ms-3">
-                        <button type="button" class="btn btn-outline-secondary" title="Update your avatar" @click="avatarModalOpen = true">Change avatar</button>
+                        <button type="button" class="btn btn-outline-secondary" title="Update your avatar" @click="openAvatarModal">Change avatar</button>
                         <div class="mt-1"><small class="text-muted">Upload a local avatar, or keep using your current avatar provider.</small></div>
                       </div>
                     </div>
                   </div>
 
                   <div class="row gx-2">
-                    <FormField class="col-md-6" :field="findField(payload.profile.form, 'givenname')" :label="fieldLabels.givenname">
-                      <input :id="findField(payload.profile.form, 'givenname')?.id || 'id_givenname'" name="givenname" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'givenname'))" :value="stringValue(findField(payload.profile.form, 'givenname'))" v-bind="fieldAttrs(findField(payload.profile.form, 'givenname'))">
+                    <FormField v-if="profileFields.givenname" class="col-md-6" :field="profileFields.givenname" :label="fieldLabels.givenname">
+                      <input :id="profileFields.givenname.id" v-model="profileFields.givenname.value" name="givenname" type="text" :class="invalidFieldClass(profileFields.givenname)" v-bind="fieldAttrs(profileFields.givenname)">
                     </FormField>
-                    <FormField class="col-md-6" :field="findField(payload.profile.form, 'sn')" :label="fieldLabels.sn">
-                      <input :id="findField(payload.profile.form, 'sn')?.id || 'id_sn'" name="sn" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'sn'))" :value="stringValue(findField(payload.profile.form, 'sn'))" v-bind="fieldAttrs(findField(payload.profile.form, 'sn'))">
+                    <FormField v-if="profileFields.sn" class="col-md-6" :field="profileFields.sn" :label="fieldLabels.sn">
+                      <input :id="profileFields.sn.id" v-model="profileFields.sn.value" name="sn" type="text" :class="invalidFieldClass(profileFields.sn)" v-bind="fieldAttrs(profileFields.sn)">
                     </FormField>
                   </div>
 
-                  <FormField :field="findField(payload.profile.form, 'fasPronoun')" :label="fieldLabels.fasPronoun" help-text="Comma-separated.">
-                    <input :id="findField(payload.profile.form, 'fasPronoun')?.id || 'id_fasPronoun'" name="fasPronoun" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'fasPronoun'))" :value="stringValue(findField(payload.profile.form, 'fasPronoun'))" v-bind="fieldAttrs(findField(payload.profile.form, 'fasPronoun'))">
+                  <FormField v-if="profileFields.fasPronoun" :field="profileFields.fasPronoun" :label="fieldLabels.fasPronoun" help-text="Comma-separated.">
+                    <input :id="profileFields.fasPronoun.id" v-model="profileFields.fasPronoun.value" name="fasPronoun" type="text" :class="invalidFieldClass(profileFields.fasPronoun)" v-bind="fieldAttrs(profileFields.fasPronoun)">
                   </FormField>
 
                   <datalist id="pronoun-options">
@@ -500,146 +576,155 @@ onMounted(initEnhancements);
                   </datalist>
 
                   <FormField
+                    v-if="profileFields.country_code"
                     id="country-code-field-wrapper"
-                    :class="payload.profile.highlight === 'country_code' ? 'settings-field-highlight' : ''"
-                    :field="findField(payload.profile.form, 'country_code')"
+                    :class="profile.data.highlight === 'country_code' ? 'settings-field-highlight' : ''"
+                    :field="profileFields.country_code"
                     :label="fieldLabels.country_code"
                     help-text="Required for compliance checks."
                   >
-                    <select :id="findField(payload.profile.form, 'country_code')?.id || 'id_country_code'" name="country_code" :class="invalidFieldClass(findField(payload.profile.form, 'country_code'), 'form-select')" v-bind="fieldAttrs(findField(payload.profile.form, 'country_code'))">
-                      <option v-for="option in findField(payload.profile.form, 'country_code')?.options || []" :key="option.value || '__empty__'" :value="option.value" :selected="isSelected(findField(payload.profile.form, 'country_code'), option.value)">{{ option.label }}</option>
+                    <select :id="profileFields.country_code.id" v-model="profileFields.country_code.value" name="country_code" :class="invalidFieldClass(profileFields.country_code, 'form-select')" v-bind="fieldAttrs(profileFields.country_code)">
+                      <option v-for="option in profileFields.country_code.options || []" :key="option.value || '__empty__'" :value="option.value">{{ option.label }}</option>
                     </select>
                   </FormField>
 
-                  <FormField :field="findField(payload.profile.form, 'fasLocale')" :label="fieldLabels.fasLocale" help-text="Example: en-US">
-                    <input :id="findField(payload.profile.form, 'fasLocale')?.id || 'id_fasLocale'" name="fasLocale" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'fasLocale'))" :value="stringValue(findField(payload.profile.form, 'fasLocale'))" v-bind="fieldAttrs(findField(payload.profile.form, 'fasLocale'))">
-                    <datalist id="locale-options"><option v-for="locale in payload.profile.localeOptions" :key="locale" :value="locale"></option></datalist>
+                  <FormField v-if="profileFields.fasLocale" :field="profileFields.fasLocale" :label="fieldLabels.fasLocale" help-text="Example: en-US">
+                    <input :id="profileFields.fasLocale.id" v-model="profileFields.fasLocale.value" name="fasLocale" type="text" :class="invalidFieldClass(profileFields.fasLocale)" v-bind="fieldAttrs(profileFields.fasLocale)">
+                    <datalist id="locale-options"><option v-for="locale in profile.data.localeOptions" :key="locale" :value="locale"></option></datalist>
                   </FormField>
 
-                  <FormField :field="findField(payload.profile.form, 'fasTimezone')" :label="fieldLabels.fasTimezone" help-text="IANA timezone like Europe/Madrid">
-                    <input :id="findField(payload.profile.form, 'fasTimezone')?.id || 'id_fasTimezone'" name="fasTimezone" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'fasTimezone'))" :value="stringValue(findField(payload.profile.form, 'fasTimezone'))" v-bind="fieldAttrs(findField(payload.profile.form, 'fasTimezone'))">
-                    <datalist id="timezone-options"><option v-for="timezoneValue in payload.profile.timezoneOptions" :key="timezoneValue" :value="timezoneValue"></option></datalist>
+                  <FormField v-if="profileFields.fasTimezone" :field="profileFields.fasTimezone" :label="fieldLabels.fasTimezone" help-text="IANA timezone like Europe/Madrid">
+                    <input :id="profileFields.fasTimezone.id" v-model="profileFields.fasTimezone.value" name="fasTimezone" type="text" :class="invalidFieldClass(profileFields.fasTimezone)" v-bind="fieldAttrs(profileFields.fasTimezone)">
+                    <datalist id="timezone-options"><option v-for="timezoneValue in profile.data.timezoneOptions" :key="timezoneValue" :value="timezoneValue"></option></datalist>
                   </FormField>
 
-                  <FormField input-id="id_fasWebsiteUrl" :field="findField(payload.profile.form, 'fasWebsiteUrl')" :label="fieldLabels.fasWebsiteUrl">
-                    <ListEditor :model-value="stringValue(findField(payload.profile.form, 'fasWebsiteUrl'))" name="fasWebsiteUrl" input-id="id_fasWebsiteUrl" :label="fieldLabels.fasWebsiteUrl" add-label="Add website URL" add-title="Add another website URL" input-type="url" placeholder="https://example.com" split-comma />
+                  <FormField v-if="profileFields.fasWebsiteUrl" input-id="id_fasWebsiteUrl" :field="profileFields.fasWebsiteUrl" :label="fieldLabels.fasWebsiteUrl">
+                    <ListEditor v-model="profileFields.fasWebsiteUrl.value" v-bind="profileLists.fasWebsiteUrl" :invalid="hasFieldErrors(profileFields.fasWebsiteUrl)" name="fasWebsiteUrl" input-id="id_fasWebsiteUrl" :label="fieldLabels.fasWebsiteUrl" add-label="Add website URL" add-title="Add another website URL" input-type="url" placeholder="https://example.com" />
                   </FormField>
 
-                  <FormField input-id="id_fasRssUrl" :field="findField(payload.profile.form, 'fasRssUrl')" :label="fieldLabels.fasRssUrl">
-                    <ListEditor :model-value="stringValue(findField(payload.profile.form, 'fasRssUrl'))" name="fasRssUrl" input-id="id_fasRssUrl" :label="fieldLabels.fasRssUrl" add-label="Add RSS URL" add-title="Add another RSS URL" input-type="url" placeholder="https://example.com/rss.xml" split-comma />
+                  <FormField v-if="profileFields.fasRssUrl" input-id="id_fasRssUrl" :field="profileFields.fasRssUrl" :label="fieldLabels.fasRssUrl">
+                    <ListEditor v-model="profileFields.fasRssUrl.value" v-bind="profileLists.fasRssUrl" :invalid="hasFieldErrors(profileFields.fasRssUrl)" name="fasRssUrl" input-id="id_fasRssUrl" :label="fieldLabels.fasRssUrl" add-label="Add RSS URL" add-title="Add another RSS URL" input-type="url" placeholder="https://example.com/rss.xml" />
                   </FormField>
 
                   <small class="form-text text-muted">
                     The format is either <strong>username</strong> or <strong>username:server.name</strong> (IRC/Matrix). For Mattermost custom servers use <strong>@username:server.name:team</strong>:
                   </small>
                   <ul class="mb-2">
-                    <li>For Mattermost: <strong>{{ payload.profile.chatDefaults.mattermostServer }}</strong> (team <strong>{{ payload.profile.chatDefaults.mattermostTeam }}</strong>)</li>
-                    <li>For IRC: <strong>{{ payload.profile.chatDefaults.ircServer }}</strong></li>
-                    <li>For Matrix: <strong>{{ payload.profile.chatDefaults.matrixServer }}</strong></li>
+                    <li>For Mattermost: <strong>{{ chatDefaults.mattermostServer }}</strong> (team <strong>{{ chatDefaults.mattermostTeam }}</strong>)</li>
+                    <li>For IRC: <strong>{{ chatDefaults.ircServer }}</strong></li>
+                    <li>For Matrix: <strong>{{ chatDefaults.matrixServer }}</strong></li>
                   </ul>
 
-                  <FormField input-id="id_fasIRCNick" :field="findField(payload.profile.form, 'fasIRCNick')" :label="fieldLabels.fasIRCNick">
-                    <ListEditor :model-value="stringValue(findField(payload.profile.form, 'fasIRCNick'))" name="fasIRCNick" input-id="id_fasIRCNick" :label="fieldLabels.fasIRCNick" add-label="Add nickname" add-title="Add another chat nickname" :chat="{ kind: 'nickname', defaults: payload.profile.chatDefaults }" />
+                  <FormField v-if="profileFields.fasIRCNick" input-id="id_fasIRCNick" :field="profileFields.fasIRCNick" :label="fieldLabels.fasIRCNick">
+                    <ListEditor v-model="profileFields.fasIRCNick.value" v-bind="profileLists.fasIRCNick" :invalid="hasFieldErrors(profileFields.fasIRCNick)" name="fasIRCNick" input-id="id_fasIRCNick" :label="fieldLabels.fasIRCNick" add-label="Add nickname" add-title="Add another chat nickname" />
                   </FormField>
 
-                  <FormField class="mt-3" :field="findField(payload.profile.form, 'fasGitHubUsername')" :label="fieldLabels.fasGitHubUsername">
+                  <FormField v-if="profileFields.fasGitHubUsername" class="mt-3" :field="profileFields.fasGitHubUsername" :label="fieldLabels.fasGitHubUsername">
                     <div class="input-group">
                       <span class="input-group-text">@</span>
-                      <input :id="findField(payload.profile.form, 'fasGitHubUsername')?.id || 'id_fasGitHubUsername'" name="fasGitHubUsername" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'fasGitHubUsername'))" :value="stringValue(findField(payload.profile.form, 'fasGitHubUsername'))" v-bind="fieldAttrs(findField(payload.profile.form, 'fasGitHubUsername'))">
+                      <input :id="profileFields.fasGitHubUsername.id" v-model="profileFields.fasGitHubUsername.value" name="fasGitHubUsername" type="text" :class="invalidFieldClass(profileFields.fasGitHubUsername)" v-bind="fieldAttrs(profileFields.fasGitHubUsername)">
                     </div>
                   </FormField>
 
-                  <FormField :field="findField(payload.profile.form, 'fasGitLabUsername')" :label="fieldLabels.fasGitLabUsername">
+                  <FormField v-if="profileFields.fasGitLabUsername" :field="profileFields.fasGitLabUsername" :label="fieldLabels.fasGitLabUsername">
                     <div class="input-group">
                       <span class="input-group-text">@</span>
-                      <input :id="findField(payload.profile.form, 'fasGitLabUsername')?.id || 'id_fasGitLabUsername'" name="fasGitLabUsername" type="text" :class="invalidFieldClass(findField(payload.profile.form, 'fasGitLabUsername'))" :value="stringValue(findField(payload.profile.form, 'fasGitLabUsername'))" v-bind="fieldAttrs(findField(payload.profile.form, 'fasGitLabUsername'))">
+                      <input :id="profileFields.fasGitLabUsername.id" v-model="profileFields.fasGitLabUsername.value" name="fasGitLabUsername" type="text" :class="invalidFieldClass(profileFields.fasGitLabUsername)" v-bind="fieldAttrs(profileFields.fasGitLabUsername)">
                     </div>
                   </FormField>
                 </div>
 
                 <div class="d-flex justify-content-end"><button type="submit" class="btn btn-primary" title="Save profile changes" :disabled="submitting">Save</button></div>
               </form>
+              <UnsavedElsewhere :sections="unsavedElsewhere(profile)" />
 
               <VueModal
                 v-if="avatarModalOpen"
                 id="avatar-modal"
-                title="Avatar"
+                title="Change avatar"
                 dialog-style="max-width: 520px;"
+                footer-class="justify-content-between"
                 @close="avatarModalOpen = false"
               >
-                      <div v-for="notice in notices" :key="notice.text" class="alert" :class="`alert-${notice.level}`" role="alert">{{ notice.text }}</div>
-                      <div class="d-flex align-items-center">
-                        <div style="width: 96px; height: 96px;"><img :src="payload.profile.avatarUrl" class="img-fluid rounded-circle" style="width:96px;height:96px;object-fit:cover;" alt="Avatar"></div>
-                        <div class="ms-3">
-                          <div><strong>Source:</strong> {{ avatarProvider.label }}</div>
-                          <div v-if="avatarProvider.manageUrl && !payload.profile.avatarIsPrivate" class="mt-1"><a :href="avatarProvider.manageUrl" target="_blank" rel="noopener">Manage at provider</a></div>
-                        </div>
-                      </div>
-                      <hr>
-                      <form class="mb-2" @submit.prevent="changeAvatar(bootstrap.routeConfig.avatarUploadUrl, $event, 'Avatar updated.')">
-                        <FormField input-id="id_avatar_upload" label="Upload a new avatar" required help-text="Uploading a new avatar replaces the previous one.">
-                          <input id="id_avatar_upload" name="avatar" type="file" accept="image/*" class="form-control" required>
-                        </FormField>
-                        <button type="submit" class="btn btn-primary" title="Upload a new avatar" :disabled="submitting">Upload</button>
-                      </form>
-                      <form v-if="payload.profile.avatarProvider === 'local'" @submit.prevent="changeAvatar(bootstrap.routeConfig.avatarDeleteUrl, $event, 'Avatar deleted.')">
-                        <button type="submit" class="btn btn-outline-danger" title="Remove uploaded avatar" :disabled="submitting">Delete local avatar</button>
-                      </form>
+                <SectionNotices :notices="avatarDialog.notices" />
+                <div class="d-flex align-items-center mb-3">
+                  <div style="width: 96px; height: 96px;"><img :src="profile.data.avatarUrl" class="img-fluid rounded-circle" style="width:96px;height:96px;object-fit:cover;" alt="Avatar"></div>
+                  <div class="ms-3">
+                    <div><strong>Source:</strong> {{ avatarProvider.label }}</div>
+                    <div v-if="avatarProvider.manageUrl && !profile.data.avatarIsPrivate" class="mt-1"><a :href="avatarProvider.manageUrl" target="_blank" rel="noopener">Change it on {{ avatarProvider.label }}</a></div>
+                  </div>
+                </div>
+                <form id="avatar-upload-form" @submit.prevent="changeAvatar(bootstrap.routeConfig.avatarUploadUrl, 'Avatar updated.', $event)">
+                  <FormField input-id="id_avatar_upload" label="Upload an image instead">
+                    <input id="id_avatar_upload" name="avatar" type="file" accept="image/*" class="form-control" required>
+                  </FormField>
+                </form>
+                <button v-if="profile.data.avatarProvider === 'local'" type="button" class="btn btn-outline-danger" title="Remove uploaded avatar" :disabled="submitting" @click="changeAvatar(bootstrap.routeConfig.avatarDeleteUrl, 'Avatar deleted.')">Delete local avatar</button>
+                <template #footer>
+                  <button type="button" class="btn btn-outline-secondary m-0" @click="avatarModalOpen = false">Cancel</button>
+                  <button type="submit" form="avatar-upload-form" class="btn btn-primary m-0" title="Upload a new avatar" :disabled="submitting">Upload</button>
+                </template>
               </VueModal>
             </div>
 
             <div class="tab-pane" :class="{ active: activeTab === 'emails' }" data-settings-tab-pane="emails" role="tabpanel">
-              <form :key="formVersion" novalidate @submit.prevent="saveTab($event, bootstrap.routeConfig.emailsSubmitUrl, payload.emails.form, 'Email settings updated in FreeIPA.')">
-                <div v-if="payload.emails.emailIsBlacklisted" class="callout callout-danger">
+              <SectionNotices :notices="emails.notices" />
+              <form novalidate @submit.prevent="saveTab(emails, $event, bootstrap.routeConfig.emailsSubmitUrl, emails.data.form, 'Email addresses saved.', { affected: [emails, profile] })">
+                <div v-if="emails.data.emailIsBlacklisted" class="callout callout-danger">
                   <h5>Email delivery problem</h5>
                   <p class="mb-2">Your current email address has been flagged for delivery problems - this can happen after a bounce (invalid address) or a spam complaint. Important notifications may not reach you.</p>
                   <p class="mb-0">Please update your email address to a working one below.</p>
                 </div>
-                <div v-if="payload.emails.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.emails.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
-                <FormField :field="findField(payload.emails.form, 'mail')" :label="fieldLabels.mail">
-                  <input :id="findField(payload.emails.form, 'mail')?.id || 'id_mail'" name="mail" type="email" :class="invalidFieldClass(findField(payload.emails.form, 'mail'))" :value="stringValue(findField(payload.emails.form, 'mail'))" v-bind="fieldAttrs(findField(payload.emails.form, 'mail'))">
+                <FormAlerts :form="emails.data.form" :labels="fieldLabels" />
+                <FormField v-if="emailsFields.mail" :field="emailsFields.mail" :label="fieldLabels.mail">
+                  <input :id="emailsFields.mail.id" v-model="emailsFields.mail.value" name="mail" type="email" :class="invalidFieldClass(emailsFields.mail)" v-bind="fieldAttrs(emailsFields.mail)">
                 </FormField>
-                <FormField :field="findField(payload.emails.form, 'fasRHBZEmail')" :label="fieldLabels.fasRHBZEmail">
-                  <input :id="findField(payload.emails.form, 'fasRHBZEmail')?.id || 'id_fasRHBZEmail'" name="fasRHBZEmail" type="email" :class="invalidFieldClass(findField(payload.emails.form, 'fasRHBZEmail'))" :value="stringValue(findField(payload.emails.form, 'fasRHBZEmail'))" v-bind="fieldAttrs(findField(payload.emails.form, 'fasRHBZEmail'))">
+                <FormField v-if="emailsFields.fasRHBZEmail" :field="emailsFields.fasRHBZEmail" :label="fieldLabels.fasRHBZEmail">
+                  <input :id="emailsFields.fasRHBZEmail.id" v-model="emailsFields.fasRHBZEmail.value" name="fasRHBZEmail" type="email" :class="invalidFieldClass(emailsFields.fasRHBZEmail)" v-bind="fieldAttrs(emailsFields.fasRHBZEmail)">
                 </FormField>
                 <button type="submit" class="btn btn-primary" title="Save email settings" :disabled="submitting">Save</button>
               </form>
+              <UnsavedElsewhere :sections="unsavedElsewhere(emails)" />
             </div>
 
             <div class="tab-pane" :class="{ active: activeTab === 'keys' }" data-settings-tab-pane="keys" role="tabpanel">
-              <form novalidate @submit.prevent="saveTab($event, bootstrap.routeConfig.keysSubmitUrl, payload.keys.form, 'Keys updated in FreeIPA.')">
-                <div v-if="payload.keys.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.keys.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
+              <SectionNotices :notices="keys.notices" />
+              <form novalidate @submit.prevent="saveTab(keys, $event, bootstrap.routeConfig.keysSubmitUrl, keys.data.form, 'Keys saved.')">
+                <FormAlerts :form="keys.data.form" :labels="fieldLabels" />
 
-                <FormField input-id="id_fasGPGKeyId" :field="findField(payload.keys.form, 'fasGPGKeyId')" :label="fieldLabels.fasGPGKeyId">
-                  <ListEditor :model-value="stringValue(findField(payload.keys.form, 'fasGPGKeyId'))" name="fasGPGKeyId" input-id="id_fasGPGKeyId" :label="fieldLabels.fasGPGKeyId" add-label="Add GPG key ID" add-title="Add another GPG key ID" placeholder="Key ID" />
+                <FormField v-if="keysFields.fasGPGKeyId" input-id="id_fasGPGKeyId" :field="keysFields.fasGPGKeyId" :label="fieldLabels.fasGPGKeyId">
+                  <ListEditor v-model="keysFields.fasGPGKeyId.value" v-bind="keysLists.fasGPGKeyId" :invalid="hasFieldErrors(keysFields.fasGPGKeyId)" name="fasGPGKeyId" input-id="id_fasGPGKeyId" :label="fieldLabels.fasGPGKeyId" add-label="Add GPG key ID" add-title="Add another GPG key ID" placeholder="Key ID" />
                 </FormField>
 
-                <FormField input-id="id_ipasshpubkey" :field="findField(payload.keys.form, 'ipasshpubkey')" :label="fieldLabels.ipasshpubkey">
-                  <ListEditor :model-value="stringValue(findField(payload.keys.form, 'ipasshpubkey'))" name="ipasshpubkey" input-id="id_ipasshpubkey" :label="fieldLabels.ipasshpubkey" add-label="Add SSH key" add-title="Add another SSH key" input-type="textarea" placeholder="Paste a key" />
+                <FormField v-if="keysFields.ipasshpubkey" input-id="id_ipasshpubkey" :field="keysFields.ipasshpubkey" :label="fieldLabels.ipasshpubkey">
+                  <ListEditor v-model="keysFields.ipasshpubkey.value" v-bind="keysLists.ipasshpubkey" :invalid="hasFieldErrors(keysFields.ipasshpubkey)" name="ipasshpubkey" input-id="id_ipasshpubkey" :label="fieldLabels.ipasshpubkey" add-label="Add SSH key" add-title="Add another SSH key" input-type="textarea" placeholder="Paste a key" />
                 </FormField>
 
                 <button type="submit" class="btn btn-primary" title="Save key settings" :disabled="submitting">Save</button>
               </form>
+              <UnsavedElsewhere :sections="unsavedElsewhere(keys)" />
             </div>
 
             <div class="tab-pane" :class="{ active: activeTab === 'security' }" data-settings-tab-pane="security" role="tabpanel">
+              <SectionNotices :notices="security.notices" />
               <h5 class="mb-3">Change password</h5>
-              <form :key="formVersion" novalidate @submit.prevent="submitAndReload(bootstrap.routeConfig.passwordSubmitUrl, $event, payload.security.password.form, 'Password changed.')">
-                <div v-if="payload.security.password.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.security.password.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
-                <FormField :field="findField(payload.security.password.form, 'current_password')" :label="fieldLabels.current_password">
-                  <input :id="findField(payload.security.password.form, 'current_password')?.id || 'id_current_password'" name="current_password" type="password" :class="invalidFieldClass(findField(payload.security.password.form, 'current_password'))">
+              <form novalidate @submit.prevent="submitAndReload(security, bootstrap.routeConfig.passwordSubmitUrl, $event, security.data.password.form, 'Password changed.')">
+                <FormAlerts :form="security.data.password.form" :labels="fieldLabels" />
+                <FormField :field="findField(security.data.password.form, 'current_password')" :label="fieldLabels.current_password">
+                  <input :id="findField(security.data.password.form, 'current_password')?.id || 'id_current_password'" name="current_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'current_password'))">
                 </FormField>
-                <FormField v-if="payload.security.usingOtp" id="otpinput" :field="findField(payload.security.password.form, 'otp')" :label="fieldLabels.otp" help-text="Your account has OTP enabled; enter your current OTP.">
-                  <input :id="findField(payload.security.password.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(payload.security.password.form, 'otp'))">
+                <FormField v-if="security.data.usingOtp" id="otpinput" :field="findField(security.data.password.form, 'otp')" :label="fieldLabels.otp" help-text="Your account has OTP enabled; enter your current OTP.">
+                  <input :id="findField(security.data.password.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.password.form, 'otp'))">
                 </FormField>
-                <FormField :field="findField(payload.security.password.form, 'new_password')" :label="fieldLabels.new_password">
-                  <input :id="findField(payload.security.password.form, 'new_password')?.id || 'id_new_password'" name="new_password" type="password" :class="invalidFieldClass(findField(payload.security.password.form, 'new_password'))">
+                <FormField :field="findField(security.data.password.form, 'new_password')" :label="fieldLabels.new_password">
+                  <input :id="findField(security.data.password.form, 'new_password')?.id || 'id_new_password'" name="new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'new_password'))">
                 </FormField>
-                <FormField :field="findField(payload.security.password.form, 'confirm_new_password')" :label="fieldLabels.confirm_new_password">
-                  <input :id="findField(payload.security.password.form, 'confirm_new_password')?.id || 'id_confirm_new_password'" name="confirm_new_password" type="password" :class="invalidFieldClass(findField(payload.security.password.form, 'confirm_new_password'))">
+                <FormField :field="findField(security.data.password.form, 'confirm_new_password')" :label="fieldLabels.confirm_new_password">
+                  <input :id="findField(security.data.password.form, 'confirm_new_password')?.id || 'id_confirm_new_password'" name="confirm_new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'confirm_new_password'))">
                 </FormField>
                 <button type="submit" class="btn btn-primary" title="Update your password" :disabled="submitting">Change password</button>
               </form>
+              <UnsavedElsewhere :sections="unsavedElsewhere(security)" />
 
               <hr class="my-4">
               <h5 class="mb-3">OTP Tokens</h5>
@@ -658,12 +743,12 @@ onMounted(initEnhancements);
                       </div>
                       <p class="mb-1 mt-4">or copy and paste the following token URL if you can't scan the QR code:</p>
                       <input id="otp-uri" class="form-control" readonly :value="otpEnrollment.otp_uri">
-                      <form class="py-3" novalidate @submit.prevent="confirmOtpToken($event, payload.security.otpConfirm.form)">
+                      <form class="py-3" novalidate @submit.prevent="confirmOtpToken($event, security.data.otpConfirm.form)">
                         <p class="mb-2">After enrolling the token in your application, verify it by generating your first code and entering it below:</p>
-                        <FormField :field="findField(payload.security.otpConfirm.form, 'code')" :label="fieldLabels.code" help-text="Generate a code in your authenticator app and enter it here.">
-                          <input :id="findField(payload.security.otpConfirm.form, 'code')?.id || 'id_confirm-code'" name="confirm-code" type="text" :class="invalidFieldClass(findField(payload.security.otpConfirm.form, 'code'))">
+                        <FormField :field="findField(security.data.otpConfirm.form, 'code')" :label="fieldLabels.code" help-text="Generate a code in your authenticator app and enter it here.">
+                          <input :id="findField(security.data.otpConfirm.form, 'code')?.id || 'id_confirm-code'" name="confirm-code" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpConfirm.form, 'code'))">
                         </FormField>
-                        <div v-if="payload.security.otpConfirm.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.security.otpConfirm.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
+                        <FormAlerts :form="security.data.otpConfirm.form" />
                         <div class="d-flex justify-content-between">
                           <button type="submit" class="btn btn-primary" title="Verify and enable this token" :disabled="submitting">Verify and Enable OTP Token</button>
                           <button type="button" class="btn btn-secondary" aria-label="Cancel" title="Close dialog without enabling" @click="otpEnrollment = null">Cancel</button>
@@ -677,21 +762,21 @@ onMounted(initEnhancements);
                 title="Add OTP Token"
                 @close="addTokenModalOpen = false"
               >
-                      <div v-if="payload.security.otpTokens.length === 0" class="alert alert-info">
+                      <div v-if="security.data.otpTokens.length === 0" class="alert alert-info">
                         <div><small>Creating your first OTP token enables two-factor authentication using OTP.</small></div>
                         <div><small><strong>Once enabled, two-factor authentication cannot be disabled.</strong></small></div>
                       </div>
-                      <form novalidate @submit.prevent="addOtpToken($event, payload.security.otpAdd.form)">
-                        <FormField :field="findField(payload.security.otpAdd.form, 'description')" :label="fieldLabels.description" help-text="Optional: helps you identify this token.">
-                          <input :id="findField(payload.security.otpAdd.form, 'description')?.id || 'id_add-description'" name="add-description" type="text" :class="invalidFieldClass(findField(payload.security.otpAdd.form, 'description'))">
+                      <form novalidate @submit.prevent="addOtpToken($event, security.data.otpAdd.form)">
+                        <FormField :field="findField(security.data.otpAdd.form, 'description')" :label="fieldLabels.description" help-text="Optional: helps you identify this token.">
+                          <input :id="findField(security.data.otpAdd.form, 'description')?.id || 'id_add-description'" name="add-description" type="text" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'description'))">
                         </FormField>
-                        <FormField :field="findField(payload.security.otpAdd.form, 'password')" label="Enter your current password" help-text="Please reauthenticate so we know it is you.">
-                          <input :id="findField(payload.security.otpAdd.form, 'password')?.id || 'id_add-password'" name="add-password" type="password" :class="invalidFieldClass(findField(payload.security.otpAdd.form, 'password'))">
+                        <FormField :field="findField(security.data.otpAdd.form, 'password')" label="Enter your current password" help-text="Please reauthenticate so we know it is you.">
+                          <input :id="findField(security.data.otpAdd.form, 'password')?.id || 'id_add-password'" name="add-password" type="password" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'password'))">
                         </FormField>
-                        <FormField v-if="payload.security.otpTokens.length" :field="findField(payload.security.otpAdd.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP to authorize adding a new token.">
-                          <input :id="findField(payload.security.otpAdd.form, 'otp')?.id || 'id_add-otp'" name="add-otp" type="text" :class="invalidFieldClass(findField(payload.security.otpAdd.form, 'otp'))">
+                        <FormField v-if="security.data.otpTokens.length" :field="findField(security.data.otpAdd.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP to authorize adding a new token.">
+                          <input :id="findField(security.data.otpAdd.form, 'otp')?.id || 'id_add-otp'" name="add-otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'otp'))">
                         </FormField>
-                        <div v-if="payload.security.otpAdd.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.security.otpAdd.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
+                        <FormAlerts :form="security.data.otpAdd.form" />
                         <button type="submit" class="btn btn-primary" title="Generate a new OTP token" :disabled="submitting">Generate OTP Token</button>
                       </form>
               </VueModal>
@@ -702,16 +787,16 @@ onMounted(initEnhancements);
                 :title="`${otpTokenActionLabels[otpTokenAction.kind].title} this token`"
                 @close="otpTokenAction = null"
               >
-                <form novalidate @submit.prevent="submitOtpTokenAction($event, payload.security.otpTokenAction.form)">
+                <form novalidate @submit.prevent="submitOtpTokenAction($event, security.data.otpTokenAction.form)">
                   <input type="hidden" name="token" :value="otpTokenAction.token.uniqueId">
                   <p>Enter your current password to {{ otpTokenActionLabels[otpTokenAction.kind].title.toLowerCase() }} the token <strong>{{ otpTokenAction.token.description || otpTokenAction.token.uniqueId }}</strong>.</p>
-                  <FormField :field="findField(payload.security.otpTokenAction.form, 'password')" label="Enter your current password">
-                    <input :id="findField(payload.security.otpTokenAction.form, 'password')?.id || 'id_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(payload.security.otpTokenAction.form, 'password'))">
+                  <FormField :field="findField(security.data.otpTokenAction.form, 'password')" label="Enter your current password">
+                    <input :id="findField(security.data.otpTokenAction.form, 'password')?.id || 'id_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'password'))">
                   </FormField>
-                  <FormField v-if="payload.security.otpTokens.length" :field="findField(payload.security.otpTokenAction.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP.">
-                    <input :id="findField(payload.security.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(payload.security.otpTokenAction.form, 'otp'))">
+                  <FormField v-if="security.data.otpTokens.length" :field="findField(security.data.otpTokenAction.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP.">
+                    <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
                   </FormField>
-                  <div v-if="payload.security.otpTokenAction.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.security.otpTokenAction.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
+                  <FormAlerts :form="security.data.otpTokenAction.form" />
                   <div class="d-flex justify-content-between">
                     <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="`${otpTokenActionLabels[otpTokenAction.kind].title} this token`" :disabled="submitting">{{ otpTokenActionLabels[otpTokenAction.kind].title }}</button>
                     <button type="button" class="btn btn-secondary" title="Close dialog without changing the token" @click="otpTokenAction = null">Cancel</button>
@@ -719,18 +804,18 @@ onMounted(initEnhancements);
                 </form>
               </VueModal>
 
-              <div class="d-flex"><button class="btn btn-primary btn-sm ms-auto" type="button" title="Add a new OTP token" @click="addTokenModalOpen = true">Add OTP Token</button></div>
+              <div class="d-flex"><button class="btn btn-primary btn-sm ms-auto" type="button" title="Add a new OTP token" @click="openAddTokenModal">Add OTP Token</button></div>
               <div class="list-group list-group-flush mt-3">
-                <div v-for="token in payload.security.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-body-tertiary' : ''">
+                <div v-for="token in security.data.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-body-tertiary' : ''">
                   <div class="row align-items-center">
                     <div class="col">
                       <div v-if="renamingTokenId !== token.uniqueId" class="fw-bold otp-description">
                         <span data-role="token-description">{{ token.description || '(no name)' }}</span>
                         <button class="btn btn-sm btn-outline-secondary ms-1" type="button" title="Rename this token" @click="showOtpRename(token)"><i class="fa fa-edit"></i></button>
                       </div>
-                      <form v-else class="otp-rename-form d-flex flex-wrap align-items-center gap-2" @submit.prevent="submitAndReload(bootstrap.routeConfig.otpRenameUrl, $event, null, 'OTP token renamed.')">
+                      <form v-else class="otp-rename-form d-flex flex-wrap align-items-center gap-2" @submit.prevent="renameOtpToken($event, token.uniqueId)">
                         <input type="hidden" name="token" :value="token.uniqueId">
-                        <input type="text" class="form-control form-control-sm w-auto" name="description" :value="otpRenameValue(token)" @input="updateOtpRenameValue(token.uniqueId, $event)">
+                        <input v-model="otpRenameDrafts[token.uniqueId]" type="text" class="form-control form-control-sm w-auto" name="description">
                         <button type="submit" class="btn btn-sm btn-primary" title="Rename this token" :disabled="submitting">Rename</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" title="Cancel renaming this token" @click="hideOtpRename">Cancel</button>
                       </form>
@@ -746,7 +831,7 @@ onMounted(initEnhancements);
                     </div>
                   </div>
                 </div>
-                <div v-if="payload.security.otpTokens.length === 0" class="list-group-item text-center bg-body-tertiary fw-bold"><div>You have no OTP tokens</div><div><small>Add an OTP token to enable two-factor authentication on your account.</small></div></div>
+                <div v-if="security.data.otpTokens.length === 0" class="list-group-item text-center bg-body-tertiary fw-bold"><div>You have no OTP tokens</div><div><small>Add an OTP token to enable two-factor authentication on your account.</small></div></div>
               </div>
             </div>
 
@@ -754,79 +839,84 @@ onMounted(initEnhancements);
               <div class="settings-privacy-tab">
                 <h2 class="h4">Privacy</h2>
                 <p class="text-muted">Manage your profile visibility and request account deletion review.</p>
-                <form class="mb-4" @submit.prevent="saveTab($event, bootstrap.routeConfig.privacySubmitUrl, payload.privacy.form, 'Privacy settings updated in FreeIPA.')">
-                  <div v-if="payload.privacy.form.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.privacy.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
+                <SectionNotices :notices="privacy.notices" />
+                <form class="mb-4" @submit.prevent="saveTab(privacy, $event, bootstrap.routeConfig.privacySubmitUrl, privacy.data.form, 'Privacy settings saved.', { affected: [privacy, profile] })">
+                  <FormAlerts :form="privacy.data.form" :labels="fieldLabels" />
                   <FormField
+                    v-if="privacyFields.fasIsPrivate"
                     check
-                    :input-id="findField(payload.privacy.form, 'fasIsPrivate')?.id || 'id_fasIsPrivate'"
-                    :field="findField(payload.privacy.form, 'fasIsPrivate')"
+                    :input-id="privacyFields.fasIsPrivate.id"
+                    :field="privacyFields.fasIsPrivate"
                     :label="fieldLabels.fasIsPrivate"
                     help-text="Hide personal details, including your name and email, and hide your memberships from other signed-in users. Your profile stays visible, as do your groups."
                   >
-                    <input :id="findField(payload.privacy.form, 'fasIsPrivate')?.id || 'id_fasIsPrivate'" name="fasIsPrivate" type="checkbox" value="on" :class="checkboxFieldClass(findField(payload.privacy.form, 'fasIsPrivate'))" :checked="isChecked(findField(payload.privacy.form, 'fasIsPrivate'))" :required="findField(payload.privacy.form, 'fasIsPrivate')?.required" :disabled="findField(payload.privacy.form, 'fasIsPrivate')?.disabled" v-bind="fieldAttrs(findField(payload.privacy.form, 'fasIsPrivate'))">
+                    <input :id="privacyFields.fasIsPrivate.id" v-model="privacyFields.fasIsPrivate.checked" name="fasIsPrivate" type="checkbox" value="on" :class="checkboxFieldClass(privacyFields.fasIsPrivate)" :required="privacyFields.fasIsPrivate.required" :disabled="privacyFields.fasIsPrivate.disabled" v-bind="fieldAttrs(privacyFields.fasIsPrivate)">
                   </FormField>
                   <button type="submit" class="btn btn-primary" :disabled="submitting">Save privacy settings</button>
                 </form>
+                <UnsavedElsewhere class="mb-4" :sections="unsavedElsewhere(privacy)" />
 
                 <div class="card border-danger">
                   <div class="card-body">
                     <h3 class="h5">Delete my account</h3>
                     <p class="text-muted">Submitting a deletion request starts a staff-reviewed workflow. Some records may still be retained for legal, security, election, or audit reasons.</p>
-                    <div v-if="payload.privacy.activeDeletionRequest" class="alert alert-info" role="alert">Your current deletion request status is <strong>{{ accountDeletionStatusLabel(payload.privacy.activeDeletionRequest.status) }}</strong>.</div>
-                    <form v-if="payload.privacy.activeDeletionRequest && activeDeletionRequestCanBeCancelled()" @submit.prevent="submitAndReload(bootstrap.routeConfig.accountDeletionCancelUrl, $event, null, 'Your account deletion request has been cancelled.')">
+                    <div v-if="privacy.data.activeDeletionRequest" class="alert alert-info" role="alert">Your current deletion request status is <strong>{{ accountDeletionStatusLabel(privacy.data.activeDeletionRequest.status) }}</strong>.</div>
+                    <form v-if="privacy.data.activeDeletionRequest && activeDeletionRequestCanBeCancelled()" @submit.prevent="submitAndReload(privacy, bootstrap.routeConfig.accountDeletionCancelUrl, $event, null, 'Your account deletion request has been cancelled.')">
                       <p class="text-muted">This request is still pending. You can cancel it here if you no longer want your account deleted.</p>
                       <button type="submit" class="btn btn-outline-secondary" :disabled="submitting">Cancel deletion request</button>
                     </form>
-                    <p v-else-if="payload.privacy.activeDeletionRequest" class="text-muted mb-0">This request is already in progress. Contact support if you need help with the review.</p>
-                    <form v-else-if="payload.privacy.accountDeletionForm" :key="formVersion" novalidate @submit.prevent="requestAccountDeletion($event, payload.privacy.accountDeletionForm)">
-                      <div v-if="payload.privacy.accountDeletionForm.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in payload.privacy.accountDeletionForm.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
-                      <FormField :field="accountDeletionField('reason_category')" label="Why are you requesting account deletion?">
-                        <select :id="accountDeletionField('reason_category')?.id || 'id_reason_category'" name="reason_category" :class="invalidFieldClass(accountDeletionField('reason_category'), 'form-select')">
-                          <option v-for="option in accountDeletionField('reason_category')?.options || []" :key="option.value" :value="option.value" :selected="isSelected(accountDeletionField('reason_category'), option.value)">{{ option.label }}</option>
+                    <p v-else-if="privacy.data.activeDeletionRequest" class="text-muted mb-0">This request is already in progress. Contact support if you need help with the review.</p>
+                    <form v-else-if="privacy.data.accountDeletionForm" novalidate @submit.prevent="requestAccountDeletion($event, privacy.data.accountDeletionForm)">
+                      <FormAlerts :form="privacy.data.accountDeletionForm" />
+                      <FormField v-if="deletionFields.reason_category" :field="deletionFields.reason_category" label="Why are you requesting account deletion?">
+                        <select :id="deletionFields.reason_category.id" v-model="deletionFields.reason_category.value" name="reason_category" :class="invalidFieldClass(deletionFields.reason_category, 'form-select')">
+                          <option v-for="option in deletionFields.reason_category.options || []" :key="option.value" :value="option.value">{{ option.label }}</option>
                         </select>
                       </FormField>
-                      <FormField :field="accountDeletionField('reason_text')" :label="fieldLabels.reason_text" help-text="Visible only to authorized operators and cleared after the retention window.">
-                        <textarea :id="accountDeletionField('reason_text')?.id || 'id_reason_text'" name="reason_text" :class="invalidFieldClass(accountDeletionField('reason_text'))" rows="4">{{ stringValue(accountDeletionField('reason_text')) }}</textarea>
+                      <FormField v-if="deletionFields.reason_text" :field="deletionFields.reason_text" :label="fieldLabels.reason_text" help-text="Visible only to authorized operators and cleared after the retention window.">
+                        <textarea :id="deletionFields.reason_text.id" v-model="deletionFields.reason_text.value" name="reason_text" :class="invalidFieldClass(deletionFields.reason_text)" rows="4"></textarea>
                       </FormField>
                       <FormField
+                        v-if="deletionFields.acknowledge_retained_data"
                         check
-                        :input-id="accountDeletionField('acknowledge_retained_data')?.id || 'id_acknowledge_retained_data'"
-                        :field="accountDeletionField('acknowledge_retained_data')"
+                        :input-id="deletionFields.acknowledge_retained_data.id"
+                        :field="deletionFields.acknowledge_retained_data"
                         :label="fieldLabels.acknowledge_retained_data"
                       >
-                        <input :id="accountDeletionField('acknowledge_retained_data')?.id || 'id_acknowledge_retained_data'" name="acknowledge_retained_data" type="checkbox" value="on" :class="checkboxFieldClass(accountDeletionField('acknowledge_retained_data'))" :checked="isChecked(accountDeletionField('acknowledge_retained_data'))" :required="accountDeletionField('acknowledge_retained_data')?.required" :disabled="accountDeletionField('acknowledge_retained_data')?.disabled" v-bind="fieldAttrs(accountDeletionField('acknowledge_retained_data'))">
+                        <input :id="deletionFields.acknowledge_retained_data.id" v-model="deletionFields.acknowledge_retained_data.checked" name="acknowledge_retained_data" type="checkbox" value="on" :class="checkboxFieldClass(deletionFields.acknowledge_retained_data)" :required="deletionFields.acknowledge_retained_data.required" :disabled="deletionFields.acknowledge_retained_data.disabled" v-bind="fieldAttrs(deletionFields.acknowledge_retained_data)">
                       </FormField>
-                      <FormField :field="accountDeletionField('current_password')" label="Current password">
-                        <input :id="accountDeletionField('current_password')?.id || 'id_current_password_delete'" name="current_password" type="password" :class="invalidFieldClass(accountDeletionField('current_password'))">
+                      <FormField :field="deletionFields.current_password" label="Current password">
+                        <input :id="deletionFields.current_password?.id || 'id_current_password_delete'" name="current_password" type="password" :class="invalidFieldClass(deletionFields.current_password)">
                       </FormField>
                       <button type="submit" class="btn btn-danger" :disabled="submitting">Submit deletion request</button>
                     </form>
-                    <div v-if="payload.privacy.privacyWarnings.length" class="alert alert-warning mt-3" role="alert"><strong>Manual review required.</strong><ul class="mb-0 mt-2"><li v-for="warning in payload.privacy.privacyWarnings" :key="warning">{{ warning }}</li></ul></div>
+                    <div v-if="privacy.data.privacyWarnings.length" class="alert alert-warning mt-3" role="alert"><strong>Manual review required.</strong><ul class="mb-0 mt-2"><li v-for="warning in privacy.data.privacyWarnings" :key="warning">{{ warning }}</li></ul></div>
                   </div>
                 </div>
               </div>
             </div>
 
             <div v-if="hasAgreementsTab" class="tab-pane" :class="{ active: activeTab === 'agreements' }" data-settings-tab-pane="agreements" role="tabpanel">
-              <template v-if="payload.agreements?.agreement">
-                <h4>{{ payload.agreements.agreement.cn }}</h4>
-                <div class="mb-2"><span class="badge" :class="payload.agreements.agreement.signed ? 'text-bg-success' : 'text-bg-danger'">{{ payload.agreements.agreement.signed ? 'Signed' : 'Not signed' }}</span></div>
-                <div v-if="payload.agreements.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <span v-for="(groupName, index) in payload.agreements.agreement.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < payload.agreements.agreement.groups.length - 1">, </span></span></div>
+              <SectionNotices :notices="agreements.notices" />
+              <template v-if="agreements.data?.agreement">
+                <h4>{{ agreements.data.agreement.cn }}</h4>
+                <div class="mb-2"><span class="badge" :class="agreements.data.agreement.signed ? 'text-bg-success' : 'text-bg-danger'">{{ agreements.data.agreement.signed ? 'Signed' : 'Not signed' }}</span></div>
+                <div v-if="agreements.data.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <span v-for="(groupName, index) in agreements.data.agreement.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < agreements.data.agreement.groups.length - 1">, </span></span></div>
                 <!-- eslint-disable-next-line vue/no-v-html -- sanitised server-side by render_agreement_markdown -->
-                <div class="mb-3" data-agreement-description v-html="payload.agreements.agreement.descriptionHtml"></div>
+                <div class="mb-3" data-agreement-description v-html="agreements.data.agreement.descriptionHtml"></div>
                 <form novalidate @submit.prevent="signAgreement">
-                  <input type="hidden" name="cn" :value="payload.agreements.agreement.cn">
-                  <button v-if="!payload.agreements.agreement.signed" type="submit" class="btn btn-primary" title="Sign this agreement" :disabled="submitting">Sign</button>
+                  <input type="hidden" name="cn" :value="agreements.data.agreement.cn">
+                  <button v-if="!agreements.data.agreement.signed" type="submit" class="btn btn-primary" title="Sign this agreement" :disabled="submitting">Sign</button>
                   <GuardedButton v-else type="button" class="btn btn-outline-secondary" blocked-reason="You have already signed this agreement." title="Signed">Signed</GuardedButton>
                 </form>
                 <div class="mt-3"><a :href="bootstrap.routeConfig.agreementsUrl">Back to agreements</a></div>
               </template>
               <template v-else>
                 <h4>Agreements</h4>
-                <div v-if="payload.agreements?.agreements.length" class="table-responsive">
+                <div v-if="agreements.data?.agreements.length" class="table-responsive">
                   <table class="table table-sm table-hover mb-0">
                     <tbody>
-                      <tr v-for="agreementItem in payload.agreements?.agreements || []" :key="agreementItem.cn">
+                      <tr v-for="agreementItem in agreements.data?.agreements || []" :key="agreementItem.cn">
                         <td>
                           <div>
                             <div class="d-flex align-items-center"><strong>{{ agreementItem.cn }}</strong><span class="badge ms-2" :class="agreementItem.signed ? 'text-bg-success' : 'text-bg-danger'">{{ agreementItem.signed ? 'Signed' : 'Not signed' }}</span></div>
@@ -846,53 +936,56 @@ onMounted(initEnhancements);
                 </div>
                 <p v-else class="text-muted">No enabled agreements.</p>
               </template>
+              <UnsavedElsewhere :sections="unsavedElsewhere(agreements)" />
             </div>
 
             <div class="tab-pane" :class="{ active: activeTab === 'membership' }" data-settings-tab-pane="membership" role="tabpanel">
               <div class="settings-membership-tab">
                 <h2 class="h4">Membership</h2>
                 <p class="text-muted">Review your active memberships, recent history, and self-service exit options.</p>
+                <SectionNotices :notices="membership.notices" />
                 <h3 class="h5 mt-4">Active memberships</h3>
                 <ul class="list-group mb-4">
-                  <li v-for="membership in payload.membership.activeMemberships" :key="membership.membershipTypeCode" class="list-group-item px-3 py-3">
+                  <li v-for="entry in membership.data.activeMemberships" :key="entry.membershipTypeCode" class="list-group-item px-3 py-3">
                     <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-start">
                       <div class="mb-3 mb-md-0 pe-md-3">
-                        <div class="d-flex align-items-center flex-wrap"><strong class="me-2">{{ membership.membershipTypeName }}</strong><span class="badge text-bg-success">Active</span></div>
-                        <div class="small text-muted mt-1">Joined {{ formatUtcDate(membership.createdAt) }}. Current term ends {{ formatUtcDate(membership.expiresAt) }}.</div>
+                        <div class="d-flex align-items-center flex-wrap"><strong class="me-2">{{ entry.membershipTypeName }}</strong><span class="badge text-bg-success">Active</span></div>
+                        <div class="small text-muted mt-1">Joined {{ formatUtcDate(entry.createdAt) }}. Current term ends {{ formatUtcDate(entry.expiresAt) }}.</div>
                       </div>
-                      <button type="button" class="btn btn-outline-danger btn-sm align-self-start" :aria-expanded="openMembershipExit === membership.membershipTypeCode" @click="toggleMembershipExit(membership.membershipTypeCode)">Leave membership</button>
+                      <button type="button" class="btn btn-outline-danger btn-sm align-self-start" :aria-expanded="openMembershipExit === entry.membershipTypeCode" @click="toggleMembershipExit(entry.membershipTypeCode)">Leave membership</button>
                     </div>
-                    <div v-if="openMembershipExit === membership.membershipTypeCode" class="mt-3">
+                    <div v-if="openMembershipExit === entry.membershipTypeCode" class="mt-3">
                       <div class="border border-danger rounded p-3 bg-body-tertiary">
-                        <p class="small text-muted mb-3">Leave <strong>{{ membership.membershipTypeName }}</strong> when you no longer want this membership. This keeps the action compact until you need it.</p>
-                        <form :key="formVersion" novalidate :data-membership-exit-form="membership.membershipTypeCode" @submit.prevent="leaveMembership($event, membership)">
-                          <div v-if="membership.terminationForm.nonFieldErrors.length" class="alert alert-danger"><div v-for="errorItem in membership.terminationForm.nonFieldErrors" :key="errorItem">{{ errorItem }}</div></div>
-                          <FormField :field="findField(membership.terminationForm, 'reason_category')" label="Why are you leaving this membership?">
-                            <select :id="findField(membership.terminationForm, 'reason_category')?.id || `id_${membership.membershipTypeCode}_reason_category`" name="reason_category" :class="invalidFieldClass(findField(membership.terminationForm, 'reason_category'), 'form-select')">
-                              <option v-for="option in findField(membership.terminationForm, 'reason_category')?.options || []" :key="option.value" :value="option.value">{{ option.label }}</option>
+                        <p class="small text-muted mb-3">Leave <strong>{{ entry.membershipTypeName }}</strong> when you no longer want this membership. This keeps the action compact until you need it.</p>
+                        <form novalidate :data-membership-exit-form="entry.membershipTypeCode" @submit.prevent="leaveMembership($event, entry)">
+                          <FormAlerts :form="entry.terminationForm" />
+                          <FormField v-if="exitFields[entry.membershipTypeCode].reason_category" :field="exitFields[entry.membershipTypeCode].reason_category" label="Why are you leaving this membership?">
+                            <select :id="exitFields[entry.membershipTypeCode].reason_category.id" v-model="exitFields[entry.membershipTypeCode].reason_category.value" name="reason_category" :class="invalidFieldClass(exitFields[entry.membershipTypeCode].reason_category, 'form-select')">
+                              <option v-for="option in exitFields[entry.membershipTypeCode].reason_category.options || []" :key="option.value" :value="option.value">{{ option.label }}</option>
                             </select>
                           </FormField>
-                          <FormField :field="findField(membership.terminationForm, 'reason_text')" :label="fieldLabels.reason_text" help-text="Visible only to authorized operators and cleared after the retention window.">
-                            <textarea :id="findField(membership.terminationForm, 'reason_text')?.id || `id_${membership.membershipTypeCode}_reason_text`" name="reason_text" rows="4" :class="invalidFieldClass(findField(membership.terminationForm, 'reason_text'))">{{ stringValue(findField(membership.terminationForm, 'reason_text')) }}</textarea>
+                          <FormField v-if="exitFields[entry.membershipTypeCode].reason_text" :field="exitFields[entry.membershipTypeCode].reason_text" :label="fieldLabels.reason_text" help-text="Visible only to authorized operators and cleared after the retention window.">
+                            <textarea :id="exitFields[entry.membershipTypeCode].reason_text.id" v-model="exitFields[entry.membershipTypeCode].reason_text.value" name="reason_text" rows="4" :class="invalidFieldClass(exitFields[entry.membershipTypeCode].reason_text)"></textarea>
                           </FormField>
-                          <FormField :field="findField(membership.terminationForm, 'current_password')" label="Current password">
-                            <input :id="findField(membership.terminationForm, 'current_password')?.id || `id_${membership.membershipTypeCode}_current_password`" name="current_password" type="password" :class="invalidFieldClass(findField(membership.terminationForm, 'current_password'))">
+                          <FormField :field="exitFields[entry.membershipTypeCode].current_password" label="Current password">
+                            <input :id="exitFields[entry.membershipTypeCode].current_password?.id || `id_${entry.membershipTypeCode}_current_password`" name="current_password" type="password" :class="invalidFieldClass(exitFields[entry.membershipTypeCode].current_password)">
                           </FormField>
                           <div class="d-flex justify-content-end"><button type="submit" class="btn btn-danger btn-sm" :disabled="submitting">Leave membership</button></div>
                         </form>
                       </div>
                     </div>
                   </li>
-                  <li v-if="payload.membership.activeMemberships.length === 0" class="list-group-item text-muted">You do not have any active memberships.</li>
+                  <li v-if="membership.data.activeMemberships.length === 0" class="list-group-item text-muted">You do not have any active memberships.</li>
                 </ul>
                 <h3 class="h5">Recent history</h3>
                 <ul class="list-group">
-                  <li v-for="entry in payload.membership.history" :key="`${entry.membershipTypeName}-${entry.createdAt}-${entry.action}`" class="list-group-item d-flex justify-content-between align-items-start flex-column flex-md-row">
+                  <li v-for="entry in membership.data.history" :key="`${entry.membershipTypeName}-${entry.createdAt}-${entry.action}`" class="list-group-item d-flex justify-content-between align-items-start flex-column flex-md-row">
                     <div><strong>{{ entry.membershipTypeName }}</strong><div class="small text-muted mt-1">{{ formatUtcDateTime(entry.createdAt) }}</div></div>
                     <span class="badge text-bg-secondary mt-2 mt-md-0">{{ membershipLogActionLabel(entry.action) }}</span>
                   </li>
-                  <li v-if="payload.membership.history.length === 0" class="list-group-item text-muted">No membership history is available yet.</li>
+                  <li v-if="membership.data.history.length === 0" class="list-group-item text-muted">No membership history is available yet.</li>
                 </ul>
+                <UnsavedElsewhere :sections="unsavedElsewhere(membership)" />
               </div>
             </div>
           </div>

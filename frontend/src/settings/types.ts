@@ -16,7 +16,8 @@ export const settingsTabLabels: Record<string, string> = {
   membership: "Membership",
 };
 
-export type SettingsField =ServerFormField<SettingsWidget>;
+// `saved`: the value the server holds, stamped by useSettingsSection.
+export type SettingsField = ServerFormField<SettingsWidget> & { saved?: string };
 
 export type SettingsForm = ServerForm<SettingsField>;
 

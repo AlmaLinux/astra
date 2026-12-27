@@ -31,10 +31,10 @@ const detailApiPayload = {
   active_tab: "profile",
   tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
   profile: {
-    form: { is_bound: false, non_field_errors: [], fields: [] },
+    form: apiForm(),
     chat_defaults: { mattermost_server: "chat.almalinux.org", mattermost_team: "almalinux", irc_server: "irc.libera.chat", matrix_server: "matrix.org" },
   },
-  emails: { form: { is_bound: false, non_field_errors: [], fields: [] }, email_is_blacklisted: false },
+  emails: { form: apiForm(), email_is_blacklisted: false },
   keys: { form: { is_bound: false, non_field_errors: [], fields: [] } },
   security: {
     using_otp: true,
@@ -94,17 +94,26 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-/** Answer POSTs with the given responses in order, and any GET with the detail payload. */
+function apiField(name: string, widget: SettingsField["widget"], value: string) {
+  return { name, id: `id_${name}`, widget, value, required: false, disabled: false, errors: [], attrs: {} };
+}
+
+function apiForm(...fields: Array<ReturnType<typeof apiField>>) {
+  return { is_bound: false, non_field_errors: [], fields };
+}
+
+/** Answer POSTs with the given responses in order, and any GET with `detail`, which a test may change. */
 function stubFetch(...postResponses: Array<[unknown, number?]>) {
+  const detail = structuredClone(detailApiPayload);
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       const [body, status] = postResponses.shift() ?? [{ ok: true }];
       return jsonResponse(body, status);
     }
-    return jsonResponse(detailApiPayload);
+    return jsonResponse(detail);
   });
   vi.stubGlobal("fetch", fetchMock);
-  return fetchMock;
+  return Object.assign(fetchMock, { detail });
 }
 
 function postedBody(fetchMock: ReturnType<typeof stubFetch>, index = 0): FormData {
@@ -180,8 +189,8 @@ describe("SettingsTabs", () => {
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", headers: { "X-CSRFToken": "csrf-token" } });
     expect(postedBody(fetchMock).get("givenname")).toBe("Alice");
     expect(fetchMock.mock.calls[1][0]).toMatch(/^\/api\/v1\/settings\/detail\?.*tab=profile/);
-    expect(wrapper.text()).toContain("Profile updated in FreeIPA.");
-    expect(wrapper.text()).toContain("Saved, but 'GitHub Username' is not editable on this FreeIPA server.");
+    expect(wrapper.text()).toContain("Profile saved.");
+    expect(wrapper.text()).toContain("Saved, but 'GitHub Username' can't be changed here.");
   });
 
   it("edits the list fields as rows and posts them one entry per line", async () => {
@@ -518,7 +527,7 @@ describe("SettingsTabs", () => {
 
     const modal = wrapper.get("#avatar-modal");
     expect(modal.text()).toContain("Libravatar");
-    expect(modal.get('a[href="https://www.libravatar.org/"]').text()).toBe("Manage at provider");
+    expect(modal.get('a[href="https://www.libravatar.org/"]').text()).toBe("Change it on Libravatar");
     expect(modal.text()).not.toContain("Delete local avatar");
   });
 
@@ -643,7 +652,7 @@ describe("SettingsTabs", () => {
 
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/privacy");
     expect(postedBody(fetchMock).has("fasIsPrivate")).toBe(true);
-    expect(wrapper.text()).toContain("Privacy settings updated in FreeIPA.");
+    expect(wrapper.text()).toContain("Privacy settings saved.");
   });
 
   it("keeps the deletion acknowledgement checkbox on the form-check contract", () => {
@@ -663,8 +672,17 @@ describe("SettingsTabs", () => {
     expect(wrapper.get('label[for="id_acknowledge_retained_data"] .visually-hidden').text()).toBe("Required");
   });
 
+  /** The detail API's answer for a viewer with an agreements tab, once `cla` is signed. */
+  function withSignedAgreement(detail: typeof detailApiPayload): void {
+    Object.assign(detail, {
+      tabs: [...detail.tabs, "agreements"],
+      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true }] },
+    });
+  }
+
   it("signs an agreement from the list and refetches the agreements tab", async () => {
     const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
+    withSignedAgreement(fetchMock.detail);
     const wrapper = mountWith({
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
@@ -683,6 +701,7 @@ describe("SettingsTabs", () => {
   it("returns to the agreements list after signing from the agreement detail view", async () => {
     window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla");
     const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
+    withSignedAgreement(fetchMock.detail);
     const wrapper = mountWith({
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
@@ -711,6 +730,229 @@ describe("SettingsTabs", () => {
     });
 
     expect(wrapper.get("[data-agreement-description] h2").text()).toBe("Terms");
+  });
+
+  describe("what people typed", () => {
+    function profileWith(...fields: SettingsField[]): SettingsPayload["profile"] {
+      return { ...buildPayload().profile, form: form(fields) };
+    }
+
+    const savedProfile = () =>
+      profileWith(
+        field("givenname", "text", { value: "Alice" }),
+        field("fasTimezone", "text", { value: "UTC" }),
+        field("fasWebsiteUrl", "textarea", { value: "https://a.example" }),
+      );
+
+    const refusedTimezone: [unknown, number] = [{ ok: false, errors: { fasTimezone: ["Timezone must be a valid IANA timezone"] } }, 400];
+
+    const profilePane = (wrapper: ReturnType<typeof mountWith>) => wrapper.get('[data-settings-tab-pane="profile"]');
+    const websites = (wrapper: ReturnType<typeof mountWith>) =>
+      wrapper.findAll<HTMLInputElement>('input[aria-label="Website or Blog URL"]');
+    const dottedTabs = (wrapper: ReturnType<typeof mountWith>) =>
+      wrapper.findAll("[data-settings-unsaved]").map((dot) => dot.element.closest("a")?.getAttribute("data-settings-tab"));
+
+    async function submit(wrapper: ReturnType<typeof mountWith>, tab: string): Promise<void> {
+      await wrapper.get(`[data-settings-tab-pane="${tab}"] form`).trigger("submit");
+      await flushPromises();
+    }
+
+    it("keeps every edit when the server refuses a value, and marks only the refused field", async () => {
+      stubFetch(refusedTimezone);
+      const wrapper = mountWith({ activeTab: "profile", profile: savedProfile() });
+
+      await wrapper.get("#id_givenname").setValue("Robin");
+      await wrapper.get("#id_fasTimezone").setValue("Madrid");
+      await profilePane(wrapper).get('button[title="Add another website URL"]').trigger("click");
+      await websites(wrapper)[1].setValue("https://b.example");
+      await submit(wrapper, "profile");
+
+      expect(wrapper.get<HTMLInputElement>("#id_givenname").element.value).toBe("Robin");
+      expect(wrapper.get<HTMLInputElement>("#id_fasTimezone").element.value).toBe("Madrid");
+      expect(websites(wrapper).map((input) => input.element.value)).toEqual(["https://a.example", "https://b.example"]);
+      expect(profilePane(wrapper).findAll(".is-invalid").map((control) => control.attributes("id"))).toEqual(["id_fasTimezone"]);
+      expect(profilePane(wrapper).get("form .alert-danger").text()).toBe("Your changes are not saved yet. Check Timezone below.");
+      expect(dottedTabs(wrapper)).toEqual(["profile"]);
+    });
+
+    it("marks a refused list field as a whole", async () => {
+      stubFetch([{ ok: false, errors: { fasWebsiteUrl: ["Enter a valid URL."], givenname: ["Too long."] } }, 400]);
+      const wrapper = mountWith({ activeTab: "profile", profile: savedProfile() });
+
+      await submit(wrapper, "profile");
+
+      expect(websites(wrapper)[0].classes()).toContain("is-invalid");
+      expect(profilePane(wrapper).get("form .alert-danger").text()).toBe(
+        "Your changes are not saved yet. Check First Name and Website or Blog URL below.",
+      );
+    });
+
+    it("keeps what was typed while a save cannot reach the server", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
+      const wrapper = mountWith({});
+
+      await wrapper.get("#id_mail").setValue("new@example.org");
+      await submit(wrapper, "emails");
+
+      expect(wrapper.get<HTMLInputElement>("#id_mail").element.value).toBe("new@example.org");
+      expect(dottedTabs(wrapper)).toEqual(["emails"]);
+    });
+
+    it("keeps unsaved emails through a privacy save, names them, and forgets the dot once they are saved", async () => {
+      stubFetch([{ ok: true, changed: true, skipped_fields: [] }], [{ ok: true, changed: true, skipped_fields: [] }]);
+      const wrapper = mountWith({ activeTab: "privacy" });
+
+      await wrapper.get("#id_mail").setValue("new@example.org");
+      expect(dottedTabs(wrapper)).toEqual(["emails"]);
+      await submit(wrapper, "privacy");
+
+      const privacy = wrapper.get('[data-settings-tab-pane="privacy"]');
+      expect(privacy.text()).toContain("Privacy settings saved.");
+      expect(privacy.text()).toContain("You have unsaved changes in Emails.");
+      expect(wrapper.get<HTMLInputElement>("#id_mail").element.value).toBe("new@example.org");
+      expect(dottedTabs(wrapper)).toEqual(["emails"]);
+
+      await wrapper.get('[data-settings-tab="emails"]').trigger("click");
+      await submit(wrapper, "emails");
+
+      expect(wrapper.get('[data-settings-tab-pane="emails"]').text()).toContain("Email addresses saved.");
+      expect(wrapper.text()).not.toContain("You have unsaved changes");
+      expect(dottedTabs(wrapper)).toEqual([]);
+    });
+
+    it("counts only what differs from the saved value as unsaved", async () => {
+      const wrapper = mountWith({
+        activeTab: "profile",
+        profile: profileWith(
+          field("givenname", "text", { value: "Alice" }),
+          field("fasWebsiteUrl", "textarea", { value: "https://a.example, https://b.example" }),
+          field("fasIRCNick", "textarea", { value: "alice" }),
+        ),
+      });
+      await flushPromises();
+      expect(dottedTabs(wrapper)).toEqual([]);
+
+      await wrapper.get("#id_givenname").setValue("Robin");
+      expect(dottedTabs(wrapper)).toEqual(["profile"]);
+      await wrapper.get("#id_givenname").setValue("Alice");
+      expect(dottedTabs(wrapper)).toEqual([]);
+
+      await websites(wrapper)[0].setValue("https://c.example");
+      expect(dottedTabs(wrapper)).toEqual(["profile"]);
+      await websites(wrapper)[0].setValue("https://a.example");
+      await profilePane(wrapper).get('button[title="Add another website URL"]').trigger("click");
+      expect(dottedTabs(wrapper)).toEqual([]);
+
+      await wrapper.get("#id_fasIsPrivate").trigger("click");
+      expect(dottedTabs(wrapper)).toEqual(["privacy"]);
+      await wrapper.get("#id_fasIsPrivate").trigger("click");
+      expect(dottedTabs(wrapper)).toEqual([]);
+    });
+
+    it("shows the value the server stored, not an unsaved change, after a save that normalises it", async () => {
+      stubFetch([{ ok: true, changed: true, skipped_fields: [] }]).detail.emails.form = apiForm(
+        apiField("mail", "email", "new@example.org"),
+      );
+      const wrapper = mountWith({});
+
+      await wrapper.get("#id_mail").setValue("NEW@example.org");
+      await submit(wrapper, "emails");
+
+      expect(wrapper.get<HTMLInputElement>("#id_mail").element.value).toBe("new@example.org");
+      expect(dottedTabs(wrapper)).toEqual([]);
+    });
+
+    it("keeps the page and later edits when the saved section cannot be reloaded", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) =>
+          init?.method === "POST" ? jsonResponse({ ok: true, changed: true, skipped_fields: [] }) : jsonResponse({ ok: false }, 500),
+        ),
+      );
+      const wrapper = mountWith({});
+
+      await wrapper.get("#id_mail").setValue("new@example.org");
+      await submit(wrapper, "emails");
+
+      expect(wrapper.get<HTMLInputElement>("#id_mail").element.value).toBe("new@example.org");
+      expect(wrapper.get('[data-settings-tab-pane="emails"]').text()).toContain("Email addresses saved.");
+      expect(dottedTabs(wrapper)).toEqual([]);
+    });
+
+    it("keeps a half-written deletion request through a privacy save", async () => {
+      Object.assign(stubFetch([{ ok: true, changed: true, skipped_fields: [] }]).detail.privacy, {
+        active_deletion_request: null,
+        account_deletion_form: apiForm(apiField("reason_text", "textarea", "")),
+      });
+      const wrapper = mountWith({
+        activeTab: "privacy",
+        privacy: { ...buildPayload().privacy, accountDeletionForm: form([field("reason_text", "textarea")]) },
+      });
+
+      await wrapper.get("#id_reason_text").setValue("Moving on");
+      await submit(wrapper, "privacy");
+
+      expect(wrapper.get<HTMLTextAreaElement>("#id_reason_text").element.value).toBe("Moving on");
+    });
+
+    it("keeps unsaved profile edits through an avatar upload made from a dialog without page notices", async () => {
+      stubFetch([{ ok: true, changed: true, skipped_fields: [] }], [{ ok: false, error: "Not an image." }, 400], [{ ok: true }]).detail.profile.form =
+        apiForm(apiField("givenname", "text", "Alice"));
+      const wrapper = mountWith({ activeTab: "profile", profile: profileWith(field("givenname", "text", { value: "Alice" })) });
+      await submit(wrapper, "profile");
+      await wrapper.get("#id_givenname").setValue("Robin");
+
+      await wrapper.get('button[title="Update your avatar"]').trigger("click");
+      expect(wrapper.text()).not.toContain("Profile saved.");
+      vi.spyOn(HTMLFormElement.prototype, "checkValidity").mockReturnValue(true);
+      await wrapper.get("#avatar-modal form").trigger("submit");
+      await flushPromises();
+      expect(wrapper.get("#avatar-modal").text()).toContain("Not an image.");
+      expect(wrapper.text().split("Not an image.")).toHaveLength(2);
+
+      await wrapper.get("#avatar-modal form").trigger("submit");
+      await flushPromises();
+      expect(wrapper.get<HTMLInputElement>("#id_givenname").element.value).toBe("Robin");
+      expect(wrapper.text()).toContain("Avatar updated.");
+    });
+
+    it("clears a saved notice when the person switches section", async () => {
+      stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+      const wrapper = mountWith({ activeTab: "privacy" });
+      await submit(wrapper, "privacy");
+
+      await wrapper.get('[data-settings-tab="emails"]').trigger("click");
+      await wrapper.get('[data-settings-tab="privacy"]').trigger("click");
+
+      expect(wrapper.find(".alert-success").exists()).toBe(false);
+    });
+
+    it.each([
+      ["refused", [{ ok: false, errors: { current_password: ["Unable to verify your current password."] } }, 400]],
+      ["accepted", [{ ok: true }]],
+    ] as Array<[string, [unknown, number?]]>)("empties the password and code fields after a %s change", async (_outcome, response) => {
+      stubFetch(response);
+      const wrapper = mountWith({
+        activeTab: "security",
+        security: {
+          ...buildPayload().security,
+          usingOtp: true,
+          password: {
+            form: form([field("current_password", "password"), field("otp", "text"), field("new_password", "password")]),
+          },
+        },
+      });
+      const inputs = () => wrapper.findAll<HTMLInputElement>('[data-settings-tab-pane="security"] form input');
+      for (const input of inputs()) {
+        await input.setValue("123456");
+      }
+      expect(dottedTabs(wrapper)).toEqual([]);
+
+      await submit(wrapper, "security");
+
+      expect(inputs().map((input) => input.element.value)).toEqual(inputs().map(() => ""));
+      expect(dottedTabs(wrapper)).toEqual([]);
+    });
   });
 
   it("explains why an already-signed agreement cannot be signed again", () => {
