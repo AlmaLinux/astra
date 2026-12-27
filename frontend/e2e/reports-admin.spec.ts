@@ -72,10 +72,12 @@ test("reports-admin-account-deletion-object-tools", async ({ page }) => {
   await expect(page).toHaveURL(/\/settings\/\?tab=privacy/);
   await expect(page.getByRole("heading", { name: "Profile visibility", exact: true })).toBeVisible();
   const deletionCard = page.locator(".card.border-danger").filter({ hasText: "Delete my account" }).first();
-  await deletionCard.locator("#id_reason_category").selectOption("privacy");
-  await deletionCard.locator("#id_acknowledge_retained_data").check();
-  await deletionCard.locator('input[name="current_password"]').fill("password");
-  await deletionCard.getByRole("button", { name: "Submit deletion request", exact: true }).click();
+  await deletionCard.getByRole("button", { name: "Request deletion..." }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete my account" });
+  await dialog.locator("#id_reason_category").selectOption("privacy");
+  await dialog.locator("#id_acknowledge_retained_data").check();
+  await dialog.locator('input[name="current_password"]').fill("password");
+  await dialog.getByRole("button", { name: "Submit deletion request", exact: true }).click();
 
   await expect(page.getByText("Your current deletion request status is")).toBeVisible();
   await expect(page.getByText("Pending review", { exact: true })).toBeVisible();

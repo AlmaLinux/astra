@@ -182,9 +182,13 @@ test("settings-privacy exposes the visibility checkbox and deletion-request form
 
   const privacyPane = page.locator('[data-settings-tab-pane="privacy"]');
   const deletionCard = privacyPane.locator(".card.border-danger");
-  await expect(deletionCard.getByLabel("Why are you requesting account deletion?")).toBeVisible();
-  await expect(deletionCard.locator('input[name="current_password"]')).toBeVisible();
-  await expect(deletionCard.getByRole("button", { name: /submit deletion request/i })).toBeVisible();
+  await deletionCard.getByRole("button", { name: "Request deletion..." }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete my account" });
+  await expect(dialog.getByLabel("Why are you requesting account deletion?")).toHaveValue("");
+  await expect(dialog.locator('input[name="current_password"]')).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /submit deletion request/i })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
 });
 
 // As a user, I can review and sign agreements.
@@ -194,17 +198,19 @@ test("settings-agreements can open agreement detail and sign an unsigned agreeme
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_agreements);
 
-  const agreementRow = page.locator("tr", { hasText: authResetState.agreements.optional_unsigned.cn });
+  const agreements = page.locator('[data-settings-tab-pane="agreements"]');
+  const agreementRow = agreements.locator("li", { hasText: authResetState.agreements.optional_unsigned.cn });
   await expect(agreementRow).toBeVisible();
-  await agreementRow.getByRole("link", { name: /view agreement/i }).click();
+  // People see an agreement before they sign it: the list itself can't.
+  await expect(agreements.getByRole("button", { name: /sign/i })).toHaveCount(0);
+  await agreementRow.getByRole("link", { name: "Read and sign" }).click();
   await expect(page).toHaveURL(new RegExp(`agreement=${authResetState.agreements.optional_unsigned.cn}$`));
   await expect(page.getByRole("button", { name: /^sign$/i })).toBeVisible();
   await page.getByRole("button", { name: /^sign$/i }).click();
 
   await expect(page).toHaveURL(/tab=agreements/);
-  const signedRow = page.locator("tr", { hasText: authResetState.agreements.optional_unsigned.cn });
-  await expect(signedRow).toBeVisible();
-  await expect(signedRow.getByText("Signed", { exact: true })).toBeVisible();
+  await expect(agreementRow.getByText("Signed", { exact: true })).toBeVisible();
+  await expect(agreementRow.getByRole("link", { name: "View" })).toBeVisible();
 });
 
 // As a user, I can leave an active membership from settings.
@@ -218,8 +224,11 @@ test("settings-membership exposes the self-service leave-membership form", async
   const membershipPane = page.locator('[data-settings-tab-pane="membership"]');
   await membershipPane.getByRole("button", { name: "Leave membership", exact: true }).click();
 
-  await expect(membershipPane.locator('select[name="reason_category"]')).toBeVisible();
-  await expect(membershipPane.locator('textarea[name="reason_text"]')).toBeVisible();
-  await expect(membershipPane.locator('input[name="current_password"]')).toBeVisible();
-  await expect(membershipPane.locator('button[type="submit"]', { hasText: "Leave membership" })).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: /^Leave .+ membership\?$/ });
+  await expect(dialog.locator('select[name="reason_category"]')).toHaveValue("");
+  await expect(dialog.locator('textarea[name="reason_text"]')).toBeVisible();
+  await expect(dialog.locator('input[name="current_password"]')).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Leave membership", exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep membership" }).click();
+  await expect(dialog).toHaveCount(0);
 });

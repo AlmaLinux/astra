@@ -20,8 +20,8 @@ function formatDateTime(value: string): string {
   return `${match[1]} ${match[2]} ${zone}`;
 }
 
-function activeLeaveForm(page: Page, membershipTypeCode: string) {
-  return page.locator(`form[data-membership-exit-form="${membershipTypeCode}"]`).first();
+function leaveDialog(page: Page, membershipTypeName: string) {
+  return page.getByRole("dialog", { name: `Leave ${membershipTypeName} membership?` });
 }
 
 function membershipCardList(page: Page, title: string) {
@@ -59,8 +59,8 @@ test("membership-settings-shell renders the seeded membership tab without shell 
     ),
   ).toBeVisible();
   await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(1);
-  // The exit form only renders once the member opens it.
-  await expect(activeLeaveForm(page, activeMembership.terminate_membership_type_code)).toHaveCount(0);
+  // The leave dialog only renders once the member opens it.
+  await expect(leaveDialog(page, activeMembership.membership_type_name)).toHaveCount(0);
 });
 
 // As a user, I can leave an active membership from settings.
@@ -89,20 +89,16 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
 
   const activeList = membershipCardList(page, "Active memberships");
   await activeList.getByRole("button", { name: "Leave membership", exact: true }).click();
-  const leaveForm = activeLeaveForm(page, settingsMembership.active_membership.terminate_membership_type_code);
-  await expect(leaveForm).toBeVisible();
-  await expect(leaveForm.getByLabel(/why are you leaving this membership\?/i)).toBeVisible();
-  await expect(leaveForm.getByLabel("Optional details", { exact: true })).toBeVisible();
-  await expect(leaveForm.getByLabel(/current password/i)).toBeVisible();
+  const dialog = leaveDialog(page, settingsMembership.active_membership.membership_type_name);
+  await expect(dialog).toContainText("ends as soon as you confirm. It would otherwise run until");
+  await dialog.getByLabel(/why are you leaving\?/i).selectOption("privacy");
+  await dialog.getByLabel("Anything to add? (optional)", { exact: true }).fill("E2E coverage for membership exit controls.");
+  await dialog.getByLabel(/current password/i).fill(actor.password);
 
-  await leaveForm.getByLabel(/why are you leaving this membership\?/i).selectOption("privacy");
-  await leaveForm.getByLabel("Optional details", { exact: true }).fill("E2E coverage for membership exit controls.");
-  await leaveForm.getByLabel(/current password/i).fill(actor.password);
-
-  await leaveForm.getByRole("button", { name: "Leave membership", exact: true }).click();
+  await dialog.getByRole("button", { name: "Leave membership", exact: true }).click();
 
   await expect(page.locator("#main").getByText("Membership terminated.", { exact: true })).toBeVisible();
-  await expect(leaveForm).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
   await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(0);
   await expect(activeList.getByText("You do not have any active memberships.", { exact: true })).toBeVisible();
 
