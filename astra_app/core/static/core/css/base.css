@@ -780,11 +780,6 @@ a:not(.alx-status-badge):hover {
 }
 
 @media (max-width: 767.98px) {
-  .auth-nav-search {
-    margin-top: .5rem;
-    margin-bottom: .5rem;
-  }
-
   .auth-nav-search .input-group {
     max-width: none;
   }

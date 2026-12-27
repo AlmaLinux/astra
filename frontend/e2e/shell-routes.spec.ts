@@ -66,7 +66,8 @@ test("shell-routes-phone-header-is-one-line", async ({ page }) => {
     await expect(header.getByPlaceholder("Search", { exact: true })).toBeVisible();
 
     const logout = header.getByRole("button", { name: "Logout", exact: true });
-    await expect(logout).toHaveText("");
+    // Only the icon shows; the name is still there for Playwright and screen readers.
+    await expect(logout).toHaveText("", { useInnerText: true });
     const headerBox = (await header.boundingBox())!;
     const logoBox = (await page.locator(".sidebar-brand").boundingBox())!;
     expect(headerBox.height, `top bar height at ${width}px`).toBe(logoBox.height);
