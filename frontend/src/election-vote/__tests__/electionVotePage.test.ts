@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionVotePage from "../ElectionVotePage.vue";
@@ -236,6 +236,58 @@ describe("ElectionVotePage", () => {
       ranking_usernames: "alice",
     });
     expect(wrapper.text()).toContain("Your vote was recorded.");
+  });
+
+  // The server reads this body to record a real ballot: it must not change with the page's layout.
+  it.each([
+    [
+      "the buttons",
+      async (wrapper: VueWrapper) => {
+        await wrapper.get('[data-action="election-add"][data-candidate-id="11"]').trigger("click");
+        await wrapper.get('[data-action="election-add"][data-candidate-id="12"]').trigger("click");
+        const up = wrapper.findAll("#election-ranking-list button").filter((button) => button.text() === "↑");
+        await up[1].trigger("click");
+      },
+      '{"credential_public_id":"cred-1","ranking":[12,11],"ranking_usernames":""}',
+    ],
+    [
+      "typed usernames",
+      async (wrapper: VueWrapper) => {
+        await wrapper.get('input[name="ranking_usernames"]').setValue("  bob, alice ");
+      },
+      '{"credential_public_id":"cred-1","ranking":[],"ranking_usernames":"bob, alice"}',
+    ],
+  ])("sends exactly this request body when ranking with %s", async (_way, rank, body) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        election: {
+          id: 1,
+          name: "Board election",
+          start_datetime: "2026-04-01T10:00:00+00:00",
+          end_datetime: "2026-04-10T10:00:00+00:00",
+          can_submit_vote: true,
+          voter_votes: 1,
+        },
+        vote_weight_breakdown: [],
+        candidates: [
+          { id: 11, username: "alice", full_name: "Alice User" },
+          { id: 12, username: "bob", full_name: "Bob User" },
+        ],
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "no" }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    await rank(wrapper);
+    await wrapper.get("#election-credential").setValue(" cred-1 ");
+    await wrapper.get("#election-vote-form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/elections/1/vote/submit");
+    expect((fetchMock.mock.calls[1][1] as RequestInit).body).toBe(body);
   });
 
   it("shows an explicit ballot receipt email fallback message when email delivery is unavailable", async () => {
