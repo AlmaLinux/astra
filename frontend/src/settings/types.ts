@@ -105,6 +105,7 @@ export interface SettingsPayload {
     agreements: Array<{ cn: string; groups: string[]; signed: boolean }>;
   };
   membership: {
+    reasonRetentionDays: number;
     activeMemberships: Array<{
       membershipTypeCode: string;
       membershipTypeName: string;
@@ -187,6 +188,7 @@ interface SettingsApiPayload {
     agreements: Array<{ cn: string; groups: string[]; signed: boolean }>;
   };
   membership: {
+    reason_retention_days: number;
     active_memberships: Array<{
       membership_type_code: string;
       membership_type_name: string;
@@ -261,6 +263,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
         }
       : undefined,
     membership: {
+      reasonRetentionDays: payload.membership.reason_retention_days,
       activeMemberships: (payload.membership.active_memberships || []).map((membership) => ({
         membershipTypeCode: membership.membership_type_code,
         membershipTypeName: membership.membership_type_name,

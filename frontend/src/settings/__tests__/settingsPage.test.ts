@@ -22,7 +22,7 @@ function buildPayload(): SettingsPayload {
     keys: { form: form() },
     security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokenAction: { form: form([field("password", "password", { id: "id_password" }), field("otp", "text", { id: "id_otp" })]) }, otpTokens: [] },
     privacy: { form: form([field("fasIsPrivate", "checkbox", { attrs: { class: "form-check-input" }, checked: false })]), accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [] },
-    membership: { activeMemberships: [], history: [] },
+    membership: { reasonRetentionDays: 30, activeMemberships: [], history: [] },
   };
 }
 
@@ -48,7 +48,7 @@ const detailApiPayload = {
     ],
   },
   privacy: { form: { is_bound: false, non_field_errors: [], fields: [] }, active_deletion_request: { status: "pending_review" }, privacy_warnings: [] },
-  membership: { active_memberships: [], history: [] },
+  membership: { reason_retention_days: 30, active_memberships: [], history: [] },
 };
 
 const bootstrap: SettingsBootstrap = {
@@ -556,29 +556,40 @@ describe("SettingsTabs", () => {
     expect(modal.find("a").exists()).toBe(false);
   });
 
-  it("renders inline field errors for the account deletion form", () => {
+  async function openDeletionDialog(wrapper: ReturnType<typeof mountWith>): Promise<void> {
+    await wrapper.findAll("button").find((button) => button.text() === "Request deletion...")!.trigger("click");
+  }
+
+  it("renders inline field errors in the account deletion dialog", async () => {
+    stubFetch([{ ok: false, errors: { reason_category: ["This field is required."], current_password: ["Current password is required."] } }, 400]);
     const wrapper = mountWith({
+      activeTab: "privacy",
       privacy: {
         form: form(),
         activeDeletionRequest: null,
         privacyWarnings: [],
         accountDeletionForm: form([
-          field("reason_category", "select", { errors: ["This field is required."], options: [{ value: "", label: "---------" }, { value: "privacy", label: "Privacy" }] }),
-          field("current_password", "password", { id: "id_current_password_delete", errors: ["Current password is required."] }),
+          field("reason_category", "select", { options: [{ value: "", label: "Choose a reason" }, { value: "privacy", label: "Privacy" }] }),
+          field("current_password", "password", { id: "id_current_password_delete" }),
         ]),
       },
     });
+
+    await openDeletionDialog(wrapper);
+    await wrapper.get("#delete-account-modal form").trigger("submit");
+    await flushPromises();
 
     expect(wrapper.text()).toContain("This field is required.");
     expect(wrapper.find("#id_reason_category.is-invalid").exists()).toBe(true);
     expect(wrapper.find("#id_current_password_delete.is-invalid").exists()).toBe(true);
   });
 
-  it("leaves a membership from the toggled exit form and refetches", async () => {
+  it("leaves a membership from the dialog and refetches", async () => {
     const fetchMock = stubFetch([{ ok: false, errors: { current_password: ["Unable to verify your current password."] } }, 400], [{ ok: true }]);
     const wrapper = mountWith({
       activeTab: "membership",
       membership: {
+        reasonRetentionDays: 30,
         activeMemberships: [
           {
             membershipTypeCode: "packager",
@@ -593,16 +604,16 @@ describe("SettingsTabs", () => {
     });
 
     expect(wrapper.text()).toContain("Joined Apr 1, 2026. Current term ends Jan 15, 2027.");
-    expect(wrapper.find('[data-membership-exit-form="packager"]').exists()).toBe(false);
+    expect(wrapper.find("#leave-membership-modal").exists()).toBe(false);
     await wrapper.get('[data-settings-tab-pane="membership"] button.btn-outline-danger').trigger("click");
-    const exitForm = wrapper.get('[data-membership-exit-form="packager"]');
+    const exitForm = wrapper.get("#leave-membership-modal form");
     await exitForm.trigger("submit");
     await flushPromises();
 
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/membership/packager/terminate");
     expect(wrapper.find("#id_membership_packager_current_password.is-invalid").exists()).toBe(true);
 
-    await wrapper.get('[data-membership-exit-form="packager"]').trigger("submit");
+    await exitForm.trigger("submit");
     await flushPromises();
 
     expect(wrapper.text()).toContain("Membership terminated.");
@@ -621,13 +632,16 @@ describe("SettingsTabs", () => {
       },
     });
 
-    await wrapper.get('[data-settings-tab-pane="privacy"] .card.border-danger form').trigger("submit");
+    await openDeletionDialog(wrapper);
+    await wrapper.get("#delete-account-modal form").trigger("submit");
     await flushPromises();
 
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/account-deletion/request");
     expect(postedBody(fetchMock).get("reason_category")).toBe("privacy");
+    expect(wrapper.find("#delete-account-modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("Your account deletion request has been submitted for review.");
     expect(wrapper.text()).toContain("Pending review");
+    expect(wrapper.text()).not.toContain("Request deletion...");
 
     await wrapper.get('[data-settings-tab-pane="privacy"] .card.border-danger form').trigger("submit");
     await flushPromises();
@@ -654,7 +668,7 @@ describe("SettingsTabs", () => {
     expect(wrapper.text()).toContain("Privacy settings saved.");
   });
 
-  it("keeps the deletion acknowledgement checkbox on the form-check contract", () => {
+  it("keeps the deletion acknowledgement checkbox on the form-check contract", async () => {
     const wrapper = mountWith({
       activeTab: "privacy",
       privacy: {
@@ -665,6 +679,7 @@ describe("SettingsTabs", () => {
       },
     });
 
+    await openDeletionDialog(wrapper);
     const checkbox = wrapper.get<HTMLInputElement>("#id_acknowledge_retained_data");
     expect(checkbox.classes()).toContain("form-check-input");
     expect(checkbox.classes()).not.toContain("custom-control-input");
@@ -888,8 +903,12 @@ describe("SettingsTabs", () => {
         privacy: { ...buildPayload().privacy, accountDeletionForm: form([field("reason_text", "textarea")]) },
       });
 
+      const dialogButton = (text: string) => wrapper.findAll("button").find((button) => button.text() === text)!;
+      await dialogButton("Request deletion...").trigger("click");
       await wrapper.get("#id_reason_text").setValue("Moving on");
+      await dialogButton("Cancel").trigger("click");
       await submit(wrapper, "privacy");
+      await dialogButton("Request deletion...").trigger("click");
 
       expect(wrapper.get<HTMLTextAreaElement>("#id_reason_text").element.value).toBe("Moving on");
     });
@@ -1224,3 +1243,205 @@ describe("Settings layout", () => {
     expect(pane(wrapper, "profile").text()).toContain("Agreement signed.");
   });
 });
+
+describe("Account deletion and leaving a membership", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+  });
+
+  type Wrapper = ReturnType<typeof mountWith>;
+
+  const reasonField = () =>
+    field("reason_category", "select", {
+      required: true,
+      options: [
+        { value: "", label: "Choose a reason" },
+        { value: "privacy", label: "Privacy" },
+      ],
+    });
+
+  function privacyWith(warnings: string[] = []): Partial<SettingsPayload> {
+    return {
+      activeTab: "privacy",
+      privacy: {
+        ...buildPayload().privacy,
+        privacyWarnings: warnings,
+        accountDeletionForm: form([
+          reasonField(),
+          field("reason_text", "textarea"),
+          field("acknowledge_retained_data", "checkbox", { required: true, checked: false }),
+          field("current_password", "password", { required: true }),
+        ]),
+      },
+    };
+  }
+
+  function membershipWith(expiresAt: string): Partial<SettingsPayload> {
+    return {
+      activeTab: "membership",
+      membership: {
+        reasonRetentionDays: 30,
+        activeMemberships: [
+          {
+            membershipTypeCode: "mirror",
+            membershipTypeName: "Mirror",
+            createdAt: "2026-04-01T00:00:00Z",
+            expiresAt,
+            terminationForm: form([reasonField(), field("reason_text", "textarea"), field("current_password", "password", { required: true })]),
+          },
+        ],
+        history: [],
+      },
+    };
+  }
+
+  function button(wrapper: Wrapper, text: string) {
+    return wrapper.findAll("button").find((candidate) => candidate.text() === text)!;
+  }
+
+  const dialogs = [
+    {
+      name: "account deletion",
+      tab: "privacy",
+      overrides: () => privacyWith(),
+      id: "#delete-account-modal",
+      open: "Request deletion...",
+      dismiss: "Cancel",
+      submit: "Submit deletion request",
+      url: "/api/v1/settings/account-deletion/request",
+    },
+    {
+      name: "leaving a membership",
+      tab: "membership",
+      overrides: () => membershipWith("2027-01-10T12:00:00Z"),
+      id: "#leave-membership-modal",
+      open: "Leave membership",
+      dismiss: "Keep membership",
+      submit: "Leave membership",
+      url: "/api/v1/settings/membership/mirror/terminate",
+    },
+  ];
+
+  async function fillDialog(wrapper: Wrapper, id: string): Promise<void> {
+    const dialog = wrapper.get(id);
+    await dialog.get('select[name="reason_category"]').setValue("privacy");
+    await dialog.get('textarea[name="reason_text"]').setValue("Moving on");
+    await dialog.find('input[name="acknowledge_retained_data"]').exists()
+      && await dialog.get('input[name="acknowledge_retained_data"]').setValue(true);
+    await dialog.get('input[name="current_password"]').setValue("wrong password");
+  }
+
+  const dialogSubmit = (wrapper: Wrapper, id: string) => wrapper.get(`${id} button[type="submit"]`);
+
+  const dottedTabs = (wrapper: Wrapper) =>
+    wrapper.findAll("[data-settings-unsaved]").map((dot) => dot.element.closest("a")?.getAttribute("data-settings-tab"));
+
+  it.each(dialogs)("keeps $name in a dialog that starts with no reason chosen", async ({ overrides, id, open }) => {
+    const wrapper = mountWith(overrides());
+
+    expect(wrapper.find('select[name="reason_category"]').exists()).toBe(false);
+    expect(wrapper.find('input[type="password"][name="current_password"]').element.closest(id)).toBeFalsy();
+    await button(wrapper, open).trigger("click");
+
+    const reason = wrapper.get<HTMLSelectElement>(`${id} select[name="reason_category"]`);
+    expect(reason.element.value).toBe("");
+    expect(reason.element.selectedOptions[0].textContent).toBe("Choose a reason");
+    await wrapper.get(`${id} button[aria-label="Close"]`).trigger("click");
+    expect(wrapper.find(id).exists()).toBe(false);
+    expect(dottedTabs(wrapper)).toEqual([]);
+  });
+
+  it.each(dialogs)(
+    "posts nothing when the $name dialog is dismissed, and keeps all but the password",
+    async ({ tab, overrides, id, open, dismiss }) => {
+      const fetchMock = stubFetch();
+      const wrapper = mountWith(overrides());
+      const ways = [
+        () => button(wrapper, dismiss).trigger("click"),
+        () => wrapper.get(`${id} button[aria-label="Close"]`).trigger("click"),
+        async () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+          await flushPromises();
+        },
+      ];
+
+      await button(wrapper, open).trigger("click");
+      await fillDialog(wrapper, id);
+      for (const leave of ways) {
+        await leave();
+        expect(wrapper.find(id).exists()).toBe(false);
+        expect(dottedTabs(wrapper)).toEqual([tab]);
+        await button(wrapper, open).trigger("click");
+        expect(wrapper.get<HTMLSelectElement>(`${id} select[name="reason_category"]`).element.value).toBe("privacy");
+        expect(wrapper.get<HTMLTextAreaElement>(`${id} textarea[name="reason_text"]`).element.value).toBe("Moving on");
+        expect(wrapper.get<HTMLInputElement>(`${id} input[name="current_password"]`).element.value).toBe("");
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(dialogs)(
+    "keeps the $name dialog open after a wrong password, having posted once",
+    async ({ overrides, id, open, dismiss, submit, url }) => {
+      const fetchMock = stubFetch([{ ok: false, errors: { current_password: ["Unable to verify your current password."] } }, 400]);
+      const wrapper = mountWith(overrides());
+      await button(wrapper, open).trigger("click");
+      await fillDialog(wrapper, id);
+
+      expect(dialogSubmit(wrapper, id).text()).toBe(submit);
+      await dialogSubmit(wrapper, id).trigger("click");
+      await dialogSubmit(wrapper, id).trigger("click");
+      await flushPromises();
+
+      expect(fetchMock.mock.calls.map(([called]) => called)).toEqual([url]);
+      expect(postedBody(fetchMock).get("reason_category")).toBe("privacy");
+      expect(postedBody(fetchMock).get("current_password")).toBe("wrong password");
+      expect(wrapper.get(id).text()).toContain("Unable to verify your current password.");
+      expect(wrapper.get<HTMLTextAreaElement>(`${id} textarea[name="reason_text"]`).element.value).toBe("Moving on");
+      expect(wrapper.get<HTMLInputElement>(`${id} input[name="current_password"]`).element.value).toBe("");
+
+      // A dialog opened again shows none of the last attempt's messages.
+      await button(wrapper, dismiss).trigger("click");
+      await button(wrapper, open).trigger("click");
+      expect(wrapper.get(id).text()).not.toContain("Unable to verify your current password.");
+    },
+  );
+
+  it("moves the manual-review warnings into the deletion dialog", async () => {
+    const warning = "Manual review required because you are an organization representative.";
+    const wrapper = mountWith(privacyWith([warning]));
+
+    expect(wrapper.text()).not.toContain(warning);
+    await button(wrapper, "Request deletion...").trigger("click");
+
+    expect(wrapper.get("#delete-account-modal").text()).toContain(warning);
+  });
+
+  it("says who reads the free text, and how long a leaving reason is kept", async () => {
+    const deletion = mountWith(privacyWith());
+    await button(deletion, "Request deletion...").trigger("click");
+    const leave = mountWith(membershipWith("2027-01-10T12:00:00Z"));
+    await button(leave, "Leave membership").trigger("click");
+
+    expect(deletion.get("#delete-account-modal .form-text").text()).toBe("Only Astra administrators can read this.");
+    expect(leave.get("#leave-membership-modal .form-text").text()).toBe(
+      "Only Astra administrators can read this. We delete it after 30 days.",
+    );
+  });
+
+  it.each([
+    ["2027-01-10T12:00:00Z", "Your Mirror membership ends as soon as you confirm. It would otherwise run until Jan 10, 2027."],
+    ["", "Your Mirror membership ends as soon as you confirm."],
+  ])("says what leaving does to a term ending %j", async (expiresAt, sentence) => {
+    const wrapper = mountWith(membershipWith(expiresAt));
+    await button(wrapper, "Leave membership").trigger("click");
+
+    const dialog = wrapper.get("#leave-membership-modal");
+    expect(dialog.get(".modal-title").text()).toBe("Leave Mirror membership?");
+    expect(dialog.get(".modal-body p").text()).toBe(sentence);
+  });
+});
+

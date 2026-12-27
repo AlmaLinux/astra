@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import { fieldAttrs } from "../shared/serverForm";
-import { checkboxFieldClass, fieldsByName, invalidFieldClass } from "./fields";
+import { checkboxFieldClass, fieldsByName } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
+import ReasonDialog from "./ReasonDialog.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
 import type { SettingsForm } from "./types";
@@ -17,7 +18,6 @@ const privacy = page.section("privacy", (data) => ({ privacy: data.form, deletio
 
 const fieldLabels: Record<string, string> = {
   fasIsPrivate: "Hide profile details",
-  reason_text: "Optional details",
   acknowledge_retained_data: "I understand that some records may be retained for legal, security, or audit reasons.",
 };
 
@@ -30,6 +30,7 @@ const accountDeletionStatusLabels: Record<string, string> = {
   completed: "Completed",
 };
 
+const deletionDialogOpen = ref(false);
 const privacyFields = computed(() => fieldsByName(privacy.data.form));
 const deletionFields = computed(() => fieldsByName(privacy.data.accountDeletionForm));
 
@@ -42,11 +43,18 @@ function activeDeletionRequestCanBeCancelled(): boolean {
   return status === "pending_review" || status === "pending_privilege_check";
 }
 
+function openDeletionDialog(form: SettingsForm): void {
+  page.prepareDialog(form);
+  deletionDialogOpen.value = true;
+}
+
 async function requestAccountDeletion(event: Event, form: SettingsForm): Promise<void> {
   const result = await page.submitSettings<{ created: boolean }>(bootstrap.routeConfig.accountDeletionSubmitUrl, event, form, privacy);
   if (result === null) {
     return;
   }
+  // Closed before the refetch, so it can't be submitted a second time meanwhile.
+  deletionDialogOpen.value = false;
   await page.reloadWith(privacy, [
     result.created
       ? { level: "success", text: "Your account deletion request has been submitted for review." }
@@ -78,24 +86,38 @@ async function requestAccountDeletion(event: Event, form: SettingsForm): Promise
     </form>
     <UnsavedElsewhere class="mb-3" :sections="page.unsavedElsewhere(privacy)" />
 
-    <SettingsCard title="Delete my account" class="border-danger">
-      <p class="text-muted">Submitting a deletion request starts a staff-reviewed workflow. Some records may still be retained for legal, security, election, or audit reasons.</p>
-      <div v-if="privacy.data.activeDeletionRequest" class="alert alert-info" role="alert">Your current deletion request status is <strong>{{ accountDeletionStatusLabel(privacy.data.activeDeletionRequest.status) }}</strong>.</div>
-      <form v-if="privacy.data.activeDeletionRequest && activeDeletionRequestCanBeCancelled()" @submit.prevent="page.submitAndReload(privacy, bootstrap.routeConfig.accountDeletionCancelUrl, $event, null, 'Your account deletion request has been cancelled.')">
-        <p class="text-muted">This request is still pending. You can cancel it here if you no longer want your account deleted.</p>
-        <button type="submit" class="btn btn-outline-secondary" :disabled="submitting">Cancel deletion request</button>
-      </form>
-      <p v-else-if="privacy.data.activeDeletionRequest" class="text-muted mb-0">This request is already in progress. Contact support if you need help with the review.</p>
-      <form v-else-if="privacy.data.accountDeletionForm" novalidate @submit.prevent="requestAccountDeletion($event, privacy.data.accountDeletionForm)">
-        <FormAlerts :form="privacy.data.accountDeletionForm" />
-        <FormField v-if="deletionFields.reason_category" :field="deletionFields.reason_category" label="Why are you requesting account deletion?">
-          <select :id="deletionFields.reason_category.id" v-model="deletionFields.reason_category.value" name="reason_category" :class="invalidFieldClass(deletionFields.reason_category, 'form-select')">
-            <option v-for="option in deletionFields.reason_category.options || []" :key="option.value" :value="option.value">{{ option.label }}</option>
-          </select>
-        </FormField>
-        <FormField v-if="deletionFields.reason_text" :field="deletionFields.reason_text" :label="fieldLabels.reason_text" help-text="Visible only to authorized operators and cleared after the retention window.">
-          <textarea :id="deletionFields.reason_text.id" v-model="deletionFields.reason_text.value" name="reason_text" :class="invalidFieldClass(deletionFields.reason_text)" rows="4"></textarea>
-        </FormField>
+    <div class="card border-danger">
+      <div class="card-body d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-3">
+        <div>
+          <h2 class="card-title float-none h6 fw-bold mb-1">Delete my account</h2>
+          <div class="text-muted">Staff review every request. Some records are kept for legal, security, election or audit reasons.</div>
+          <template v-if="privacy.data.activeDeletionRequest">
+            <div class="alert alert-info mt-3 mb-2" role="alert">Your current deletion request status is <strong>{{ accountDeletionStatusLabel(privacy.data.activeDeletionRequest.status) }}</strong>.</div>
+            <div class="text-muted">{{ activeDeletionRequestCanBeCancelled() ? 'This request is still pending. You can cancel it here if you no longer want your account deleted.' : 'This request is already in progress. Contact support if you need help with the review.' }}</div>
+          </template>
+        </div>
+        <form v-if="privacy.data.activeDeletionRequest && activeDeletionRequestCanBeCancelled()" class="flex-shrink-0" @submit.prevent="page.submitAndReload(privacy, bootstrap.routeConfig.accountDeletionCancelUrl, $event, null, 'Your account deletion request has been cancelled.')">
+          <button type="submit" class="btn btn-outline-secondary" :disabled="submitting">Cancel deletion request</button>
+        </form>
+        <button v-else-if="!privacy.data.activeDeletionRequest && privacy.data.accountDeletionForm" type="button" class="btn btn-outline-danger flex-shrink-0" @click="openDeletionDialog(privacy.data.accountDeletionForm)">Request deletion...</button>
+      </div>
+    </div>
+
+    <ReasonDialog
+      v-if="deletionDialogOpen && privacy.data.accountDeletionForm"
+      id="delete-account-modal"
+      title="Delete my account"
+      :form="privacy.data.accountDeletionForm"
+      reason-label="Why are you requesting account deletion?"
+      text-label="Optional details"
+      text-help="Only Astra administrators can read this."
+      dismiss-label="Cancel"
+      submit-label="Submit deletion request"
+      :busy="submitting"
+      @close="deletionDialogOpen = false"
+      @submit="requestAccountDeletion($event, privacy.data.accountDeletionForm)"
+    >
+      <template #acknowledgement>
         <FormField
           v-if="deletionFields.acknowledge_retained_data"
           check
@@ -105,12 +127,10 @@ async function requestAccountDeletion(event: Event, form: SettingsForm): Promise
         >
           <input :id="deletionFields.acknowledge_retained_data.id" v-model="deletionFields.acknowledge_retained_data.checked" name="acknowledge_retained_data" type="checkbox" value="on" :class="checkboxFieldClass(deletionFields.acknowledge_retained_data)" :required="deletionFields.acknowledge_retained_data.required" :disabled="deletionFields.acknowledge_retained_data.disabled" v-bind="fieldAttrs(deletionFields.acknowledge_retained_data)">
         </FormField>
-        <FormField :field="deletionFields.current_password" label="Current password">
-          <input :id="deletionFields.current_password?.id || 'id_current_password_delete'" name="current_password" type="password" :class="invalidFieldClass(deletionFields.current_password)">
-        </FormField>
-        <button type="submit" class="btn btn-danger" :disabled="submitting">Submit deletion request</button>
-      </form>
-      <div v-if="privacy.data.privacyWarnings.length" class="alert alert-warning mt-3 mb-0" role="alert"><strong>Manual review required.</strong><ul class="mb-0 mt-2"><li v-for="warning in privacy.data.privacyWarnings" :key="warning">{{ warning }}</li></ul></div>
-    </SettingsCard>
+      </template>
+      <template #outro>
+        <div v-if="privacy.data.privacyWarnings.length" class="alert alert-warning mb-0" role="alert"><strong>Manual review required.</strong><ul class="mb-0 mt-2"><li v-for="warning in privacy.data.privacyWarnings" :key="warning">{{ warning }}</li></ul></div>
+      </template>
+    </ReasonDialog>
   </div>
 </template>

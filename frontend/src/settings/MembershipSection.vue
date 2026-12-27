@@ -1,12 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import FormField from "../shared/components/FormField.vue";
 import { formatUtcDate, formatUtcDateTime } from "../shared/dateFormatting";
 import { membershipLogActionLabel } from "../shared/membershipPresentation";
 import { fillUrlTemplate } from "../shared/urlTemplates";
-import { fieldsByName, invalidFieldClass } from "./fields";
-import FormAlerts from "./FormAlerts.vue";
+import ReasonDialog from "./ReasonDialog.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
 import type { SettingsPayload } from "./types";
@@ -21,25 +19,30 @@ const membership = page.section("membership", (data) =>
   Object.fromEntries(data.activeMemberships.map((entry) => [entry.membershipTypeCode, entry.terminationForm])),
 );
 
-const openMembershipExit = ref<string | null>(null);
-const exitFields = computed(() =>
-  Object.fromEntries(membership.data.activeMemberships.map((entry) => [entry.membershipTypeCode, fieldsByName(entry.terminationForm)])),
-);
+// The membership whose leave dialog is open.
+const leavingCode = ref<string | null>(null);
+const leaving = computed(() => membership.data.activeMemberships.find((entry) => entry.membershipTypeCode === leavingCode.value));
 
-function terminationUrl(code: string): string {
-  return fillUrlTemplate(bootstrap.routeConfig.membershipTerminateUrlTemplate, "__membership_type_code__", code);
+function leaveSentence(entry: SettingsMembership): string {
+  const endsNow = `Your ${entry.membershipTypeName} membership ends as soon as you confirm.`;
+  const end = formatUtcDate(entry.expiresAt);
+  return end ? `${endsNow} It would otherwise run until ${end}.` : endsNow;
 }
 
-function toggleMembershipExit(code: string): void {
-  openMembershipExit.value = openMembershipExit.value === code ? null : code;
+function openLeaveDialog(entry: SettingsMembership): void {
+  page.prepareDialog(entry.terminationForm);
+  leavingCode.value = entry.membershipTypeCode;
 }
 
 async function leaveMembership(event: Event, entry: SettingsMembership): Promise<void> {
-  const url = terminationUrl(entry.membershipTypeCode);
-  // Memberships also decide the warnings on the privacy tab.
-  if (await page.submitAndReload(membership, url, event, entry.terminationForm, "Membership terminated.", ["membership", "privacy"])) {
-    openMembershipExit.value = null;
+  const url = fillUrlTemplate(bootstrap.routeConfig.membershipTerminateUrlTemplate, "__membership_type_code__", entry.membershipTypeCode);
+  if ((await page.submitSettings(url, event, entry.terminationForm, membership)) === null) {
+    return;
   }
+  // Closed before the refetch, so it can't be submitted a second time meanwhile.
+  leavingCode.value = null;
+  // Memberships also decide the warnings on the privacy tab.
+  await page.reloadWith(membership, [{ level: "success", text: "Membership terminated." }], ["membership", "privacy"]);
 }
 </script>
 
@@ -57,27 +60,7 @@ async function leaveMembership(event: Event, entry: SettingsMembership): Promise
                 <div class="d-flex align-items-center flex-wrap"><strong class="me-2">{{ entry.membershipTypeName }}</strong><span class="badge text-bg-success">Active</span></div>
                 <div class="small text-muted mt-1">Joined {{ formatUtcDate(entry.createdAt) }}. Current term ends {{ formatUtcDate(entry.expiresAt) }}.</div>
               </div>
-              <button type="button" class="btn btn-outline-danger btn-sm align-self-start" :aria-expanded="openMembershipExit === entry.membershipTypeCode" @click="toggleMembershipExit(entry.membershipTypeCode)">Leave membership</button>
-            </div>
-            <div v-if="openMembershipExit === entry.membershipTypeCode" class="mt-3">
-              <div class="border border-danger rounded p-3 bg-body-tertiary">
-                <p class="small text-muted mb-3">Leave <strong>{{ entry.membershipTypeName }}</strong> when you no longer want this membership. This keeps the action compact until you need it.</p>
-                <form novalidate :data-membership-exit-form="entry.membershipTypeCode" @submit.prevent="leaveMembership($event, entry)">
-                  <FormAlerts :form="entry.terminationForm" />
-                  <FormField v-if="exitFields[entry.membershipTypeCode].reason_category" :field="exitFields[entry.membershipTypeCode].reason_category" label="Why are you leaving this membership?">
-                    <select :id="exitFields[entry.membershipTypeCode].reason_category.id" v-model="exitFields[entry.membershipTypeCode].reason_category.value" name="reason_category" :class="invalidFieldClass(exitFields[entry.membershipTypeCode].reason_category, 'form-select')">
-                      <option v-for="option in exitFields[entry.membershipTypeCode].reason_category.options || []" :key="option.value" :value="option.value">{{ option.label }}</option>
-                    </select>
-                  </FormField>
-                  <FormField v-if="exitFields[entry.membershipTypeCode].reason_text" :field="exitFields[entry.membershipTypeCode].reason_text" label="Optional details" help-text="Visible only to authorized operators and cleared after the retention window.">
-                    <textarea :id="exitFields[entry.membershipTypeCode].reason_text.id" v-model="exitFields[entry.membershipTypeCode].reason_text.value" name="reason_text" rows="4" :class="invalidFieldClass(exitFields[entry.membershipTypeCode].reason_text)"></textarea>
-                  </FormField>
-                  <FormField :field="exitFields[entry.membershipTypeCode].current_password" label="Current password">
-                    <input :id="exitFields[entry.membershipTypeCode].current_password?.id || `id_${entry.membershipTypeCode}_current_password`" name="current_password" type="password" :class="invalidFieldClass(exitFields[entry.membershipTypeCode].current_password)">
-                  </FormField>
-                  <div class="d-flex justify-content-end"><button type="submit" class="btn btn-danger btn-sm" :disabled="submitting">Leave membership</button></div>
-                </form>
-              </div>
+              <button type="button" class="btn btn-outline-danger btn-sm align-self-start" @click="openLeaveDialog(entry)">Leave membership</button>
             </div>
           </li>
           <li v-if="membership.data.activeMemberships.length === 0" class="list-group-item text-muted">You do not have any active memberships.</li>
@@ -96,5 +79,24 @@ async function leaveMembership(event: Event, entry: SettingsMembership): Promise
       </template>
     </SettingsCard>
     <UnsavedElsewhere :sections="page.unsavedElsewhere(membership)" />
+
+    <ReasonDialog
+      v-if="leaving"
+      id="leave-membership-modal"
+      :title="`Leave ${leaving.membershipTypeName} membership?`"
+      :form="leaving.terminationForm"
+      reason-label="Why are you leaving?"
+      text-label="Anything to add? (optional)"
+      :text-help="`Only Astra administrators can read this. We delete it after ${membership.data.reasonRetentionDays} days.`"
+      dismiss-label="Keep membership"
+      submit-label="Leave membership"
+      :busy="submitting"
+      @close="leavingCode = null"
+      @submit="leaveMembership($event, leaving)"
+    >
+      <template #intro>
+        <p>{{ leaveSentence(leaving) }}</p>
+      </template>
+    </ReasonDialog>
   </div>
 </template>

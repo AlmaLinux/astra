@@ -75,6 +75,12 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     clearers.forEach((clear) => clear());
   }
 
+  /** A dialog shows only its own messages: drop those of earlier actions, its form's included. */
+  function prepareDialog(form: SettingsForm): void {
+    clearNotices();
+    form.nonFieldErrors = applyFieldErrors(form.fields, {});
+  }
+
   function openAvatarDialog(): void {
     clearNotices();
     avatarDialogOpen.value = true;
@@ -281,6 +287,7 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     identity,
     avatarDialogOpen,
     openAvatarDialog,
+    prepareDialog,
     section,
     isUnsaved,
     unsavedElsewhere,
