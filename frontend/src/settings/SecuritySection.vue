@@ -200,6 +200,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
     >
       <form novalidate @submit.prevent="submitOtpTokenAction($event, security.data.otpTokenAction.form)">
         <input type="hidden" name="token" :value="otpTokenAction.token.uniqueId">
+        <TwoFactorWarning v-if="otpTokenAction.kind === 'enable' && turnsOnTwoFactor" />
         <p>Enter your current password to {{ otpTokenActionLabels[otpTokenAction.kind].title.toLowerCase() }} the token <strong>{{ otpTokenAction.token.description || otpTokenAction.token.uniqueId }}</strong>.</p>
         <FormField :field="findField(security.data.otpTokenAction.form, 'password')" label="Enter your current password">
           <input :id="findField(security.data.otpTokenAction.form, 'password')?.id || 'id_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'password'))">

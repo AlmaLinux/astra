@@ -1613,6 +1613,30 @@ describe("Settings two-factor setup", () => {
     expect(modal.get('button[type="submit"]').text()).toBe("Add authenticator");
   });
 
+  /** Open the confirmation dialog of the first token offering `action`. */
+  async function askTokenAction(action: "Enable" | "Disable" | "Delete", disabled: boolean[]) {
+    const otpTokens = disabled.map((value, index) => ({ description: `Token ${index}`, uniqueId: `token-${index}`, disabled: value }));
+    const wrapper = mountWith({ activeTab: "security", security: { ...buildPayload().security, otpTokens } });
+    await wrapper.get(`button[title="${action} this token"]`).trigger("click");
+    return wrapper.get("#otp-token-action-modal");
+  }
+
+  it("warns that enabling a token while none is enabled turns two-factor on for good", async () => {
+    const modal = await askTokenAction("Enable", [true, true]);
+
+    expect(modal.get(".alert-warning").text()).toBe(warning);
+  });
+
+  it.each([
+    ["enabling a token next to an enabled one", "Enable", [false, true]],
+    ["disabling a token", "Disable", [false, false]],
+    ["deleting a token while none is enabled", "Delete", [true]],
+  ] as const)("does not warn about %s", async (_case, action, disabled) => {
+    const modal = await askTokenAction(action, [...disabled]);
+
+    expect(modal.text()).not.toContain(warning);
+  });
+
   it("copies the setup link without leaving it anywhere else", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
