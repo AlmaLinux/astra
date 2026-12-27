@@ -446,7 +446,7 @@ onBeforeUnmount(cancelScheduledLoad);
                   <div class="tab-content mb-3" id="send-mail-recipient-tab-content">
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'group' }" id="send-mail-recipients-group" role="tabpanel" aria-labelledby="send-mail-recipients-group-tab">
                       <div class="mt-3">
-                        <FormField class="mb-0" label="Group cn:" :field="field('group_cn')" help-text="Includes nested group members.">
+                        <FormField class="mb-0" label="Group" :field="field('group_cn')" help-text="Includes nested group members.">
                           <select
                             :id="field('group_cn')?.id || 'id_group_cn'"
                             v-model="groupCn"

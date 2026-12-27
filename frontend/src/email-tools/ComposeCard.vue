@@ -83,7 +83,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
   <div class="row">
     <div class="col-lg-12">
       <div class="templated-email-compose">
-        <div :class="showCard ? 'card card-outline card-success' : undefined">
+        <div :class="showCard ? 'card' : undefined">
           <div v-if="showCard" class="card-header">
             <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
               <h3 class="card-title mb-0">{{ title }}</h3>
@@ -95,7 +95,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
               <div class="col-md-6">
                 <div class="text-muted small mb-2">{{ helpText }}</div>
 
-                <FormField :input-id="templateSelectId" label="Email template" help-text="Selecting a template will populate subject + bodies.">
+                <FormField :input-id="templateSelectId" label="Email template" help-text="Choosing a template fills in the subject and both versions of the message.">
                   <select
                     :id="templateSelectId"
                     class="form-select"
@@ -134,7 +134,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
               </div>
 
               <div class="col-md-6">
-                <div class="card card-outline card-info mb-0">
+                <div class="card mb-0">
                   <div class="card-header py-2">
                     <h3 class="card-title">Available variables</h3>
                   </div>
