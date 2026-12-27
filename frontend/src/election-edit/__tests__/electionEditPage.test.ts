@@ -149,6 +149,8 @@ describe("ElectionEditPage", () => {
     wrapper = await mountPage(editBootstrap);
 
     expect((wrapper.get("#id_name").element as HTMLInputElement).value).toBe("Board election");
+    // Worded as in the elections list.
+    expect(wrapper.get(".card-header .badge").text()).toBe("Draft");
     expect((wrapper.get("#id_start_datetime").element as HTMLInputElement).value).toBe("2026-06-04T15:42");
     expect(wrapper.get("[data-election-edit-start-cutoff-help]").text()).toBe("Eligibility cutoff date: 2026-06-03 00:00 UTC.");
 

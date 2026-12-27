@@ -475,7 +475,7 @@ onMounted(async () => {
           <div class="card">
             <div class="card-header d-flex align-items-center">
               <h3 class="card-title mb-0">Election details</h3>
-              <span class="badge text-bg-warning ms-auto">draft</span>
+              <span class="badge text-bg-secondary ms-auto">Draft</span>
             </div>
             <div class="card-body">
               <FormField input-id="id_name" label="Name" required :errors="errorsFor(fieldErrors, 'name')">

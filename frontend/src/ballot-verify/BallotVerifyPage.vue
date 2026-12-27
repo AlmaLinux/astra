@@ -82,7 +82,7 @@ function hasPublicVerification(electionStatus: string): boolean {
   <div data-ballot-verify-vue-root>
     <div class="row justify-content-center">
       <div class="col-md-10 col-lg-8">
-        <div class="card card-primary">
+        <div class="card">
           <div class="card-header">
             <h3 class="card-title">Ballot receipt verification</h3>
           </div>
