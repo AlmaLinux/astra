@@ -45,6 +45,7 @@ function makeUserProfileRoot(): HTMLDivElement {
   root.dataset.userProfileGroupDetailUrlTemplate = "/group/__group_name__/";
   root.dataset.userProfileAgreementsUrlTemplate = "/settings/?tab=agreements&agreement=__agreement_cn__";
   root.dataset.userProfileAgreementDetailUrlTemplate = "/agreements/__agreement_cn__/";
+  root.dataset.userProfileGroupsUrl = "/groups/";
   return root;
 }
 
