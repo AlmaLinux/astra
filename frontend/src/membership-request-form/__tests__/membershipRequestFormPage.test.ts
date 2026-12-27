@@ -8,7 +8,6 @@ const bootstrap: MembershipRequestFormBootstrap = {
   apiUrl: "/api/v1/membership/request/detail",
   cancelUrl: "/user/alice/",
   submitUrl: "/api/v1/membership/request/submit",
-  pageTitle: "Request Membership",
   privacyPolicyUrl: "/privacy-policy/",
 };
 
@@ -159,6 +158,23 @@ describe("MembershipRequestFormPage", () => {
     expect(link.attributes("target")).toBe("_blank");
     expect(link.attributes("rel")).toBe("noopener");
   }
+
+  it.each([
+    ["loading", () => new Promise<Response>(() => {}), "Loading membership request form..."],
+    ["load error", async () => new Response("{}", { status: 500 }), "Unable to load membership request form right now."],
+    ["loaded", async () => new Response(JSON.stringify(apiPayload(formPayload))), "Membership is subject to confirmation"],
+  ])("leaves the page's one heading to the shell: %s", async (_state, respond, shown) => {
+    vi.stubGlobal("fetch", vi.fn(respond));
+    // What membership_request.html renders above the app.
+    document.body.innerHTML = "<h1>Request Membership</h1>";
+
+    const wrapper = mount(MembershipRequestFormPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(shown);
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    document.body.innerHTML = "";
+  });
 
   it("renders the self-service create form and switches question groups by membership type", async () => {
     const { wrapper, fetchMock } = await mountPage();

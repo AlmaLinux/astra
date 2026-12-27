@@ -6,9 +6,6 @@ import { buildRoot } from "../../__tests__/helpers";
 
 const shellAttributes = {
   "data-membership-request-detail-api-url": "/api/v1/membership/requests/42/detail",
-  "data-membership-request-detail-page-title": "Membership Request #42",
-  "data-membership-request-detail-back-link-url": "/membership/requests/",
-  "data-membership-request-detail-back-link-label": "Back to requests",
 };
 
 describe("mountMembershipRequestDetailPage", () => {

@@ -9,7 +9,7 @@
   {% vite_asset 'src/entrypoints/membershipRequestForm.ts' %}
 {% endblock %}
 
-{% block header %}{% endblock %}
+{% block header %}<h1 class="m-0">{{ membership_request_form_title }}</h1>{% endblock %}
 
 {% block content %}
   <div
@@ -17,7 +17,6 @@
     data-membership-request-form-api-url="{{ membership_request_form_api_url }}"
     data-membership-request-form-cancel-url="{{ membership_request_form_cancel_url }}"
     data-membership-request-form-submit-url="{{ membership_request_form_submit_url }}"
-    data-membership-request-form-page-title="{{ membership_request_form_title }}"
     data-membership-request-form-privacy-policy-url="{{ membership_request_form_privacy_policy_url }}"
   >
     <div class="text-muted">Loading membership request form...</div>

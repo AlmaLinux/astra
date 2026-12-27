@@ -102,12 +102,12 @@ test("groups-detail-nested-members shows recursive membership count and keeps ne
   await page.goto(`/group/${GROUPS.detailFocus}/`);
   await expect(page.locator("[data-group-detail-root]")).toBeVisible();
 
-  const detailHeading = page.getByRole("heading", { name: new RegExp(`Group: ${GROUPS.detailFocus}`) });
+  const detailHeading = page.getByRole("heading", { level: 1 });
   const childGroupLink = page.locator(`a[href="/group/${GROUPS.detailChild}/"]`).first();
   const grandchildGroupLink = page.locator(`a[href="/group/${GROUPS.detailGrandchild}/"]`).first();
   const directMemberLink = page.locator(`a[href="/user/${USERS.detailDirectMember}/"]`).first();
-  await expect(detailHeading).toBeVisible();
-  await expect(detailHeading).toContainText("3 members");
+  await expect(detailHeading).toHaveText(GROUPS.detailFocus);
+  await expect(page.locator(".app-content-header").getByText("3 members")).toBeVisible();
   await expect(childGroupLink).toBeVisible();
   await expect(grandchildGroupLink).toBeVisible();
   await expect(directMemberLink).toBeVisible();

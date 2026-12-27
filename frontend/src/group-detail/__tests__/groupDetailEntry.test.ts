@@ -30,6 +30,11 @@ describe("mountGroupDetailPage", () => {
       getFeedback: () => ({ attachTo }),
     } as never;
     const feedbackLink = buildFeedbackFooter();
+    // The header slots group_detail.html renders for the loaded group.
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      "<span data-group-detail-member-count></span><div data-group-detail-header-actions></div>",
+    );
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input) => {

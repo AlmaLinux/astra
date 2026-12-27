@@ -487,20 +487,17 @@ function confirmModalBody(): string {
     <div v-if="error" class="text-danger mb-3">{{ error }}</div>
     <div v-else-if="isLoading && !groupInfo" class="text-muted mb-3">Loading group details...</div>
     <template v-else-if="groupInfo">
-      <!-- Header: Group name with member count and Leave button -->
-      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-        <h1 class="m-0">
-          Group: {{ groupInfo.cn }}
-          <small class="text-muted">({{ membersCount }} {{ plural(membersCount, "member") }})</small>
-        </h1>
+      <!-- The page header's title is server-rendered; what needs the loaded group goes beside it. -->
+      <Teleport to="[data-group-detail-member-count]">{{ membersCount }} {{ plural(membersCount, "member") }}</Teleport>
+      <Teleport to="[data-group-detail-header-actions]">
         <button
           v-if="groupInfo.is_member"
           type="button"
-          class="btn btn-outline-danger"
+          class="btn btn-sm btn-outline-danger"
           :disabled="actionSubmitting"
           @click="openConfirmModal('leave')"
         >Leave group</button>
-      </div>
+      </Teleport>
 
       <div v-if="actionError" class="alert alert-danger">{{ actionError }}</div>
 

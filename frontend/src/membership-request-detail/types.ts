@@ -4,7 +4,6 @@ import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
 export interface MembershipRequestDetailBootstrap {
   apiUrl: string;
-  backLinkUrl: string;
   reopenUrl: string;
   noteSummaryUrl: string;
   noteDetailUrl: string;
@@ -95,13 +94,11 @@ export interface MembershipRequestDetailPayload {
 
 export function readMembershipRequestDetailBootstrap(root: HTMLElement): MembershipRequestDetailBootstrap | null {
   const apiUrl = readDatasetString(root.dataset.membershipRequestDetailApiUrl);
-  const backLinkUrl = readDatasetString(root.dataset.membershipRequestDetailBackLinkUrl);
-  if (!apiUrl || !backLinkUrl) {
+  if (!apiUrl) {
     return null;
   }
   return {
     apiUrl,
-    backLinkUrl,
     reopenUrl: readDatasetString(root.dataset.membershipRequestDetailReopenUrl),
     noteSummaryUrl: readDatasetString(root.dataset.membershipRequestDetailNoteSummaryUrl),
     noteDetailUrl: readDatasetString(root.dataset.membershipRequestDetailNoteDetailUrl),

@@ -59,20 +59,6 @@ const requestedForLabel = computed(() => {
   return "Requested for";
 });
 
-const pageTitle = computed(() => {
-  const title = `Membership Request #${payload.value?.request.id ?? ""}`;
-  return payload.value?.viewer.mode === "self_service" ? `Your ${title}` : title;
-});
-
-// Mirrors where the server points the back link: the queue, the requesting organization, or the requester's profile.
-const backLinkLabel = computed(() => {
-  if (payload.value?.viewer.mode === "committee") {
-    return "Back to requests";
-  }
-  const target = payload.value?.request.requested_for;
-  return target?.kind === "organization" && target.organization_id !== null ? "Back to organization" : "Back to profile";
-});
-
 const contactUrl = computed(() => {
   const contact = payload.value?.committee?.contact;
   return contact ? buildSendMailUrl(props.bootstrap.sendMailUrl, contact) : "";
@@ -210,20 +196,9 @@ onMounted(async () => {
       <div v-if="actionError" class="alert alert-danger" role="alert">{{ actionError }}</div>
       <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
       <div v-if="actionWarning" class="alert alert-warning" role="status">{{ actionWarning }}</div>
-      <div class="d-flex align-items-center justify-content-between flex-wrap mb-3" style="gap: .5rem;">
-        <h1 class="m-0">{{ pageTitle }}</h1>
-        <div class="d-flex align-items-center" style="gap: .5rem;">
-          <a
-            v-if="contactUrl"
-            :href="contactUrl"
-            class="btn btn-sm btn-outline-primary"
-          >Contact</a>
-          <a
-            :href="bootstrap.backLinkUrl"
-            class="btn btn-sm btn-outline-secondary"
-          >{{ backLinkLabel }}</a>
-        </div>
-      </div>
+      <Teleport v-if="contactUrl" to="[data-membership-request-detail-header-actions]">
+        <a :href="contactUrl" class="btn btn-sm btn-outline-primary">Contact</a>
+      </Teleport>
 
       <div class="card" data-test="request-card">
         <div class="card-body">

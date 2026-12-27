@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { expectedLocalTimestamp } from "../../__tests__/helpers";
 import MembershipRequestDetailPage from "../MembershipRequestDetailPage.vue";
@@ -7,7 +7,6 @@ import type { MembershipRequestDetailBootstrap } from "../types";
 
 const bootstrap: MembershipRequestDetailBootstrap = {
   apiUrl: "/api/v1/membership/requests/42/detail",
-  backLinkUrl: "/membership/requests/",
   reopenUrl: "/api/v1/membership/request/42/reopen",
   noteSummaryUrl: "/api/v1/membership/notes/42/summary",
   noteDetailUrl: "/api/v1/membership/notes/42",
@@ -23,9 +22,50 @@ const bootstrap: MembershipRequestDetailBootstrap = {
   resubmitUrl: "/api/v1/membership/request/42/resubmit",
 };
 
+function headerContact(): HTMLAnchorElement | null {
+  return document.querySelector("[data-membership-request-detail-header-actions] a");
+}
+
 describe("MembershipRequestDetailPage", () => {
+  // What membership_request_detail.html renders around the app: the title, and a slot for Contact.
+  beforeEach(() => {
+    document.body.innerHTML =
+      "<h1>Membership Request #42</h1><div data-membership-request-detail-header-actions></div>";
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  it.each([
+    ["loading", () => new Promise<Response>(() => {}), "Loading membership request details..."],
+    ["load error", async () => new Response("{}", { status: 500 }), "Unable to load membership request details right now."],
+    [
+      "loaded",
+      async () =>
+        new Response(JSON.stringify({
+          viewer: { mode: "self_service" },
+          request: {
+            id: 42,
+            status: "pending",
+            requested_at: "2026-04-26T10:00:00+00:00",
+            requested_by: { show: false, username: "", full_name: "", deleted: false },
+            requested_for: { show: false, kind: "user", name: "", full_name: "", username: "", organization_id: null, deleted: false },
+            membership_type: { name: "Mirror" },
+            responses: [],
+          },
+        })),
+      "Pending",
+    ],
+  ])("leaves the page's one heading to the shell: %s", async (_state, respond, shown) => {
+    vi.stubGlobal("fetch", vi.fn(respond));
+
+    const wrapper = mount(MembershipRequestDetailPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(shown);
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
   });
 
   it("renders requested-at with the shared membership timestamp format", async () => {
@@ -302,7 +342,6 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Membership Request #42");
     expect(wrapper.text()).toContain("Ignored");
     expect(wrapper.text()).toContain("Alice Example");
     expect(wrapper.text()).toContain("Bob Example");
@@ -373,13 +412,10 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Membership Request #42");
-    expect(wrapper.find('a[href="/membership/requests/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/user/alice/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/organization/7/"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("Back to requests");
     expect(wrapper.text()).toContain("Alice Example (alice)");
-    expect(wrapper.get("a.btn-outline-primary").attributes("href")).toBe(
+    expect(headerContact()?.getAttribute("href")).toBe(
       "/email-tools/send-mail/?type=users&to=alice&template=&membership_request_id=42&reply_to=committee%40example.com",
     );
 
@@ -541,9 +577,7 @@ describe("MembershipRequestDetailPage", () => {
     expect(detailLabels).toContain("Organization");
     expect(detailLabels).not.toContain("Requested for");
     expect(wrapper.text()).toContain("Please update your request below and submit it to resume review.");
-    expect(wrapper.get("h1").text()).toBe("Your Membership Request #42");
-    expect(wrapper.text()).toContain("Back to organization");
-    expect(wrapper.text()).not.toContain("Contact");
+    expect(headerContact()).toBeNull();
   });
 
   it("renders the requester RFI response form when the requester is also a committee viewer", async () => {

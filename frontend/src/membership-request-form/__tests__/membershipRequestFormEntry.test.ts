@@ -7,7 +7,6 @@ const attributes = {
   "data-membership-request-form-api-url": "/api/v1/membership/request/detail",
   "data-membership-request-form-cancel-url": "/user/alice/",
   "data-membership-request-form-submit-url": "/api/v1/membership/request/submit",
-  "data-membership-request-form-page-title": "Request Membership",
   "data-membership-request-form-privacy-policy-url": "/privacy-policy/",
 };
 

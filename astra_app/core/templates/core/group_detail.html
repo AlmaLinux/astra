@@ -11,7 +11,16 @@
   <link rel="stylesheet" href="{% static 'core/css/select2_overrides.css' %}">
 {% endblock %}
 
-{% block header %}{% endblock %}
+{% block header %}
+  <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
+    <div class="d-flex align-items-baseline flex-wrap" style="gap: .75rem; min-width: 0;">
+      <h1 class="m-0 text-break">{{ group.cn }}</h1>
+      <span class="text-muted" data-group-detail-member-count></span>
+    </div>
+    {# Both slots are filled by the Vue app once the group has loaded. #}
+    <div data-group-detail-header-actions></div>
+  </div>
+{% endblock %}
 
 {% block content %}
   <div

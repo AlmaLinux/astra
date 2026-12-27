@@ -207,10 +207,6 @@ onMounted(loadPayload);
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
     <div v-else-if="!payload" class="text-muted">Loading membership request form...</div>
     <template v-else>
-      <div class="d-flex align-items-center justify-content-between flex-wrap mb-3" style="gap: .5rem;">
-        <h1 class="m-0">{{ bootstrap.pageTitle }}</h1>
-      </div>
-
       <div class="card">
         <div class="card-body">
           <template v-if="payload.noTypesAvailable">

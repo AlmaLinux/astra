@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import GroupDetailPage from "../GroupDetailPage.vue";
 import type { GroupDetailBootstrap } from "../types";
@@ -34,9 +34,49 @@ const bootstrap = {
   },
 } as unknown as GroupDetailBootstrap;
 
+function headerText(slot: string): string {
+  return document.querySelector(`[${slot}]`)?.textContent?.trim() ?? "";
+}
+
 describe("GroupDetailPage", () => {
+  // What group_detail.html renders around the app: the title, and slots for what needs the loaded group.
+  beforeEach(() => {
+    document.body.innerHTML =
+      "<h1>infra</h1><span data-group-detail-member-count></span><div data-group-detail-header-actions></div>";
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  it.each([
+    ["loading", () => new Promise<Response>(() => {}), "Loading group details..."],
+    ["load error", async () => new Response("{}", { status: 500 }), "Unable to load group details right now."],
+    [
+      "loaded",
+      async (url: string) =>
+        new Response(JSON.stringify(
+          url.includes("/info")
+            ? { group: { cn: "infra", description: "Infrastructure", fas_irc_channels: [], member_count: 1, is_member: true, is_sponsor: false, required_agreements: [], unsigned_usernames: [] } }
+            : url.includes("/leaders")
+              ? { leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }
+              : { members: { q: "", items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [] } },
+        )),
+      "Infrastructure",
+    ],
+  ])("leaves the page's one heading to the shell: %s", async (state, respond, shown) => {
+    vi.stubGlobal("fetch", vi.fn((input) => respond(String(input))));
+
+    const wrapper = mount(GroupDetailPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(shown);
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    const loaded = state === "loaded";
+    expect(headerText("data-group-detail-member-count")).toBe(loaded ? "1 member" : "");
+    expect(headerText("data-group-detail-header-actions")).toBe(loaded ? "Leave group" : "");
   });
 
   it("loads and renders group details and members", async () => {
@@ -268,8 +308,7 @@ describe("GroupDetailPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("(3 members)");
-    expect(wrapper.text()).not.toContain("(1 member)");
+    expect(headerText("data-group-detail-member-count")).toBe("3 members");
   });
 
   it("renders the info card and loading states before leaders and members finish loading", async () => {
@@ -313,7 +352,7 @@ describe("GroupDetailPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(wrapper.text()).toContain("Group: infra");
+    expect(headerText("data-group-detail-member-count")).toBe("0 members");
     expect(wrapper.text()).toContain("Infrastructure");
     expect(wrapper.text()).toContain("Group info");
     expect(wrapper.findAll(".spinner-border").length).toBeGreaterThanOrEqual(2);

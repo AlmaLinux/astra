@@ -47,7 +47,6 @@ export interface MembershipRequestFormBootstrap {
   apiUrl: string;
   cancelUrl: string;
   submitUrl: string;
-  pageTitle: string;
   privacyPolicyUrl: string;
 }
 
@@ -79,16 +78,14 @@ export function readMembershipRequestFormBootstrap(root: HTMLElement): Membershi
   const apiUrl = readDatasetString(root.dataset.membershipRequestFormApiUrl);
   const cancelUrl = readDatasetString(root.dataset.membershipRequestFormCancelUrl);
   const submitUrl = readDatasetString(root.dataset.membershipRequestFormSubmitUrl);
-  const pageTitle = readDatasetString(root.dataset.membershipRequestFormPageTitle);
   const privacyPolicyUrl = readDatasetString(root.dataset.membershipRequestFormPrivacyPolicyUrl);
-  if (!apiUrl || !cancelUrl || !submitUrl || !pageTitle || !privacyPolicyUrl) {
+  if (!apiUrl || !cancelUrl || !submitUrl || !privacyPolicyUrl) {
     return null;
   }
   return {
     apiUrl,
     cancelUrl,
     submitUrl,
-    pageTitle,
     privacyPolicyUrl,
   };
 }

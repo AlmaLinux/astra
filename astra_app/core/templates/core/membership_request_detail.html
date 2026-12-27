@@ -9,13 +9,23 @@
   {% vite_asset 'src/entrypoints/membershipRequestDetail.ts' %}
 {% endblock %}
 
-{% block header %}{% endblock %}
+{% block header %}
+  <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
+    <h1 class="m-0">{% if viewer_mode == 'self_service' %}Your {% endif %}Membership Request #{{ membership_request.pk }}</h1>
+    <div class="d-flex align-items-center" style="gap: .5rem;">
+      {# Contact needs the loaded request, so the Vue app puts it here. #}
+      <div data-membership-request-detail-header-actions></div>
+      <a href="{{ back_link_url }}" class="btn btn-sm btn-outline-secondary">
+        {% if viewer_mode == 'committee' %}Back to requests{% elif membership_request.requested_organization %}Back to organization{% else %}Back to profile{% endif %}
+      </a>
+    </div>
+  </div>
+{% endblock %}
 
 {% block content %}
   <div
     data-membership-request-detail-root=""
     data-membership-request-detail-api-url="{{ membership_request_detail_api_url }}"
-    data-membership-request-detail-back-link-url="{{ back_link_url }}"
     data-membership-request-detail-reopen-url="{{ reopen_url }}"
     data-membership-request-detail-note-summary-url="{{ note_summary_url }}"
     data-membership-request-detail-note-detail-url="{{ note_detail_url }}"
