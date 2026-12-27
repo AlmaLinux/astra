@@ -99,6 +99,7 @@ export interface SettingsPayload {
     accountDeletionForm: SettingsForm | null;
     activeDeletionRequest: { status: string } | null;
     privacyWarnings: string[];
+    reasonRetentionDays: number;
   };
   agreements?: {
     agreement: {
@@ -189,6 +190,7 @@ interface SettingsApiPayload {
     account_deletion_form: SettingsFormApiPayload | null;
     active_deletion_request: { status: string } | null;
     privacy_warnings: string[];
+    reason_retention_days: number;
   };
   // Absent when the viewer has no agreements tab.
   agreements?: {
@@ -259,6 +261,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
         ? { status: payload.privacy.active_deletion_request.status }
         : null,
       privacyWarnings: payload.privacy.privacy_warnings || [],
+      reasonRetentionDays: payload.privacy.reason_retention_days,
     },
     agreements: payload.agreements
       ? {

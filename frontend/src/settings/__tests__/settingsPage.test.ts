@@ -21,7 +21,7 @@ function buildPayload(): SettingsPayload {
     emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true },
     keys: { form: form() },
     security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokenAction: { form: form([field("password", "password", { id: "id_password" }), field("otp", "text", { id: "id_otp" })]) }, otpTokens: [] },
-    privacy: { form: form([field("fasIsPrivate", "checkbox", { attrs: { class: "form-check-input" }, checked: false })]), accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [] },
+    privacy: { form: form([field("fasIsPrivate", "checkbox", { attrs: { class: "form-check-input" }, checked: false })]), accountDeletionForm: null, activeDeletionRequest: null, privacyWarnings: [], reasonRetentionDays: 30 },
     membership: { reasonRetentionDays: 30, activeMemberships: [], history: [] },
   };
 }
@@ -47,7 +47,7 @@ const detailApiPayload = {
       { description: "Key", unique_id: "token-10", disabled: false },
     ],
   },
-  privacy: { form: { is_bound: false, non_field_errors: [], fields: [] }, active_deletion_request: { status: "pending_review" }, privacy_warnings: [] },
+  privacy: { form: { is_bound: false, non_field_errors: [], fields: [] }, active_deletion_request: { status: "pending_review" }, privacy_warnings: [], reason_retention_days: 30 },
   membership: { reason_retention_days: 30, active_memberships: [], history: [] },
 };
 
@@ -568,6 +568,7 @@ describe("SettingsTabs", () => {
         form: form(),
         activeDeletionRequest: null,
         privacyWarnings: [],
+        reasonRetentionDays: 30,
         accountDeletionForm: form([
           field("reason_category", "select", { options: [{ value: "", label: "Choose a reason" }, { value: "privacy", label: "Privacy" }] }),
           field("current_password", "password", { id: "id_current_password_delete" }),
@@ -628,6 +629,7 @@ describe("SettingsTabs", () => {
         form: form(),
         activeDeletionRequest: null,
         privacyWarnings: [],
+        reasonRetentionDays: 30,
         accountDeletionForm: form([field("reason_category", "select", { value: "privacy", options: [{ value: "privacy", label: "Privacy" }] })]),
       },
     });
@@ -675,6 +677,7 @@ describe("SettingsTabs", () => {
         form: form(),
         activeDeletionRequest: null,
         privacyWarnings: [],
+        reasonRetentionDays: 30,
         accountDeletionForm: form([field("acknowledge_retained_data", "checkbox", { required: true, attrs: { class: "custom-control-input" }, checked: false })]),
       },
     });
@@ -1404,13 +1407,16 @@ describe("Account deletion and leaving a membership", () => {
     expect(wrapper.get("#delete-account-modal").text()).toContain(warning);
   });
 
-  it("says who reads the free text, and how long a leaving reason is kept", async () => {
+  it("says who reads the free text, and how long it is kept", async () => {
     const deletion = mountWith(privacyWith());
     await button(deletion, "Request deletion...").trigger("click");
     const leave = mountWith(membershipWith("2027-01-10T12:00:00Z"));
     await button(leave, "Leave membership").trigger("click");
 
-    expect(deletion.get("#delete-account-modal .form-text").text()).toBe("Only Astra administrators can read this.");
+    // A deletion reason may matter for the review, so it is kept until the request closes.
+    expect(deletion.get("#delete-account-modal .form-text").text()).toBe(
+      "Only Astra administrators can read this. We delete it 30 days after the request is closed.",
+    );
     expect(leave.get("#leave-membership-modal .form-text").text()).toBe(
       "Only Astra administrators can read this. We delete it after 30 days.",
     );

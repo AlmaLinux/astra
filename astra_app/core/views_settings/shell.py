@@ -203,6 +203,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             if active_deletion_request is None
             else {"status": active_deletion_request.status},
             "privacy_warnings": [str(warning) for warning in privacy_warnings],
+            "reason_retention_days": PRIVACY_REASON_RETENTION_DAYS,
         },
         "membership": {
             "reason_retention_days": PRIVACY_REASON_RETENTION_DAYS,

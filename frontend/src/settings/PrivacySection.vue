@@ -110,7 +110,7 @@ async function requestAccountDeletion(event: Event, form: SettingsForm): Promise
       :form="privacy.data.accountDeletionForm"
       reason-label="Why are you requesting account deletion?"
       text-label="Optional details"
-      text-help="Only Astra administrators can read this."
+      :text-help="`Only Astra administrators can read this. We delete it ${privacy.data.reasonRetentionDays} days after the request is closed.`"
       dismiss-label="Cancel"
       submit-label="Submit deletion request"
       :busy="submitting"

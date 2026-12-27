@@ -460,8 +460,7 @@ class AccountDeletionRequestForm(StyledForm):
         label="Optional details",
         required=False,
         widget=forms.Textarea(attrs={"rows": 4}),
-        # No time limit stated: its window only starts once the request is closed.
-        help_text=_REASON_READERS,
+        help_text=f"{_REASON_READERS} We delete it {PRIVACY_REASON_RETENTION_DAYS} days after the request is closed.",
     )
     acknowledge_retained_data = forms.BooleanField(
         label="I understand that some records may be retained for legal, security, or audit reasons.",

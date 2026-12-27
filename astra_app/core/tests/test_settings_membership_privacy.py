@@ -484,6 +484,24 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         kept = feedback.reason_cleanup_due_at - feedback.created_at
         self.assertEqual(stated_days, round(kept / datetime.timedelta(days=1)))
 
+    def test_the_stated_retention_of_a_deletion_reason_starts_when_the_request_closes(self) -> None:
+        from core.models import AccountDeletionRequest  # noqa: PLC0415
+
+        stated_days = self._settings_detail("privacy")["privacy"]["reason_retention_days"]
+        deletion_request = AccountDeletionRequest.objects.create(
+            username="alice",
+            status=AccountDeletionRequest.Status.pending_review,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+            reason_text="Please.",
+        )
+        self.assertIsNone(deletion_request.reason_cleanup_due_at)
+
+        deletion_request.status = AccountDeletionRequest.Status.rejected
+        deletion_request.save()
+
+        kept = deletion_request.reason_cleanup_due_at - timezone.now()
+        self.assertEqual(stated_days, round(kept / datetime.timedelta(days=1)))
+
     def test_account_deletion_request_requires_acknowledgement(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
 
