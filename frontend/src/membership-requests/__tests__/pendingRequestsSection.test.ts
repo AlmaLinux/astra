@@ -183,10 +183,13 @@ describe("PendingRequestsSection", () => {
     expect(wrapper.find('a[href="/membership/requests/"]').text()).toContain("Clear filter");
   });
 
-  it("shows loading and failure in place of the cards", () => {
-    const loading = mountPending([row], { isLoading: true });
-    expect(loading.text()).toContain("Loading pending requests...");
-    expect(loading.find("[data-membership-request]").exists()).toBe(false);
+  it("shows loading only without cards, and failure in their place", () => {
+    expect(mountPending([], { isLoading: true }).text()).toContain("Loading pending requests...");
+
+    const reloading = mountPending([row], { isLoading: true });
+    expect(reloading.text()).not.toContain("Loading pending requests...");
+    expect(reloading.find("[data-membership-request]").exists()).toBe(true);
+    expect(reloading.get("section").attributes("aria-busy")).toBe("true");
 
     const failed = mountPending([], { error: "Failed to load membership requests." });
     expect(failed.text()).toContain("Failed to load membership requests.");

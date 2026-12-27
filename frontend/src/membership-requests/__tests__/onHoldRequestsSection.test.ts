@@ -92,8 +92,8 @@ describe("OnHoldRequestsSection", () => {
     ]);
   });
 
-  it("shows loading and failure in place of the cards", () => {
-    expect(mountOnHold([row], { isLoading: true }).text()).toContain("Loading on-hold requests...");
+  it("shows loading only without cards, and failure in their place", () => {
+    expect(mountOnHold([], { isLoading: true }).text()).toContain("Loading on-hold requests...");
     expect(mountOnHold([], { error: "Failed to load membership requests." }).text()).toContain("Failed to load membership requests.");
   });
 
