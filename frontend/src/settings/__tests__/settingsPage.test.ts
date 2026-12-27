@@ -690,27 +690,9 @@ describe("SettingsTabs", () => {
   function withSignedAgreement(detail: typeof detailApiPayload): void {
     Object.assign(detail, {
       tabs: [...detail.tabs, "agreements"],
-      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true }] },
+      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true, required: false }] },
     });
   }
-
-  it("signs an agreement from the list and refetches the agreements tab", async () => {
-    const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
-    withSignedAgreement(fetchMock.detail);
-    const wrapper = mountWith({
-      activeTab: "agreements",
-      tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
-      agreements: { agreement: null, agreements: [{ cn: "cla", groups: ["packagers"], signed: false }] },
-    });
-
-    await wrapper.get('[data-settings-tab-pane="agreements"] button[title="Sign this agreement"]').trigger("click");
-    await flushPromises();
-
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/agreements/sign");
-    expect(postedBody(fetchMock).get("cn")).toBe("cla");
-    expect(fetchMock.mock.calls[1][0]).toMatch(/tab=agreements/);
-    expect(wrapper.text()).toContain("Agreement signed.");
-  });
 
   it("returns to the agreements list after signing from the agreement detail view", async () => {
     window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla");
@@ -720,14 +702,16 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false },
-        agreements: [{ cn: "cla", groups: [], signed: false }],
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false, required: false },
+        agreements: [{ cn: "cla", groups: [], signed: false, required: false }],
       },
     });
 
     await wrapper.get('[data-settings-tab-pane="agreements"] form').trigger("submit");
     await flushPromises();
 
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/agreements/sign");
+    expect(postedBody(fetchMock).get("cn")).toBe("cla");
     expect(fetchMock.mock.calls[1][0]).not.toContain("agreement=");
     expect(window.location.search).toBe("?tab=agreements");
     expect(wrapper.text()).toContain("Agreement signed.");
@@ -738,8 +722,8 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionHtml: "<h2>Terms</h2>", groups: [], signed: false },
-        agreements: [{ cn: "cla", groups: [], signed: false }],
+        agreement: { cn: "cla", descriptionHtml: "<h2>Terms</h2>", groups: [], signed: false, required: false },
+        agreements: [{ cn: "cla", groups: [], signed: false, required: false }],
       },
     });
 
@@ -1009,8 +993,8 @@ describe("SettingsTabs", () => {
       activeTab: "agreements",
       tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
-        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: true },
-        agreements: [{ cn: "cla", groups: [], signed: true }],
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: true, required: false },
+        agreements: [{ cn: "cla", groups: [], signed: true, required: false }],
       },
     });
 
@@ -1029,7 +1013,7 @@ describe("Settings layout", () => {
   });
 
   const allTabs = ["profile", "emails", "keys", "security", "privacy", "agreements", "membership"];
-  const signedCla = { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true }] };
+  const signedCla = { agreement: null, agreements: [{ cn: "cla", groups: [], signed: true, required: false }] };
   const link = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab="${tab}"]`);
   const pane = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab-pane="${tab}"]`);
   const currentSections = (wrapper: ReturnType<typeof mountWith>) =>
@@ -1212,7 +1196,7 @@ describe("Settings layout", () => {
   it("adds the agreements entry together with its section when a refresh brings it", async () => {
     Object.assign(stubFetch([{ ok: true, changed: true, skipped_fields: [] }]).detail, {
       tabs: allTabs,
-      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: false }] },
+      agreements: { agreement: null, agreements: [{ cn: "cla", groups: [], signed: false, required: false }] },
     });
     const wrapper = mountWith({});
 
@@ -1229,7 +1213,7 @@ describe("Settings layout", () => {
     const wrapper = mountWith({
       activeTab: "agreements",
       tabs: allTabs,
-      agreements: { agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false }, agreements: [] },
+      agreements: { agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], signed: false, required: false }, agreements: [] },
     });
 
     await pane(wrapper, "agreements").get("form").trigger("submit");
@@ -1445,3 +1429,87 @@ describe("Account deletion and leaving a membership", () => {
   });
 });
 
+describe("Agreements", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+  });
+
+  const tabs = ["profile", "emails", "agreements"];
+
+  const item = (cn: string, extra: { signed?: boolean; required?: boolean; groups?: string[] } = {}) => ({
+    cn,
+    signed: false,
+    required: false,
+    groups: [],
+    ...extra,
+  });
+
+  it("lists each agreement with its state and a way to read it, but none to sign it", () => {
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs,
+      agreements: {
+        agreement: null,
+        agreements: [
+          item("done", { signed: true, groups: ["packagers"] }),
+          item("optional", { groups: ["infra"] }),
+          item("needed", { required: true, groups: ["packagers"] }),
+        ],
+      },
+    });
+    const pane = wrapper.get('[data-settings-tab-pane="agreements"]');
+    const rows = pane.findAll("li").map((row) => ({
+      badge: row.get(".badge").text(),
+      tone: row.get(".badge").classes().find((name) => name.startsWith("text-bg-")),
+      link: row.get("a.btn").text(),
+      href: row.get("a.btn").attributes("href"),
+      needed: row.text().includes("Needed for"),
+    }));
+
+    expect(rows).toEqual([
+      { badge: "Signed", tone: "text-bg-success", link: "View", href: "/settings/?tab=agreements&agreement=done", needed: true },
+      { badge: "Not signed", tone: "text-bg-secondary", link: "Read and sign", href: "/settings/?tab=agreements&agreement=optional", needed: true },
+      { badge: "Required", tone: "text-bg-danger", link: "Read and sign", href: "/settings/?tab=agreements&agreement=needed", needed: true },
+    ]);
+    expect(pane.find("form").exists()).toBe(false);
+    expect(pane.find("button").exists()).toBe(false);
+  });
+
+  it.each([
+    [false, "Not signed", "text-bg-secondary"],
+    [true, "Required", "text-bg-danger"],
+  ])("marks the unsigned agreement on its own page the same way (required: %s)", (required, label, tone) => {
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs,
+      agreements: { agreement: { ...item("cla", { required }), descriptionHtml: "Terms" }, agreements: [] },
+    });
+
+    const badge = wrapper.get('[data-settings-tab-pane="agreements"] .badge');
+    expect(badge.text()).toBe(label);
+    expect(badge.classes()).toContain(tone);
+  });
+
+  it("signs from the agreement's page and returns to where the person came from", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla&return=%2Fmembership%2Frequest%2F");
+    const assign = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, search: originalLocation.search, origin: originalLocation.origin, assign } });
+    const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs,
+      agreements: { agreement: { ...item("cla"), descriptionHtml: "Terms" }, agreements: [item("cla")] },
+    });
+
+    await wrapper.get('[data-settings-tab-pane="agreements"] form').trigger("submit");
+    await flushPromises();
+    Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+
+    expect(postedBody(fetchMock).get("cn")).toBe("cla");
+    expect(assign).toHaveBeenCalledWith(new URL("/membership/request/", originalLocation.origin).href);
+  });
+});

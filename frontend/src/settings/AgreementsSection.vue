@@ -3,6 +3,7 @@ import { computed } from "vue";
 
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
+import AgreementBadge from "./AgreementBadge.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
 import UnsavedElsewhere from "./UnsavedElsewhere.vue";
@@ -37,7 +38,7 @@ async function signAgreement(event: Event): Promise<void> {
   <div v-if="present" class="tab-pane" :class="{ active: page.activeTab.value === 'agreements' }" data-settings-tab-pane="agreements">
     <SettingsCard v-if="agreements.data?.agreement" :title="agreements.data.agreement.cn">
       <SectionNotices :notices="agreements.notices" />
-      <div class="mb-2"><span class="badge" :class="agreements.data.agreement.signed ? 'text-bg-success' : 'text-bg-danger'">{{ agreements.data.agreement.signed ? 'Signed' : 'Not signed' }}</span></div>
+      <div class="mb-2"><AgreementBadge :signed="agreements.data.agreement.signed" :required="agreements.data.agreement.required" /></div>
       <div v-if="agreements.data.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <span v-for="(groupName, index) in agreements.data.agreement.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < agreements.data.agreement.groups.length - 1">, </span></span></div>
       <!-- eslint-disable-next-line vue/no-v-html -- sanitised server-side by render_agreement_markdown -->
       <div class="mb-3" data-agreement-description v-html="agreements.data.agreement.descriptionHtml"></div>
@@ -49,29 +50,25 @@ async function signAgreement(event: Event): Promise<void> {
       <div class="mt-3"><a :href="bootstrap.routeConfig.agreementsUrl">Back to agreements</a></div>
     </SettingsCard>
     <SettingsCard v-else title="Agreements">
-      <SectionNotices :notices="agreements.notices" />
-      <div v-if="agreements.data?.agreements.length" class="table-responsive">
-        <table class="table table-sm table-hover mb-0">
-          <tbody>
-            <tr v-for="agreementItem in agreements.data?.agreements || []" :key="agreementItem.cn">
-              <td>
-                <div>
-                  <div class="d-flex align-items-center"><strong>{{ agreementItem.cn }}</strong><span class="badge ms-2" :class="agreementItem.signed ? 'text-bg-success' : 'text-bg-danger'">{{ agreementItem.signed ? 'Signed' : 'Not signed' }}</span></div>
-                  <div v-if="!agreementItem.signed && agreementItem.groups.length" class="text-muted small mt-1">Required for: <span v-for="(groupName, index) in agreementItem.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < agreementItem.groups.length - 1">, </span></span></div>
-                </div>
-              </td>
-              <td class="text-end" style="white-space: nowrap;">
-                <a class="btn btn-sm btn-outline-secondary" :href="agreementDetailUrl(agreementItem.cn)" title="View agreement details">View agreement</a>
-                <form v-if="!agreementItem.signed" class="d-inline ms-1" novalidate @submit.prevent="signAgreement">
-                  <input type="hidden" name="cn" :value="agreementItem.cn">
-                  <button type="submit" class="btn btn-sm btn-primary" title="Sign this agreement" :disabled="submitting">Sign</button>
-                </form>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p v-else class="text-muted mb-0">No enabled agreements.</p>
+      <!-- No Sign here: people see an agreement before they sign it, on its own page. -->
+      <template #flush>
+        <div v-if="agreements.notices.length" class="card-body pb-0">
+          <SectionNotices :notices="agreements.notices" />
+        </div>
+        <ul class="list-group list-group-flush">
+          <li v-for="item in agreements.data?.agreements || []" :key="item.cn" class="list-group-item d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 py-3">
+            <div>
+              <div class="d-flex justify-content-between justify-content-sm-start align-items-start gap-2">
+                <strong class="text-break">{{ item.cn }}</strong>
+                <AgreementBadge :signed="item.signed" :required="item.required" />
+              </div>
+              <div v-if="item.groups.length" class="text-muted small mt-1">Needed for <span v-for="(groupName, index) in item.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < item.groups.length - 1">, </span></span></div>
+            </div>
+            <a class="btn btn-sm align-self-start align-self-sm-center flex-shrink-0" :class="item.signed ? 'btn-outline-secondary' : 'btn-outline-primary'" :href="agreementDetailUrl(item.cn)">{{ item.signed ? 'View' : 'Read and sign' }}</a>
+          </li>
+          <li v-if="!agreements.data?.agreements.length" class="list-group-item text-muted">No enabled agreements.</li>
+        </ul>
+      </template>
     </SettingsCard>
     <UnsavedElsewhere :sections="page.unsavedElsewhere(agreements)" />
   </div>

@@ -16,6 +16,7 @@ from core.agreements import (
     AgreementForUser,
     has_enabled_agreements,
     list_agreements_for_user,
+    missing_group_agreements,
     render_agreement_markdown,
 )
 from core.auth_throttle import emit_rate_limit_denial_log
@@ -120,6 +121,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
 
     agreement: AgreementForUser | None = None
     agreements = []
+    required_agreements: dict[str, set[str]] = {}
 
     try:
         show_agreements_tab = has_enabled_agreements()
@@ -136,6 +138,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                 include_disabled=False,
                 applicable_only=False,
             )
+            required_agreements = missing_group_agreements(agreements, user_groups=user_groups)
             if agreement_cn:
                 agreement_key = agreement_cn.lower()
                 agreement = next((item for item in agreements if item.cn.lower() == agreement_key), None)
@@ -232,9 +235,16 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                 "description_html": render_agreement_markdown(agreement.description),
                 "groups": list(agreement.groups),
                 "signed": bool(agreement.signed),
+                "required": agreement.cn in required_agreements,
             },
             "agreements": [
-                {"cn": item.cn, "groups": list(item.groups), "signed": bool(item.signed)} for item in agreements
+                {
+                    "cn": item.cn,
+                    "groups": list(item.groups),
+                    "signed": bool(item.signed),
+                    "required": item.cn in required_agreements,
+                }
+                for item in agreements
             ],
         }
     return payload

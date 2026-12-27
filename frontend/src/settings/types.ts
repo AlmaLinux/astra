@@ -101,8 +101,8 @@ export interface SettingsPayload {
     privacyWarnings: string[];
   };
   agreements?: {
-    agreement: { cn: string; descriptionHtml: string; groups: string[]; signed: boolean } | null;
-    agreements: Array<{ cn: string; groups: string[]; signed: boolean }>;
+    agreement: { cn: string; descriptionHtml: string; groups: string[]; signed: boolean; required: boolean } | null;
+    agreements: Array<{ cn: string; groups: string[]; signed: boolean; required: boolean }>;
   };
   membership: {
     reasonRetentionDays: number;
@@ -184,8 +184,8 @@ interface SettingsApiPayload {
   };
   // Absent when the viewer has no agreements tab.
   agreements?: {
-    agreement: { cn: string; description_html: string; groups: string[]; signed: boolean } | null;
-    agreements: Array<{ cn: string; groups: string[]; signed: boolean }>;
+    agreement: { cn: string; description_html: string; groups: string[]; signed: boolean; required: boolean } | null;
+    agreements: Array<{ cn: string; groups: string[]; signed: boolean; required: boolean }>;
   };
   membership: {
     reason_retention_days: number;
@@ -253,12 +253,14 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
                 descriptionHtml: payload.agreements.agreement.description_html,
                 groups: payload.agreements.agreement.groups || [],
                 signed: Boolean(payload.agreements.agreement.signed),
+                required: Boolean(payload.agreements.agreement.required),
               }
             : null,
           agreements: (payload.agreements.agreements || []).map((agreement) => ({
             cn: agreement.cn,
             groups: agreement.groups || [],
             signed: Boolean(agreement.signed),
+            required: Boolean(agreement.required),
           })),
         }
       : undefined,

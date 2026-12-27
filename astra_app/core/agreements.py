@@ -6,6 +6,7 @@ from django.utils.safestring import SafeString
 from markdownify.templatetags.markdownify import markdownify
 
 from core.freeipa.agreement import FreeIPAFASAgreement
+from core.freeipa.group import FreeIPAGroup
 
 
 def render_agreement_markdown(description: str) -> SafeString:
@@ -78,6 +79,25 @@ def list_agreements_for_user(
         )
 
     return sorted(out, key=lambda a: a.cn.lower())
+
+
+def missing_group_agreements(
+    agreements: Iterable[AgreementForUser], *, user_groups: Iterable[str]
+) -> dict[str, set[str]]:
+    """The unsigned agreements that a FAS group among *user_groups* needs: CN -> those groups.
+
+    Takes the listed agreements, as asking per group would re-read them for every group.
+    """
+    groups = set(user_groups)
+    needed: dict[str, set[str]] = {}
+    for agreement in agreements:
+        gated_groups = {group.lower() for group in agreement.groups}
+        if not agreement.signed and (required_by := {cn for cn in groups if cn.lower() in gated_groups}):
+            needed[agreement.cn] = required_by
+    if not needed:
+        return {}
+    fas_cns = {group.cn for group in FreeIPAGroup.all() if group.fas_group}
+    return {cn: required_by for cn, groups in needed.items() if (required_by := groups & fas_cns)}
 
 
 def get_agreement_for_user(

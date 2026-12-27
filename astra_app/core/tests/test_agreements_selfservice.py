@@ -324,6 +324,7 @@ class AgreementsSelfServiceTests(TestCase):
                         "cn": "cla",
                         "groups": ["packagers"],
                         "signed": False,
+                        "required": False,
                     }
                 ],
             },
@@ -369,12 +370,14 @@ class AgreementsSelfServiceTests(TestCase):
                     "description_html": "<h2>CLA</h2>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>",
                     "groups": ["packagers"],
                     "signed": False,
+                    "required": False,
                 },
                 "agreements": [
                     {
                         "cn": "cla",
                         "groups": ["packagers"],
                         "signed": False,
+                        "required": False,
                     }
                 ],
             },
@@ -778,6 +781,49 @@ class AgreementsSelfServiceTests(TestCase):
         self.assertEqual(json.loads(response.content), {"ok": True, "already_signed": True})
         self.assertEqual(mocked_get.call_count, 2)
         mocked_add.assert_called_once_with("linuxmonger")
+
+    def test_settings_marks_an_agreement_required_only_when_unsigned_and_a_joined_group_needs_it(self):
+        def agreement(cn: str, *, groups: list[str], signed: bool = False) -> FreeIPAFASAgreement:
+            return FreeIPAFASAgreement(
+                cn,
+                {
+                    "cn": [cn],
+                    "ipaenabledflag": ["TRUE"],
+                    "member_group": groups,
+                    "memberuser_user": ["alice"] if signed else [],
+                    "description": [f"{cn} text"],
+                },
+            )
+
+        agreements = [
+            agreement("needed", groups=["Packagers", "infra"]),
+            agreement("signed", groups=["packagers"], signed=True),
+            agreement("other-group", groups=["infra"]),
+            agreement("everyone", groups=[]),
+            # The profile only counts FAS groups, so this page must too.
+            agreement("plain-group", groups=["ipausers"]),
+        ]
+        fas_groups = [
+            FreeIPAGroup("packagers", {"cn": ["packagers"], "objectclass": ["fasgroup"]}),
+            FreeIPAGroup("infra", {"cn": ["infra"], "objectclass": ["fasgroup"]}),
+            FreeIPAGroup("ipausers", {"cn": ["ipausers"]}),
+        ]
+        fu = make_freeipa_user("alice", groups=["packagers", "ipausers"])
+
+        with (
+            patch_freeipa_users(fu),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements),
+            patch("core.freeipa.group.FreeIPAGroup.all", autospec=True, return_value=fas_groups),
+        ):
+            payload = self._settings_payload(
+                settings_detail_api(self._settings_detail_request("?tab=agreements&agreement=needed"))
+            )["agreements"]
+
+        self.assertEqual(
+            {item["cn"]: item["required"] for item in payload["agreements"]},
+            {"everyone": False, "needed": True, "other-group": False, "plain-group": False, "signed": False},
+        )
+        self.assertIs(payload["agreement"]["required"], True)
 
     def test_settings_agreements_falls_back_to_profile_when_no_enabled_agreements(self):
         fu = SimpleNamespace(
