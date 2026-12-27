@@ -39,9 +39,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# How long a member's free-text reason is kept; people are told this number.
+PRIVACY_REASON_RETENTION_DAYS = 30
+
+
 def privacy_reason_cleanup_due_at(*, reference_time: datetime.datetime | None = None) -> datetime.datetime:
     base_time = reference_time or timezone.now()
-    return base_time + datetime.timedelta(days=30)
+    return base_time + datetime.timedelta(days=PRIVACY_REASON_RETENTION_DAYS)
 
 
 def generate_invoice_token() -> str:

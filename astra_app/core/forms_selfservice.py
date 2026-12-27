@@ -21,7 +21,7 @@ from core.forms_security import (
     make_password_field,
 )
 from core.ipa_user_attrs import split_list_field
-from core.models import AccountDeletionRequest, MembershipTerminationFeedback
+from core.models import PRIVACY_REASON_RETENTION_DAYS, AccountDeletionRequest, MembershipTerminationFeedback
 from core.text import normalize_str
 
 # GitHub username rules (close enough for validation UX)
@@ -426,16 +426,21 @@ class PrivacySettingsForm(StyledForm):
     )
 
 
+# No reason is preselected, or the answers would lean towards whichever came first.
+_NO_REASON: tuple[str, str] = ("", "Choose a reason")
+_REASON_READERS = "Only Astra administrators can read this."
+
+
 class MembershipTerminationForm(StyledForm):
     reason_category = forms.ChoiceField(
-        label="Why are you leaving this membership?",
-        choices=MembershipTerminationFeedback.ReasonCategory.choices,
+        label="Why are you leaving?",
+        choices=[_NO_REASON, *MembershipTerminationFeedback.ReasonCategory.choices],
     )
     reason_text = forms.CharField(
-        label="Optional details",
+        label="Anything to add? (optional)",
         required=False,
         widget=forms.Textarea(attrs={"rows": 4}),
-        help_text="Visible only to authorized operators and cleared after the retention window.",
+        help_text=f"{_REASON_READERS} We delete it after {PRIVACY_REASON_RETENTION_DAYS} days.",
     )
     current_password = make_password_field(
         label="Current password",
@@ -449,13 +454,14 @@ class MembershipTerminationForm(StyledForm):
 class AccountDeletionRequestForm(StyledForm):
     reason_category = forms.ChoiceField(
         label="Why are you requesting account deletion?",
-        choices=AccountDeletionRequest.ReasonCategory.choices,
+        choices=[_NO_REASON, *AccountDeletionRequest.ReasonCategory.choices],
     )
     reason_text = forms.CharField(
         label="Optional details",
         required=False,
         widget=forms.Textarea(attrs={"rows": 4}),
-        help_text="Visible only to authorized operators and cleared after the retention window.",
+        # No time limit stated: its window only starts once the request is closed.
+        help_text=_REASON_READERS,
     )
     acknowledge_retained_data = forms.BooleanField(
         label="I understand that some records may be retained for legal, security, or audit reasons.",

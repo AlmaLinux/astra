@@ -36,7 +36,7 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import first_attr_ci
 from core.ipa_utils import bool_from_ipa
 from core.membership import get_valid_memberships
-from core.models import MembershipLog
+from core.models import PRIVACY_REASON_RETENTION_DAYS, MembershipLog
 from core.rate_limit import allow_request
 from core.settings_tabs import is_settings_tab
 from core.text import normalize_str
@@ -198,6 +198,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             "privacy_warnings": [str(warning) for warning in privacy_warnings],
         },
         "membership": {
+            "reason_retention_days": PRIVACY_REASON_RETENTION_DAYS,
             "active_memberships": [
                 {
                     "membership_type_code": membership.membership_type.code,

@@ -419,6 +419,71 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self.assertIsNone(deletion_request.reason_cleanup_due_at)
         signal_send.assert_called_once()
 
+    def test_leaving_and_deletion_start_with_no_reason_chosen(self) -> None:
+        self._create_active_individual_membership()
+
+        payload = self._settings_detail("privacy")
+
+        forms = {
+            "leave": payload["membership"]["active_memberships"][0]["termination_form"],
+            "deletion": payload["privacy"]["account_deletion_form"],
+        }
+        for name, form in forms.items():
+            with self.subTest(name):
+                reason = next(field for field in form["fields"] if field["name"] == "reason_category")
+                self.assertEqual(reason["value"], "")
+                self.assertEqual(reason["options"][0], {"value": "", "label": "Choose a reason"})
+
+    def test_an_empty_reason_is_refused_and_creates_nothing(self) -> None:
+        from core.models import AccountDeletionRequest, MembershipTerminationFeedback  # noqa: PLC0415
+
+        self._create_active_individual_membership()
+        data = {
+            "reason_category": "",
+            "reason_text": "Please.",
+            "acknowledge_retained_data": "on",
+            "current_password": "correct horse battery staple",
+        }
+        requests_by_name = {
+            "leave": lambda: settings_membership_terminate_api(
+                self._terminate_request(data), membership_type_code="individual"
+            ),
+            "deletion": lambda: settings_account_deletion_request_api(
+                self._api_post(reverse("api-settings-account-deletion-request"), data)
+            ),
+        }
+
+        for name, send in requests_by_name.items():
+            with self.subTest(name), patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as reauth:
+                response = send()
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(set(self._json(response)["errors"]), {"reason_category"})
+                reauth.assert_not_called()
+
+        self.assertTrue(Membership.objects.filter(target_username="alice").exists())
+        self.assertFalse(MembershipTerminationFeedback.objects.exists())
+        self.assertFalse(AccountDeletionRequest.objects.exists())
+
+    def test_the_stated_retention_is_how_long_a_leaving_reason_is_kept(self) -> None:
+        from core.models import MembershipTerminationFeedback  # noqa: PLC0415
+
+        self._create_active_individual_membership(group_cn="")
+        stated_days = self._settings_detail("membership")["membership"]["reason_retention_days"]
+        request = self._terminate_request(
+            {"reason_category": "other", "reason_text": "Moving on.", "current_password": "correct horse battery staple"}
+        )
+
+        with (
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True, return_value=True),
+            patch("core.views_settings.account_deletion.membership_self_terminated.send", autospec=True),
+        ):
+            settings_membership_terminate_api(request, membership_type_code="individual")
+
+        feedback = MembershipTerminationFeedback.objects.get()
+        kept = feedback.reason_cleanup_due_at - feedback.created_at
+        self.assertEqual(stated_days, round(kept / datetime.timedelta(days=1)))
+
     def test_account_deletion_request_requires_acknowledgement(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415
 
