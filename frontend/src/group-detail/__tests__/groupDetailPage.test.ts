@@ -301,7 +301,7 @@ describe("GroupDetailPage", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(GroupDetailPage, {
+    mount(GroupDetailPage, {
       props: { bootstrap },
     });
 
