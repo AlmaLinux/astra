@@ -513,6 +513,9 @@ class OTPAddForm(ReauthForm):
     field_order = ["description"]
 
 
+OTP_WRONG_CODE_MESSAGE = "That code is wrong or has expired. Enter the current one."
+
+
 class OTPConfirmForm(StyledForm):
     code = forms.CharField(
         label="Verification Code",
@@ -528,7 +531,7 @@ class OTPConfirmForm(StyledForm):
     def clean_code(self) -> str:
         code = normalize_str(self.cleaned_data.get("code"))
         if self._secret is None or not pyotp.TOTP(self._secret).verify(code, valid_window=1):
-            raise forms.ValidationError("That code is wrong or has expired. Enter the current one.")
+            raise forms.ValidationError(OTP_WRONG_CODE_MESSAGE)
         return code
 
 

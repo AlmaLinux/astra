@@ -1627,6 +1627,37 @@ describe("Settings two-factor setup", () => {
     expect(modal.get(".alert-warning").text()).toBe(warning);
   });
 
+  it("asks for the code of the authenticator that would be needed at the next login", async () => {
+    const fetchMock = stubFetch([{ ok: false, errors: { otp: ["That code is wrong or has expired. Enter the current one."] } }, 400]);
+    const security = { ...buildPayload().security, otpTokens: [{ description: "Phone", uniqueId: "token-1", disabled: true }] };
+    const wrapper = mountWith({ activeTab: "security", security });
+    await wrapper.get('button[title="Enable this token"]').trigger("click");
+    const modal = wrapper.get("#otp-token-action-modal");
+    const input = modal.get('input[name="otp"]');
+
+    expect(modal.text()).toContain("Enter the 6-digit code this authenticator shows");
+    expect(modal.text()).not.toContain("Enter your current OTP");
+    expect(input.element.closest(".mb-3")!.querySelector(".form-required-indicator")).not.toBeNull();
+    expect(input.attributes("inputmode")).toBe("numeric");
+    expect(modal.get('button[type="submit"]').text()).toBe("Turn on two-factor");
+
+    await input.setValue("000000");
+    await modal.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(postedBody(fetchMock).get("otp")).toBe("000000");
+    expect(input.classes()).toContain("is-invalid");
+    expect(modal.get(".invalid-feedback").text()).toBe("That code is wrong or has expired. Enter the current one.");
+  });
+
+  it("asks for the current OTP as before when another token is enabled", async () => {
+    const modal = await askTokenAction("Enable", [false, true]);
+
+    expect(modal.text()).toContain("Enter your current OTP.");
+    expect(modal.text()).not.toContain("6-digit code");
+    expect(modal.get('button[type="submit"]').text()).toBe("Enable");
+  });
+
   it.each([
     ["enabling a token next to an enabled one", "Enable", [false, true]],
     ["disabling a token", "Disable", [false, false]],

@@ -151,23 +151,34 @@ def _password_recheck_throttle_error(request: HttpRequest, username: str) -> Jso
     return None if error is None else json_error(error[1], status=error[0])
 
 
-def _reauthenticate(request: HttpRequest, form: forms.Form, *, password_field: str = "password") -> JsonResponse | None:
+def _reauthenticate(
+    request: HttpRequest,
+    form: forms.Form,
+    *,
+    password_field: str = "password",
+    with_otp: bool = True,
+    rejection: tuple[str, str] | None = None,
+) -> JsonResponse | None:
     """Re-check the session user's password (and current OTP, if the form has one) before a sensitive action.
 
     `form` must be valid. Returns the response to send when the check is throttled or fails, else None.
+    `with_otp=False` sends the password alone. `rejection` is the (field, message) a refusal by
+    FreeIPA puts on the form, for a check where the password is already known to be right.
     """
     username = get_username(request)
     throttled = _password_recheck_throttle_error(request, username)
     if throttled is not None:
         return throttled
     # FreeIPA expects the current OTP appended to the password for OTP-enabled accounts.
-    password = form.cleaned_data[password_field] + normalize_str(form.cleaned_data.get("otp"))
+    password = form.cleaned_data[password_field]
+    if with_otp:
+        password += normalize_str(form.cleaned_data.get("otp"))
     try:
         get_freeipa_client(username, password)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
         logger.info("Reauthentication rejected username=%s error=%s", username, error)
         record_password_failure(request, username)
-        form.add_error(password_field, "Unable to verify your current password.")
+        form.add_error(*(rejection or (password_field, "Unable to verify your current password.")))
         return form_errors_response(form)
     except Exception:
         # An outage must not read as a wrong password: the user would retry and burn the guess budget.

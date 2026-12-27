@@ -16,8 +16,10 @@ from python_freeipa import ClientMeta, exceptions
 
 from core.account_deletion import invalidate_sessions_for_freeipa_username
 from core.account_security import send_account_security_notice
+from core.auth_throttle import release_password_guess_reservations
 from core.form_payloads import form_errors_response
 from core.forms_selfservice import (
+    OTP_WRONG_CODE_MESSAGE,
     OTPAddForm,
     OTPConfirmForm,
     OTPTokenActionForm,
@@ -141,12 +143,17 @@ def _otp_token_action_form[F: forms.Form](request: HttpRequest, form_class: type
     return form
 
 
-def _otp_token_action_error(
-    request: HttpRequest, form: forms.Form, *, protects_last_token_verb: str | None = None
-) -> JsonResponse | None:
-    """Check a charged token action against the user's tokens.
+def _check_otp_token_action(
+    request: HttpRequest,
+    form: forms.Form,
+    *,
+    protects_last_token_verb: str | None = None,
+    enables_token: bool = False,
+) -> JsonResponse | set[str]:
+    """Check a charged token action against the user's tokens; return the ids of the enabled ones.
 
     `protects_last_token_verb` ("delete"/"disable") refuses it for the last enabled token.
+    `enables_token` asks for the new token's code when no token is enabled yet.
     """
     blocked = _otp_country_code_missing(request)
     if blocked is not None:
@@ -157,19 +164,28 @@ def _otp_token_action_error(
     owned_token_ids = {normalize_str(first_attr_ci(token, "ipatokenuniqueid", "")) for token in tokens}
     if form.cleaned_data["token"] not in owned_token_ids:
         return json_error("Token not found.", status=404)
-    if isinstance(form, ReauthForm) and (reauth_error := _reauthenticate(request, form)) is not None:
-        return reauth_error
+    enabled_token_ids = {
+        normalize_str(first_attr_ci(token, "ipatokenuniqueid", ""))
+        for token in tokens
+        if not bool_from_ipa(token.get("ipatokendisabled"))
+    }
+    if isinstance(form, ReauthForm):
+        # With no token enabled, login takes the password alone and the code is the new token's.
+        needs_new_code = enables_token and not enabled_token_ids
+        if needs_new_code and not form.cleaned_data["otp"]:
+            form.add_error("otp", OTP_WRONG_CODE_MESSAGE)
+            return form_errors_response(form)
+        if (reauth_error := _reauthenticate(request, form, with_otp=not needs_new_code)) is not None:
+            return reauth_error
+        if needs_new_code:
+            # A right password is no guess: give its charge back now, so that wrong codes are
+            # counted like wrong passwords rather than one sooner.
+            release_password_guess_reservations(request)
 
     # FreeIPA's own last-token guard never fires for the service account, so enforce it here.
-    if protects_last_token_verb:
-        enabled_token_ids = {
-            normalize_str(first_attr_ci(token, "ipatokenuniqueid", ""))
-            for token in tokens
-            if not bool_from_ipa(token.get("ipatokendisabled"))
-        }
-        if enabled_token_ids == {form.cleaned_data["token"]}:
-            return json_error(f"Sorry, you cannot {protects_last_token_verb} your last active token.", status=400)
-    return None
+    if protects_last_token_verb and enabled_token_ids == {form.cleaned_data["token"]}:
+        return json_error(f"Sorry, you cannot {protects_last_token_verb} your last active token.", status=400)
+    return enabled_token_ids
 
 
 def _rotate_session(request: HttpRequest, *, end_others: bool) -> None:
@@ -183,14 +199,63 @@ def _rotate_session(request: HttpRequest, *, end_others: bool) -> None:
         invalidate_sessions_for_freeipa_username(get_username(request), keep_session_key=request.session.session_key)
 
 
+def _turn_two_factor_on(
+    request: HttpRequest,
+    form: forms.Form,
+    *,
+    enable: Callable[[], object],
+    disable: Callable[[], object],
+    failure_message: Callable[[exceptions.FreeIPAError], str],
+) -> JsonResponse | None:
+    """Enable a token while none is, and keep it only if its code then logs in.
+
+    Without this, someone who no longer has that authenticator would be locked out at the next
+    login. FreeIPA is asked because Astra does not hold the token's key.
+    """
+    username = get_username(request)
+    enabled = False
+    try:
+        enable()
+        enabled = True
+        # The password was just checked alone, so a refusal here is about the code.
+        failed = _reauthenticate(request, form, rejection=("otp", OTP_WRONG_CODE_MESSAGE))
+    except Exception as error:
+        logger.exception("Failed to enable OTP token username=%s", username, extra=exception_log_fields(error))
+        failed = json_error(
+            failure_message(error) if isinstance(error, exceptions.FreeIPAError) else "Cannot enable the token.",
+            status=502,
+        )
+    if failed is None:
+        return None
+
+    try:
+        disable()
+    except Exception as error:
+        # FreeIPA refuses to disable a disabled token, which is the state wanted.
+        if not (isinstance(error, exceptions.BadRequest) and "no modifications" in str(error).lower()):
+            logger.exception(
+                "Unconfirmed OTP token may stay enabled username=%s", username, extra=exception_log_fields(error)
+            )
+            return json_error(
+                "The code could not be confirmed and the token could not be switched off again, so it "
+                f"{'is now' if enabled else 'may now be'} on. Your next login needs its code: if you cannot "
+                "get one, ask an administrator before you log out.",
+                status=502,
+            )
+    return failed
+
+
 def _otp_locked_token_write(
     request: HttpRequest,
     *,
     protects_last_token_verb: str | None,
     write: Callable[[ClientMeta, str], object],
     failure_message: Callable[[exceptions.FreeIPAError], str],
+    undo: Callable[[ClientMeta, str], object] | None = None,
 ) -> JsonResponse | None:
     """Run a password-confirmed token write; return the error response if it was not made.
+
+    `undo` reverses a `write` that enables a token, for when the user turns out not to have it.
 
     One token change per user runs at a time, so the last-token check and the write it guards
     cannot interleave. A second one is refused rather than queued: each waiter would hold an app
@@ -203,14 +268,23 @@ def _otp_locked_token_write(
     with advisory_xact_lock(f"otp_token:{get_username(request)}", wait=False) as locked:
         if not locked:
             return json_error("Another change to your tokens is in progress. Please try again.", status=409)
-        error_response = _otp_token_action_error(request, form, protects_last_token_verb=protects_last_token_verb)
-        if error_response is not None:
-            return error_response
+        enabled_token_ids = _check_otp_token_action(
+            request, form, protects_last_token_verb=protects_last_token_verb, enables_token=undo is not None
+        )
+        if isinstance(enabled_token_ids, JsonResponse):
+            return enabled_token_ids
 
-        try:
+        def run(step: Callable[[ClientMeta, str], object]) -> None:
             with_freeipa_service_client_retry(
-                FreeIPAUser.get_client, lambda client: write(client, form.cleaned_data["token"])
+                FreeIPAUser.get_client, lambda client: step(client, form.cleaned_data["token"])
             )
+
+        if undo is not None and not enabled_token_ids:
+            return _turn_two_factor_on(
+                request, form, enable=lambda: run(write), disable=lambda: run(undo), failure_message=failure_message
+            )
+        try:
+            run(write)
         except exceptions.FreeIPAError as error:
             return json_error(failure_message(error), status=502)
     return None
@@ -223,6 +297,9 @@ def _otp_toggle(request: HttpRequest, *, disable: bool) -> JsonResponse:
         protects_last_token_verb=verb if disable else None,
         write=lambda client, token: client.otptoken_mod(a_ipatokenuniqueid=token, o_ipatokendisabled=disable),
         failure_message=lambda error: f"Cannot {verb} the token. {error}",
+        undo=None if disable else lambda client, token: client.otptoken_mod(
+            a_ipatokenuniqueid=token, o_ipatokendisabled=True
+        ),
     )
     if error_response is not None:
         return error_response
@@ -264,8 +341,8 @@ def settings_otp_rename_api(request: HttpRequest) -> JsonResponse:
     form = _otp_token_action_form(request, OTPTokenRenameForm)
     if isinstance(form, JsonResponse):
         return form
-    if (error_response := _otp_token_action_error(request, form)) is not None:
-        return error_response
+    if isinstance(checked := _check_otp_token_action(request, form), JsonResponse):
+        return checked
 
     try:
         with_freeipa_service_client_retry(

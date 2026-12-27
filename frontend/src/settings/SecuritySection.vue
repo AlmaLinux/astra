@@ -53,6 +53,14 @@ const otpTokenActionLabels: Record<OtpTokenActionKind, { title: string; url: "ot
   delete: { title: "Delete", url: "otpDeleteUrl", done: "OTP token deleted." },
 };
 const otpTokenAction = ref<{ kind: OtpTokenActionKind; token: SettingsOtpToken } | null>(null);
+// Turning two-factor back on takes a code from this token, to show its owner still has it.
+const enableTurnsOnTwoFactor = computed(() => otpTokenAction.value?.kind === "enable" && turnsOnTwoFactor.value);
+const otpTokenActionSubmit = computed(() => {
+  const title = otpTokenAction.value ? otpTokenActionLabels[otpTokenAction.value.kind].title : "";
+  return enableTurnsOnTwoFactor.value
+    ? { text: "Turn on two-factor", title: "Turn on two-factor" }
+    : { text: title, title: `${title} this token` };
+});
 
 // The server refuses to disable or delete the last enabled token, so don't offer it.
 const lastEnabledTokenId = computed(() => {
@@ -200,17 +208,20 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
     >
       <form novalidate @submit.prevent="submitOtpTokenAction($event, security.data.otpTokenAction.form)">
         <input type="hidden" name="token" :value="otpTokenAction.token.uniqueId">
-        <TwoFactorWarning v-if="otpTokenAction.kind === 'enable' && turnsOnTwoFactor" />
+        <TwoFactorWarning v-if="enableTurnsOnTwoFactor" />
         <p>Enter your current password to {{ otpTokenActionLabels[otpTokenAction.kind].title.toLowerCase() }} the token <strong>{{ otpTokenAction.token.description || otpTokenAction.token.uniqueId }}</strong>.</p>
         <FormField :field="findField(security.data.otpTokenAction.form, 'password')" label="Enter your current password">
           <input :id="findField(security.data.otpTokenAction.form, 'password')?.id || 'id_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'password'))">
         </FormField>
-        <FormField v-if="security.data.otpTokens.length" :field="findField(security.data.otpTokenAction.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP.">
+        <FormField v-if="enableTurnsOnTwoFactor" :field="findField(security.data.otpTokenAction.form, 'otp')" label="Enter the 6-digit code this authenticator shows" :required="true">
+          <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
+        </FormField>
+        <FormField v-else-if="security.data.otpTokens.length" :field="findField(security.data.otpTokenAction.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP.">
           <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
         </FormField>
         <FormAlerts :form="security.data.otpTokenAction.form" />
         <div class="d-flex justify-content-between">
-          <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="`${otpTokenActionLabels[otpTokenAction.kind].title} this token`" :disabled="submitting">{{ otpTokenActionLabels[otpTokenAction.kind].title }}</button>
+          <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="otpTokenActionSubmit.title" :disabled="submitting">{{ otpTokenActionSubmit.text }}</button>
           <button type="button" class="btn btn-secondary" title="Close dialog without changing the token" @click="otpTokenAction = null">Cancel</button>
         </div>
       </form>
