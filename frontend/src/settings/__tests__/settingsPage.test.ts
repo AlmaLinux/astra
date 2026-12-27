@@ -916,6 +916,37 @@ describe("SettingsTabs", () => {
       expect(wrapper.text()).toContain("Avatar updated.");
     });
 
+    it("clears a saved notice on a submit the browser's checks refuse", async () => {
+      const givenname = { ...apiField("givenname", "text", "Alice"), attrs: { required: "" } };
+      const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+      fetchMock.detail.profile.form = apiForm(givenname);
+      const wrapper = mountWith({ activeTab: "profile", profile: profileWith(field("givenname", "text", givenname)) });
+      await submit(wrapper, "profile");
+      expect(wrapper.find(".alert-success").exists()).toBe(true);
+
+      await wrapper.get("#id_givenname").setValue("");
+      await submit(wrapper, "profile");
+
+      expect(wrapper.find(".alert-success").exists()).toBe(false);
+      expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    });
+
+    it("clears the avatar dialog's message on an upload the browser's checks refuse", async () => {
+      stubFetch([{ ok: false, error: "Not an image." }, 400]);
+      const wrapper = mountWith({ activeTab: "profile" });
+      await wrapper.get('button[title="Update your avatar"]').trigger("click");
+      const checks = vi.spyOn(HTMLFormElement.prototype, "checkValidity").mockReturnValue(true);
+      await wrapper.get("#avatar-modal form").trigger("submit");
+      await flushPromises();
+      expect(wrapper.get("#avatar-modal").text()).toContain("Not an image.");
+
+      checks.mockReturnValue(false);
+      await wrapper.get("#avatar-modal form").trigger("submit");
+      await flushPromises();
+
+      expect(wrapper.get("#avatar-modal").text()).not.toContain("Not an image.");
+    });
+
     it("clears a saved notice when the person switches section", async () => {
       stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
       const wrapper = mountWith({ activeTab: "privacy" });

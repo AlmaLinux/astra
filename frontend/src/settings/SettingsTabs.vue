@@ -305,6 +305,8 @@ async function submitSettings<T>(
   form: SettingsForm | null,
   report: SettingsSection | { notices: Notice[] },
 ): Promise<T | null> {
+  // Before the browser's checks: a submit they refuse is still a new attempt.
+  clearNotices();
   if (source instanceof Event && !validateForm(source.target as HTMLFormElement)) {
     return null;
   }
@@ -312,7 +314,6 @@ async function submitSettings<T>(
   const body = source instanceof FormData ? source : new FormData(element as HTMLFormElement);
   const submitted = form?.fields.map(fieldValue) ?? [];
   submitting.value = true;
-  clearNotices();
   if (form !== null) {
     // Cleared first, so a field refused again is marked again (see useFormValidation).
     form.nonFieldErrors = applyFieldErrors(form.fields, {});
