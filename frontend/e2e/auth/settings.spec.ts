@@ -15,13 +15,11 @@ test("settings-profile tabs expose the seeded profile editors and avatar control
 
   await expect(page.locator("[data-settings-root]")).toBeVisible();
   await expect(page.locator('[data-settings-tab-pane="profile"]')).toHaveClass(/active/);
-  await expect(page.locator("#country-code-field-wrapper")).toHaveClass(/settings-field-highlight/);
+  await expect(page.locator('select[name="country_code"]')).toHaveClass(/settings-field-highlight/);
   await expect(page.locator('input[name="fasPronoun"]')).toHaveAttribute("list", "pronoun-options");
-  await expect(page.locator('input[name="fasLocale"]')).toHaveAttribute("list", "locale-options");
-  await expect(page.locator('input[name="fasTimezone"]')).toHaveAttribute("list", "timezone-options");
   await expect(page.locator("#pronoun-options option")).not.toHaveCount(0);
-  await expect(page.locator("#locale-options option")).not.toHaveCount(0);
-  await expect(page.locator("#timezone-options option")).not.toHaveCount(0);
+  await expect(page.locator('select[name="fasLocale"] option')).not.toHaveCount(0);
+  await expect(page.locator('select[name="fasTimezone"] option')).not.toHaveCount(0);
 
   await page.locator('[data-settings-tab="emails"]').click();
   await expect(page).toHaveURL(/tab=emails/);
@@ -35,7 +33,29 @@ test("settings-profile tabs expose the seeded profile editors and avatar control
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("link", { name: /^change it on /i })).toBeVisible();
   await page.getByRole("button", { name: /close/i }).click();
-  await expect(page.getByRole("button", { name: /^save$/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save profile" })).toBeVisible();
+});
+
+// As a user on a phone, I change section from a menu and nothing scrolls sideways.
+test("settings on a phone picks the section from a menu", async ({ page }) => {
+  const actor = authResetState.actors.regular05;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_profile);
+
+  const menu = page.locator("[data-settings-menu]");
+  const emailsLink = page.locator('[data-settings-tab="emails"]');
+  await expect(menu).toHaveText("Profile");
+  await expect(emailsLink).toBeHidden();
+  await menu.click();
+  await emailsLink.click();
+
+  await expect(page).toHaveURL(/tab=emails/);
+  await expect(menu).toHaveText("Emails");
+  await expect(emailsLink).toBeHidden();
+  await expect(page.getByLabel("Red Hat Bugzilla email")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
 });
 
 // As a user whose save is refused, I keep everything I typed and see which field to correct.
@@ -46,16 +66,17 @@ test("settings-profile keeps what was typed when a save is refused", async ({ pa
   await page.goto(authResetState.routes.settings_profile);
 
   const profile = page.locator('[data-settings-tab-pane="profile"]');
-  const websites = profile.getByLabel("Website or Blog URL");
-  await profile.getByLabel(/^First Name/).fill("Robin");
-  await profile.getByLabel("Timezone").fill("Madrid");
-  await profile.getByRole("button", { name: "Add website URL" }).click();
+  const websites = profile.getByLabel("Website or blog");
+  const gitHub = profile.getByLabel("GitHub username");
+  await profile.getByLabel(/^First name/).fill("Robin");
+  await gitHub.fill("-robin-");
+  await profile.getByRole("button", { name: /^Add (another )?website$/ }).click();
   await websites.nth(1).fill("https://robin.example.test");
-  await profile.getByRole("button", { name: /^save$/i }).click();
+  await profile.getByRole("button", { name: "Save profile" }).click();
 
-  await expect(profile.getByRole("alert")).toHaveText("Your changes are not saved yet. Check Timezone below.");
-  await expect(profile.getByLabel(/^First Name/)).toHaveValue("Robin");
-  await expect(profile.getByLabel("Timezone")).toHaveValue("Madrid");
+  await expect(profile.getByRole("alert")).toHaveText("Your changes are not saved yet. Check GitHub username below.");
+  await expect(profile.getByLabel(/^First name/)).toHaveValue("Robin");
+  await expect(gitHub).toHaveValue("-robin-");
   await expect(websites.nth(1)).toHaveValue("https://robin.example.test");
   await expect(profile.locator(".is-invalid")).toHaveCount(1);
 });
@@ -67,7 +88,7 @@ test("settings keeps unsaved edits of one section through a save in another", as
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_emails);
 
-  const bugzilla = page.getByLabel("Red Hat Bugzilla Email");
+  const bugzilla = page.getByLabel("Red Hat Bugzilla email");
   const emailsTab = page.locator('[data-settings-tab="emails"]');
   await bugzilla.fill("typed.regular06@example.test");
   await page.locator('[data-settings-tab="privacy"]').click();
@@ -91,8 +112,8 @@ test("settings-emails exposes both address fields and supports primary confirm p
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_emails);
 
-  await expect(page.getByLabel("E-mail Address")).toHaveValue("regular08@example.test");
-  await expect(page.getByLabel("Red Hat Bugzilla Email")).toBeVisible();
+  await expect(page.getByLabel("Email address")).toHaveValue("regular08@example.test");
+  await expect(page.getByLabel("Red Hat Bugzilla email")).toBeVisible();
 
   await page.goto(authResetState.routes.settings_email_validate_primary);
   await expect(page.locator("[data-settings-email-validation-root]")).toBeVisible();
@@ -105,11 +126,11 @@ test("settings-emails exposes both address fields and supports primary confirm p
   await page.getByRole("link", { name: "Back to email settings" }).click();
   await expect(page).toHaveURL(/tab=emails/);
   await expect(page.locator('[data-settings-tab-pane="emails"]')).toHaveClass(/active/);
-  await expect(page.getByLabel("E-mail Address")).toHaveValue("updated-regular08@example.test");
+  await expect(page.getByLabel("Email address")).toHaveValue("updated-regular08@example.test");
 
   await page.goto(authResetState.routes.settings_email_validate_bugzilla);
   await expect(page.locator("[data-settings-email-validation-root]")).toBeVisible();
-  await expect(page.getByText("Red Hat Bugzilla Email")).toBeVisible();
+  await expect(page.getByText("Red Hat Bugzilla email")).toBeVisible();
   await page.getByRole("link", { name: /^cancel$/i }).click();
   await expect(page).toHaveURL(/tab=emails/);
 });
@@ -121,8 +142,8 @@ test("settings-keys lists the GPG and SSH keys as editable rows", async ({ page 
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_keys);
 
-  await expect(page.getByLabel("GPG Key IDs")).toHaveValue("ABCDEF0123456709");
-  await expect(page.getByLabel("SSH Public Keys")).toHaveValue(/^ssh-ed25519 /);
+  await expect(page.getByLabel("GPG key IDs")).toHaveValue("ABCDEF0123456709");
+  await expect(page.getByLabel("SSH public keys")).toHaveValue(/^ssh-ed25519 /);
   await expect(page.getByRole("button", { name: "Add SSH key" })).toBeVisible();
 });
 
@@ -134,9 +155,9 @@ test("settings-security exposes password fields, no-token state, and the add-tok
   await page.goto(authResetState.routes.settings_security);
 
   // Required fields' labels end with a visually hidden "Required", so match the start of the name.
-  await expect(page.getByLabel(/^Current Password/)).toBeVisible();
-  await expect(page.getByLabel(/^New Password/)).toBeVisible();
-  await expect(page.getByLabel(/^Confirm New Password/)).toBeVisible();
+  await expect(page.getByLabel(/^Current password/)).toBeVisible();
+  await expect(page.getByLabel(/^New password/)).toBeVisible();
+  await expect(page.getByLabel(/^Confirm new password/)).toBeVisible();
   await expect(page.getByRole("button", { name: /change password/i })).toBeVisible();
   await expect(page.getByText("You have no OTP tokens")).toBeVisible();
 

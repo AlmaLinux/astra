@@ -25,7 +25,6 @@ from core.views_utils import (
     json_error,
     json_get_only,
     json_post_only,
-    settings_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,7 +105,6 @@ def settings_email_validate(request: HttpRequest) -> HttpResponse:
         {
             "settings_email_validation_detail_url": reverse("api-settings-email-validate-detail"),
             "settings_email_validation_submit_url": reverse("api-settings-email-validate"),
-            "settings_email_validation_username": get_username(request),
             "settings_email_validation_route_config": _build_settings_route_config(request),
         },
     )
@@ -118,13 +116,7 @@ def settings_email_validate_detail_api(request: HttpRequest) -> JsonResponse:
     state = _load_settings_email_validation_state(request, token_string=normalize_str(request.GET.get("token")))
     if isinstance(state, JsonResponse):
         return state
-    return JsonResponse(
-        {
-            "email": state["value"],
-            "email_type": "primary" if state["attr"] == "mail" else "bugzilla",
-            "tabs": [tab.tab_id for tab in settings_context("emails")["settings_tabs"]],
-        }
-    )
+    return JsonResponse({"email": state["value"], "email_type": "primary" if state["attr"] == "mail" else "bugzilla"})
 
 
 @json_post_only

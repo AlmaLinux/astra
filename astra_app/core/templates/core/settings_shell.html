@@ -9,7 +9,7 @@
   {% vite_asset 'src/entrypoints/settings.ts' %}
 {% endblock %}
 
-{% block header %}{% endblock %}
+{% block header %}{% include "core/_settings_header.html" %}{% endblock %}
 
 {% block sentry_replay_integration %}{% endblock %}
 

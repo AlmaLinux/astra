@@ -166,13 +166,15 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(fields["givenname"]["value"], "Alice")
         self.assertEqual(fields["sn"]["value"], "User")
 
-    def test_settings_detail_profile_timezone_widget_uses_datalist(self):
+    def test_settings_detail_profile_offers_locale_and_timezone_as_lists(self):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"]})
 
         fields = self._form_fields(self._settings_detail(fake_user)["profile"]["form"])
 
-        self.assertEqual(fields["fasTimezone"]["attrs"].get("list"), "timezone-options")
-        self.assertIn("Zurich", fields["fasTimezone"]["attrs"].get("placeholder", ""))
+        for name, known in (("fasLocale", "en-US"), ("fasTimezone", "Europe/Zurich")):
+            with self.subTest(name):
+                self.assertEqual(fields[name]["widget"], "select")
+                self.assertIn(known, [option["value"] for option in fields[name]["options"]])
 
     def test_settings_detail_profile_includes_chat_nicknames_field(self) -> None:
         fake_user = _fake_ipa_user(
@@ -574,12 +576,12 @@ class SelfServiceSettingsPagesTests(TestCase):
                 "cn": ["Alice User"],
                 "c": ["US"],
                 # Legacy invalid value already in FreeIPA.
-                "fasTimezone": ["Legacy/InvalidTimezone"],
+                "fasGitHubUsername": ["-legacy-"],
             }
         )
         request = self._api_post(
             "/api/v1/settings/profile",
-            _profile_data(country_code="CA", fasTimezone="Legacy/InvalidTimezone"),
+            _profile_data(country_code="CA", fasGitHubUsername="-legacy-"),
         )
 
         with patch_freeipa_users(fake_user):
@@ -589,7 +591,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
         self.assertFalse(payload["ok"])
-        self.assertIn("fasTimezone", payload["errors"])
+        self.assertIn("fasGitHubUsername", payload["errors"])
         self.assertEqual(payload["errors"]["__all__"], [_COUNTRY_SAVED_WARNING])
         kwargs = mocked_update.call_args.kwargs
         self.assertEqual(kwargs.get("direct_updates"), {"o_c": "CA"})

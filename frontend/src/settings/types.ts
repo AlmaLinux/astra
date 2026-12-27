@@ -9,7 +9,7 @@ type SettingsWidget = "hidden" | "password" | "email" | "textarea" | "select" | 
 export const settingsTabLabels: Record<string, string> = {
   profile: "Profile",
   emails: "Emails",
-  keys: "SSH & GPG Keys",
+  keys: "SSH & GPG keys",
   security: "Security",
   privacy: "Privacy",
   agreements: "Agreements",
@@ -75,8 +75,8 @@ export interface SettingsPayload {
     avatarIsPrivate: boolean;
     highlight: string;
     chatDefaults: ChatDefaults;
-    localeOptions: string[];
-    timezoneOptions: string[];
+    username: string;
+    fullName: string;
   };
   emails: {
     form: SettingsForm;
@@ -128,14 +128,11 @@ export interface SettingsBootstrap {
 export interface SettingsEmailValidationPayload {
   email: string;
   emailType: "primary" | "bugzilla";
-  // The settings tabs the viewer can open, for the page's tab bar.
-  tabs: string[];
 }
 
 export interface SettingsEmailValidationBootstrap {
   detailUrl: string;
   submitUrl: string;
-  username: string;
   routeConfig: SettingsRouteConfig;
 }
 
@@ -165,8 +162,8 @@ interface SettingsApiPayload {
       irc_server: string;
       matrix_server: string;
     };
-    locale_options: string[];
-    timezone_options: string[];
+    username: string;
+    full_name: string;
   };
   emails: { form: SettingsFormApiPayload; email_is_blacklisted: boolean };
   keys: { form: SettingsFormApiPayload };
@@ -218,8 +215,8 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
         ircServer: profileChatDefaults.irc_server || "",
         matrixServer: profileChatDefaults.matrix_server || "",
       },
-      localeOptions: payload.profile.locale_options || [],
-      timezoneOptions: payload.profile.timezone_options || [],
+      username: payload.profile.username,
+      fullName: payload.profile.full_name,
     },
     emails: {
       form: normalizeForm(payload.emails.form),
@@ -284,14 +281,12 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
 interface SettingsEmailValidationApiPayload {
   email?: string;
   email_type?: string;
-  tabs?: string[];
 }
 
 function normalizeSettingsEmailValidationPayload(payload: SettingsEmailValidationApiPayload): SettingsEmailValidationPayload {
   return {
     email: String(payload.email || ""),
     emailType: payload.email_type === "bugzilla" ? "bugzilla" : "primary",
-    tabs: payload.tabs || [],
   };
 }
 
@@ -381,15 +376,13 @@ export function readSettingsBootstrap(root: HTMLElement): SettingsBootstrap | nu
 export function readSettingsEmailValidationBootstrap(root: HTMLElement): SettingsEmailValidationBootstrap | null {
   const detailUrl = readDatasetString(root.dataset.settingsEmailValidationDetailUrl);
   const submitUrl = readDatasetString(root.dataset.settingsEmailValidationSubmitUrl);
-  const username = readDatasetString(root.dataset.settingsEmailValidationUsername);
   const routeConfigRaw = readJsonScript<SettingsRouteConfigPayload>(root, "#settings-email-validation-route-config");
-  if (!detailUrl || !submitUrl || !username || routeConfigRaw === null) {
+  if (!detailUrl || !submitUrl || routeConfigRaw === null) {
     return null;
   }
   return {
     detailUrl,
     submitUrl,
-    username,
     routeConfig: normalizeRouteConfig(routeConfigRaw),
   };
 }

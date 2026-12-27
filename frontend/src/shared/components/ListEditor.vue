@@ -52,6 +52,8 @@ function seed(stored: string): void {
 }
 
 const stored = computed(() => formatListValue(rows.value, props));
+// The chat services picked, blank rows included: help text depends on them.
+const schemes = computed(() => [...new Set(rows.value.map((row) => row.scheme))]);
 
 seed(props.modelValue);
 watch(stored, (value) => emit("update:modelValue", value), { immediate: true });
@@ -126,6 +128,7 @@ function removeRow(row: Row): void {
         </tr>
       </tbody>
     </table>
+    <slot name="help" :schemes="schemes" />
     <button type="button" class="btn btn-sm btn-outline-secondary" :title="addTitle" @click="addRow">{{ addLabel }}</button>
     <textarea v-if="name" class="d-none" :name="name" :value="stored" readonly tabindex="-1" aria-hidden="true" />
   </div>

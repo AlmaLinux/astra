@@ -231,7 +231,7 @@ class FasProfileCleanMixin:
         if len(value) > 64:
             raise forms.ValidationError("Timezone must be at most 64 characters")
         if value and value not in _get_timezones():
-            raise forms.ValidationError("Timezone must be a valid IANA timezone")
+            raise forms.ValidationError("Choose a timezone from the list, such as Europe/Madrid.")
         return value
 
     def clean_fasGitHubUsername(self) -> str:
@@ -290,32 +290,8 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
         ),
         help_text="Comma-separated.",
     )
-    fasLocale = _LocaleChoiceField(
-        label="Locale",
-        required=False,
-        help_text="Example: en-US",
-        choices=(),
-        widget=forms.TextInput(
-            attrs={
-                "autocomplete": "off",
-                "list": "locale-options",
-                "placeholder": "Start typing (e.g. en-US)",
-            }
-        ),
-    )
-    fasTimezone = forms.ChoiceField(
-        label="Timezone",
-        required=False,
-        help_text="IANA timezone like Europe/Madrid",
-        choices=(),
-        widget=forms.TextInput(
-            attrs={
-                "autocomplete": "off",
-                "list": "timezone-options",
-                "placeholder": "Start typing (e.g. Europe/Zurich)",
-            }
-        ),
-    )
+    fasLocale = _LocaleChoiceField(label="Locale", required=False, choices=())
+    fasTimezone = forms.ChoiceField(label="Timezone", required=False, choices=())
 
     fasWebsiteUrl = forms.CharField(
         label="Website or Blog URL",
@@ -389,6 +365,22 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
 
         self.fields["fasLocale"].choices = _choices(get_locale_options(), current=locale_current)
         self.fields["fasTimezone"].choices = _choices(get_timezone_options(), current=timezone_current)
+
+    # The lists offer the stored locale and timezone even when they are not ones we know, and
+    # sending them back unchanged must not block saving the other fields.
+    @override
+    def clean_fasLocale(self) -> str:
+        value = normalize_locale_tag(self.cleaned_data.get("fasLocale"))
+        if value == normalize_locale_tag(self.initial.get("fasLocale")):
+            return value
+        return super().clean_fasLocale()
+
+    @override
+    def clean_fasTimezone(self) -> str:
+        value = normalize_str(self.cleaned_data.get("fasTimezone"))
+        if value == normalize_str(self.initial.get("fasTimezone")):
+            return value
+        return super().clean_fasTimezone()
 
     def clean_givenname(self):
         return validate_person_name(self.cleaned_data.get("givenname"), field_label="First name")

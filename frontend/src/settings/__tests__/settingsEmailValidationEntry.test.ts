@@ -28,7 +28,6 @@ describe("settings email validation entrypoint", () => {
   const attributes = {
     "data-settings-email-validation-detail-url": "/api/v1/settings/emails/validate/detail",
     "data-settings-email-validation-submit-url": "/api/v1/settings/emails/validate",
-    "data-settings-email-validation-username": "alice",
   };
 
   it("mounts the email validation shell, which loads its data from the detail API", () => {

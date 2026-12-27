@@ -7,6 +7,7 @@ import { applyFieldErrors } from "../shared/http";
 import { findField, invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
 import SectionNotices from "./SectionNotices.vue";
+import SettingsCard from "./SettingsCard.vue";
 import type { SettingsForm, SettingsOtpEnrollment, SettingsPayload } from "./types";
 import UnsavedElsewhere from "./UnsavedElsewhere.vue";
 import { useSettingsPage } from "./useSettingsPage";
@@ -30,14 +31,16 @@ function hasRenameDraft(): boolean {
 }
 
 const fieldLabels: Record<string, string> = {
-  current_password: "Current Password",
+  current_password: "Current password",
   otp: "OTP code",
-  new_password: "New Password",
-  confirm_new_password: "Confirm New Password",
+  new_password: "New password",
+  confirm_new_password: "Confirm new password",
   description: "Token name",
-  code: "Verification Code",
+  code: "Verification code",
 };
 
+// The section has two cards; an outcome shows in the one whose action it was.
+const noticeCard = ref<"password" | "tokens">("password");
 const addTokenModalOpen = ref(false);
 const otpEnrollment = ref<SettingsOtpEnrollment | null>(null);
 const otpQrVisible = ref(false);
@@ -79,7 +82,13 @@ async function addOtpToken(event: Event, form: SettingsForm): Promise<void> {
   otpEnrollment.value = enrollment;
 }
 
+async function changePassword(event: Event): Promise<void> {
+  noticeCard.value = "password";
+  await page.submitAndReload(security, bootstrap.routeConfig.passwordSubmitUrl, event, security.data.password.form, "Password changed.");
+}
+
 async function confirmOtpToken(event: Event, form: SettingsForm): Promise<void> {
+  noticeCard.value = "tokens";
   if (await page.submitAndReload(security, bootstrap.routeConfig.otpConfirmUrl, event, form, "The token has been created.")) {
     otpEnrollment.value = null;
   }
@@ -99,12 +108,14 @@ async function submitOtpTokenAction(event: Event, form: SettingsForm): Promise<v
     return;
   }
   const { url, done } = otpTokenActionLabels[action.kind];
+  noticeCard.value = "tokens";
   if (await page.submitAndReload(security, bootstrap.routeConfig[url], event, form, done)) {
     otpTokenAction.value = null;
   }
 }
 
 async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
+  noticeCard.value = "tokens";
   if (await page.submitAndReload(security, bootstrap.routeConfig.otpRenameUrl, event, null, "OTP token renamed.")) {
     renamingTokenId.value = null;
     delete otpRenameDrafts.value[tokenId];
@@ -113,29 +124,28 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
 </script>
 
 <template>
-  <div class="tab-pane" :class="{ active: page.activeTab.value === 'security' }" data-settings-tab-pane="security" role="tabpanel">
-    <SectionNotices :notices="security.notices" />
-    <h5 class="mb-3">Change password</h5>
-    <form novalidate @submit.prevent="page.submitAndReload(security, bootstrap.routeConfig.passwordSubmitUrl, $event, security.data.password.form, 'Password changed.')">
-      <FormAlerts :form="security.data.password.form" :labels="fieldLabels" />
-      <FormField :field="findField(security.data.password.form, 'current_password')" :label="fieldLabels.current_password">
-        <input :id="findField(security.data.password.form, 'current_password')?.id || 'id_current_password'" name="current_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'current_password'))">
-      </FormField>
-      <FormField v-if="security.data.usingOtp" id="otpinput" :field="findField(security.data.password.form, 'otp')" :label="fieldLabels.otp" help-text="Your account has OTP enabled; enter your current OTP.">
-        <input :id="findField(security.data.password.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.password.form, 'otp'))">
-      </FormField>
-      <FormField :field="findField(security.data.password.form, 'new_password')" :label="fieldLabels.new_password">
-        <input :id="findField(security.data.password.form, 'new_password')?.id || 'id_new_password'" name="new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'new_password'))">
-      </FormField>
-      <FormField :field="findField(security.data.password.form, 'confirm_new_password')" :label="fieldLabels.confirm_new_password">
-        <input :id="findField(security.data.password.form, 'confirm_new_password')?.id || 'id_confirm_new_password'" name="confirm_new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'confirm_new_password'))">
-      </FormField>
-      <button type="submit" class="btn btn-primary" title="Update your password" :disabled="submitting">Change password</button>
+  <div class="tab-pane" :class="{ active: page.activeTab.value === 'security' }" data-settings-tab-pane="security">
+    <form novalidate class="m-0" @submit.prevent="changePassword">
+      <SettingsCard title="Change password">
+        <SectionNotices v-if="noticeCard === 'password'" :notices="security.notices" />
+        <FormAlerts :form="security.data.password.form" :labels="fieldLabels" />
+        <FormField :field="findField(security.data.password.form, 'current_password')" :label="fieldLabels.current_password">
+          <input :id="findField(security.data.password.form, 'current_password')?.id || 'id_current_password'" name="current_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'current_password'))">
+        </FormField>
+        <FormField v-if="security.data.usingOtp" id="otpinput" :field="findField(security.data.password.form, 'otp')" :label="fieldLabels.otp" help-text="Your account has OTP enabled; enter your current OTP.">
+          <input :id="findField(security.data.password.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.password.form, 'otp'))">
+        </FormField>
+        <FormField :field="findField(security.data.password.form, 'new_password')" :label="fieldLabels.new_password">
+          <input :id="findField(security.data.password.form, 'new_password')?.id || 'id_new_password'" name="new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'new_password'))">
+        </FormField>
+        <FormField :field="findField(security.data.password.form, 'confirm_new_password')" :label="fieldLabels.confirm_new_password">
+          <input :id="findField(security.data.password.form, 'confirm_new_password')?.id || 'id_confirm_new_password'" name="confirm_new_password" type="password" :class="invalidFieldClass(findField(security.data.password.form, 'confirm_new_password'))">
+        </FormField>
+        <template #footer>
+          <button type="submit" class="btn btn-primary" title="Update your password" :disabled="submitting">Change password</button>
+        </template>
+      </SettingsCard>
     </form>
-    <UnsavedElsewhere :sections="page.unsavedElsewhere(security)" />
-
-    <hr class="my-4">
-    <h5 class="mb-3">OTP Tokens</h5>
 
     <VueModal
       v-if="otpEnrollment"
@@ -158,7 +168,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
         </FormField>
         <FormAlerts :form="security.data.otpConfirm.form" />
         <div class="d-flex justify-content-between">
-          <button type="submit" class="btn btn-primary" title="Verify and enable this token" :disabled="submitting">Verify and Enable OTP Token</button>
+          <button type="submit" class="btn btn-primary" title="Verify and enable this token" :disabled="submitting">Verify and enable OTP token</button>
           <button type="button" class="btn btn-secondary" aria-label="Cancel" title="Close dialog without enabling" @click="otpEnrollment = null">Cancel</button>
         </div>
       </form>
@@ -167,7 +177,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
     <VueModal
       v-if="addTokenModalOpen"
       id="add-token-modal"
-      title="Add OTP Token"
+      title="Add OTP token"
       @close="addTokenModalOpen = false"
     >
       <div v-if="security.data.otpTokens.length === 0" class="alert alert-info">
@@ -185,7 +195,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
           <input :id="findField(security.data.otpAdd.form, 'otp')?.id || 'id_add-otp'" name="add-otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'otp'))">
         </FormField>
         <FormAlerts :form="security.data.otpAdd.form" />
-        <button type="submit" class="btn btn-primary" title="Generate a new OTP token" :disabled="submitting">Generate OTP Token</button>
+        <button type="submit" class="btn btn-primary" title="Generate a new OTP token" :disabled="submitting">Generate OTP token</button>
       </form>
     </VueModal>
 
@@ -212,34 +222,44 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
       </form>
     </VueModal>
 
-    <div class="d-flex"><button class="btn btn-primary btn-sm ms-auto" type="button" title="Add a new OTP token" @click="openAddTokenModal">Add OTP Token</button></div>
-    <div class="list-group list-group-flush mt-3">
-      <div v-for="token in security.data.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-body-tertiary' : ''">
-        <div class="row align-items-center">
-          <div class="col">
-            <div v-if="renamingTokenId !== token.uniqueId" class="fw-bold otp-description">
-              <span data-role="token-description">{{ token.description || '(no name)' }}</span>
-              <button class="btn btn-sm btn-outline-secondary ms-1" type="button" title="Rename this token" @click="showOtpRename(token)"><i class="fa fa-edit"></i></button>
-            </div>
-            <form v-else class="otp-rename-form d-flex flex-wrap align-items-center gap-2" @submit.prevent="renameOtpToken($event, token.uniqueId)">
-              <input type="hidden" name="token" :value="token.uniqueId">
-              <input v-model="otpRenameDrafts[token.uniqueId]" type="text" class="form-control form-control-sm w-auto" name="description">
-              <button type="submit" class="btn btn-sm btn-primary" title="Rename this token" :disabled="submitting">Rename</button>
-              <button type="button" class="btn btn-sm btn-outline-secondary" title="Cancel renaming this token" @click="hideOtpRename">Cancel</button>
-            </form>
-            <div class="font-monospace">{{ token.uniqueId }}</div>
-          </div>
-          <div class="col-auto">
-            <template v-if="token.uniqueId !== lastEnabledTokenId">
-              <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
-              <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
-              <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash"></i></button>
-            </template>
-            <small v-else class="text-muted">Your only active token can't be disabled or deleted.</small>
-          </div>
+    <SettingsCard title="OTP tokens">
+      <template #flush>
+        <div v-if="noticeCard === 'tokens' && security.notices.length" class="card-body pb-0">
+          <SectionNotices :notices="security.notices" />
         </div>
-      </div>
-      <div v-if="security.data.otpTokens.length === 0" class="list-group-item text-center bg-body-tertiary fw-bold"><div>You have no OTP tokens</div><div><small>Add an OTP token to enable two-factor authentication on your account.</small></div></div>
-    </div>
+        <div class="list-group list-group-flush">
+          <div v-for="token in security.data.otpTokens" :key="token.uniqueId" class="list-group-item" :class="token.disabled ? 'text-muted bg-body-tertiary' : ''">
+            <div class="row align-items-center">
+              <div class="col">
+                <div v-if="renamingTokenId !== token.uniqueId" class="fw-bold otp-description">
+                  <span data-role="token-description">{{ token.description || '(no name)' }}</span>
+                  <button class="btn btn-sm btn-outline-secondary ms-1" type="button" title="Rename this token" @click="showOtpRename(token)"><i class="fa fa-edit"></i></button>
+                </div>
+                <form v-else class="otp-rename-form d-flex flex-wrap align-items-center gap-2" @submit.prevent="renameOtpToken($event, token.uniqueId)">
+                  <input type="hidden" name="token" :value="token.uniqueId">
+                  <input v-model="otpRenameDrafts[token.uniqueId]" type="text" class="form-control form-control-sm w-auto" name="description">
+                  <button type="submit" class="btn btn-sm btn-primary" title="Rename this token" :disabled="submitting">Rename</button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" title="Cancel renaming this token" @click="hideOtpRename">Cancel</button>
+                </form>
+                <div class="font-monospace">{{ token.uniqueId }}</div>
+              </div>
+              <div class="col-auto">
+                <template v-if="token.uniqueId !== lastEnabledTokenId">
+                  <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
+                  <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
+                  <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash"></i></button>
+                </template>
+                <small v-else class="text-muted">Your only active token can't be disabled or deleted.</small>
+              </div>
+            </div>
+          </div>
+          <div v-if="security.data.otpTokens.length === 0" class="list-group-item text-center bg-body-tertiary fw-bold"><div>You have no OTP tokens</div><div><small>Add an OTP token to enable two-factor authentication on your account.</small></div></div>
+        </div>
+      </template>
+      <template #footer>
+        <button class="btn btn-primary" type="button" title="Add a new OTP token" @click="openAddTokenModal">Add OTP token</button>
+      </template>
+    </SettingsCard>
+    <UnsavedElsewhere :sections="page.unsavedElsewhere(security)" />
   </div>
 </template>

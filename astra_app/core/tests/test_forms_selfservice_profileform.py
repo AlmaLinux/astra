@@ -172,7 +172,7 @@ class ProfileFormValidationTests(SimpleTestCase):
             }
         )
         self.assertFalse(form.is_valid())
-        self.assertIn("fasTimezone", form.errors)
+        self.assertEqual(form.errors["fasTimezone"], ["Choose a timezone from the list, such as Europe/Madrid."])
 
     def test_website_url_requires_http_or_https(self):
         form = ProfileForm(

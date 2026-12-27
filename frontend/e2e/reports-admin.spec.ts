@@ -70,7 +70,7 @@ test("reports-admin-account-deletion-object-tools", async ({ page }) => {
   await page.goto("/settings/?tab=privacy");
 
   await expect(page).toHaveURL(/\/settings\/\?tab=privacy/);
-  await expect(page.getByRole("heading", { name: "Privacy", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Profile visibility", exact: true })).toBeVisible();
   const deletionCard = page.locator(".card.border-danger").filter({ hasText: "Delete my account" }).first();
   await deletionCard.locator("#id_reason_category").selectOption("privacy");
   await deletionCard.locator("#id_acknowledge_retained_data").check();

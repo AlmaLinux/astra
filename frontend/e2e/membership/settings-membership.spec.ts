@@ -24,11 +24,11 @@ function activeLeaveForm(page: Page, membershipTypeCode: string) {
   return page.locator(`form[data-membership-exit-form="${membershipTypeCode}"]`).first();
 }
 
-function activeMembershipList(page: Page) {
+function membershipCardList(page: Page, title: string) {
   return page
-    .locator('[data-settings-tab-pane="membership"]')
-    .getByRole("heading", { name: "Active memberships", exact: true })
-    .locator("xpath=following-sibling::ul[1]");
+    .locator('[data-settings-tab-pane="membership"] .card')
+    .filter({ has: page.getByRole("heading", { name: title, exact: true }) })
+    .getByRole("list");
 }
 
 // As an active member, I can open the settings membership tab and review my current membership details without shell errors.
@@ -50,7 +50,7 @@ test("membership-settings-shell renders the seeded membership tab without shell 
   ).toHaveCount(0);
 
   const activeMembership = settingsMembership.active_membership;
-  const activeList = activeMembershipList(page);
+  const activeList = membershipCardList(page, "Active memberships");
   await expect(page.getByText(activeMembership.membership_type_name, { exact: true }).first()).toBeVisible();
   await expect(
     page.getByText(
@@ -74,7 +74,7 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
 
   const membershipPane = page.locator('[data-settings-tab-pane="membership"]');
   const historyHeading = membershipPane.getByRole("heading", { name: "Recent history", exact: true });
-  const historyItems = historyHeading.locator("xpath=following-sibling::ul[1]/li");
+  const historyItems = membershipCardList(page, "Recent history").getByRole("listitem");
 
   await expect(historyHeading).toBeVisible();
 
@@ -87,7 +87,7 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
     await expect(historyItem).toContainText(row.action_label);
   }
 
-  let activeList = activeMembershipList(page);
+  const activeList = membershipCardList(page, "Active memberships");
   await activeList.getByRole("button", { name: "Leave membership", exact: true }).click();
   const leaveForm = activeLeaveForm(page, settingsMembership.active_membership.terminate_membership_type_code);
   await expect(leaveForm).toBeVisible();
@@ -102,7 +102,6 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
   await leaveForm.getByRole("button", { name: "Leave membership", exact: true }).click();
 
   await expect(page.locator("#main").getByText("Membership terminated.", { exact: true })).toBeVisible();
-  activeList = activeMembershipList(page);
   await expect(leaveForm).toHaveCount(0);
   await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(0);
   await expect(activeList.getByText("You do not have any active memberships.", { exact: true })).toBeVisible();

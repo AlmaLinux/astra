@@ -4,6 +4,7 @@ import { computed } from "vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
 import SectionNotices from "./SectionNotices.vue";
+import SettingsCard from "./SettingsCard.vue";
 import UnsavedElsewhere from "./UnsavedElsewhere.vue";
 import { useSettingsPage } from "./useSettingsPage";
 
@@ -33,10 +34,9 @@ async function signAgreement(event: Event): Promise<void> {
 </script>
 
 <template>
-  <div v-if="present" class="tab-pane" :class="{ active: page.activeTab.value === 'agreements' }" data-settings-tab-pane="agreements" role="tabpanel">
-    <SectionNotices :notices="agreements.notices" />
-    <template v-if="agreements.data?.agreement">
-      <h4>{{ agreements.data.agreement.cn }}</h4>
+  <div v-if="present" class="tab-pane" :class="{ active: page.activeTab.value === 'agreements' }" data-settings-tab-pane="agreements">
+    <SettingsCard v-if="agreements.data?.agreement" :title="agreements.data.agreement.cn">
+      <SectionNotices :notices="agreements.notices" />
       <div class="mb-2"><span class="badge" :class="agreements.data.agreement.signed ? 'text-bg-success' : 'text-bg-danger'">{{ agreements.data.agreement.signed ? 'Signed' : 'Not signed' }}</span></div>
       <div v-if="agreements.data.agreement.groups.length" class="mb-3"><strong>Required for:</strong> <span v-for="(groupName, index) in agreements.data.agreement.groups" :key="groupName"><a :href="groupDetailUrl(groupName)">{{ groupName }}</a><span v-if="index < agreements.data.agreement.groups.length - 1">, </span></span></div>
       <!-- eslint-disable-next-line vue/no-v-html -- sanitised server-side by render_agreement_markdown -->
@@ -47,9 +47,9 @@ async function signAgreement(event: Event): Promise<void> {
         <GuardedButton v-else type="button" class="btn btn-outline-secondary" blocked-reason="You have already signed this agreement." title="Signed">Signed</GuardedButton>
       </form>
       <div class="mt-3"><a :href="bootstrap.routeConfig.agreementsUrl">Back to agreements</a></div>
-    </template>
-    <template v-else>
-      <h4>Agreements</h4>
+    </SettingsCard>
+    <SettingsCard v-else title="Agreements">
+      <SectionNotices :notices="agreements.notices" />
       <div v-if="agreements.data?.agreements.length" class="table-responsive">
         <table class="table table-sm table-hover mb-0">
           <tbody>
@@ -71,8 +71,8 @@ async function signAgreement(event: Event): Promise<void> {
           </tbody>
         </table>
       </div>
-      <p v-else class="text-muted">No enabled agreements.</p>
-    </template>
+      <p v-else class="text-muted mb-0">No enabled agreements.</p>
+    </SettingsCard>
     <UnsavedElsewhere :sections="page.unsavedElsewhere(agreements)" />
   </div>
 </template>

@@ -279,7 +279,6 @@ class EmailChangeValidationFlowTests(TestCase):
             html,
         )
         self.assertNotIn(token, html)
-        self.assertIn('data-settings-email-validation-username="alice"', html)
         self.assertIn('id="settings-email-validation-route-config"', html)
 
         request_detail = self.factory.get(reverse("api-settings-email-validate-detail"), data={"token": token})
@@ -291,14 +290,7 @@ class EmailChangeValidationFlowTests(TestCase):
             resp_detail = settings_email_validate_detail_api(request_detail)
 
         self.assertEqual(resp_detail.status_code, 200)
-        self.assertEqual(
-            json.loads(resp_detail.content),
-            {
-                "email": "new@example.org",
-                "email_type": "primary",
-                "tabs": ["profile", "emails", "keys", "security", "privacy", "membership"],
-            },
-        )
+        self.assertEqual(json.loads(resp_detail.content), {"email": "new@example.org", "email_type": "primary"})
 
         # The page is a GET-only shell; confirmation goes through the API.
         request_page_post = self.factory.post(f"/settings/emails/validate/?token={token}")

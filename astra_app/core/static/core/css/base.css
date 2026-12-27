@@ -239,35 +239,11 @@ h6 {
   display: block;
 }
 
-/* Settings pages (profile/emails/keys/otp/etc). */
-.settings-page {
-  max-width: 820px;
-  margin: 1.5rem auto 2rem;
-}
-
-.settings-page .settings-form {
-  max-width: 100%;
-}
-
-.settings-page .card {
-  border: 1px solid var(--bs-border-color);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
-}
-
-.settings-page .card-body {
-  padding: 1.25rem;
-}
-
-.settings-profile-avatar {
-  flex: 0 0 auto;
-}
-
-.settings-page .settings-field-highlight {
-  border: 1px solid color-mix(in srgb, var(--alx-red) 35%, var(--bs-body-bg));
-  border-radius: 0.375rem;
-  background: color-mix(in srgb, var(--alx-red) 8%, var(--bs-body-bg));
+/* The Settings field a link asks for (?highlight=). `background-color`, so a select keeps its arrow. */
+.form-select.settings-field-highlight {
+  border-color: color-mix(in srgb, var(--alx-red) 35%, var(--bs-body-bg));
+  background-color: color-mix(in srgb, var(--alx-red) 8%, var(--bs-body-bg));
   box-shadow: 0 0 0 0.15rem color-mix(in srgb, var(--alx-red) 18%, transparent);
-  padding: 0.75rem;
 }
 
 .select2-container--default .select2-selection--multiple .select2-selection__choice__display {

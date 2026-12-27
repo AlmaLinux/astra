@@ -11,14 +11,13 @@
 
 {% block sentry_replay_integration %}{% endblock %}
 
-{% block header %}{% endblock %}
+{% block header %}{% include "core/_settings_header.html" %}{% endblock %}
 
 {% block content %}
   <div
     data-settings-email-validation-root=""
     data-settings-email-validation-detail-url="{{ settings_email_validation_detail_url }}"
     data-settings-email-validation-submit-url="{{ settings_email_validation_submit_url }}"
-    data-settings-email-validation-username="{{ settings_email_validation_username }}"
   >
     {{ settings_email_validation_route_config|json_script:"settings-email-validation-route-config" }}
     <div class="text-muted">Loading email validation...</div>

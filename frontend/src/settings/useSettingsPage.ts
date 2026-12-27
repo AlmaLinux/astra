@@ -1,6 +1,6 @@
 // What the settings sections share: which one is open, their registry, and how a form is submitted
 // and reported. The page provides it once; each section component takes it from there.
-import { inject, nextTick, provide, ref, shallowReactive, type InjectionKey } from "vue";
+import { inject, nextTick, provide, ref, shallowReactive, shallowRef, type InjectionKey } from "vue";
 
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { applyFieldErrors, postForm } from "../shared/http";
@@ -33,6 +33,9 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
   const tabs = ref(payload.tabs);
   const activeTab = ref(payload.activeTab);
   const submitting = ref(false);
+  // Who is signed in: shown beside every section, and never edited here.
+  const identity = shallowRef(payload.profile);
+  const avatarDialogOpen = ref(false);
   const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
 
   /** Each section owns its data, so saving one leaves unsaved edits in the others alone. */
@@ -72,19 +75,30 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     clearers.forEach((clear) => clear());
   }
 
-  function activateTab(tab: string, event?: Event): void {
-    if (event) {
-      event.preventDefault();
-    }
-    if (tab !== activeTab.value) {
-      clearNotices();
-    }
+  function openAvatarDialog(): void {
+    clearNotices();
+    avatarDialogOpen.value = true;
+  }
+
+  function showTab(tab: string): void {
     activeTab.value = tab;
     if (window.history?.replaceState) {
       const url = new URL(window.location.href);
       url.searchParams.set("tab", tab);
       window.history.replaceState({}, "", url.toString());
     }
+  }
+
+  function activateTab(tab: string): void {
+    if (tab !== activeTab.value) {
+      clearNotices();
+    }
+    showTab(tab);
+  }
+
+  /** The section on screen, where messages about something that isn't a section's save belong. */
+  function activeSection(): SettingsSection {
+    return sections[activeTab.value as SectionName]!.section;
   }
 
   /** The detail endpoint for a section, keeping the agreement and highlight the page was opened with. */
@@ -113,19 +127,26 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
   /** Refetch what a successful submit changed and report it in the section that was saved. */
   async function reloadWith(saved: SettingsSection, list: Notice[], affected: SectionName[] = [saved.name]): Promise<void> {
     const shown = [...list];
+    let reported = saved;
     try {
       const fresh = await fetchSettingsPayload(detailUrl(saved.name));
       tabs.value = fresh.tabs;
-      for (const name of affected) {
+      identity.value = fresh.profile;
+      // Agreements come and go with the list entry, so they follow every refresh.
+      for (const name of new Set<SectionName>([...affected, "agreements"])) {
         sections[name]?.section.refresh(fresh);
+      }
+      if (!fresh.tabs.includes(activeTab.value)) {
+        showTab("profile");
+        reported = activeSection();
       }
     } catch {
       // The page stays as it is: replacing it would lose what was typed.
       shown.push({ level: "danger", text: "Unable to load settings right now." });
     }
-    saved.notices = shown;
-    saved.justSaved = true;
-    revealNotices(saved);
+    reported.notices = shown;
+    reported.justSaved = true;
+    revealNotices(reported);
   }
 
   /**
@@ -257,12 +278,16 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     tabs,
     activeTab,
     submitting,
+    identity,
+    avatarDialogOpen,
+    openAvatarDialog,
     section,
     isUnsaved,
     unsavedElsewhere,
     onClear,
     clearNotices,
     activateTab,
+    activeSection,
     reloadWith,
     submitSettings,
     submitAndReload,

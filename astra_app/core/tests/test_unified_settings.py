@@ -23,6 +23,7 @@ class UnifiedSettingsTests(TestCase):
             username="alice",
             first_name="Alice",
             last_name="User",
+            full_name="Alice User",
             email=email,
             is_authenticated=True,
             groups_list=[],

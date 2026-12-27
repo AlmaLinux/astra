@@ -7,7 +7,6 @@ import type { SettingsEmailValidationBootstrap } from "../types";
 const bootstrap: SettingsEmailValidationBootstrap = {
   detailUrl: "/api/v1/settings/emails/validate/detail",
   submitUrl: "/api/v1/settings/emails/validate",
-  username: "alice",
   routeConfig: {
     profileUrl: "/settings/?tab=profile",
     emailsUrl: "/settings/?tab=emails",
@@ -41,7 +40,6 @@ const bootstrap: SettingsEmailValidationBootstrap = {
 const detailPayload = {
   email: "new@example.org",
   email_type: "primary",
-  tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
 };
 
 function jsonResponse(body: object, status = 200): Response {
@@ -74,11 +72,11 @@ describe("SettingsEmailValidationPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/settings/emails/validate/detail?token=abc", expect.anything());
-    expect(wrapper.text()).toContain("Confirm email address change");
-    expect(wrapper.find('a[href="/users/alice/profile/"]').text()).toContain("alice");
+    expect(wrapper.get(".card-title").text()).toBe("Confirm email address change");
     expect(wrapper.text()).toContain("new@example.org");
-    expect(wrapper.text()).toContain("E-mail Address");
-    expect(wrapper.findAll("[data-settings-tab]").map((tab) => tab.attributes("data-settings-tab"))).toEqual(detailPayload.tabs);
+    expect(wrapper.text()).toContain("Email address");
+    // The page is one confirmation, not a part of the Settings sections.
+    expect(wrapper.find("[data-settings-tab]").exists()).toBe(false);
     expect(wrapper.find('.card-footer a[href="/settings/?tab=emails"]').text()).toContain("Cancel");
   });
 

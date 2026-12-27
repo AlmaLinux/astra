@@ -227,6 +227,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
 
@@ -275,6 +276,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
 
@@ -335,6 +337,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"], "fasstatusnote": ["US"]},
         )
 
@@ -390,6 +393,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"], "fasstatusnote": ["US"]},
         )
 
@@ -444,6 +448,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
 
@@ -479,6 +484,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
         agreement = FreeIPAFASAgreement(
@@ -508,6 +514,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
         disabled = FreeIPAFASAgreement(
@@ -574,6 +581,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
 
@@ -654,6 +662,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "linuxmonger",
             groups_list=[],
+            full_name="linuxmonger",
             _user_data={"uid": ["linuxmonger"], "fasstatusnote": ["US"]},
         )
 
@@ -776,6 +785,7 @@ class AgreementsSelfServiceTests(TestCase):
             is_authenticated=True,
             get_username=lambda: "alice",
             groups_list=[],
+            full_name="alice",
             _user_data={"uid": ["alice"]},
         )
 

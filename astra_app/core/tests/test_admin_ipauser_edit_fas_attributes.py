@@ -245,5 +245,5 @@ class AdminIPAUserEditFASAttributesTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         form = resp.context["adminform"].form
         self.assertIn("fasTimezone", form.errors)
-        self.assertTrue(any("iana" in str(e).lower() for e in form.errors["fasTimezone"]))
+        self.assertEqual(form.errors["fasTimezone"], ["Choose a timezone from the list, such as Europe/Madrid."])
         self.assertEqual(dummy_client.user_mod_calls, [])

@@ -171,8 +171,8 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                 "irc_server": settings.CHAT_NETWORKS["irc"]["default_server"],
                 "matrix_server": settings.CHAT_NETWORKS["matrix"]["default_server"],
             },
-            "locale_options": [value for value, _label in profile_form.fields["fasLocale"].choices if value],
-            "timezone_options": [value for value, _label in profile_form.fields["fasTimezone"].choices if value],
+            "username": username,
+            "full_name": fu.full_name,
         },
         "emails": {
             "form": _serialize_settings_form(form=EmailsForm(initial=_emails_initial(data))),

@@ -265,3 +265,61 @@ class SettingsShellApiTests(TestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json(), {"ok": False, "error": "Agreement not found."})
+
+    def test_settings_pages_have_the_page_header_with_a_way_back_to_the_profile(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        profile_url = reverse("user-profile", kwargs={"username": "alice"})
+
+        with patch_freeipa_users(self._fake_user()):
+            pages = [self.client.get(reverse("settings")), self.client.get(reverse("settings-email-validate"))]
+
+        for page in pages:
+            with self.subTest(path=page.request["PATH_INFO"]):
+                self.assertContains(page, '<h1 class="m-0">Settings</h1>', html=True)
+                self.assertContains(
+                    page,
+                    f'<a class="btn btn-outline-secondary" href="{profile_url}">Back to my profile</a>',
+                    html=True,
+                )
+
+    def test_settings_detail_api_says_who_the_settings_belong_to(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice Q. User"]})),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+        ):
+            profile = self.client.get(reverse("api-settings-detail")).json()["profile"]
+
+        self.assertEqual((profile["username"], profile["full_name"]), ("alice", "Alice Q. User"))
+
+    def test_stored_locale_and_timezone_outside_the_lists_survive_saving_another_field(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        user = self._fake_user()
+        user._user_data["fasLocale"] = ["xx_QQ"]
+        user._user_data["fasTimezone"] = ["Mars/Olympus"]
+
+        with (
+            patch_freeipa_users(user),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True) as get_client,
+        ):
+            payload = self.client.get(reverse("api-settings-detail")).json()
+            fields = {field["name"]: field for field in payload["profile"]["form"]["fields"]}
+            for name, stored in (("fasLocale", "xx-QQ"), ("fasTimezone", "Mars/Olympus")):
+                with self.subTest(name):
+                    self.assertEqual(fields[name]["widget"], "select")
+                    self.assertEqual(fields[name]["value"], stored)
+                    self.assertIn(stored, [option["value"] for option in fields[name]["options"]])
+
+            # Post back exactly what the form holds, with one other field changed.
+            data = {name: field["value"] for name, field in fields.items()}
+            response = self.client.post(reverse("api-settings-profile"), data=data | {"givenname": "Robin"})
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["changed"])
+        updates = get_client.return_value.user_mod.call_args.kwargs
+        self.assertEqual(updates["o_givenname"], "Robin")
+        written = str(updates).lower()
+        self.assertNotIn("faslocale", written)
+        self.assertNotIn("fastimezone", written)
