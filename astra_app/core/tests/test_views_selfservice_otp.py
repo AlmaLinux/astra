@@ -260,7 +260,9 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         response, client = self._confirm(add_request, {"confirm-code": "000000"})
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self._json(response)["errors"], {"code": ["The code is wrong, please try again."]})
+        self.assertEqual(
+            self._json(response)["errors"], {"code": ["That code is wrong or has expired. Enter the current one."]}
+        )
         client.otptoken_add.assert_not_called()
 
     @override_settings(**FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600)

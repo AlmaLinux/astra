@@ -6,8 +6,10 @@ import VueModal from "../shared/components/VueModal.vue";
 import { applyFieldErrors } from "../shared/http";
 import { findField, invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
+import OtpEnrollmentDialog from "./OtpEnrollmentDialog.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
+import TwoFactorWarning from "./TwoFactorWarning.vue";
 import type { SettingsForm, SettingsOtpEnrollment, SettingsPayload } from "./types";
 import UnsavedElsewhere from "./UnsavedElsewhere.vue";
 import { useSettingsPage } from "./useSettingsPage";
@@ -36,14 +38,14 @@ const fieldLabels: Record<string, string> = {
   new_password: "New password",
   confirm_new_password: "Confirm new password",
   description: "Token name",
-  code: "Verification code",
 };
 
 // The section has two cards; an outcome shows in the one whose action it was.
 const noticeCard = ref<"password" | "tokens">("password");
 const addTokenModalOpen = ref(false);
 const otpEnrollment = ref<SettingsOtpEnrollment | null>(null);
-const otpQrVisible = ref(false);
+// FreeIPA asks for a code only while a token is enabled, so a first enabled token is the one-way step.
+const turnsOnTwoFactor = computed(() => security.data.otpTokens.every((token) => token.disabled));
 // Token actions that ask for the password again, and what to say about them.
 const otpTokenActionLabels: Record<OtpTokenActionKind, { title: string; url: "otpEnableUrl" | "otpDisableUrl" | "otpDeleteUrl"; done: string }> = {
   enable: { title: "Enable", url: "otpEnableUrl", done: "OTP token enabled." },
@@ -84,8 +86,13 @@ async function addOtpToken(event: Event, form: SettingsForm): Promise<void> {
     return;
   }
   addTokenModalOpen.value = false;
-  otpQrVisible.value = false;
+  clearErrors(security.data.otpConfirm.form);
   otpEnrollment.value = enrollment;
+}
+
+/** Drop errors left in a dialog's form by an earlier attempt. */
+function clearErrors(form: SettingsForm): void {
+  form.nonFieldErrors = applyFieldErrors(form.fields, {});
 }
 
 async function changePassword(event: Event): Promise<void> {
@@ -102,9 +109,7 @@ async function confirmOtpToken(event: Event, form: SettingsForm): Promise<void> 
 
 function askOtpTokenAction(kind: OtpTokenActionKind, token: SettingsOtpToken): void {
   page.clearNotices();
-  // Drop errors left by an earlier attempt.
-  const form = security.data.otpTokenAction.form;
-  form.nonFieldErrors = applyFieldErrors(form.fields, {});
+  clearErrors(security.data.otpTokenAction.form);
   otpTokenAction.value = { kind, token };
 }
 
@@ -155,43 +160,23 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
       </SettingsCard>
     </form>
 
-    <VueModal
+    <OtpEnrollmentDialog
       v-if="otpEnrollment"
-      id="otp-modal"
-      title="Scan your new token"
-      static-backdrop
+      :enrollment="otpEnrollment"
+      :form="security.data.otpConfirm.form"
+      :turns-on-two-factor="turnsOnTwoFactor"
+      :submitting="submitting"
       @close="otpEnrollment = null"
-    >
-      <p>Your new token is ready. Click the button below to reveal the QR code and scan it.</p>
-      <div class="text-center"><button id="otp-toggle" class="btn btn-primary" type="button" title="Reveal the QR code" @click="otpQrVisible = !otpQrVisible">Reveal</button></div>
-      <div v-if="otpQrVisible" id="otp-qrcode" class="text-center mt-3">
-        <img alt="OTP QR code" class="img-fluid" :src="`data:image/png;base64,${otpEnrollment.otp_qr_png_b64}`">
-      </div>
-      <p class="mb-1 mt-4">or copy and paste the following token URL if you can't scan the QR code:</p>
-      <input id="otp-uri" class="form-control" readonly :value="otpEnrollment.otp_uri">
-      <form class="py-3" novalidate @submit.prevent="confirmOtpToken($event, security.data.otpConfirm.form)">
-        <p class="mb-2">After enrolling the token in your application, verify it by generating your first code and entering it below:</p>
-        <FormField :field="findField(security.data.otpConfirm.form, 'code')" :label="fieldLabels.code" help-text="Generate a code in your authenticator app and enter it here.">
-          <input :id="findField(security.data.otpConfirm.form, 'code')?.id || 'id_confirm-code'" name="confirm-code" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpConfirm.form, 'code'))">
-        </FormField>
-        <FormAlerts :form="security.data.otpConfirm.form" />
-        <div class="d-flex justify-content-between">
-          <button type="submit" class="btn btn-primary" title="Verify and enable this token" :disabled="submitting">Verify and enable OTP token</button>
-          <button type="button" class="btn btn-secondary" aria-label="Cancel" title="Close dialog without enabling" @click="otpEnrollment = null">Cancel</button>
-        </div>
-      </form>
-    </VueModal>
+      @confirm="confirmOtpToken($event, security.data.otpConfirm.form)"
+    />
 
     <VueModal
       v-if="addTokenModalOpen"
       id="add-token-modal"
-      title="Add OTP token"
+      title="Add an authenticator"
       @close="addTokenModalOpen = false"
     >
-      <div v-if="security.data.otpTokens.length === 0" class="alert alert-info">
-        <div><small>Creating your first OTP token enables two-factor authentication using OTP.</small></div>
-        <div><small><strong>Once enabled, two-factor authentication cannot be disabled.</strong></small></div>
-      </div>
+      <TwoFactorWarning v-if="turnsOnTwoFactor" />
       <form novalidate @submit.prevent="addOtpToken($event, security.data.otpAdd.form)">
         <FormField :field="findField(security.data.otpAdd.form, 'description')" :label="fieldLabels.description" help-text="Optional: helps you identify this token.">
           <input :id="findField(security.data.otpAdd.form, 'description')?.id || 'id_add-description'" name="add-description" type="text" :class="invalidFieldClass(findField(security.data.otpAdd.form, 'description'))">

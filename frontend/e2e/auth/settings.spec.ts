@@ -194,6 +194,18 @@ test("settings-security exposes password fields, no-token state, and the add-tok
   await expect(modal.getByLabel("Token name")).toBeVisible();
   await expect(modal.getByLabel("Enter your current password")).toBeVisible();
   await expect(modal.getByRole("button", { name: /generate otp token/i })).toBeVisible();
+  await expect(modal).toContainText("This turns on two-factor authentication for good.");
+
+  // No token is created: only a right code does that.
+  await modal.getByLabel("Enter your current password").fill(actor.password);
+  await modal.getByRole("button", { name: /generate otp token/i }).click();
+  const setup = page.locator("#otp-modal");
+  await expect(setup.getByRole("img", { name: "OTP QR code" })).toBeVisible();
+  await setup.getByRole("textbox").fill("not-a-code");
+  await setup.getByRole("button", { name: "Turn on two-factor" }).click();
+  await expect(setup.getByText("That code is wrong or has expired. Enter the current one.")).toBeVisible();
+  await setup.getByRole("button", { name: "Cancel" }).click();
+  await expect(setup).toHaveCount(0);
 });
 
 // As a user, I can save privacy settings and request account deletion.

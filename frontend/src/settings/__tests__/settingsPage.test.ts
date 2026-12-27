@@ -355,11 +355,7 @@ describe("SettingsTabs", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/otp/add");
     expect(wrapper.find("#add-token-modal").exists()).toBe(false);
     const confirmModal = wrapper.get("#otp-modal");
-    expect(confirmModal.get<HTMLInputElement>("#otp-uri").element.value).toBe("otpauth://totp/Phone?secret=SECRET123");
-    expect(confirmModal.find('img[alt="OTP QR code"]').exists()).toBe(false);
-    await confirmModal.get("#otp-toggle").trigger("click");
     expect(confirmModal.get('img[alt="OTP QR code"]').attributes("src")).toBe("data:image/png;base64,UVJEQVRB");
-    expect(confirmModal.get('input[name="confirm-code"]').element.parentElement?.querySelector(".form-text")?.textContent?.trim()).toBe("Generate a code in your authenticator app and enter it here.");
 
     await confirmModal.get('input[name="confirm-code"]').setValue("123456");
     await confirmModal.get("form").trigger("submit");
@@ -379,7 +375,8 @@ describe("SettingsTabs", () => {
   it("keeps the OTP confirm modal open with the code error when verification fails", async () => {
     stubFetch(
       [{ ok: true, otp_uri: "otpauth://totp/x", otp_qr_png_b64: "UVI=" }],
-      [{ ok: false, errors: { code: ["The code is wrong, please try again."] } }, 400],
+      [{ ok: false, errors: { code: ["That code is wrong or has expired. Enter the current one."] } }, 400],
+      [{ ok: true, otp_uri: "otpauth://totp/y", otp_qr_png_b64: "UVk=" }],
     );
     const wrapper = mountWith({ activeTab: "security" });
 
@@ -391,7 +388,16 @@ describe("SettingsTabs", () => {
 
     expect(wrapper.find("#otp-modal").exists()).toBe(true);
     expect(wrapper.find("#id_confirm-code.is-invalid").exists()).toBe(true);
-    expect(wrapper.get("#otp-modal").text()).toContain("The code is wrong, please try again.");
+    expect(wrapper.get("#otp-modal").text()).toContain("That code is wrong or has expired. Enter the current one.");
+
+    // Another enrollment starts clean.
+    await wrapper.get('#otp-modal button[aria-label="Close"]').trigger("click");
+    await wrapper.get('button[title="Add a new OTP token"]').trigger("click");
+    await wrapper.get("#add-token-modal form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.find("#id_confirm-code.is-invalid").exists()).toBe(false);
+    expect(wrapper.get("#otp-modal").text()).not.toContain("That code is wrong");
   });
 
   it("renames, disables and deletes OTP tokens through their API endpoints", async () => {
@@ -1535,6 +1541,111 @@ describe("Agreements", () => {
     expect(postedBody(fetchMock).get("cn")).toBe("cla");
     expect(assign).toHaveBeenCalledWith(new URL("/membership/request/", originalLocation.origin).href);
   });
+});
+
+describe("Settings two-factor setup", () => {
+  const otpUri = "otpauth://totp/Phone?secret=SECRET123";
+  const enrollment = { ok: true, otp_uri: otpUri, otp_qr_png_b64: "UVJEQVRB" };
+  const warning = "This turns on two-factor authentication for good. You can replace your authenticator later, but not go back to password only.";
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    Reflect.deleteProperty(document, "execCommand");
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+  });
+
+  /** Open both dialogs in turn; `disabled` describes the tokens the user already has. */
+  async function enroll(disabled: boolean[] = []) {
+    stubFetch([enrollment]);
+    const otpTokens = disabled.map((value, index) => ({ description: `Token ${index}`, uniqueId: `token-${index}`, disabled: value }));
+    const wrapper = mountWith({ activeTab: "security", security: { ...buildPayload().security, otpTokens } });
+    await wrapper.get('button[title="Add a new OTP token"]').trigger("click");
+    const first = {
+      title: wrapper.get("#add-token-modal .modal-title").text(),
+      warned: wrapper.get("#add-token-modal").text().includes(warning),
+    };
+    await wrapper.get("#add-token-modal form").trigger("submit");
+    await flushPromises();
+    return { wrapper, first, modal: wrapper.get("#otp-modal") };
+  }
+
+  function copyButton(modal: Awaited<ReturnType<typeof enroll>>["modal"]) {
+    return modal.findAll("button").find((button) => button.text() === "Copy setup link")!;
+  }
+
+  it("shows the QR code at once, with both steps and no setup link on screen", async () => {
+    const { modal, first } = await enroll();
+
+    expect(first.title).toBe("Add an authenticator");
+    expect(modal.get(".modal-title").text()).toBe("Add an authenticator");
+    expect(modal.get("img").attributes("src")).toBe("data:image/png;base64,UVJEQVRB");
+    for (const words of ["1. Scan this code", "Use an authenticator app such as FreeOTP or Aegis.", "Cannot scan it?", "2. Enter the 6-digit code it shows"]) {
+      expect(modal.text()).toContain(words);
+    }
+    expect(modal.text()).not.toContain("Reveal");
+    expect(modal.html()).not.toContain("SECRET123");
+  });
+
+  it("warns that the first token turns two-factor on for good", async () => {
+    const { modal, first } = await enroll();
+
+    expect(first.warned).toBe(true);
+    expect(modal.get(".alert-warning").text()).toBe(warning);
+    expect(modal.get('button[type="submit"]').text()).toBe("Turn on two-factor");
+  });
+
+  // Login asks for a code only while a token is enabled, so disabled ones leave it to be turned on.
+  it("warns again when every token the user has is disabled", async () => {
+    const { modal, first } = await enroll([true]);
+
+    expect(first.warned).toBe(true);
+    expect(modal.get('button[type="submit"]').text()).toBe("Turn on two-factor");
+  });
+
+  it("does not warn someone who already has a token", async () => {
+    const { wrapper, modal, first } = await enroll([false, true]);
+
+    expect(first.warned).toBe(false);
+    expect(wrapper.text()).not.toContain(warning);
+    expect(modal.get('button[type="submit"]').text()).toBe("Add authenticator");
+  });
+
+  it("copies the setup link without leaving it anywhere else", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level));
+    const { modal } = await enroll();
+
+    await copyButton(modal).trigger("click");
+    await flushPromises();
+
+    expect(writeText).toHaveBeenCalledWith(otpUri);
+    expect(modal.text()).toContain("Setup link copied.");
+    expect(modal.html()).not.toContain("SECRET123");
+    expect(JSON.stringify(logs.flatMap((log) => log.mock.calls))).not.toContain("SECRET123");
+    expect(JSON.stringify([{ ...window.localStorage }, { ...window.sessionStorage }, window.location.href])).not.toContain("SECRET123");
+  });
+
+  it("shows the setup link to select when the clipboard is unavailable", async () => {
+    vi.stubGlobal("navigator", {});
+    document.execCommand = vi.fn(() => false);
+    const { wrapper, modal } = await enroll();
+
+    await copyButton(modal).trigger("click");
+    await flushPromises();
+
+    const link = modal.get<HTMLInputElement>("input[readonly]");
+    expect(link.element.value).toBe(otpUri);
+    expect(modal.text()).not.toContain("Setup link copied.");
+
+    await modal.findAll("button").find((button) => button.text() === "Cancel")!.trigger("click");
+
+    expect(wrapper.find("#otp-modal").exists()).toBe(false);
+    expect([...document.querySelectorAll("input")].map((input) => input.value)).not.toContain(otpUri);
+    expect(wrapper.html()).not.toContain("UVJEQVRB");  });
 });
 
 describe("Settings password rules", () => {
