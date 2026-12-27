@@ -258,6 +258,127 @@ print(json.dumps(results))
 """
 
 
+# Breaks each library under the two-factor setup steps while it holds the secret, and prints what
+# would be sent. The apps are real, the database is not used.
+_CRASHING_OTP_STEPS = """
+import io
+import json
+import os
+import time
+import types
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
+project = config.settings
+project.DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"}}
+project.MIDDLEWARE, project.ALLOWED_HOSTS = [], ["*"]
+project.ROOT_URLCONF = "crash_urls"
+project.FREEIPA_HOST = "ipa.example.test"
+
+from django.core.wsgi import get_wsgi_application
+from django.http import HttpResponse
+from django.test import RequestFactory
+from django.urls import re_path
+
+application = get_wsgi_application()
+
+import base64
+import urllib.parse
+
+import PIL.PngImagePlugin
+import qrcode.util
+
+from core.views_settings import otp
+
+SECRET = "JBSWY3DPEHPK3PXP" * 3 + "JBSWY3DP"
+otp._reauthenticate = lambda request, form: None
+otp.get_username = lambda request: "alice"
+otp.b32encode = lambda _raw: SECRET.encode()
+
+
+def crash(request, step):
+    pending = {"secret": SECRET, "description": "phone", "issued_at": time.time()}
+    request.session = {"_otp_pending": pending} if step == "confirm" else {}
+    return (otp.settings_otp_confirm_api if step == "confirm" else otp.settings_otp_add_api)(request)
+
+
+urls = types.ModuleType("crash_urls")
+urls.urlpatterns = [re_path("^(?P<step>.+)$", crash)]
+urls.handler500 = lambda request: HttpResponse(status=500)
+sys.modules["crash_urls"] = urls
+
+sent = []
+client = sentry_sdk.get_client()
+client.transport.capture_envelope = lambda envelope: sent.extend(
+    [item.type, item.get_bytes().decode()] for item in envelope.items
+)
+
+
+def failing(real, holds_secret):
+    def stand_in(*args, **kwargs):
+        if holds_secret(*args):
+            # Or this frame would hold what only the library's own frames should.
+            del args, kwargs
+            raise RuntimeError("library failure")
+        return real(*args, **kwargs)
+
+    return stand_in
+
+
+class FailingImage(io.BytesIO):
+    pixels_next = False
+
+    def write(self, data):
+        # A PNG chunk is written as its length and type, then its content.
+        if self.pixels_next:
+            image_chunks.append(repr(bytes(data))[2:50])
+            del data
+            raise RuntimeError("library failure")
+        self.pixels_next = bytes(data[4:8]) == b"IDAT"
+        return super().write(data)
+
+
+def always(*args):
+    return True
+
+
+image_chunks = []
+results = {}
+for name, step, module, attribute, replacement in (
+    (
+        "pyotp",
+        "add",
+        urllib.parse,
+        "quote_from_bytes",
+        failing(urllib.parse.quote_from_bytes, lambda value, *_: SECRET.encode() in value),
+    ),
+    ("qrcode_add_data", "add", qrcode.util, "_optimal_split", failing(qrcode.util._optimal_split, always)),
+    ("qrcode_make", "add", qrcode.util, "create_bytes", failing(qrcode.util.create_bytes, always)),
+    ("image_save", "add", otp.io, "BytesIO", FailingImage),
+    ("confirm", "confirm", base64.binascii, "a2b_base32", failing(base64.binascii.a2b_base32, always)),
+):
+    real = getattr(module, attribute)
+    sent.clear()
+    setattr(module, attribute, replacement)
+    request = RequestFactory().post(
+        f"/{step}", data={"add-description": "phone", "add-password": "pw", "confirm-code": "735914"}
+    )
+    statuses = []
+    response = application(request.environ, lambda status, headers, *args: statuses.append(status))
+    setattr(module, attribute, real)
+    response.close()
+    client.flush()
+    results[name] = {"status": int(statuses[0].split()[0]), "sent": list(sent)}
+print(json.dumps({"secret": SECRET, "image_chunks": image_chunks, "results": results}))
+"""
+
+
+def _strings(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return [string for item in value.values() for string in _strings(item)]
+    if isinstance(value, list):
+        return [string for item in value for string in _strings(item)]
+    return [value] if isinstance(value, str) else []
+
 class TestSentryWirePayload(unittest.TestCase):
     """What leaves the process, whatever SDK option or hook is responsible for it."""
 
@@ -306,6 +427,24 @@ class TestSentryWirePayload(unittest.TestCase):
         for kept in ("kept-user", "kept-query", "kept-agent", "kept-local", "kept-crumb", "kept-extra", "dark"):
             with self.subTest(kept):
                 self.assertIn(kept, events)
+
+    def test_a_library_failure_in_the_two_factor_steps_sends_neither_secret_nor_setup_link(self) -> None:
+        result = _run_with_sentry_settings(_CRASHING_OTP_STEPS)
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        run = json.loads(result.stdout.strip().splitlines()[-1])
+        secrets = [run["secret"], "otpauth://totp/", "otpauth%3A%2F%2Ftotp", *run["image_chunks"]]
+        self.assertEqual(len(run["image_chunks"]), 1)
+        for step, outcome in run["results"].items():
+            with self.subTest(step):
+                self.assertEqual(outcome["status"], 500)
+                events = [json.loads(payload) for kind, payload in outcome["sent"] if kind == "event"]
+                self.assertTrue(events)
+                strings = _strings([json.loads(payload) for _kind, payload in outcome["sent"]])
+                leaks = [
+                    f"{secret[:20]} in {string[:120]}" for secret in secrets for string in strings if secret in string
+                ]
+                self.assertEqual(leaks, [])
 
     def test_traced_freeipa_calls_work_and_send_the_rpc_method_only(self) -> None:
         result = _run_with_sentry_settings(_TRACED_FREEIPA_CALLS)

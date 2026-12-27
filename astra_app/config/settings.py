@@ -231,9 +231,11 @@ if _sentry_dsn:
     _SENTRY_SECRET_NAME_FRAGMENTS = (
         "password", "passwd", "token", "secret", "otp", "key", "credential", "seed", "cookie", "authorization",
     )
-    # Their frames hold request bodies and credentials under names no rule can anticipate.
+    # Their frames hold request bodies and credentials under names no rule can anticipate. The last
+    # five build and check two-factor secrets: the setup link, its QR code and the image of it.
     _SENTRY_OPAQUE_FRAME_MODULES = (
         "core.freeipa.client", "python_freeipa", "requests", "urllib3", "http", "ssl", "json",
+        "pyotp", "qrcode", "PIL", "base64", "urllib",
     )
 
     def _scrub_sentry_value(value: object, fragments: tuple[str, ...] = ()) -> object:
