@@ -30,7 +30,8 @@ describe("expired session", () => {
   it("goes to the login URL the page publishes, and does not redirect from it", async () => {
     const templates = JSON.parse(document.getElementById("site-url-templates")!.textContent!);
     document.getElementById("site-url-templates")!.textContent = JSON.stringify({ ...templates, login: "/sign-in/" });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(expired()));
+    // A fresh response per call: a body can be read only once.
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => expired()));
 
     const assign = stubLocation("/elections/7/");
     await expect(getJson("/api/v1/thing")).rejects.toBeInstanceOf(HttpError);

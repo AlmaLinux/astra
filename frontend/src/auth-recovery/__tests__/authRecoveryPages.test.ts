@@ -313,9 +313,12 @@ describe("auth recovery pages", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it("says why the password expired form could not be loaded", async () => {
+  it.each([
+    ["password expired", PasswordExpiredPage],
+    ["OTP sync", OtpSyncPage],
+  ])("says why the %s form could not be loaded", async (_name, page) => {
     stubApi({ body: { ok: false, error: "Not available." }, status: 500 });
-    const wrapper = mount(PasswordExpiredPage, { props: { bootstrap: expiredBootstrap } });
+    const wrapper = mount(page, { props: { bootstrap: expiredBootstrap } });
     await flushPromises();
 
     expect(wrapper.get('[role="alert"]').text()).toBe("Not available.");

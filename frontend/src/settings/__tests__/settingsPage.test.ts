@@ -1435,6 +1435,9 @@ describe("Account deletion and leaving a membership", () => {
     );
     expect(refused.length).toBeGreaterThan(1);
     expect(fetchMock).not.toHaveBeenCalled();
+    // An edit that leaves the field empty answers nothing.
+    await refused[0].trigger("input");
+    expect(wrapper.findAll(`${id} .invalid-feedback`)).toHaveLength(refused.length);
 
     await fillDialog(wrapper, id);
     await flushPromises();
