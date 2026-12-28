@@ -527,6 +527,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('iframe[title="Email HTML preview"]').attributes("srcdoc")).toContain("<img src=x onerror=alert('boom')><p>HTML body</p>");
     expect(wrapper.find('.modal-body img').exists()).toBe(false);
     expect(wrapper.find('.modal-body script').exists()).toBe(false);
+    expect(wrapper.get('iframe[title="Email HTML preview"]').attributes("sandbox")).toBe("");
 
     await modal.get(".modal-footer .btn-secondary").trigger("click");
     expect(wrapper.find(".modal").exists()).toBe(false);
