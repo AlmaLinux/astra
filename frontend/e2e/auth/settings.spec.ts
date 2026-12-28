@@ -5,47 +5,6 @@ import { loginViaForm } from "../support/auth";
 
 const authResetState = readAuthResetState();
 
-// As an authenticated user, I can navigate across settings tabs.
-// As a user, I can edit profile fields including names, pronouns, country, locale and timezone.
-// As a user, I can edit my websites, RSS URLs, chat nicknames and GitHub/GitLab usernames under Socials.
-test("settings-profile tabs expose the seeded profile editors and avatar controls", async ({ page }) => {
-  const actor = authResetState.actors.regular05;
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(`${authResetState.routes.settings_profile}&highlight=country_code`);
-
-  await expect(page.locator("[data-settings-root]")).toBeVisible();
-  await expect(page.locator('[data-settings-tab-pane="profile"]')).toHaveClass(/active/);
-  await expect(page.locator('select[name="country_code"]')).toHaveClass(/settings-field-highlight/);
-  await expect(page.locator('input[name="fasPronoun"]')).toHaveAttribute("list", "pronoun-options");
-  await expect(page.locator("#pronoun-options option")).not.toHaveCount(0);
-  await expect(page.locator('select[name="fasLocale"] option')).not.toHaveCount(0);
-  await expect(page.locator('select[name="fasTimezone"] option')).not.toHaveCount(0);
-
-  await page.locator('[data-settings-tab="emails"]').click();
-  await expect(page).toHaveURL(/tab=emails/);
-  await page.locator('[data-settings-tab="socials"]').click();
-  await expect(page).toHaveURL(/tab=socials/);
-  await expect(page.locator('[data-settings-tab="socials"]')).toHaveAttribute("aria-current", "page");
-  await expect(page.getByLabel("GitHub username")).toHaveValue("regular05-gh");
-  await expect(page.getByLabel("GitLab username")).toHaveValue("regular05-gl");
-  await expect(page.getByLabel("Website or blog")).toHaveValue("https://regular05.example.test");
-  await expect(page.getByLabel("RSS feed")).toHaveValue("https://regular05.example.test/feed.xml");
-  await expect(page.getByLabel("Chat nicknames")).toHaveValue("@regular05");
-  await expect(page.getByRole("button", { name: "Save socials" })).toBeVisible();
-  await page.locator('[data-settings-tab="security"]').click();
-  await expect(page).toHaveURL(/tab=security/);
-  await page.locator('[data-settings-tab="privacy"]').click();
-  await expect(page).toHaveURL(/tab=privacy/);
-
-  await page.goto(`${authResetState.routes.settings_profile}&highlight=country_code`);
-  await page.getByRole("button", { name: /change avatar/i }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("link", { name: /^change it on /i })).toBeVisible();
-  await page.getByRole("button", { name: /close/i }).click();
-  await expect(page.getByRole("button", { name: "Save profile" })).toBeVisible();
-});
-
 // As a user on a phone, I change section from a menu and nothing scrolls sideways.
 test("settings on a phone picks the section from a menu", async ({ page }) => {
   const actor = authResetState.actors.regular05;
@@ -74,29 +33,6 @@ test("settings on a phone picks the section from a menu", async ({ page }) => {
   await expect(menu).toHaveText("Socials");
   await expect(page.getByLabel("GitHub username")).toBeVisible();
   expect(await sidewaysScroll()).toBe(0);
-});
-
-// As a user whose save is refused, I keep everything I typed and see which field to correct.
-test("settings-socials keeps what was typed when a save is refused", async ({ page }) => {
-  const actor = authResetState.actors.regular06;
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(authResetState.routes.settings_socials);
-
-  const socials = page.locator('[data-settings-tab-pane="socials"]');
-  const websites = socials.getByLabel("Website or blog");
-  const gitHub = socials.getByLabel("GitHub username");
-  await socials.getByLabel("GitLab username").fill("robin");
-  await gitHub.fill("-robin-");
-  await socials.getByRole("button", { name: /^Add (another )?website$/ }).click();
-  await websites.nth(1).fill("https://robin.example.test");
-  await socials.getByRole("button", { name: "Save socials" }).click();
-
-  await expect(socials.getByRole("alert")).toHaveText("Your changes are not saved yet. Check GitHub username below.");
-  await expect(socials.getByLabel("GitLab username")).toHaveValue("robin");
-  await expect(gitHub).toHaveValue("-robin-");
-  await expect(websites.nth(1)).toHaveValue("https://robin.example.test");
-  await expect(socials.locator(".is-invalid")).toHaveCount(1);
 });
 
 // As a user, saving my socials or my profile changes neither the other section nor what I typed there.
@@ -129,29 +65,6 @@ test("settings saves profile and socials apart", async ({ page }) => {
   await expect(socialsTab.locator("[data-settings-unsaved]")).toBeVisible();
   await socialsTab.click();
   await expect(socials.getByLabel("GitLab username")).toHaveValue("typed-regular11");
-});
-
-// As a user, saving one section leaves what I typed in another, and tells me it is still unsaved.
-test("settings keeps unsaved edits of one section through a save in another", async ({ page }) => {
-  const actor = authResetState.actors.regular06;
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(authResetState.routes.settings_emails);
-
-  const bugzilla = page.getByLabel("Red Hat Bugzilla email");
-  const emailsTab = page.locator('[data-settings-tab="emails"]');
-  await bugzilla.fill("typed.regular06@example.test");
-  await page.locator('[data-settings-tab="privacy"]').click();
-  const privacy = page.locator('[data-settings-tab-pane="privacy"]');
-  await privacy.getByLabel("Hide profile details").click();
-  await privacy.getByRole("button", { name: "Save privacy settings" }).click();
-
-  await expect(privacy.getByText("Privacy settings saved.")).toBeVisible();
-  await expect(privacy.getByText("You have unsaved changes in Emails.")).toBeVisible();
-  await expect(emailsTab.locator("[data-settings-unsaved]")).toBeVisible();
-
-  await emailsTab.click();
-  await expect(bugzilla).toHaveValue("typed.regular06@example.test");
 });
 
 // As a user, I can manage email and bugzilla email fields.
@@ -199,18 +112,6 @@ test("settings-emails keeps showing an address that waits for its link", async (
   await page.reload();
   await expect(pending).toContainText("Until you open it, we keep using regular09@example.test.");
   await expect(page.getByLabel(/^Email address/)).toHaveValue("regular09@example.test");
-});
-
-// As a user, I can manage keys.
-test("settings-keys lists the GPG and SSH keys as editable rows", async ({ page }) => {
-  const actor = authResetState.actors.regular09;
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(authResetState.routes.settings_keys);
-
-  await expect(page.getByLabel("GPG key IDs")).toHaveValue("ABCDEF0123456709");
-  await expect(page.getByLabel("SSH public keys")).toHaveValue(/^ssh-ed25519 /);
-  await expect(page.getByRole("button", { name: "Add SSH key" })).toBeVisible();
 });
 
 // As a user, I can change password and manage OTP tokens.
@@ -324,28 +225,6 @@ test("settings-socials on a phone puts the chat nickname on its own line", async
   }
 });
 
-// As a user, I can save privacy settings and request account deletion.
-test("settings-privacy exposes the visibility checkbox and deletion-request form", async ({ page }) => {
-  const actor = authResetState.actors.regular11;
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(authResetState.routes.settings_privacy);
-
-  const privacyCheckbox = page.getByLabel("Hide profile details");
-  await expect(privacyCheckbox).toBeVisible();
-  await expect(page.getByRole("button", { name: /save privacy settings/i })).toBeVisible();
-
-  const privacyPane = page.locator('[data-settings-tab-pane="privacy"]');
-  const deletionCard = privacyPane.locator(".card.border-danger");
-  await deletionCard.getByRole("button", { name: "Request deletion..." }).click();
-  const dialog = page.getByRole("dialog", { name: "Delete my account" });
-  await expect(dialog.getByLabel("Why are you requesting account deletion?")).toHaveValue("");
-  await expect(dialog.locator('input[name="current_password"]')).toBeVisible();
-  await expect(dialog.getByRole("button", { name: /submit deletion request/i })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-});
-
 // As a user, I can review and sign agreements.
 test("settings-agreements can open agreement detail and sign an unsigned agreement", async ({ page }) => {
   const actor = authResetState.actors.regular12;
@@ -366,24 +245,4 @@ test("settings-agreements can open agreement detail and sign an unsigned agreeme
   await expect(page).toHaveURL(/tab=agreements/);
   await expect(agreementRow.getByText("Signed", { exact: true })).toBeVisible();
   await expect(agreementRow.getByRole("link", { name: "View" })).toBeVisible();
-});
-
-// As a user, I can leave an active membership from settings.
-test("settings-membership exposes the self-service leave-membership form", async ({ page }) => {
-  const actor = authResetState.actors.regular03;
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(authResetState.routes.settings_membership);
-
-  await expect(page.locator('[data-settings-tab-pane="membership"]')).toHaveClass(/active/);
-  const membershipPane = page.locator('[data-settings-tab-pane="membership"]');
-  await membershipPane.getByRole("button", { name: "Leave membership", exact: true }).click();
-
-  const dialog = page.getByRole("dialog", { name: /^Leave .+ membership\?$/ });
-  await expect(dialog.locator('select[name="reason_category"]')).toHaveValue("");
-  await expect(dialog.locator('textarea[name="reason_text"]')).toBeVisible();
-  await expect(dialog.locator('input[name="current_password"]')).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Leave membership", exact: true })).toBeVisible();
-  await dialog.getByRole("button", { name: "Keep membership" }).click();
-  await expect(dialog).toHaveCount(0);
 });

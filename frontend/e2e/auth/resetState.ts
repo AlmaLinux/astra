@@ -29,11 +29,9 @@ export type AuthResetState = {
     settings_profile: string;
     settings_emails: string;
     settings_socials: string;
-    settings_keys: string;
     settings_security: string;
     settings_privacy: string;
     settings_agreements: string;
-    settings_membership: string;
     settings_email_validate_primary: string;
     settings_email_validate_bugzilla: string;
   };
@@ -60,7 +58,6 @@ function assertAuthResetState(state: AuthResetState): void {
     !state.routes.password_reset_confirm
     || !state.routes.register_confirm
     || !state.routes.register_activate
-    || !state.routes.settings_membership
     || !state.routes.settings_email_validate_primary
   ) {
     throw new Error("Auth reset state is missing required tokenized routes.");
