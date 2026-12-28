@@ -494,7 +494,7 @@ test("organizations-inkind-renewal-review keeps discounted renewals out of bulk 
   await expect(pending.getByText(`Skipped 1 discounted renewal (#${requestId})`)).toBeVisible();
   await expect(row).toBeVisible();
 
-  await row.getByRole("button", { name: "Approve", exact: true }).click();
+  await row.getByRole("button", { name: `Approve request #${requestId}`, exact: true }).click();
   const modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal.getByText("Pays $5,000 of $20,000 under an in-kind agreement")).toBeVisible();
   await expect(modal.getByLabel("Annual dues (USD)", { exact: true })).toHaveValue("5000");

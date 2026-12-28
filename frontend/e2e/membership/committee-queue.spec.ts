@@ -107,10 +107,10 @@ test("committee-queue-shell renders the queue shell with table-scoped selection 
   await expect(requestIdLink(onHold, onHoldShellObserverId)).toBeVisible();
   await expect(requestCard(onHold, onHoldShellObserverId).locator('a[href="/user/regular03/"]').first()).toBeVisible();
   await expect(pending.getByText("Renewal", { exact: true }).first()).toBeVisible();
-  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: "Ask for info", exact: true })).toBeVisible();
-  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: "Approve", exact: true })).toBeVisible();
-  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: "Ask for info", exact: true })).toHaveCount(0);
+  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: `Approve request #${pendingShellObserverId}`, exact: true })).toBeVisible();
+  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: `Ask for info on request #${pendingShellObserverId}`, exact: true })).toBeVisible();
+  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: `Approve request #${onHoldShellObserverId}`, exact: true })).toBeVisible();
+  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: /^Ask for info/ })).toHaveCount(0);
 });
 
 // As a committee operator on a phone, I can read the queue without sideways scrolling and reach Ignore by keyboard.
@@ -444,7 +444,7 @@ test("committee-row-actions execute approve reject rfi and on-hold approve throu
     return response.url().includes(`/api/v1/membership/request/${approveRequestId}/approve`)
       && response.request().method() === "POST";
   });
-  await requestCard(pending, approveRequestId).getByRole("button", { name: "Approve", exact: true }).click();
+  await requestCard(pending, approveRequestId).getByRole("button", { name: `Approve request #${approveRequestId}`, exact: true }).click();
   let modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.getByRole("button", { name: "Approve", exact: true }).click();
@@ -455,7 +455,7 @@ test("committee-row-actions execute approve reject rfi and on-hold approve throu
     return response.url().includes(`/api/v1/membership/request/${rejectRequestId}/reject`)
       && response.request().method() === "POST";
   });
-  await requestCard(pending, rejectRequestId).getByRole("button", { name: "Reject", exact: true }).click();
+  await requestCard(pending, rejectRequestId).getByRole("button", { name: `Reject request #${rejectRequestId}`, exact: true }).click();
   modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.getByRole("button", { name: "Reject", exact: true }).click();
@@ -466,7 +466,7 @@ test("committee-row-actions execute approve reject rfi and on-hold approve throu
     return response.url().includes(`/api/v1/membership/request/${rfiRequestId}/rfi`)
       && response.request().method() === "POST";
   });
-  await requestCard(pending, rfiRequestId).getByRole("button", { name: "Ask for info", exact: true }).click();
+  await requestCard(pending, rfiRequestId).getByRole("button", { name: `Ask for info on request #${rfiRequestId}`, exact: true }).click();
   modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.locator("#membership-request-action-text").fill("Need one more operator detail before approval.");
@@ -478,7 +478,7 @@ test("committee-row-actions execute approve reject rfi and on-hold approve throu
     return response.url().includes(`/api/v1/membership/request/${onHoldApproveRequestId}/approve-on-hold`)
       && response.request().method() === "POST";
   });
-  await requestCard(onHold, onHoldApproveRequestId).getByRole("button", { name: "Approve", exact: true }).click();
+  await requestCard(onHold, onHoldApproveRequestId).getByRole("button", { name: `Approve request #${onHoldApproveRequestId}`, exact: true }).click();
   modal = page.locator('.modal[aria-modal="true"]');
   await expect(modal).toBeVisible();
   await modal.locator("#membership-request-action-text").fill("Committee override approved after clarification.");
@@ -494,14 +494,14 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
   const cases = [
     {
       username: "regular19",
-      rowButton: "Approve",
+      rowButton: "Approve request",
       customButton: "Approve with custom email",
       template: "membership-request-approved-mirror",
       notice: "This request has already been approved. No email has been sent yet.",
     },
     {
       username: "regular20",
-      rowButton: "Reject",
+      rowButton: "Reject request",
       customButton: "Reject with custom email",
       message: "The mirror could not be reached during review.",
       template: "membership-request-rejected",
@@ -509,7 +509,7 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
     },
     {
       username: "regular21",
-      rowButton: "Ask for info",
+      rowButton: "Ask for info on request",
       customButton: "Send question with custom email",
       message: "Please share the rsync endpoint for your mirror.",
       template: "membership-request-rfi",
@@ -520,7 +520,7 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
   for (const action of cases) {
     const queue = await gotoCommitteeQueue(page);
     const requestId = findRequestId(queue.pendingRows, action.username, "mirror");
-    await requestCard(requestsSection(page, "pending"), requestId).getByRole("button", { name: action.rowButton, exact: true }).click();
+    await requestCard(requestsSection(page, "pending"), requestId).getByRole("button", { name: `${action.rowButton} #${requestId}`, exact: true }).click();
 
     const modal = page.locator('.modal[aria-modal="true"]');
     await expect(modal).toBeVisible();

@@ -200,7 +200,7 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   await expect.poll(async () => page.evaluate(() => window.location.hash)).toBe("");
 
   // A ranked candidate leaves the list of those still to add.
-  const addButtons = page.getByRole("button", { name: "Add to ranking", exact: true });
+  const addButtons = page.getByRole("button", { name: /^Add .+ to ranking$/ });
   await addButtons.first().click();
   await addButtons.first().click();
   await page.locator("#election-ranking-list").getByRole("button", { name: /^Move .+ up$/ }).last().click();
@@ -239,7 +239,7 @@ test("elections-vote-phone-order reaches Add to ranking before Submit with the k
   await page.goto(resetState.routes.open_vote);
 
   // A disabled Submit is not in the tab order: rank one candidate and fill the credential to enable it.
-  await page.getByRole("button", { name: "Add to ranking", exact: true }).first().click();
+  await page.getByRole("button", { name: /^Add .+ to ranking$/ }).first().click();
   await page.getByLabel("Voting credential").fill("not-submitted");
 
   await page.getByRole("link", { name: "Back to election detail", exact: true }).focus();
