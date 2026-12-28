@@ -1,7 +1,7 @@
 import datetime
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -354,8 +354,6 @@ def rollback_organization_representative_groups(
     journal: FreeIPARepresentativeSyncJournal,
 ) -> None:
     for group_cn in journal.new_added_group_cns:
-        if not new_representative:
-            continue
         try:
             new_user = FreeIPAUser.get(new_representative, respect_privacy=False)
             if new_user is None:
@@ -370,8 +368,6 @@ def rollback_organization_representative_groups(
             )
 
     for group_cn in journal.old_removed_group_cns:
-        if not old_representative:
-            continue
         try:
             old_user = FreeIPAUser.get(old_representative, respect_privacy=False)
             if old_user is None:
@@ -499,7 +495,7 @@ def resolve_request_ids_by_membership_type(
     *,
     username: str | None = None,
     organization: Organization | None = None,
-    membership_type_ids: Iterable[str] | None = None,
+    membership_type_ids: Iterable[str],
 ) -> dict[str, int]:
     """Resolve approved request IDs for each membership type for a user or organization."""
 
@@ -507,9 +503,6 @@ def resolve_request_ids_by_membership_type(
     if target is None:
         return {}
     target_filter = target.for_membership_filter()
-
-    if membership_type_ids is None:
-        membership_type_ids = Membership.objects.filter(**target_filter).values_list("membership_type_id", flat=True)
 
     membership_type_id_set = set(membership_type_ids)
     if not membership_type_id_set:
@@ -529,10 +522,7 @@ def resolve_request_ids_by_membership_type(
         .order_by("-created_at", "-pk")
     )
     for log in logs:
-        req_id = log.membership_request_id
-        if req_id is None:
-            continue
-        request_id_by_membership_type_id.setdefault(log.membership_type_id, int(req_id))
+        request_id_by_membership_type_id.setdefault(log.membership_type_id, int(log.membership_request_id))
 
     missing = membership_type_id_set - request_id_by_membership_type_id.keys()
     if missing:
@@ -551,31 +541,14 @@ def resolve_request_ids_by_membership_type(
     return request_id_by_membership_type_id
 
 
-def _normalize_live_usernames(
-    live_usernames: Iterable[str] | None,
-    *,
-    live_users_by_username: Mapping[str, FreeIPAUser] | None = None,
-) -> set[str]:
-    if live_users_by_username is not None:
-        live_usernames = live_users_by_username.keys()
-    elif live_usernames is None:
-        live_usernames = (user.username for user in FreeIPAUser.all())
-
-    return {username.lower() for username in live_usernames}
-
-
 def visible_committee_membership_requests(
     pending_requests: Iterable[MembershipRequest],
     *,
-    live_usernames: Iterable[str] | None = None,
-    live_users_by_username: Mapping[str, FreeIPAUser] | None = None,
+    live_usernames: Iterable[str],
 ) -> list[MembershipRequest]:
     """Return only the pending/on-hold requests the committee can still act on."""
 
-    live_username_set = _normalize_live_usernames(
-        live_usernames,
-        live_users_by_username=live_users_by_username,
-    )
+    live_username_set = {username.lower() for username in live_usernames}
     visible_requests: list[MembershipRequest] = []
     for pending_request in pending_requests:
         if pending_request.is_organization_target:
@@ -653,9 +626,6 @@ def suggest_tier_change_membership_type_code(
         .order_by("sort_order", "code")
         .values_list("code", "sort_order")
     )
-    if not requestable_tiers:
-        return current_membership_type.code
-
     current_sort_order = current_membership_type.sort_order
 
     # Tiers are ranked by ascending `sort_order` in this codebase, so the next

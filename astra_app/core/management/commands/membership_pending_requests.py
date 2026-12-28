@@ -31,12 +31,12 @@ class Command(BaseCommand):
     def handle(self, *args, **options) -> None:
         dry_run: bool = bool(options.get("dry_run"))
 
-        live_users_by_username = {freeipa_user.username: freeipa_user for freeipa_user in FreeIPAUser.all() if freeipa_user.username}
+        live_usernames = [freeipa_user.username for freeipa_user in FreeIPAUser.all() if freeipa_user.username]
         pending_requests = visible_committee_membership_requests(
             MembershipRequest.objects.select_related("requested_organization")
             .filter(status=MembershipRequest.Status.pending)
             .order_by("requested_at", "pk"),
-            live_users_by_username=live_users_by_username,
+            live_usernames=live_usernames,
         )
         if not pending_requests:
             logger.info("No pending membership requests.")

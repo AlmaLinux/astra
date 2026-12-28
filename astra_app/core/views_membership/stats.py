@@ -304,7 +304,7 @@ def stats_membership_summary_api(request: HttpRequest) -> HttpResponse:
                     MembershipRequest.objects.select_related("requested_organization")
                     .filter(status=MembershipRequest.Status.pending)
                     .order_by("requested_at", "pk"),
-                    live_users_by_username=users_by_username,
+                    live_usernames=users_by_username,
                 )
             ),
             "on_hold_requests": len(
@@ -312,7 +312,7 @@ def stats_membership_summary_api(request: HttpRequest) -> HttpResponse:
                     MembershipRequest.objects.select_related("requested_organization")
                     .filter(status=MembershipRequest.Status.on_hold)
                     .order_by("on_hold_at", "requested_at", "pk"),
-                    live_users_by_username=users_by_username,
+                    live_usernames=users_by_username,
                 )
             ),
             "expiring_soon": active_memberships.filter(expires_at__lte=expiring_soon_cutoff(now=now)).count(),

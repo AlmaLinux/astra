@@ -146,6 +146,12 @@ class MembershipReviewBadgeLogicTests(TestCase):
 
         self.assertEqual(counts, {"pending_count": 1, "on_hold_count": 0})
 
+        # Dropping the cached counts is part of saving a request, which must survive the outage too.
+        with patch("core.membership.cache.delete", side_effect=RuntimeError("cache down")):
+            MembershipRequest.objects.create(requested_username="bob", membership_type_id="individual")
+
+        self.assertEqual(MembershipRequest.objects.count(), 2)
+
     def test_context_processor_hides_counts_for_view_only_user(self) -> None:
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -218,7 +224,7 @@ class MembershipReviewBadgeLogicTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.all", side_effect=AssertionError("should use the provided live-user map")):
             visible_requests = visible_committee_membership_requests(
                 [live_user_request, orphan_user_request, org_request],
-                live_users_by_username={live_user.username: live_user},
+                live_usernames=[live_user.username],
             )
 
         self.assertEqual([request.pk for request in visible_requests], [live_user_request.pk])
