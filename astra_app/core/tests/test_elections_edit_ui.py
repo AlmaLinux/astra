@@ -8,7 +8,7 @@ from django.utils import timezone
 from post_office.models import EmailTemplate
 
 from core.elections_eligibility import CandidateValidationResult
-from core.freeipa.exceptions import FreeIPAMisconfiguredError
+from core.freeipa.exceptions import FreeIPAMisconfiguredError, FreeIPAUnavailableError
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -467,17 +467,19 @@ class ElectionEditSearchAndPreviewEdgeTests(_ElectionEditTestCase):
 
     def test_preview_shows_the_managers_own_details_when_the_electorate_cannot_be_checked(self) -> None:
         self._login_as_manager()
-        election = self._draft(eligible_group_cn="gone-group")
+        election = self._draft()
         self._member_since_2020(target_username="alice")
         alice = make_freeipa_user("alice", email="alice@example.com")
+        data = {"preview_username": "alice", "subject": "{{ email }}", "html_content": "", "text_content": ""}
+        url = reverse("api-election-email-render-preview", args=[election.id])
 
         with patch_freeipa_users(make_freeipa_user("admin", email="admin@example.com"), alice):
-            response = self.client.post(
-                reverse("api-election-email-render-preview", args=[election.id]),
-                {"preview_username": "alice", "subject": "{{ email }}", "html_content": "", "text_content": ""},
-            )
+            checked = self.client.post(url, data)
+            # The group typed in the editor decides, although it is not saved yet.
+            unchecked = self.client.post(url, {**data, "eligible_group_cn": "gone-group"})
 
-        self.assertEqual(response.json()["subject"], "admin@example.com")
+        self.assertEqual(checked.json()["subject"], "alice@example.com")
+        self.assertEqual(unchecked.json()["subject"], "admin@example.com")
 
 
 class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
@@ -989,6 +991,44 @@ class ElectionCommitteeDisqualificationDraftTests(_ElectionEditTestCase):
         self.assertTrue(payload["error"])
         self.assertEqual(payload["errors"]["eligible_group_cn"], ["Unknown group."])
         self.assertFalse(Election.objects.exists())
+
+    def test_save_draft_during_an_outage_does_not_call_the_group_unknown(self) -> None:
+        self._login_as_manager()
+        down = FreeIPAUnavailableError("down")
+
+        with (
+            patch("core.forms_elections.get_freeipa_group_for_elections", side_effect=down),
+            patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=down),
+        ):
+            resp = self._save(0, _save_data(name="New draft", eligible_group_cn="voters"))
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["errors"]["eligible_group_cn"], ["FreeIPA is currently unavailable. Try again later."])
+        self.assertFalse(Election.objects.exists())
+
+    def test_save_draft_reports_a_malformed_email_field_and_saves_nothing(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(0, _save_data(name="New draft", email_template_id="first"))
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("email_template_id", resp.json()["errors"])
+        self.assertFalse(Election.objects.exists())
+
+    def test_save_draft_takes_a_malformed_organization_nominator_for_an_unknown_user(self) -> None:
+        self._login_as_manager()
+        row = {"id": "", "freeipa_username": "alice", "description": "", "url": ""}
+
+        for nominator in ("org:acme", "org:0"):
+            with self.subTest(nominator=nominator):
+                resp = self._save(0, _save_data(name="New draft", candidates=[{**row, "nominated_by": nominator}]))
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(
+                    resp.json()["candidate_errors"][0]["nominated_by"],
+                    ["Selected nominator is not eligible for this election."],
+                )
+                self.assertFalse(Election.objects.exists())
 
     def test_save_draft_rejects_committee_member_candidate(self) -> None:
         self._login_as_manager()
