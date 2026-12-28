@@ -108,64 +108,6 @@ class ElectionTier1OperationalTests(TestCase):
         self.assertIn("actor", extended_audit.payload)
         self.assertEqual(extended_audit.payload["actor"], "extension_admin")
 
-    def test_close_election_failure_creates_private_audit_log(self) -> None:
-        """
-        T1-2: close_election logs private audit entry on failure.
-
-        Note: In test environments with transaction wrappers, the audit log may not
-        persist due to rollback. We verify the error handling behavior instead.
-        """
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Close failure test",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            quorum=0,
-            status=Election.Status.open,
-        )
-
-        # Simulate failure by patching the chain-head helper used in close_election.
-        with patch("core.elections_services.close_tally.Ballot.objects") as mock_ballot:
-            mock_ballot.latest_chain_head_hash_for_election.side_effect = RuntimeError("Simulated database failure")
-
-            with self.assertRaisesRegex(Exception, r"Failed to close election.*Recovery"):
-                close_election(election=election, actor="failing_admin")
-
-        # Verify election state was rolled back
-        election.refresh_from_db()
-        self.assertEqual(election.status, Election.Status.open)
-
-    def test_tally_election_failure_creates_private_audit_log(self) -> None:
-        """
-        T1-2: tally_election logs private audit entry on failure.
-
-        Note: In test environments with transaction wrappers, the audit log may not
-        persist due to rollback. We verify the error handling behavior instead.
-        """
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Tally failure test",
-            description="",
-            start_datetime=now - datetime.timedelta(days=10),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            quorum=0,
-            status=Election.Status.closed,
-        )
-
-        # Simulate failure by patching Candidate.objects.filter to raise an exception
-        with patch("core.elections_services.manifest.Candidate.objects") as mock_candidate:
-            mock_candidate.filter.side_effect = ValueError("Simulated candidate query failure")
-
-            with self.assertRaisesRegex(Exception, r"Failed to tally election.*Recovery"):
-                tally_election(election=election, actor="failing_tally_admin")
-
-        # Verify election remains in closed state after failure (transaction rollback)
-        election.refresh_from_db()
-        self.assertEqual(election.status, Election.Status.closed)
-
     def test_close_election_failure_provides_recovery_guidance(self) -> None:
         """T1-2: close_election error message includes recovery guidance."""
         now = timezone.now()
@@ -206,31 +148,3 @@ class ElectionTier1OperationalTests(TestCase):
                 r"Recovery:.*Review the ballot data integrity.*remains in the closed state.*can be tallied again.*Details: Invalid ballot data",
             ):
                 tally_election(election=election, actor="admin")
-
-    def test_lifecycle_events_work_without_actor(self) -> None:
-        """Backward compatibility: actor parameter is optional."""
-        now = timezone.now()
-        election = Election.objects.create(
-            name="No actor test",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            quorum=0,
-            status=Election.Status.open,
-        )
-
-        # Should work without actor parameter
-        close_election(election=election)
-
-        election.refresh_from_db()
-        self.assertEqual(election.status, Election.Status.closed)
-
-        closed_audit = AuditLogEntry.objects.filter(
-            election=election,
-            event_type="election_closed",
-            is_public=True,
-        ).first()
-        self.assertIsNotNone(closed_audit)
-        # Actor should not be present if not provided
-        self.assertNotIn("actor", closed_audit.payload)

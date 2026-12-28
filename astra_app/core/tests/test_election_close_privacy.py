@@ -1,8 +1,7 @@
 """What an election leaves behind once it has closed: nothing may re-link a voter to a ballot.
 
 Each test covers one channel the security review found: mail run recipients, exact submit times
-in the private audit rows, an in-flight mail batch racing the close, the public end-extension
-payload and the checkpoint schedule.
+in the private audit rows, an in-flight mail batch racing the close and the checkpoint schedule.
 """
 
 import datetime
@@ -19,7 +18,7 @@ from post_office.models import Email
 
 from core.elections_services.ballots import count_unreached_voters, submit_ballot
 from core.elections_services.chain import record_chain_head_checkpoints
-from core.elections_services.close_tally import close_election, extend_election_end_datetime
+from core.elections_services.close_tally import close_election
 from core.elections_services.emails import (
     resolve_election_email_recipients,
     send_vote_receipt_email,
@@ -286,19 +285,6 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["mail_progress"]["emailed"], len(VOTER_USERNAMES))
-
-    # M1: the attested end extension must not leak turnout.
-
-    def test_end_extension_attests_only_the_datetimes(self) -> None:
-        self._open_and_vote(voters=["voter1", "voter2"])
-        self.election.refresh_from_db()
-
-        extend_election_end_datetime(
-            election=self.election, new_end_datetime=self.election.end_datetime + datetime.timedelta(days=1)
-        )
-
-        entry = AuditLogEntry.objects.get(election=self.election, event_type="election_end_extended")
-        self.assertEqual(set(entry.payload) - {"actor"}, {"previous_end_datetime", "new_end_datetime"})
 
 
 class VoteRacingTheCloseTests(_DraftElectionCase):

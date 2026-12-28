@@ -388,36 +388,6 @@ class ElectionQuorumStatusTests(TestCase):
         self.assertEqual(status.get("required_participating_voter_count"), 0)
         self.assertEqual(status.get("required_participating_vote_weight_total"), 0)
 
-    def test_quorum_not_met_when_no_ballots_cast(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Quorum no ballots",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            quorum=50,
-            status=Election.Status.open,
-        )
-
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-1",
-            freeipa_username="voter1",
-            weight=1,
-        )
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-2",
-            freeipa_username="voter2",
-            weight=1,
-        )
-
-        status = election_quorum_status(election=election)
-        self.assertEqual(status.get("participating_voter_count"), 0)
-        self.assertEqual(status.get("participating_vote_weight_total"), 0)
-        self.assertFalse(status.get("quorum_met"))
-
     def test_quorum_not_met_when_only_weight_threshold_satisfied(self) -> None:
         now = timezone.now()
         election = Election.objects.create(

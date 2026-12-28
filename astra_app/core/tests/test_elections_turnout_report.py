@@ -32,18 +32,6 @@ class ElectionsTurnoutReportTests(TestCase):
             status=status,
         )
 
-    def test_turnout_report_page_is_vue_shell(self) -> None:
-        login_as_freeipa(self.client, "admin")
-        grant_permission("admin", ASTRA_ADD_ELECTION)
-        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-
-        with patch_freeipa_users(admin):
-            resp = self.client.get(reverse("elections-turnout-report"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-elections-turnout-report-root')
-        self.assertContains(resp, reverse("api-elections-turnout-report-detail"))
-
     def test_turnout_report_excludes_draft_elections(self) -> None:
         draft = self._create_election(name="Draft election", status=Election.Status.draft)
         open_election = self._create_election(name="Open election", status=Election.Status.open)

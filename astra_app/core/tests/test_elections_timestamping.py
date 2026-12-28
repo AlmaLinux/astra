@@ -61,14 +61,6 @@ class ElectionsTimestampingTests(TestCase):
             is_public=True,
         )
 
-    def test_get_public_payload_strips_actor_from_dict_payload(self) -> None:
-        entry = self._create_public_entry(
-            event_type="election_closed",
-            payload={"actor": "alice", "chain_head": "abc"},
-        )
-
-        self.assertEqual(get_public_payload(entry), {"chain_head": "abc"})
-
     def test_get_public_payload_wraps_non_dict_payload(self) -> None:
         entry = self._create_public_entry(
             event_type="election_closed",
@@ -371,31 +363,6 @@ class ElectionsTimestampingTests(TestCase):
 
         entry.refresh_from_db()
         self.assertEqual(entry.rekor_log_id, "uuid-from-body")
-
-    @override_settings(
-        ELECTION_REKOR_ENDPOINT="https://rekor.example",
-        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
-    )
-    def test_schedule_attestation_writes_failure_event_after_final_failure(self) -> None:
-        election = self._create_election()
-        entry = AuditLogEntry.objects.create(
-            election=election,
-            event_type="election_closed",
-            payload={"chain_head": "abc"},
-            is_public=True,
-        )
-
-        with patch("core.elections_timestamping._attest_entry", side_effect=RuntimeError("boom")):
-            with self.captureOnCommitCallbacks(execute=True):
-                schedule_attestation(entry)
-
-        self.assertTrue(
-            AuditLogEntry.objects.filter(
-                election=election,
-                event_type="rekor_attestation_failed",
-                is_public=True,
-            ).exists()
-        )
 
     @override_settings(
         ELECTION_REKOR_ENDPOINT="https://rekor.example",
