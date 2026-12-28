@@ -5,8 +5,13 @@ import importlib.util
 import io
 import json
 import random
+import re
 import shutil
 import subprocess
+import tempfile
+import urllib.request
+import urllib.response
+from email.message import Message
 from collections.abc import Callable
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
@@ -36,6 +41,27 @@ def _load_script_module(*, name: str, path: Path) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def run_as_script(filename: str, **inputs: object) -> tuple[int | str | None, str]:
+    """Run a published script as a voter does: values typed into its input block, then ``python <script>``.
+
+    Returns the exit code (or the message it exited with) and what it printed. The values replace the
+    block's closing comment, so the script's own lines keep their numbers.
+    """
+    path = _STATIC_DIR / filename
+    end_of_input = "# ===== END OF USER INPUT ====="
+    source = path.read_text(encoding="utf-8")
+    if end_of_input not in source:
+        raise AssertionError(f"{filename} has no user input block")
+    typed = "; ".join(f"{name} = {value!r}" for name, value in inputs.items())
+    out = io.StringIO()
+    with redirect_stdout(out):
+        try:
+            exec(compile(source.replace(end_of_input, typed, 1), str(path), "exec"), {"__name__": "__main__"})
+        except SystemExit as exc:
+            return exc.code, out.getvalue()
+    raise AssertionError(f"{filename} ran without exiting")
 
 
 _CHAINED_EVENT_TYPES = frozenset(
@@ -448,6 +474,7 @@ class AuditScriptTests(SimpleTestCase):
             f"https://{_HOST}/api/v1/log/entries/%2e%2e/x",
             f"https://{_HOST}/api/v1/log/entries/uuid-1?a=b",
             f"https://{_HOST}\\@evil.example/api/v1/log/entries/uuid-1",
+            f"https://{_HOST}:http/api/v1/log/entries/uuid-1",
         ):
             published = Published(signer=self.signer)
             published.event("election_started")["timestamping"]["rekor_entry_url"] = url
@@ -650,6 +677,175 @@ class AuditScriptTests(SimpleTestCase):
         self.published.event("election_closed")["timestamping"]["rekor_entry_url"] = ""
         status, _out, _fetch = self._verify()
         self.assertEqual(status, "invalid")
+
+    def _assert_only_failure(self, status: str, out: str, reason: str) -> None:
+        self.assertEqual(status, "invalid", out)
+        self.assertIn(reason, out)
+        self.assertIn("INVALID: 1 check(s) failed", out)
+
+    def test_a_start_signed_days_after_it_happened_is_invalid(self) -> None:
+        # The time moves in the payload: a later logging time would also put the start after the close.
+        start = self.published.event("election_started")
+        signed = datetime.fromisoformat(start["timestamping"]["rekor_integrated_time"])
+        start["payload"]["transitioned_at"] = (signed - timedelta(days=2)).isoformat()
+        self.published.restamp("election_started")
+
+        status, out, _fetch = self._verify()
+
+        self._assert_only_failure(status, out, "election_started: signed 2 days, 0:00:00 after its transitioned_at")
+
+    def test_a_log_without_the_close_is_invalid(self) -> None:
+        published = Published(signer=self.signer)
+        published.audit["audit_log"].remove(published.event("election_closed"))
+
+        status, out, _fetch = self._verify(published.audit)
+
+        self._assert_only_failure(status, out, "no attested election_closed event")
+
+    def test_a_rekor_entry_of_another_kind_is_invalid(self) -> None:
+        def _other_kind(url: str) -> Any:
+            event = next(e for e in self.published.audit["audit_log"] if e["timestamping"]["rekor_entry_url"] == url)
+            ((log_id, entry),) = _rekor_response_for(event, self.signer).items()
+            body = json.loads(base64.b64decode(entry["body"])) | {"kind": "rekord"}
+            return {log_id: entry | {"body": base64.b64encode(json.dumps(body).encode()).decode()}}
+
+        status, out, _fetch = self._verify(responses=_other_kind)
+
+        self.assertEqual(status, "invalid")
+        self.assertIn("unexpected Rekor entry kind 'rekord'", out)
+
+    def test_a_checkpoint_without_a_chain_head_is_invalid(self) -> None:
+        published = self._checkpointed()
+        published.event("chain_head_checkpoint")["payload"]["chain_head"] = "not a hash"
+        published.restamp("chain_head_checkpoint")
+
+        status, out, _fetch = self._verify(published.audit)
+
+        self._assert_only_failure(status, out, "chain_head_checkpoint has no valid chain_head")
+
+    def test_malformed_exports_are_invalid_and_say_why(self) -> None:
+        def unreadable_key(audit: dict[str, Any]) -> None:
+            audit["audit_log"][0]["payload"]["rekor_signer_public_key"] = "not a key"
+            _relink(audit["audit_log"])
+
+        def start_without_fields(audit: dict[str, Any]) -> None:
+            audit["audit_log"][0]["payload"] = "started"
+            _relink(audit["audit_log"])
+
+        for reason, damage in (
+            ("the attested payload has no usable transitioned_at", start_without_fields),
+            ("no audit_log list", lambda audit: audit.update(audit_log={})),
+            ("audit_log holds a non-object event", lambda audit: audit["audit_log"].append("an event")),
+            ("unreadable signer key (not a PEM public key)", unreadable_key),
+            (
+                "unknown canonical_message_version 3",
+                lambda audit: audit["audit_log"][1]["timestamping"].update(canonical_message_version=3),
+            ),
+            (
+                "election_closed: the export has no usable rekor_integrated_time",
+                lambda audit: audit["audit_log"][1]["timestamping"].update(rekor_integrated_time=None),
+            ),
+        ):
+            with self.subTest(reason):
+                published = Published(signer=self.signer)
+                damage(published.audit)
+
+                status, out, _fetch = self._verify(published.audit)
+
+                self.assertEqual(status, "invalid", out)
+                self.assertIn(reason, out)
+
+    def test_an_offline_check_does_not_need_the_logging_time(self) -> None:
+        self.published.event("election_closed")["timestamping"]["rekor_integrated_time"] = None
+
+        status, out, _fetch = self._verify(online=False)
+
+        self.assertEqual(status, "untrusted_local_only", out)
+
+    def test_version_2_digests_cannot_be_checked_without_the_election_id(self) -> None:
+        # Version 1 messages carry no id, so nothing else misses it.
+        legacy = Published(version=1, signer=self.signer)
+        for event in legacy.audit["audit_log"]:
+            event["timestamping"]["canonical_message_version"] = 1
+            event["timestamping"]["message_digest_hex"] = hashlib.sha256(
+                json.dumps(
+                    {"event_type": event["event_type"], "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
+                ).encode()
+            ).hexdigest()
+        legacy.audit["election"] = {}
+
+        status, out, _fetch = self._verify(legacy.audit)
+
+        self._assert_only_failure(status, out, "no election id")
+
+    def test_events_nobody_signs_stay_out_of_the_attestation_chain(self) -> None:
+        # A real export holds one such row for every tally round, between the signed entries.
+        self.published.audit["audit_log"].insert(1, {"event_type": "tally_round", "payload": {"round": 1}})
+
+        status, out, _fetch = self._verify()
+
+        self.assertEqual(status, "valid", out)
+
+    def test_an_election_whose_start_commits_no_signer_key_is_held_to_the_pinned_key(self) -> None:
+        published = Published()
+
+        self.assertEqual(self._verify(published.audit)[0], "valid")
+        self.assertEqual(self._verify(published.audit, trusted=(_Signer().fingerprint,))[0], "invalid")
+
+    def test_the_rekor_fetch_follows_no_redirect(self) -> None:
+        requested: list[str] = []
+        redirect = False
+
+        def _https_open(_handler: object, request: urllib.request.Request) -> urllib.response.addinfourl:
+            requested.append(request.full_url)
+            headers = Message()
+            if redirect:
+                headers["Location"] = "https://evil.example/entry"
+                body, status = b"", 302
+            else:
+                event = next(
+                    e for e in self.published.audit["audit_log"] if e["timestamping"]["rekor_entry_url"] == request.full_url
+                )
+                body, status = json.dumps(_rekor_response_for(event, self.signer)).encode(), 200
+            response = urllib.response.addinfourl(io.BytesIO(body), headers, request.full_url, status)
+            response.msg = "answer"
+            return response
+
+        def _run() -> tuple[str, str]:
+            out = io.StringIO()
+            with redirect_stdout(out), patch.object(urllib.request.HTTPSHandler, "https_open", _https_open):
+                status = self.module.verify_audit_log(
+                    audit_data=self.published.audit,
+                    verify_online=True,
+                    trusted_signers=(self.signer.fingerprint,),
+                    allowed_hosts=(_HOST,),
+                )
+            return status, out.getvalue()
+
+        status, out = _run()
+        self.assertEqual(status, "valid", out)
+
+        requested.clear()
+        redirect = True
+        status, out = _run()
+
+        self.assertEqual(status, "invalid", out)
+        self.assertIn("HTTP Error 302", out)
+        self.assertEqual({url.split("/")[2] for url in requested}, {_HOST})
+
+    def test_the_script_reads_the_download_next_to_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = Path(tmp, "public-audit.json")
+            inputs: dict[str, object] = {"audit_file": str(audit), "verify_rekor_online": False}
+
+            # No signer key committed: the script's own pinned key is not the one these entries use.
+            audit.write_text(json.dumps(Published().audit))
+            code, out = run_as_script("verify-audit-log.py", **inputs)
+            self.assertEqual(code, 4, out)
+
+            audit.write_text("[]")
+            code, _out = run_as_script("verify-audit-log.py", **inputs)
+            self.assertEqual(code, "public-audit.json must contain a JSON object")
 
     @skipUnless(shutil.which("openssl"), "openssl is not installed")
     def test_fingerprint_matches_what_openssl_computes_for_a_generated_key(self) -> None:
@@ -891,8 +1087,14 @@ class ChainScriptTests(SimpleTestCase):
         self.assertEqual(self._verify()[0], 1)
 
     def test_a_ranking_id_outside_the_manifest_fails(self) -> None:
+        # Rechained and republished, so that only the manifest can tell the id is not a candidate's.
         self.published.ballots[1]["ranking_candidate_ids"] = [99]
-        self.assertEqual(self._verify()[0], 1)
+        self._republished(self.published)
+
+        code, out = self._verify()
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("not in the attested manifest: [99]", out)
 
     # M2: what the chain may hold is bounded by the manifest.
 
@@ -1063,6 +1265,192 @@ class ChainScriptTests(SimpleTestCase):
             self.assertIn(field, out)
 
 
+    # What a forger can rewrite and re-derive: each of these is refused by one check, for the printed reason.
+
+    def _audit_only(self, published: Published, **kwargs: Any) -> tuple[int, str]:
+        """An auditor's run: no receipt of their own."""
+        return self._verify(
+            published,
+            ballot_receipt_code="",
+            previous_ledger_hash="",
+            my_current_ledger_hash="",
+            my_ranking="",
+            my_weight=None,
+            **kwargs,
+        )
+
+    def _assert_only_failure(self, code: int, out: str, reason: str) -> None:
+        self.assertEqual(code, 1, out)
+        self.assertIn(reason, out)
+        self.assertIn("FAILED: 1 check(s) failed", out)
+
+    def test_a_row_replacing_a_receipt_that_is_not_in_the_export_fails(self) -> None:
+        published = Published(checkpoint_after=0)
+        published.ballots[1]["supersedes"] = "ab" * 32
+        self._republished(published)
+
+        self._assert_only_failure(*self._audit_only(published), "replaces a receipt that is not in the export")
+
+    def test_a_row_without_integer_ranking_ids_and_weight_fails(self) -> None:
+        # The count limits add up integers only, so a weight written as a string would escape them.
+        for field, value in (("weight", "50"), ("ranking_candidate_ids", [True])):
+            with self.subTest(field=field):
+                published = Published(checkpoint_after=0)
+                published.ballots[1][field] = value
+                self._republished(published)
+
+                self._assert_only_failure(
+                    *self._audit_only(published), "no integer ranking_candidate_ids and weight"
+                )
+
+    def test_a_row_without_a_receipt_fails(self) -> None:
+        published = Published(checkpoint_after=0)
+        published.ballots[2]["ballot_hash"] = ""
+        self._republished(published)
+
+        self._assert_only_failure(*self._audit_only(published), "ballot row missing ballot_hash")
+
+    def test_broken_chain_links_are_named(self) -> None:
+        def stray(published: Published, previous: str) -> dict[str, Any]:
+            row = {**published.ballots[0], "ballot_hash": "ab" * 32, "previous_chain_hash": previous}
+            row["chain_hash"] = published.next_chain_hash(
+                previous=previous,
+                ballot_hash=row["ballot_hash"],
+                ranking_ids=row["ranking_candidate_ids"],
+                weight=row["weight"],
+                supersedes="",
+            )
+            return row
+
+        for reason, damage in (
+            # Nothing else looks at a row the walk from the genesis hash never reaches.
+            ("not all ballots are reachable", lambda p: p.ballots.append(stray(p, "9" * 64))),
+            ("missing previous_chain_hash", lambda p: p.ballots.append(stray(p, ""))),
+            ("fork detected", lambda p: p.ballots.append(stray(p, p.ballots[0]["previous_chain_hash"]))),
+            ("missing genesis linkage", lambda p: p.ballots[0].update(previous_chain_hash="9" * 64)),
+            ("missing chain_hash", lambda p: p.ballots[1].update(chain_hash="")),
+            ("ballots must be a list of objects", lambda p: p.ballots.append("a row")),
+        ):
+            with self.subTest(reason):
+                published = Published(checkpoint_after=0)
+                damage(published)
+
+                code, out = self._audit_only(published)
+
+                self.assertEqual(code, 1, out)
+                self.assertIn(reason, out)
+
+    def test_an_export_with_its_last_ballot_removed_fails(self) -> None:
+        # Both files still publish the head of the whole chain; only walking the rows shows one is gone.
+        self.published.ballots.pop()
+
+        self._assert_only_failure(*self._audit_only(self.published), "chain head mismatch")
+
+    def test_an_export_without_a_genesis_hash_or_head_fails_even_with_no_audit_file(self) -> None:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.module.verify_chain(
+                export={"election_id": ELECTION_ID, "chain_version": 2, "ballots": []},
+                audit_data=None,
+                election_id=ELECTION_ID,
+                ballot_receipt_code="",
+                previous_ledger_hash="",
+                final_chain_head="",
+                my_current_ledger_hash="",
+                my_ranking="",
+                my_weight=None,
+            )
+
+        self._assert_only_failure(code, out.getvalue(), "no genesis_hash or chain_head")
+
+    def test_a_version_1_export_with_a_wrong_genesis_hash_fails_even_with_no_audit_file(self) -> None:
+        published = Published(version=1)
+        published.genesis = published.export["genesis_hash"] = "9" * 64
+        published.rechain()
+        published.export["ballots"] = published.ballots
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.module.verify_chain(
+                export=published.export,
+                audit_data=None,
+                election_id=ELECTION_ID,
+                ballot_receipt_code="",
+                previous_ledger_hash="",
+                final_chain_head="",
+                my_current_ledger_hash="",
+                my_ranking="",
+                my_weight=None,
+            )
+
+        self._assert_only_failure(code, out.getvalue(), "not the original election genesis for a version 1 chain")
+
+    def test_an_original_genesis_election_cannot_be_published_as_chain_version_2(self) -> None:
+        # Version 2 rows chained from the old genesis, with no manifest to hold them against.
+        published = Published(version=1)
+        published.version = 2
+        for row in published.ballots:
+            row["supersedes"] = ""
+        published.audit["chain_version"] = published.export["chain_version"] = 2
+        self._republished(published)
+
+        self._assert_only_failure(
+            *self._audit_only(published), "the chain is not the original election genesis"
+        )
+
+    def test_two_attested_starts_fail(self) -> None:
+        log = self.published.audit["audit_log"]
+        log.insert(1, copy.deepcopy(log[0]))
+
+        code, out = self._audit_only(self.published)
+
+        self._assert_only_failure(code, out, "has 2 election_started events")
+
+    def test_a_manifest_that_cannot_bound_the_chain_fails(self) -> None:
+        for reason, published in (
+            ("the manifest belongs to another election", Published(manifest={"election_id": ELECTION_ID + 1})),
+            ("no integer credential_count", Published(manifest={"credential_count": "3"})),
+            ("no integer eligible_weight_total", Published(manifest={"eligible_weight_total": None})),
+        ):
+            with self.subTest(reason):
+                self._assert_only_failure(*self._audit_only(published), reason)
+
+        published = Published()
+        published.event("election_started")["payload"]["config_manifest"] = ["not", "an", "object"]
+        published.restamp("election_started")
+        self._assert_only_failure(*self._audit_only(published), "config_manifest is not an object")
+
+    def test_a_tally_without_a_list_of_winners_fails(self) -> None:
+        for elected in (None, "1"):
+            with self.subTest(elected=elected):
+                published = self._tallied(elected)
+                published.audit["election"]["number_of_seats"] = 2
+
+                self._assert_only_failure(*self._audit_only(published), "tally_completed has no list of winners")
+
+    def test_the_script_reads_the_two_downloads_next_to_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ballots, audit = Path(tmp, "public-ballots.json"), Path(tmp, "public-audit.json")
+            ballots.write_text(json.dumps(self.published.export))
+            audit.write_text(json.dumps(self.published.audit))
+            inputs: dict[str, object] = {
+                "election_id": ELECTION_ID,
+                "ballots_file": str(ballots),
+                "audit_file": str(audit),
+            }
+
+            code, out = run_as_script("verify-ballot-chain.py", **inputs)
+            self.assertEqual(code, 0, out)
+
+            code, out = run_as_script("verify-ballot-chain.py", **inputs | {"audit_file": f"{tmp}/absent.json"})
+            self.assertEqual(code, 4, out)
+            self.assertIn("no public-audit.json", out)
+
+            for path, content in ((audit, []), (ballots, [])):
+                path.write_text(json.dumps(content))
+                code, _out = run_as_script("verify-ballot-chain.py", **inputs)
+                self.assertEqual(code, f"{path.name} must contain a JSON object")
+
+
 class HashScriptTests(SimpleTestCase):
     def setUp(self) -> None:
         self.module = _load_script_module(name="verify_ballot_hash", path=_STATIC_DIR / "verify-ballot-hash.py")
@@ -1081,3 +1469,52 @@ class HashScriptTests(SimpleTestCase):
         with self.assertRaises(SystemExit) as raised:
             self.module.ranking_ids(ranking="alice,mallory", candidate_ids_by_username={"alice": 1})
         self.assertIn("mallory", str(raised.exception))
+
+    def _receipt(self, **typed: Any) -> tuple[int | str | None, str]:
+        """Run the script with a receipt whose hash is that of the typed details, unless a hash is given."""
+        inputs: dict[str, Any] = {
+            "election_id": ELECTION_ID,
+            "voting_credential": "cred-1",
+            "candidate_ids_by_username": {"alice": 1, "bob": 2},
+            "ranking": "bob,alice",
+            "weight": 2,
+            "submission_nonce": "n" * 32,
+        } | typed
+        inputs.setdefault(
+            "expected_ballot_hash",
+            Ballot.compute_hash(
+                election_id=inputs["election_id"],
+                credential_public_id=inputs["voting_credential"],
+                ranking=[inputs["candidate_ids_by_username"][name] for name in inputs["ranking"].split(",")],
+                weight=inputs["weight"],
+                nonce=inputs["submission_nonce"],
+            ),
+        )
+        return run_as_script("verify-ballot-hash.py", **inputs)
+
+    def test_a_receipt_matches_only_the_details_it_was_made_from(self) -> None:
+        code, out = self._receipt()
+        self.assertEqual(code, 0, out)
+        self.assertIn("MATCH: Hash verified", out)
+        receipt_hash = re.search(r"Computed hash:\s+(\w+)", out)
+        assert receipt_hash is not None
+
+        code, out = self._receipt(weight=3, expected_ballot_hash=receipt_hash.group(1))
+        self.assertEqual(code, 2, out)
+        self.assertIn("MISMATCH", out)
+
+    def test_details_no_receipt_can_have_are_refused_even_when_their_hash_matches(self) -> None:
+        for message, typed in (
+            ("election_id must be a positive integer", {"election_id": 0}),
+            ("voting_credential must be set", {"voting_credential": " "}),
+            ("ranking must be a list of candidate IDs", {"candidate_ids_by_username": {"alice": "1", "bob": "2"}}),
+            ("weight must be a positive integer", {"weight": 0}),
+            ("submission_nonce must be set", {"submission_nonce": ""}),
+            ("expected_ballot_hash must be 64 characters", {"expected_ballot_hash": "ab" * 31}),
+            ("expected_ballot_hash must be hex", {"expected_ballot_hash": "g" * 64}),
+            ("expected_ballot_hash must be lowercase", {"expected_ballot_hash": "AB" * 32}),
+        ):
+            with self.subTest(message):
+                code, _out = self._receipt(**typed)
+                self.assertIsInstance(code, str)
+                self.assertIn(message, str(code))
