@@ -439,10 +439,7 @@ def schedule_attestation(entry: AuditLogEntry) -> None:
         attempt_attestation(entry)
 
     try:
-        if transaction.get_connection().in_atomic_block:
-            transaction.on_commit(_on_commit)
-        else:
-            _on_commit()
+        transaction.on_commit(_on_commit)
     except Exception:
         logger.exception(
             "Rekor attestation scheduling failed for audit entry id=%s",

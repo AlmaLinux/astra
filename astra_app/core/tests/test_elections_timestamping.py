@@ -247,7 +247,7 @@ class ElectionsTimestampingTests(TestCase):
 
         with (
             patch(
-                "core.elections_timestamping.transaction.get_connection",
+                "core.elections_timestamping.transaction.on_commit",
                 side_effect=RuntimeError("connection state unavailable"),
             ),
             patch("core.elections_timestamping.logger.exception") as logger_exception,
