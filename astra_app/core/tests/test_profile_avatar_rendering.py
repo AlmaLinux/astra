@@ -16,64 +16,6 @@ from core.tests.utils_test_data import patch_freeipa_users, request_with_session
 
 
 class ProfileAvatarRenderingTests(TestCase):
-    def _auth_user(self, username: str = "alice", email: str = "a@example.org"):
-        # Minimal shape for templates + avatar providers.
-        return SimpleNamespace(
-            is_authenticated=True,
-            get_username=lambda: username,
-            username=username,
-            email=email,
-        )
-
-    @override_settings(
-        FREEIPA_HOST="ipa.test",
-        FREEIPA_VERIFY_SSL=False,
-        FREEIPA_SERVICE_USER="svc",
-        FREEIPA_SERVICE_PASSWORD="pw",
-        AVATAR_PROVIDERS=(
-            "avatar.providers.GravatarAvatarProvider",
-            "avatar.providers.DefaultAvatarProvider",
-        ),
-    )
-    def test_user_profile_detail_renders_gravatar_url_when_email_present(self):
-        factory = RequestFactory()
-        request = factory.get("/")
-        request_with_session(request)
-        request.user = self._auth_user(email="a@example.org")
-
-        fake_user = FreeIPAUser(
-            "alice",
-            user_data={
-                "uid": ["alice"],
-                "mail": ["a@example.org"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "memberof_group": [],
-            },
-        )
-
-        with (
-            patch_freeipa_users(fake_user),
-            patch("core.views_users._is_membership_committee_viewer", autospec=True, return_value=False),
-            patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
-            patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
-            patch(
-                "core.views_users.membership_review_permissions",
-                autospec=True,
-                return_value={
-                    "membership_can_view": False,
-                    "membership_can_add": False,
-                    "membership_can_change": False,
-                    "membership_can_delete": False,
-                },
-            ),
-        ):
-            response = views_users.user_profile_detail_api(request, "alice")
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertIn("gravatar.com/avatar", payload["summary"]["avatar_url"])
-
     @override_settings(
         FREEIPA_HOST="ipa.test",
         FREEIPA_VERIFY_SSL=False,

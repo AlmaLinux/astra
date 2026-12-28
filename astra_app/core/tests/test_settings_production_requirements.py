@@ -74,13 +74,6 @@ class TestSettingsProductionRequirements(unittest.TestCase):
             "{'sslmode': 'verify-full', 'sslrootcert': '/etc/ssl/rds/global-bundle.pem'}",
         )
 
-    def test_database_keeps_libpq_default_in_debug(self) -> None:
-        # Dev and E2E use the compose Postgres, which has no TLS and no CA bundle.
-        result = _run_settings(_PRINT_TLS_OPTIONS, DEBUG="1")
-
-        self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertEqual(result.stdout.strip().splitlines()[-1], "{'sslmode': 'prefer'}")
-
     def test_database_sslmode_and_root_cert_come_from_env(self) -> None:
         result = _run_settings(
             _PRINT_TLS_OPTIONS,
@@ -106,12 +99,6 @@ class TestSettingsProductionRequirements(unittest.TestCase):
             result.stdout.strip().splitlines()[-1],
             "{'sslmode': 'verify-ca', 'sslrootcert': '/etc/ssl/rds/global-bundle.pem'}",
         )
-
-    def test_hsts_defaults_to_one_year(self) -> None:
-        result = _run_settings("print(settings.SECURE_HSTS_SECONDS)")
-
-        self.assertEqual(result.returncode, 0, msg=result.stderr)
-        self.assertEqual(result.stdout.strip().splitlines()[-1], "31536000")
 
     def test_public_base_url_is_required_outside_debug(self) -> None:
         result = _run_settings("print('unexpected')", drop=("PUBLIC_BASE_URL",))

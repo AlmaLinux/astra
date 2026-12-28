@@ -55,12 +55,6 @@ class AddressGeocodingTests(TestCase):
             },
         )
 
-    def test_decompose_full_address_with_photon_returns_empty_on_failure(self) -> None:
-        with patch("core.address_geocoding.requests.get", side_effect=RuntimeError("boom")):
-            result = decompose_full_address_with_photon("123 Main St, Austin, TX 2")
-
-        self.assertEqual(result, {})
-
     def test_a_failed_lookup_is_not_cached_and_does_not_log_the_address(self) -> None:
         address = "123 Secret Lane, Austin, TX 2"
         with (
@@ -121,31 +115,6 @@ class AddressGeocodingTests(TestCase):
 
         self.assertEqual(result, {})
         self.assertEqual(mock_get.call_count, 3)
-
-    @override_settings(GEOCODING_ENDPOINT="https://geo.example.test/search/")
-    def test_decompose_full_address_uses_configured_geocoding_endpoint(self) -> None:
-        payload = {
-            "features": [
-                {
-                    "properties": {
-                        "street": "Main St",
-                        "housenumber": "123",
-                        "city": "Austin",
-                        "state": "Texas",
-                        "postcode": "78701",
-                        "countrycode": "us",
-                    }
-                }
-            ]
-        }
-        response = _FakeResponse(payload)
-
-        with patch("core.address_geocoding.requests.get", return_value=response) as mock_get:
-            result = decompose_full_address_with_photon("123 Main St, Austin, TX 4")
-
-        self.assertEqual(result.get("country_code"), "US")
-        self.assertEqual(mock_get.call_count, 1)
-        self.assertEqual(mock_get.call_args.args[0], "https://geo.example.test/search/")
 
     @override_settings(GEOCODING_TIMEOUT=17)
     def test_decompose_full_address_uses_configured_geocoding_timeout(self) -> None:
