@@ -89,6 +89,24 @@ class MembershipNotesReceiversTests(TestCase):
             f"alice set their country to {country_label_from_code('SY')}.",
         )
 
+    def test_a_country_that_did_not_change_or_was_removed_writes_no_note(self) -> None:
+        from core import membership_notes_receivers
+
+        membership_notes_receivers.connect_membership_notes_receivers()
+        MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+
+        for old_country, new_country in (("US", "US"), ("US", "")):
+            with self.subTest(old=old_country, new=new_country):
+                astra_signals.user_country_changed.send(
+                    sender=self.__class__,
+                    username="alice",
+                    old_country=old_country,
+                    new_country=new_country,
+                    actor="alice",
+                )
+
+                self.assertFalse(Note.objects.exists())
+
     def test_country_change_note_failure_logs_and_continues(self) -> None:
         from core import membership_notes_receivers
 

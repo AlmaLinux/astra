@@ -9,9 +9,9 @@ from django.test import TestCase, override_settings
 from core import signals as astra_signals
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.utils import _user_cache_key
-from core.membership_notes import CUSTOS
+from core.membership_notes import CUSTOS, add_note
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
-from core.tests.utils_test_data import ensure_membership_type
+from core.tests.utils_test_data import ensure_membership_type, make_freeipa_user, patch_freeipa_users
 
 
 @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["IR", "CU"])
@@ -162,6 +162,63 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
         self.assertTrue(
             any(record.getMessage() == "membership_request.note.error" for record in captured.records),
         )
+
+    def test_org_signal_still_checks_the_representative_when_the_first_note_cannot_be_saved(self) -> None:
+        request = self._create_org_request(representative="kinan", country_code="CU")
+        representative = make_freeipa_user("kinan")
+        representative._user_data[settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR] = ["IR"]
+        real_add_note = add_note
+
+        def fail_the_organization_note(**kwargs: object) -> Note:
+            if str(kwargs["content"]).startswith("This organization's declared"):
+                raise RuntimeError("note write failed")
+            return real_add_note(**kwargs)  # type: ignore[arg-type]
+
+        with (
+            patch_freeipa_users(representative),
+            patch("core.membership_notes_receivers.add_note", side_effect=fail_the_organization_note),
+            self.assertLogs("core.membership_notes_receivers", level="ERROR"),
+        ):
+            astra_signals.organization_membership_request_submitted.send(
+                sender=MembershipRequest,
+                membership_request=request,
+                actor="kinan",
+                organization_id=request.requested_organization_id,
+            )
+
+        self.assertEqual(
+            Note.objects.get().content,
+            "This organization's representative's declared country, Iran (IR), is on the list of embargoed countries.",
+        )
+
+    def test_org_signal_writes_nothing_when_the_applicant_cannot_be_found(self) -> None:
+        unknown_representative = self._create_org_request(representative="gone")
+        orphaned = self._create_org_request()
+        organization = orphaned.requested_organization
+        assert organization is not None
+        deleted_organization_id = organization.pk
+        organization.delete()
+        orphaned.refresh_from_db()
+        cases = (
+            (
+                "the representative is not in FreeIPA",
+                unknown_representative,
+                unknown_representative.requested_organization_id,
+            ),
+            ("the organization is deleted", orphaned, deleted_organization_id),
+            ("no organization is named", orphaned, None),
+        )
+
+        for case, request, organization_id in cases:
+            with self.subTest(case=case), patch_freeipa_users():
+                astra_signals.organization_membership_request_submitted.send(
+                    sender=MembershipRequest,
+                    membership_request=request,
+                    actor="alice",
+                    organization_id=organization_id,
+                )
+
+                self.assertFalse(Note.objects.exists())
 
     def test_org_signal_org_country_match_creates_org_note(self) -> None:
         request = self._create_org_request(representative="", country_code="CU")

@@ -3,6 +3,7 @@ from unittest.mock import patch
 import requests
 from django.test import TestCase
 
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.membership_notifications import _active_user_emails, admin_group_emails
 from core.membership_request_workflow import _build_membership_target
@@ -41,6 +42,19 @@ class FreeIPALookupFailureCallerTests(TestCase):
             patch("core.freeipa.group.FreeIPAGroup.get", side_effect=requests.exceptions.Timeout("read timed out")),
         ):
             self.assertEqual(admin_group_emails(), [])
+
+    def test_admin_group_emails_logs_a_group_in_which_nobody_has_an_address(self) -> None:
+        admins = FreeIPAGroup("admins", {"member_user": ["alice"]})
+
+        with (
+            self.settings(FREEIPA_ADMIN_GROUP="admins"),
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=admins),
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=_user("alice")),
+            self.assertLogs("core.membership_notifications", level="ERROR") as logs,
+        ):
+            self.assertEqual(admin_group_emails(), [])
+
+        self.assertIn("no_admin_recipients", logs.output[0])
 
     def test_membership_target_without_recipient_when_the_user_lookup_fails(self) -> None:
         membership_request = MembershipRequest(requested_username="alice")

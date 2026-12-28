@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.management import call_command
 from django.test import TestCase
+from post_office.models import Email
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -181,6 +182,55 @@ class MembershipCommitteePendingRequestsNotificationCommandTests(TestCase):
                 context__template_name=settings.MEMBERSHIP_COMMITTEE_PENDING_REQUESTS_EMAIL_TEMPLATE_NAME
             ).exists()
         )
+
+    def test_command_says_why_nobody_on_the_committee_can_be_told(self) -> None:
+        self._create_membership_type()
+        MembershipRequest.objects.create(requested_username="req1", membership_type_id="individual")
+        requester = FreeIPAUser("req1", {"uid": ["req1"], "memberof_group": []})
+        unreachable = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
+        committee = FreeIPAGroup(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, {"member_user": ["alice"]})
+        nobody = f"No email addresses found for any principals with {ASTRA_ADD_MEMBERSHIP}"
+        unloadable = (
+            "Unable to load FreeIPA group referenced by permission grant: "
+            f"{settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP}"
+        )
+        # (case, group lookup, options, warning, outcome)
+        cases = (
+            ("no address", {"return_value": committee}, [], nobody, "Skipped; no recipients resolved."),
+            ("unknown group", {"return_value": None}, [], unloadable, "Skipped; no recipients resolved."),
+            (
+                "lookup fails",
+                {"side_effect": RuntimeError("FreeIPA is down")},
+                ["--dry-run"],
+                unloadable,
+                "[dry-run] Would skip; no recipients resolved.",
+            ),
+            (
+                "no grant",
+                {"return_value": committee},
+                [],
+                f"No FreeIPA grants exist for permission: {ASTRA_ADD_MEMBERSHIP}",
+                "Skipped; no recipients resolved.",
+            ),
+        )
+
+        for case, lookup, options, warning, outcome in cases:
+            with self.subTest(case=case):
+                if case == "no grant":
+                    FreeIPAPermissionGrant.objects.filter(permission=ASTRA_ADD_MEMBERSHIP).delete()
+                with (
+                    patch("core.freeipa.group.FreeIPAGroup.get", **lookup),
+                    patch_freeipa_users(requester, unreachable),
+                    patch("core.freeipa.user.FreeIPAUser.all", return_value=[requester]),
+                    self.assertLogs("core.management.commands.membership_pending_requests", level="INFO") as logs,
+                ):
+                    call_command("membership_pending_requests", *options)
+
+                messages = [record.getMessage() for record in logs.records]
+                self.assertIn(warning, messages)
+                self.assertIn(outcome, messages)
+
+        self.assertFalse(Email.objects.exists())
 
     def test_command_sends_on_every_run(self) -> None:
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)

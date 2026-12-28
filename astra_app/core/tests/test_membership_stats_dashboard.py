@@ -366,6 +366,12 @@ class MembershipStatsDashboardTests(TestCase):
             requested_at=now - datetime.timedelta(days=5),
             decided_at=now - datetime.timedelta(days=3),
         )
+        # Imported history can carry a decision dated before its request; it is not a duration.
+        self._create_decided_membership_request(
+            username="backwards",
+            requested_at=now - datetime.timedelta(days=1),
+            decided_at=now - datetime.timedelta(days=9),
+        )
 
         login_as_freeipa(self.client, "reviewer")
         reviewer = self._reviewer_user()
@@ -375,6 +381,7 @@ class MembershipStatsDashboardTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         approval_metrics = resp.json()["summary"].get("approval_time")
+        self.assertEqual(approval_metrics["sample_size"], 2)
         self.assertEqual(approval_metrics["mean_hours"], 48)
         self.assertEqual(approval_metrics["median_hours"], 48)
         self.assertEqual(approval_metrics["p90_hours"], 48)
@@ -1381,6 +1388,76 @@ class MembershipStatsSplitApiTests(TestCase):
             ],
         )
         self.assertEqual(payload["period_bucket"], "month")
+
+    def test_active_memberships_over_time_counts_no_term_the_history_never_opened_or_closed_at_once(self) -> None:
+        frozen_now = datetime.datetime(2026, 2, 15, 12, 0, 0, tzinfo=datetime.UTC)
+        self._create_membership_type()
+        url = reverse("api-stats-membership-active-memberships-chart-detail")
+
+        def rows() -> list[tuple[str, int]]:
+            cache.clear()
+            with patch("django.utils.timezone.now", return_value=frozen_now), patch_freeipa_users(self._reviewer):
+                response = self.client.get(url, {"days": "all"})
+            chart = response.json()["charts"]["active_memberships_over_time"]
+            return [(row["period"], row["count"]) for row in chart]
+
+        self.assertEqual(rows(), [])
+
+        opened_at = datetime.datetime(2026, 1, 10, tzinfo=datetime.UTC)
+        far = datetime.datetime(2027, 1, 1, tzinfo=datetime.UTC)
+        self._create_membership_log_event(
+            username="never-approved", action=MembershipLog.Action.terminated, created_at=opened_at, expires_at=far
+        )
+        for action in (MembershipLog.Action.approved, MembershipLog.Action.terminated):
+            self._create_membership_log_event(
+                username="ended-at-once", action=action, created_at=opened_at, expires_at=far
+            )
+
+        self.assertEqual(rows(), [("2026-01", 0), ("2026-02", 0)])
+
+    def test_retention_counts_only_cohorts_a_year_old_and_keeps_a_long_term_as_retained(self) -> None:
+        cache.clear()
+        frozen_now = datetime.datetime(2026, 6, 15, 12, 0, 0, tzinfo=datetime.UTC)
+        self._create_membership_type()
+        far = datetime.datetime(2028, 1, 1, tzinfo=datetime.UTC)
+        for username, action, created_at in (
+            ("long-term", MembershipLog.Action.approved, datetime.datetime(2025, 1, 10, tzinfo=datetime.UTC)),
+            ("too-recent", MembershipLog.Action.approved, datetime.datetime(2025, 8, 1, tzinfo=datetime.UTC)),
+            ("only-ended", MembershipLog.Action.terminated, datetime.datetime(2025, 1, 10, tzinfo=datetime.UTC)),
+        ):
+            self._create_membership_log_event(username=username, action=action, created_at=created_at, expires_at=far)
+
+        with patch("django.utils.timezone.now", return_value=frozen_now), patch_freeipa_users(self._reviewer):
+            response = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
+
+        [row] = response.json()["charts"]["retention_cohorts_12m"]
+        self.assertEqual(
+            (row["cohort_month"], row["cohort_size"], row["retained"], row["lapsed_not_renewed"]),
+            ("2025-01", 1, 1, 0),
+        )
+
+    def test_a_member_missing_from_the_user_list_is_looked_up_for_the_nationality_chart(self) -> None:
+        cache.clear()
+        self._create_membership_type()
+        for username in ("unlisted", "gone"):
+            Membership.objects.create(
+                target_username=username,
+                membership_type_id="individual",
+                expires_at=timezone.now() + datetime.timedelta(days=30),
+            )
+        unlisted = FreeIPAUser(
+            "unlisted", {"uid": ["unlisted"], settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR: ["FR"]}
+        )
+
+        with (
+            patch_freeipa_users(self._reviewer, unlisted),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+        ):
+            response = self.client.get(reverse("api-stats-membership-composition-charts-detail"))
+
+        self.assertEqual(
+            response.json()["charts"]["nationality_active_members"], [{"country_code": "FR", "count": 1}]
+        )
 
     def test_active_memberships_over_time_detail_endpoint_does_not_leak_pre_window_activity_into_first_bounded_period(self) -> None:
         frozen_now = datetime.datetime(2026, 2, 15, 12, 0, 0, tzinfo=datetime.UTC)
