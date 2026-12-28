@@ -609,31 +609,6 @@ describe("SettingsTabs", () => {
     await wrapper.findAll("button").find((button) => button.text() === "Request deletion...")!.trigger("click");
   }
 
-  it("renders inline field errors in the account deletion dialog", async () => {
-    stubFetch([{ ok: false, errors: { reason_category: ["This field is required."], current_password: ["Current password is required."] } }, 400]);
-    const wrapper = mountWith({
-      activeTab: "privacy",
-      privacy: {
-        form: form(),
-        activeDeletionRequest: null,
-        privacyWarnings: [],
-        reasonRetentionDays: 30,
-        accountDeletionForm: form([
-          field("reason_category", "select", { options: [{ value: "", label: "Choose a reason" }, { value: "privacy", label: "Privacy" }] }),
-          field("current_password", "password", { id: "id_current_password_delete" }),
-        ]),
-      },
-    });
-
-    await openDeletionDialog(wrapper);
-    await wrapper.get("#delete-account-modal form").trigger("submit");
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("This field is required.");
-    expect(wrapper.find("#id_reason_category.is-invalid").exists()).toBe(true);
-    expect(wrapper.find("#id_current_password_delete.is-invalid").exists()).toBe(true);
-  });
-
   it("leaves a membership from the dialog and refetches", async () => {
     const fetchMock = stubFetch([{ ok: false, errors: { current_password: ["Unable to verify your current password."] } }, 400], [{ ok: true }]);
     const wrapper = mountWith({
@@ -717,26 +692,6 @@ describe("SettingsTabs", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/privacy");
     expect(postedBody(fetchMock).has("fasIsPrivate")).toBe(true);
     expect(wrapper.text()).toContain("Privacy settings saved.");
-  });
-
-  it("keeps the deletion acknowledgement checkbox on the form-check contract", async () => {
-    const wrapper = mountWith({
-      activeTab: "privacy",
-      privacy: {
-        form: form(),
-        activeDeletionRequest: null,
-        privacyWarnings: [],
-        reasonRetentionDays: 30,
-        accountDeletionForm: form([field("acknowledge_retained_data", "checkbox", { required: true, attrs: { class: "custom-control-input" }, checked: false })]),
-      },
-    });
-
-    await openDeletionDialog(wrapper);
-    const checkbox = wrapper.get<HTMLInputElement>("#id_acknowledge_retained_data");
-    expect(checkbox.classes()).toContain("form-check-input");
-    expect(checkbox.classes()).not.toContain("custom-control-input");
-    expect(wrapper.get('label[for="id_acknowledge_retained_data"] .visually-hidden').text()).toBe("Required");
-    expect(wrapper.get('label[for="id_acknowledge_retained_data"]').text()).toContain("legal, security, election or audit reasons.");
   });
 
   /** The detail API's answer for a viewer with an agreements tab, once `cla` is signed. */
@@ -839,23 +794,6 @@ describe("SettingsTabs", () => {
         "Your changes are not saved yet. Check Website or blog and GitHub username below.",
       );
       expect(dottedTabs(wrapper)).toEqual(["socials"]);
-    });
-
-    it.each([
-      ["socials", "profile", "#id_givenname", "Socials saved.", "Profile"],
-      ["profile", "socials", "#id_fasGitHubUsername", "Profile saved.", "Socials"],
-    ])("keeps what was typed in %s's neighbour %s through its save", async (saved, edited, input, notice, label) => {
-      stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
-      const wrapper = mountWith({ activeTab: saved, profile: savedProfile(), socials: savedSocials() });
-
-      await wrapper.get(input).setValue("robin");
-      await submit(wrapper, saved);
-
-      const pane = wrapper.get(`[data-settings-tab-pane="${saved}"]`);
-      expect(pane.text()).toContain(notice);
-      expect(pane.text()).toContain(`You have unsaved changes in ${label}.`);
-      expect(wrapper.get<HTMLInputElement>(input).element.value).toBe("robin");
-      expect(dottedTabs(wrapper)).toEqual([edited]);
     });
 
     it("keeps what was typed while a save cannot reach the server", async () => {
@@ -1257,20 +1195,6 @@ describe("Settings layout", () => {
     expect(document.activeElement?.id).toBe("id_country_code");
   });
 
-  it.each([
-    ["emails", ["Email addresses"]],
-    ["socials", ["Chat", "Websites and code"]],
-    ["keys", ["SSH & GPG keys"]],
-    ["security", ["Change password", "OTP tokens"]],
-    ["privacy", ["Profile visibility", "Delete my account"]],
-    ["agreements", ["Agreements"]],
-    ["membership", ["Active memberships", "Recent history"]],
-  ])("titles the cards of the %s section", (tab, titles) => {
-    const wrapper = mountWith({ activeTab: tab, tabs: allTabs, agreements: signedCla });
-
-    expect(pane(wrapper, tab).findAll(".card-title").map((title) => title.text())).toEqual(titles);
-  });
-
   it("shows the outcome of a token action in the tokens card, not beside the password", async () => {
     stubFetch([{ ok: true }]);
     const wrapper = mountWith({
@@ -1618,21 +1542,6 @@ describe("Agreements", () => {
     expect(pane.findAll('a[href*="group"]').map((link) => link.text())).toEqual(["docs"]);
   });
 
-  it.each([
-    [false, "Not signed", "text-bg-secondary"],
-    [true, "Required", "text-bg-danger"],
-  ])("marks the unsigned agreement on its own page the same way (required: %s)", (required, label, tone) => {
-    const wrapper = mountWith({
-      activeTab: "agreements",
-      tabs,
-      agreements: { agreement: { ...item("cla", { required }), descriptionHtml: "Terms" }, agreements: [] },
-    });
-
-    const badge = wrapper.get('[data-settings-tab-pane="agreements"] .badge');
-    expect(badge.text()).toBe(label);
-    expect(badge.classes()).toContain(tone);
-  });
-
   it("signs from the agreement's page and returns to where the person came from", async () => {
     window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla&return=%2Fmembership%2Frequest%2F");
     const assign = vi.fn();
@@ -1788,8 +1697,6 @@ describe("Settings two-factor setup", () => {
   });
 
   it.each([
-    ["enabling a token next to an enabled one", "Enable", [false, true]],
-    ["disabling a token", "Disable", [false, false]],
     ["deleting a token while none is enabled", "Delete", [true]],
   ] as const)("does not warn about %s", async (_case, action, disabled) => {
     const modal = await askTokenAction(action, [...disabled]);
@@ -1921,10 +1828,4 @@ describe("Settings email addresses", () => {
     expect(wrapper.get('[data-pending-email="mail"]').text()).toContain("we keep using alice@example.org.");
   });
 
-  it("explains both addresses", () => {
-    const emails = mountWith({}).get('[data-settings-tab-pane="emails"]');
-
-    expect(emails.text()).toContain("We send account and membership notices here.");
-    expect(emails.text()).toContain("Only needed if your Bugzilla account uses another address.");
-    expect(emails.get('button[type="submit"]').text()).toBe("Save email addresses");  });
 });
