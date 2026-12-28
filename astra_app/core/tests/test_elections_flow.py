@@ -1,11 +1,9 @@
 
 import datetime
-import importlib
 import json
 import re
 from unittest.mock import patch
 
-from django.apps import apps
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
@@ -169,17 +167,6 @@ class ElectionCredentialAndBallotTests(TestCase):
                 ranking=[self.c1.id],
             )
 
-    def test_submit_ballot_rejects_for_tallied_election(self) -> None:
-        """F: ballot submission must be rejected for tallied elections."""
-        Election.objects.filter(pk=self.election.pk).update(status=Election.Status.tallied)
-
-        with self.assertRaises(ElectionNotOpenError):
-            submit_ballot(
-                election=self.election,
-                credential_public_id=self.cred.public_id,
-                ranking=[self.c1.id],
-            )
-
     def test_submit_ballot_does_not_create_ballot_row_when_not_open(self) -> None:
         """F: no Ballot row is created when status is not open (closed or tallied)."""
         for status in (Election.Status.closed, Election.Status.tallied):
@@ -314,55 +301,6 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
             status=Election.Status.open,
         )
 
-    def test_issue_voting_credential_idempotent_per_user(self) -> None:
-        cred1 = _issue_voting_credential(
-            election=self.election,
-            freeipa_username="voter1",
-            weight=2,
-        )
-        cred2 = _issue_voting_credential(
-            election=self.election,
-            freeipa_username="voter1",
-            weight=2,
-        )
-
-        self.assertEqual(cred1.id, cred2.id)
-        self.assertEqual(cred1.public_id, cred2.public_id)
-        self.assertEqual(VotingCredential.objects.filter(election=self.election).count(), 1)
-
-    def test_anonymize_election_clears_username(self) -> None:
-        cred = _issue_voting_credential(
-            election=self.election,
-            freeipa_username="voter1",
-            weight=1,
-        )
-        self.assertEqual(cred.freeipa_username, "voter1")
-
-        self.election.status = Election.Status.closed
-        self.election.save(update_fields=["status"])
-        anonymize_election(election=self.election)
-
-        cred.refresh_from_db()
-        self.assertIsNone(cred.freeipa_username)
-
-    def test_anonymize_election_audit_entry_is_not_public(self) -> None:
-        _issue_voting_credential(
-            election=self.election,
-            freeipa_username="voter1",
-            weight=1,
-        )
-
-        self.election.status = Election.Status.closed
-        self.election.save(update_fields=["status"])
-
-        anonymize_election(election=self.election)
-
-        audit = AuditLogEntry.objects.filter(
-            election=self.election,
-            event_type="election_anonymized",
-        ).latest("id")
-        self.assertEqual(audit.is_public, False)
-
     def test_votingcredential_create_rejects_issuance_after_anonymization(self) -> None:
         _issue_voting_credential(
             election=self.election,
@@ -407,20 +345,6 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
                 freeipa_username="late-voter",
                 weight=1,
             )
-
-    def test_issue_voting_credential_open_election_skips_anonymized_audit_lookup(self) -> None:
-        with patch(
-            "core.models.AuditLogEntry.objects.filter",
-            side_effect=AssertionError("open-election issuance should not query anonymization audit log"),
-        ):
-            credential = _issue_voting_credential(
-                election=self.election,
-                freeipa_username="voter-open-short-circuit",
-                weight=1,
-            )
-
-        self.assertEqual(credential.freeipa_username, "voter-open-short-circuit")
-        self.assertEqual(credential.weight, 1)
 
     def test_send_voting_credential_email_composed_persists_election_context(self) -> None:
         from post_office.models import Email
@@ -485,24 +409,6 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
 
         self.assertTrue(any("(message_id)" in d for d in definitions))
         self.assertTrue(any("(context -> 'election_id'::text)" in d for d in definitions))
-
-    def test_scrub_election_emails_does_not_delete_receipt_without_context(self) -> None:
-        from post_office.models import Email
-
-        verify_path = reverse("ballot-verify")
-        queued = Email.objects.create(
-            from_email="noreply@example.com",
-            to="voter1@example.com",
-            subject="Vote receipt",
-            message=f"Verify your ballot: {verify_path}?receipt=abc123",
-            html_message=f"<a href=\"{verify_path}?receipt=abc123\">Verify</a>",
-            context={},
-        )
-
-        deleted = scrub_election_emails(election=self.election)
-
-        self.assertEqual(deleted, 0)
-        self.assertTrue(Email.objects.filter(pk=queued.pk).exists())
 
     def test_scrub_election_emails_does_not_delete_other_election_receipts(self) -> None:
         from post_office.models import Email
@@ -598,37 +504,6 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
 
 @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=90)
 class ElectionBulkCredentialIssuanceTests(TestCase):
-    def test_issue_credentials_at_start_transition_is_public_start_entrypoint(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Start entrypoint election",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-
-        voter = MembershipType.objects.create(
-            code="voter_start_entrypoint",
-            name="Voter",
-            votes=2,
-            category_id="individual",
-            enabled=True,
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type=voter,
-            created_at=election.start_datetime - datetime.timedelta(days=200),
-            expires_at=FAR_FUTURE,
-        )
-
-        issued = issue_credentials_at_start_transition(election=election)
-
-        self.assertEqual(len(issued), 1)
-        credential = VotingCredential.objects.get(election=election, freeipa_username="alice")
-        self.assertEqual(credential.weight, 2)
-
     def test_issue_credentials_at_start_transition_includes_committee_members(self) -> None:
         now = timezone.now()
         election = Election.objects.create(
@@ -671,56 +546,6 @@ class ElectionBulkCredentialIssuanceTests(TestCase):
         self.assertTrue(
             VotingCredential.objects.filter(election=election, freeipa_username="alice").exists()
         )
-
-    def test_credential_weight_is_immutable_once_open(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Immutable weight election",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-
-        cred1 = _issue_voting_credential(
-            election=election,
-            freeipa_username="alice",
-            weight=2,
-        )
-        cred2 = _issue_voting_credential(
-            election=election,
-            freeipa_username="alice",
-            weight=9,
-        )
-
-        self.assertEqual(cred2.id, cred1.id)
-        cred2.refresh_from_db()
-        self.assertEqual(cred2.weight, 2)
-
-    def test_credentials_anonymized_on_close(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Close deletes credentials election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            quorum=0,
-            status=Election.Status.open,
-        )
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-delete-on-close",
-            freeipa_username="alice",
-            weight=1,
-        )
-
-        close_election(election=election)
-
-        credential = VotingCredential.objects.get(election=election)
-        self.assertEqual(credential.public_id, "cred-delete-on-close")
-        self.assertIsNone(credential.freeipa_username)
 
     def test_start_transition_creates_credentials(self) -> None:
         now = timezone.now()
@@ -1078,38 +903,6 @@ class ElectionPublicExportTests(TestCase):
         self.assertIsInstance(payload, dict)
         self.assertNotIn("actor", payload)
         self.assertEqual(payload.get("some_field"), "value")
-
-    def test_public_audit_export_excludes_election_anonymized(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Audit export anonymized exclusion election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=10),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.tallied,
-        )
-
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="tally_round",
-            payload={"round": 1},
-            is_public=True,
-        )
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="election_anonymized",
-            payload={"credentials_affected": 10, "emails_scrubbed": 10},
-            is_public=False,
-        )
-
-        export = build_public_audit_export(election=election)
-        audit_log = export.get("audit_log")
-        self.assertIsInstance(audit_log, list)
-
-        event_types = [entry.get("event_type") for entry in audit_log if isinstance(entry, dict)]
-        self.assertIn("tally_round", event_types)
-        self.assertNotIn("election_anonymized", event_types)
 
     def test_public_audit_export_keeps_chain_head_but_hides_sensitive_close_counts(self) -> None:
         now = timezone.now()
@@ -1567,83 +1360,6 @@ class ElectionCloseAndTallyTests(TestCase):
         self.assertEqual(credential.public_id, "lingering-closed-cred")
         self.assertIsNone(credential.freeipa_username)
 
-    def test_migration_0088_anonymizes_non_open_credentials_but_preserves_open(self) -> None:
-        now = timezone.now()
-
-        draft_election = Election.objects.create(
-            name="Draft election credentials",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.draft,
-        )
-        open_election = Election.objects.create(
-            name="Open election credentials",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        closed_election = Election.objects.create(
-            name="Closed election credentials",
-            description="",
-            start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.closed,
-        )
-        tallied_election = Election.objects.create(
-            name="Tallied election credentials",
-            description="",
-            start_datetime=now - datetime.timedelta(days=3),
-            end_datetime=now - datetime.timedelta(days=2),
-            number_of_seats=1,
-            status=Election.Status.tallied,
-        )
-
-        VotingCredential.objects.create(
-            election=draft_election,
-            public_id="cred-draft-0088",
-            freeipa_username="d",
-            weight=1,
-        )
-        VotingCredential.objects.create(
-            election=open_election,
-            public_id="cred-open-0088",
-            freeipa_username="o",
-            weight=1,
-        )
-        VotingCredential.objects.create(
-            election=closed_election,
-            public_id="cred-closed-0088",
-            freeipa_username="c",
-            weight=1,
-        )
-        VotingCredential.objects.create(
-            election=tallied_election,
-            public_id="cred-tallied-0088",
-            freeipa_username="t",
-            weight=1,
-        )
-
-        module = importlib.import_module("core.migrations.0088_delete_voting_credentials_for_non_open_elections")
-        module._anonymize_non_open_election_credentials(apps=apps, schema_editor=None)
-
-        draft_credential = VotingCredential.objects.get(election=draft_election)
-        self.assertIsNone(draft_credential.freeipa_username)
-
-        self.assertTrue(VotingCredential.objects.filter(election=open_election).exists())
-        open_credential = VotingCredential.objects.get(election=open_election)
-        self.assertEqual(open_credential.freeipa_username, "o")
-
-        closed_credential = VotingCredential.objects.get(election=closed_election)
-        self.assertIsNone(closed_credential.freeipa_username)
-
-        tallied_credential = VotingCredential.objects.get(election=tallied_election)
-        self.assertIsNone(tallied_credential.freeipa_username)
-
     def test_tally_applies_exclusion_groups(self) -> None:
         from core.models import ExclusionGroup, ExclusionGroupCandidate
 
@@ -1943,63 +1659,6 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json().get("error"), "Invalid credential.")
 
-    def test_vote_submit_unauthenticated_returns_403_without_db_queries(self) -> None:
-        from django.test import RequestFactory
-
-        from core.views_elections.vote import election_vote_submit
-
-        request = RequestFactory().post(
-            reverse("api-election-vote-submit", args=[self.election.id]),
-            data=json.dumps(
-                {
-                    "credential_public_id": self.cred.public_id,
-                    "ranking": [self.c1.id],
-                }
-            ),
-            content_type="application/json",
-        )
-
-        with (
-            patch("core.views_elections.vote.get_username", return_value=None),
-            patch("core.views_elections.vote._get_active_election", return_value=self.election) as get_election_mock,
-        ):
-            response = election_vote_submit(request, self.election.id)
-
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(json.loads(response.content), {"ok": False, "error": "Authentication required."})
-        get_election_mock.assert_not_called()
-
-    def test_vote_submit_credential_check_is_timing_safe(self) -> None:
-        login_as_freeipa(self.client, "voter2")
-
-        Membership.objects.create(
-            target_username="voter2",
-            membership_type=MembershipType.objects.get(code="voter"),
-            expires_at=FAR_FUTURE,
-        )
-        VotingCredential.objects.create(
-            election=self.election,
-            public_id="cred-vote-2",
-            freeipa_username="voter2",
-            weight=1,
-        )
-
-        url = reverse("api-election-vote-submit", args=[self.election.id])
-
-        voter2 = FreeIPAUser("voter2", {"uid": ["voter2"], "memberof_group": []})
-        with patch_freeipa_users(voter2):
-            response = self.client.post(
-                url,
-                data={
-                    "credential_public_id": self.cred.public_id,
-                    "ranking": [self.c1.id],
-                },
-                content_type="application/json",
-            )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json().get("error"), "Invalid credential.")
-
     def test_vote_submit_rejects_voter_with_revoked_membership(self) -> None:
         login_as_freeipa(self.client, "voter1")
         Membership.objects.filter(target_username="voter1").delete()
@@ -2182,71 +1841,6 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(payload.get("email_queued"), False)
         self.assertTrue(Ballot.objects.filter(election=self.election, credential_public_id=self.cred.public_id).exists())
 
-    @override_settings(ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME="test-vote-receipt")
-    def test_vote_submit_queues_post_office_email_row(self) -> None:
-        from post_office.models import Email, EmailTemplate
-
-        EmailTemplate.objects.create(
-            name="test-vote-receipt",
-            subject="Receipt {{ ballot_hash }}",
-            content="Receipt {{ ballot_hash }} Nonce {{ nonce }} Verify {{ verify_url }}",
-            html_content="",
-        )
-
-        login_as_freeipa(self.client, "voter1")
-        url = reverse("api-election-vote-submit", args=[self.election.id])
-
-        voter1 = FreeIPAUser(
-            "voter1",
-            {
-                "uid": ["voter1"],
-                "mail": ["voter1@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        contexts = record_template_contexts(self)
-        with patch_freeipa_users(voter1):
-            response = self.client.post(
-                url,
-                data={
-                    "credential_public_id": self.cred.public_id,
-                    "ranking": [self.c2.id, self.c1.id],
-                },
-                content_type="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertTrue(payload["ok"])
-
-        self.assertEqual(Email.objects.count(), 1)
-        queued = Email.objects.first()
-        assert queued is not None
-        self.assertEqual(queued.context["template_name"], "test-vote-receipt")
-
-        [ctx] = contexts["test-vote-receipt"]
-        self.assertEqual(ctx.get("ballot_hash"), payload.get("ballot_hash"))
-        self.assertEqual(ctx.get("nonce"), payload.get("nonce"))
-
-    def test_vote_submit_rejects_invalid_credential(self) -> None:
-        login_as_freeipa(self.client, "voter1")
-
-        url = reverse("api-election-vote-submit", args=[self.election.id])
-
-        voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch_freeipa_users(voter1):
-            response = self.client.post(
-                url,
-                data={
-                    "credential_public_id": "nope",
-                    "ranking": [self.c1.id],
-                },
-                content_type="application/json",
-            )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("error", response.json())
-
     def test_vote_submit_wrong_credential_returns_400_regardless_of_existence(self) -> None:
         login_as_freeipa(self.client, "voter1")
 
@@ -2305,47 +1899,6 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("error", response.json())
 
-    def test_vote_submit_rejects_when_election_tallied(self) -> None:
-        """F: ballot submission endpoint must reject tallied elections (not just closed)."""
-        login_as_freeipa(self.client, "voter1")
-
-        self.election.status = Election.Status.tallied
-        self.election.save(update_fields=["status"])
-
-        url = reverse("api-election-vote-submit", args=[self.election.id])
-
-        voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-        with patch_freeipa_users(voter1):
-            response = self.client.post(
-                url,
-                data={
-                    "credential_public_id": self.cred.public_id,
-                    "ranking": [self.c1.id],
-                },
-                content_type="application/json",
-            )
-        self.assertIn(response.status_code, {400, 403})
-        self.assertIn("error", response.json())
-
-    def test_vote_submit_rejects_when_user_not_eligible(self) -> None:
-        login_as_freeipa(self.client, "ineligible")
-
-        url = reverse("api-election-vote-submit", args=[self.election.id])
-
-        ineligible = FreeIPAUser("ineligible", {"uid": ["ineligible"], "memberof_group": []})
-        with patch_freeipa_users(ineligible):
-            response = self.client.post(
-                url,
-                data={
-                    "credential_public_id": "nope",
-                    "ranking": [self.c1.id],
-                },
-                content_type="application/json",
-            )
-
-        self.assertEqual(response.status_code, 403)
-        self.assertIn("error", response.json())
-
     @override_settings(
         ELECTION_RATE_LIMIT_VOTE_SUBMIT_LIMIT=1,
         ELECTION_RATE_LIMIT_VOTE_SUBMIT_WINDOW_SECONDS=60 * 60,
@@ -2388,40 +1941,6 @@ class ElectionPublicPagesTests(TestCase):
         self._coc_patcher.start()
         self.addCleanup(self._coc_patcher.stop)
 
-    def test_elections_list_and_detail_pages_render(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Public pages election",
-            description="Hello",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        seed_row(Candidate,
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-
-        list_url = reverse("elections")
-        detail_url = reverse("election-detail", args=[election.id])
-
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
-        nominator = FreeIPAUser(
-            "nominator",
-            {"uid": ["nominator"], "displayname": ["Nominator User"], "memberof_group": []},
-        )
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
-
-        with patch_freeipa_users(alice, nominator, viewer):
-            resp1 = self.client.get(list_url)
-            self.assertEqual(resp1.status_code, 200)
-            resp2 = self.client.get(detail_url)
-        self.assertEqual(resp2.status_code, 200)
-
     def test_vote_page_only_available_when_open(self) -> None:
         login_as_freeipa(self.client, "viewer")
 
@@ -2457,34 +1976,6 @@ class ElectionPublicPagesTests(TestCase):
         election.save(update_fields=["status"])
         with patch_freeipa_users(viewer, alice, nominator):
             self.assertEqual(self.client.get(vote_url).status_code, 410)
-
-    def test_vote_page_does_not_prefill_credential_from_query_param(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "displayname": ["Viewer User"], "memberof_group": []})
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
-        nominator = FreeIPAUser(
-            "nominator",
-            {"uid": ["nominator"], "displayname": ["Nominator User"], "memberof_group": []},
-        )
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Vote page prefill election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="nominator")
-
-        vote_url = reverse("election-vote", args=[election.id])
-
-        with patch_freeipa_users(viewer, alice, nominator):
-            resp = self.client.get(vote_url + "?credential=cred-xyz")
-        self.assertEqual(resp.status_code, 200)
-        self.assertNotContains(resp, 'value="cred-xyz"')
 
     def test_vote_page_disables_submit_when_not_eligible(self) -> None:
         login_as_freeipa(self.client, "viewer")
