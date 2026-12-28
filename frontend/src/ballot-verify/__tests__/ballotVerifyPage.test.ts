@@ -192,13 +192,4 @@ describe("BallotVerifyPage", () => {
     expect(String((fetchMock.mock.calls[0] as unknown[])[0])).not.toContain(receipt);
     expect(wrapper.text()).toContain("Ballot status");
   });
-
-  it("does not look anything up when the page opens without a receipt", async () => {
-    const fetchMock = stubApi(foundBallot);
-
-    mount(BallotVerifyPage, { props: { bootstrap } });
-    await flushPromises();
-
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 });

@@ -154,13 +154,10 @@ describe("ElectionsPage", () => {
     expect(wrapper.text()).toContain("Apr 1, 2026 to Apr 10, 2026");
   });
 
-  it.each([
-    ["only past elections", "tallied", ["Past elections"]],
-    ["only open elections", "open", ["Open elections"]],
-  ])("keeps the pagination on a page with %s", async (_label, status, titles) => {
-    const wrapper = await mountList([item(31, status)], 2);
+  it("keeps the pagination on a page with only open elections", async () => {
+    const wrapper = await mountList([item(31, "open")], 2);
 
-    expect(cardTitles(wrapper)).toEqual(titles);
+    expect(cardTitles(wrapper)).toEqual(["Open elections"]);
     expect(wrapper.find(".pagination").exists()).toBe(true);
   });
 

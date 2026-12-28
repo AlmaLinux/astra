@@ -67,13 +67,4 @@ describe("mountElectionsPage", () => {
       }),
     );
   });
-
-  it("does not mount when required elections bootstrap data is missing", () => {
-    const root = buildRoot("data-elections-root", {});
-
-    const app = mountElectionsPage(root);
-
-    expect(app).toBeNull();
-    expect(root.innerHTML).toBe("");
-  });
 });

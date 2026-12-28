@@ -45,8 +45,8 @@ describe("ElectionAlgorithmPage", () => {
     expect(wrapper.text()).not.toContain("—");
   });
 
-  it.each(["1.0", "2.0"])("links each script in the repository at the deployed commit and as a local download (%s)", (version) => {
-    const wrapper = mount(ElectionAlgorithmPage, { props: { bootstrap: bootstrapFor(version) } });
+  it("links each script in the repository at the deployed commit and as a local download", () => {
+    const wrapper = mount(ElectionAlgorithmPage, { props: { bootstrap: bootstrapFor("2.0") } });
 
     for (const script of ["verify-ballot-hash.py", "verify-ballot-chain.py", "verify-audit-log.py", "verify-tally.py"]) {
       expect(

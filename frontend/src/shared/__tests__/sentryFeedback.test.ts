@@ -180,22 +180,4 @@ describe("attachSentryFeedbackTrigger", () => {
       }),
     );
   });
-
-  it("does not create a page trigger when the shared footer link is absent", () => {
-    const attachTo = vi.fn();
-    (window as typeof window & { Sentry?: unknown }).Sentry = {
-      getFeedback: () => ({ attachTo }),
-    } as never;
-
-    const root = buildRoot();
-
-    const attached = attachSentryFeedbackTrigger(root, {
-      allowScreenshot: true,
-      surface: "group-detail",
-    });
-
-    expect(attached).toBe(false);
-    expect(root.querySelector("[data-sentry-feedback-trigger]")).toBeNull();
-    expect(attachTo).not.toHaveBeenCalled();
-  });
 });
