@@ -77,11 +77,12 @@ export interface MembershipRequestDetailPayload {
     // A Send Mail handoff to the requester; null without permission to send mail.
     contact: MembershipRequestSendMail | null;
     dues:MembershipRequestDues | null;
+    // Null for viewers who may not decide requests.
     actions: {
       can_send_mail: boolean;
       show_on_hold_approve: boolean;
       can_set_dues: boolean;
-    };
+    } | null;
   };
   self_service?: {
     can_resubmit: boolean;

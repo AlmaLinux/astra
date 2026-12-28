@@ -167,6 +167,27 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertEqual(api_response.headers["Content-Type"], "application/json")
         self.assertEqual(api_response.json(), {"ok": False, "error": "Not found."})
 
+    def test_viewers_who_cannot_decide_requests_get_no_actions(self) -> None:
+        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
+        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
+        login_as_freeipa(self.client, "viewer")
+
+        for status in (MembershipRequest.Status.pending, MembershipRequest.Status.on_hold):
+            with self.subTest(status=status), patch_freeipa_users(viewer):
+                membership_request = MembershipRequest.objects.create(
+                    requested_username=f"alice-{status}", membership_type_id="mirror", status=status
+                )
+                payload = self.client.get(
+                    reverse("api-membership-request-detail", args=[membership_request.pk])
+                ).json()
+                approval = self.client.post(
+                    reverse("api-membership-request-approve", args=[membership_request.pk])
+                )
+
+                self.assertEqual(payload["viewer"]["mode"], "committee")
+                self.assertIsNone(payload["committee"]["actions"])
+                self.assertEqual(approval.status_code, 403)
+
     def test_manage_only_committee_member_gets_committee_mode(self) -> None:
         # The committee queue is open to add-only members, so the detail pages it links to must be too.
         grant_permission(

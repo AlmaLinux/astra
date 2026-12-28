@@ -460,18 +460,22 @@ def membership_request_detail_committee_payload(
             if embargoed_match is not None:
                 compliance_warning = {"country_code": embargoed_match.code, "country_label": embargoed_match.label}
 
+    # Viewing requests doesn't include deciding them.
+    can_decide = request.user.has_perm(ASTRA_ADD_MEMBERSHIP)
     return {
         "reopen": {
-            "show": req.status == MembershipRequest.Status.ignored and request.user.has_perm(ASTRA_ADD_MEMBERSHIP),
+            "show": req.status == MembershipRequest.Status.ignored and can_decide,
         },
         "compliance_warning": compliance_warning,
         "contact": contact,
         "dues": request_dues_payloads([req]).get(req.pk),
         "actions": {
             "can_send_mail": request.user.has_perm(ASTRA_ADD_SEND_MAIL),
-            "show_on_hold_approve": req.status == MembershipRequest.Status.on_hold and request.user.has_perm(ASTRA_ADD_MEMBERSHIP),
+            "show_on_hold_approve": req.status == MembershipRequest.Status.on_hold,
             "can_set_dues": request.user.has_perm(ASTRA_CHANGE_MEMBERSHIP),
-        },
+        }
+        if can_decide
+        else None,
     }
 
 
