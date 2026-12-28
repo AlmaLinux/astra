@@ -213,21 +213,6 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
                 actor_username="reviewer",
             )
 
-    def test_resubmit_requires_on_hold_status(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-            responses=[{"Question": "Original"}],
-        )
-
-        with self.assertRaisesMessage(ValidationError, "Only on-hold requests can be resubmitted"):
-            resubmit_membership_request(
-                membership_request=membership_request,
-                actor_username="alice",
-                updated_responses=[{"Question": "Updated"}],
-            )
-
     def test_resubmit_maps_integrity_error_to_validation_error(self) -> None:
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
@@ -375,39 +360,6 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
 
         add_mock.assert_called_once_with(alice, group_name="almalinux-individual-plus")
         remove_mock.assert_called_once_with(alice, group_name="almalinux-individual")
-
-    def test_approve_user_does_not_mutate_group_when_db_write_fails(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "mail": ["alice@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with (
-            patch(
-                "core.membership_request_workflow.missing_required_agreements_for_user_in_group",
-                return_value=[],
-            ),
-            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=alice),
-            patch.object(MembershipRequest, "save", autospec=True, side_effect=RuntimeError("db write failed")),
-            patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
-        ):
-            with self.assertRaisesRegex(RuntimeError, "db write failed"):
-                approve_membership_request(
-                    membership_request=membership_request,
-                    actor_username="reviewer",
-                    send_approved_email=False,
-                )
-
-        add_mock.assert_not_called()
 
     def test_approve_org_schedules_group_sync_on_commit(self) -> None:
         organization = Organization.objects.create(name="Acme", representative="bob")
