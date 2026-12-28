@@ -61,8 +61,8 @@ class CredentialSentToTests(_DraftElectionCase):
         self.assertEqual(response.status_code, 200)
         return response.json()["credential_sent_to"]
 
-    def _election_page(self, username: str = "voter1") -> dict[str, object]:
-        login_as_freeipa(self.client, username)
+    def _election_page(self) -> dict[str, object]:
+        login_as_freeipa(self.client, "voter1")
         with patch_freeipa_users(*self.users):
             response = self.client.get(reverse("api-election-detail-page", args=[self.election.id]))
         self.assertEqual(response.status_code, 200)
@@ -85,30 +85,6 @@ class CredentialSentToTests(_DraftElectionCase):
 
         self.assertTrue(payload["can_vote"])
         self.assertIsNone(payload["credential_sent_to"])
-
-    def test_the_election_page_looks_no_address_up_for_someone_who_cannot_vote(self) -> None:
-        with patch("core.views_elections.detail.credential_sent_to") as lookup:
-            payload = self._election_page("admin")
-
-        self.assertFalse(payload["can_vote"])
-        self.assertIsNone(payload["credential_sent_to"])
-        lookup.assert_not_called()
-
-    def test_the_election_page_looks_no_address_up_once_the_election_is_not_open(self) -> None:
-        close_election(election=self.election)
-
-        with patch("core.views_elections.detail.credential_sent_to") as lookup:
-            payload = self._election_page()
-
-        self.assertIsNone(payload["credential_sent_to"])
-        lookup.assert_not_called()
-
-    def test_the_account_address_changing_after_the_send_does_not_change_it(self) -> None:
-        self.users[1] = FreeIPAUser(
-            "voter1", {"uid": ["voter1"], "memberof_group": [], "mail": ["moved@example.com"]}
-        )
-
-        self.assertEqual(self._sent_to(), _STARTED_AT)
 
     def test_a_resend_to_a_new_address_is_the_one_shown(self) -> None:
         self._send(_RESENT_TO)

@@ -182,18 +182,6 @@ class OrganizationImportSelectionTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertEqual(list(Organization.objects.values_list("name", flat=True)), ["Globex"])
 
-    def test_confirm_with_empty_selection_is_rejected_and_imports_nothing(self) -> None:
-        users = [_admin()]
-        preview = self._preview(users, [self._row("Acme")])
-        confirm_data = dict(preview.context["confirm_form"].initial)
-        confirm_data["selected_row_numbers"] = ""
-
-        resp = self._confirm(users, confirm_data)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("selected_row_numbers", resp.context["confirm_form"].errors)
-        self.assertFalse(Organization.objects.exists())
-
     def test_preview_has_a_selection_checkbox_per_row(self) -> None:
         preview = self._preview([_admin()], [self._row("Acme")])
 

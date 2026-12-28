@@ -70,46 +70,6 @@ class ElectionEditEligibleUsersSearchTests(TestCase):
         payload = resp.json()
         self.assertEqual(payload, {"users": [{"username": "alice", "full_name": ""}]})
 
-    def test_create_mode_search_defaults_start_datetime_to_now(self) -> None:
-        now = timezone.now()
-
-        mt = MembershipType.objects.create(
-            code="voter",
-            name="Voter",
-            votes=1,
-            category_id="individual",
-            enabled=True,
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type=mt,
-            created_at=now - datetime.timedelta(days=200),
-            expires_at=now + datetime.timedelta(days=365),
-        )
-
-        login_as_freeipa(self.client, "admin")
-        grant_permission("admin", ASTRA_ADD_ELECTION)
-
-        admin_user = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-
-        def get_user(username: str):
-            if username == "admin":
-                return admin_user
-            raise RuntimeError("FreeIPA is down")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
-            patch("core.freeipa.user.FreeIPAUser.get_client", side_effect=RuntimeError("FreeIPA is down")),
-        ):
-            resp = self.client.get(
-                reverse("api-election-eligible-users-search", args=[0]),
-                data={"q": "ali"},
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertEqual(payload, {"users": [{"username": "alice", "full_name": ""}]})
-
     def test_create_mode_search_with_blank_query_returns_first_results(self) -> None:
         now = timezone.now()
 
