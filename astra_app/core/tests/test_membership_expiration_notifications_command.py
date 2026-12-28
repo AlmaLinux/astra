@@ -23,6 +23,8 @@ from core.models import (
 from core.tests.utils_test_data import (
     create_membership_log_with_side_effects,
     ensure_membership_type,
+    make_freeipa_user,
+    patch_freeipa_users,
     record_template_contexts,
 )
 
@@ -942,6 +944,51 @@ class SponsorshipExpiringSoonMattermostTests(TestCase):
             membership=sponsorship,
             days=1,
             sponsor_notified=False,
+        )
+
+    def test_an_address_the_mailer_refuses_stops_no_other_reminder(self) -> None:
+        from post_office.models import Email
+
+        individual_type = ensure_membership_type("individual")
+        for username in ("alice", "bob"):
+            Membership.objects.create(
+                target_username=username, membership_type=individual_type, expires_at=self._expires_in(11)
+            )
+        for name in ("Acme", "Beta"):
+            Membership.objects.create(
+                target_organization=Organization.objects.create(name=name, representative=f"rep-{name.lower()}"),
+                membership_type=self.sponsor_type,
+                expires_at=self._expires_in(11),
+            )
+        # A name without a dot is a valid address in FreeIPA, and post_office refuses it.
+        emails = {
+            "alice": "alice@intranet",
+            "bob": "bob@example.com",
+            "rep-acme": "acme@intranet",
+            "rep-beta": "beta@example.com",
+        }
+        users = [make_freeipa_user(username, email=email) for username, email in emails.items()]
+
+        with (
+            patch("django.utils.timezone.now", return_value=self.frozen_now),
+            patch_freeipa_users(*users),
+            patch("core.signals.organization_membership_expiring_soon.send", autospec=True) as posted,
+            # Exits non-zero, after the whole run, so the scheduler reports the failures.
+            self.assertRaisesMessage(CommandError, "2 notification(s) failed"),
+        ):
+            call_command("membership_expiration_notifications")
+
+        self.assertEqual(
+            sorted(address for email in Email.objects.all() for address in email.to),
+            ["beta@example.com", "bob@example.com"],
+        )
+        # The committee has to chase the sponsor who was not told.
+        self.assertEqual(
+            {
+                call.kwargs["membership"].target_organization.name: call.kwargs["sponsor_notified"]
+                for call in posted.call_args_list
+            },
+            {"Acme": False, "Beta": True},
         )
 
     def test_does_not_post_off_schedule_with_open_request_for_users_or_on_dry_run(self) -> None:

@@ -1,5 +1,6 @@
 
 import datetime
+from collections.abc import Callable
 from unittest.mock import Mock, patch
 
 import requests
@@ -23,6 +24,7 @@ from core.models import (
     Organization,
 )
 from core.public_urls import normalize_public_base_url
+from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
     create_membership_log_with_side_effects,
     ensure_core_categories,
@@ -815,6 +817,45 @@ class MembershipExpiredCleanupRetryTests(TestCase):
             ["alice@example.com", "rep1@example.com"],
         )
 
+    def test_an_address_the_mailer_refuses_ends_that_membership_and_stops_nobody_else(self) -> None:
+        lapsed = timezone.now() - datetime.timedelta(days=1)
+        Membership.objects.create(target_username="bob", membership_type_id="individual", expires_at=lapsed)
+        other = Organization.objects.create(name="Beta", representative="rep2")
+        Membership.objects.create(target_organization=other, membership_type=self.gold, expires_at=lapsed)
+        users = [
+            # A name without a dot is a valid address in FreeIPA, and post_office refuses it.
+            make_freeipa_user("alice", email="alice@intranet", groups=["almalinux-individual"]),
+            make_freeipa_user("bob", email="bob@example.com", groups=["almalinux-individual"]),
+            make_freeipa_user("rep1", email="rep1@intranet", groups=["almalinux-gold"]),
+            make_freeipa_user("rep2", email="rep2@example.com", groups=["almalinux-gold"]),
+        ]
+
+        with (
+            patch_freeipa_users(*users),
+            patch.object(FreeIPAUser, "remove_from_group"),
+            patch("core.signals.organization_membership_expired.send", autospec=True) as posted,
+        ):
+            # Whoever runs the command still hears of the two emails that were not sent.
+            with self.assertRaisesMessage(CommandError, "2 cleanup(s) failed"):
+                call_command("membership_expired_cleanup")
+            # Nothing is left for the next run to trip over.
+            call_command("membership_expired_cleanup")
+
+        self.assertFalse(Membership.objects.exists())
+        self.assertEqual(MembershipLog.objects.filter(action=MembershipLog.Action.expired).count(), 4)
+        self.assertEqual(
+            sorted(address for email in Email.objects.all() for address in email.to),
+            ["bob@example.com", "rep2@example.com"],
+        )
+        # The committee is told which sponsor has not heard.
+        self.assertEqual(
+            {
+                call.kwargs["membership"].target_organization.name: call.kwargs["sponsor_notified"]
+                for call in posted.call_args_list
+            },
+            {"Acme": False, "Beta": True},
+        )
+
     def test_a_dry_run_with_accounts_gone_from_freeipa_reports_like_a_real_run_and_keeps_every_row(self) -> None:
         # Neither alice nor the representative exists: a user's row would go, a sponsor's is kept for a person.
         with patch_freeipa_users(), self.assertRaisesMessage(CommandError, "1 cleanup(s) failed"):
@@ -835,6 +876,56 @@ class MembershipExpiredCleanupRetryTests(TestCase):
 
         self.assertFalse(Membership.objects.exists())
         self.assertFalse(Email.objects.exists())
+
+    def test_whoever_renews_while_being_handled_keeps_the_group_and_gets_no_expired_email(self) -> None:
+        renewed_until = timezone.now() + datetime.timedelta(days=365)
+        for refused in (None, "Insufficient access"):
+            with self.subTest(refused=refused), fake_freeipa_client() as freeipa:
+                Membership.objects.update(expires_at=timezone.now() - datetime.timedelta(days=1))
+                freeipa.add_user("alice", mail=["alice@example.com"])
+                freeipa.add_user("rep1", mail=["rep1@example.com"])
+                freeipa.add_group("almalinux-individual", members=["alice"])
+                freeipa.add_group("almalinux-gold", members=["rep1"])
+                if refused:
+                    freeipa.failures[("group_add_member", "*")] = refused
+
+                def remove_member_as_the_renewal_lands(
+                    cn: str, *, remove_member: Callable[..., object] = freeipa.group_remove_member, **kwargs: object
+                ) -> object:
+                    Membership.objects.filter(membership_type__group_cn=cn).update(expires_at=renewed_until)
+                    return remove_member(cn, **kwargs)
+
+                freeipa.group_remove_member = remove_member_as_the_renewal_lands
+                if refused:
+                    # Someone has to put them back, so the run must not look fine.
+                    with self.assertRaisesMessage(CommandError, "2 cleanup(s) failed"):
+                        call_command("membership_expired_cleanup")
+                else:
+                    call_command("membership_expired_cleanup")
+                    self.assertEqual(freeipa.groups["almalinux-individual"]["member_user"], ["alice"])
+                    self.assertEqual(freeipa.groups["almalinux-gold"]["member_user"], ["rep1"])
+
+                self.assertEqual(Membership.objects.filter(expires_at=renewed_until).count(), 2)
+                self.assertFalse(MembershipLog.objects.filter(action=MembershipLog.Action.expired).exists())
+                self.assertFalse(Email.objects.exists())
+
+    def test_a_membership_ended_by_someone_else_while_being_handled_gives_no_group_back(self) -> None:
+        with fake_freeipa_client() as freeipa:
+            freeipa.add_user("alice", mail=["alice@example.com"])
+            freeipa.add_user("rep1", mail=["rep1@example.com"])
+            freeipa.add_group("almalinux-individual", members=["alice"])
+            freeipa.add_group("almalinux-gold", members=["rep1"])
+            remove_member = freeipa.group_remove_member
+
+            def remove_member_as_the_row_goes(cn: str, **kwargs: object) -> object:
+                Membership.objects.filter(membership_type__group_cn=cn).delete()
+                return remove_member(cn, **kwargs)
+
+            freeipa.group_remove_member = remove_member_as_the_row_goes
+            call_command("membership_expired_cleanup")
+
+            self.assertEqual(freeipa.groups["almalinux-individual"]["member_user"], [])
+            self.assertEqual(freeipa.groups["almalinux-gold"]["member_user"], [])
 
 
 class SponsorshipExpiredMattermostTests(TestCase):
@@ -1007,20 +1098,6 @@ class MembershipExpiredCleanupHoldAndRaceTests(TestCase):
         self.assertEqual(bob.expires_at, renewed_until)
         self.assertEqual(self._revoked_usernames(revoke_mock), ["alice"])
         self.assertEqual(email_mock.call_count, 1)
-
-    def test_member_renewed_while_being_handled_is_not_recorded_as_lapsed(self) -> None:
-        membership = Membership.objects.create(
-            target_username="alice", membership_type=self.individual, expires_at=self.expired_at
-        )
-        renewed_until = self.frozen_now + datetime.timedelta(days=365)
-
-        self._run(
-            while_handling_alice=lambda: Membership.objects.filter(pk=membership.pk).update(expires_at=renewed_until)
-        )
-
-        membership.refresh_from_db()
-        self.assertEqual(membership.expires_at, renewed_until)
-        self.assertFalse(MembershipLog.objects.filter(action=MembershipLog.Action.expired).exists())
 
     def test_sponsorship_renewed_after_the_snapshot_is_not_removed(self) -> None:
         self._two_lapsed_members()

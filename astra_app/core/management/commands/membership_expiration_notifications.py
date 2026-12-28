@@ -85,17 +85,26 @@ class Command(BaseCommand):
             if fu is None or not fu.email:
                 continue
 
-            did_queue = send_membership_notification(
-                recipient_email=fu.email,
-                membership_type=membership.membership_type,
-                template_name=template,
-                expires_at=membership.expires_at,
-                username=membership.target_username,
-                days=days_until,
-                force=force,
-                dry_run=dry_run,
-                tz_name=fu.timezone,
-            )
+            try:
+                did_queue = send_membership_notification(
+                    recipient_email=fu.email,
+                    membership_type=membership.membership_type,
+                    template_name=template,
+                    expires_at=membership.expires_at,
+                    username=membership.target_username,
+                    days=days_until,
+                    force=force,
+                    dry_run=dry_run,
+                    tz_name=fu.timezone,
+                )
+            except Exception:
+                failed += 1
+                logger.exception(
+                    "membership_expiration_notifications: email failed user=%s",
+                    membership.target_username,
+                    extra=current_exception_log_fields(),
+                )
+                continue
             queued += did_queue
             skipped += not did_queue
             log_membership_notification_outcome(
@@ -106,14 +115,23 @@ class Command(BaseCommand):
             if sponsorship.target_organization is None:
                 continue
 
-            reachable, did_queue = send_organization_sponsor_notification(
-                sponsorship=sponsorship,
-                template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME,
-                command_logger=logger,
-                days=days_until,
-                force=force,
-                dry_run=dry_run,
-            )
+            try:
+                reachable, did_queue = send_organization_sponsor_notification(
+                    sponsorship=sponsorship,
+                    template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRING_SOON_EMAIL_TEMPLATE_NAME,
+                    command_logger=logger,
+                    days=days_until,
+                    force=force,
+                    dry_run=dry_run,
+                )
+            except Exception:
+                reachable, did_queue = False, False
+                failed += 1
+                logger.exception(
+                    "membership_expiration_notifications: email failed org_id=%s",
+                    sponsorship.target_organization_id,
+                    extra=current_exception_log_fields(),
+                )
             if not reachable:
                 # Nobody was told, so the committee has to chase this one itself.
                 if not dry_run:
@@ -147,6 +165,6 @@ class Command(BaseCommand):
                     count=queued,
                 )
 
-        # After the whole run, so one failed lookup never blocks the other notifications.
+        # After the whole run, so one failure never blocks the other notifications.
         if failed:
-            raise CommandError(f"membership_expiration_notifications: {failed} FreeIPA lookup(s) failed")
+            raise CommandError(f"membership_expiration_notifications: {failed} notification(s) failed")

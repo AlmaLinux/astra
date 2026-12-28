@@ -9,7 +9,11 @@ from django.utils import timezone
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.membership import FreeIPAMissingUserPolicy, revoke_membership_group_access
+from core.membership import (
+    FreeIPAMissingUserPolicy,
+    restore_membership_group_access,
+    revoke_membership_group_access,
+)
 from core.membership_notifications import (
     log_membership_notification_outcome,
     send_membership_notification,
@@ -147,17 +151,51 @@ class Command(BaseCommand):
                 )
                 continue
 
-            if fu.email:
-                did_queue = send_membership_notification(
-                    recipient_email=fu.email,
-                    membership_type=membership.membership_type,
-                    template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                    expires_at=membership.expires_at,
-                    username=membership.target_username,
-                    force=force,
-                    dry_run=dry_run,
-                    tz_name=fu.timezone,
+            if dry_run:
+                logger.info(
+                    "[dry-run] Would delete membership %s:%s.",
+                    membership.target_username,
+                    membership.membership_type_id,
                 )
+            elif MembershipLog.create_for_expiry(membership=membership) is None:
+                logger.info(
+                    "membership_expired_cleanup: kept membership %s:%s, changed while it was being handled",
+                    membership.target_username,
+                    membership.membership_type_id,
+                )
+                failed += not restore_membership_group_access(membership)
+                continue
+            else:
+                logger.info(
+                    "membership_expired_cleanup: deleted membership %s:%s",
+                    membership.target_username,
+                    membership.membership_type_id,
+                )
+            removed += 1
+
+            # Only once the membership has really ended, and an email that cannot be queued
+            # neither keeps it alive nor stops the run.
+            if fu.email:
+                try:
+                    did_queue = send_membership_notification(
+                        recipient_email=fu.email,
+                        membership_type=membership.membership_type,
+                        template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
+                        expires_at=membership.expires_at,
+                        username=membership.target_username,
+                        force=force,
+                        dry_run=dry_run,
+                        tz_name=fu.timezone,
+                    )
+                except Exception:
+                    failed += 1
+                    logger.exception(
+                        "membership_expired_cleanup_failure user=%s membership_type=%s reason=email_failed",
+                        membership.target_username,
+                        membership.membership_type_id,
+                        extra=current_exception_log_fields(),
+                    )
+                    continue
                 emailed += did_queue
                 skipped += not did_queue
                 log_membership_notification_outcome(
@@ -166,22 +204,6 @@ class Command(BaseCommand):
                     queued=did_queue,
                     template_name=settings.MEMBERSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
                     recipient_email=fu.email,
-                )
-
-            if dry_run:
-                logger.info(
-                    "[dry-run] Would delete membership %s:%s.",
-                    membership.target_username,
-                    membership.membership_type_id,
-                )
-                removed += 1
-            else:
-                MembershipLog.create_for_expiry(membership=membership)
-                removed += 1
-                logger.info(
-                    "membership_expired_cleanup: deleted membership %s:%s",
-                    membership.target_username,
-                    membership.membership_type_id,
                 )
 
         for sponsorship in expired_sponsorship_rows:
@@ -240,32 +262,50 @@ class Command(BaseCommand):
                     )
                 continue
 
-            sponsor_notified, did_queue = send_organization_sponsor_notification(
-                sponsorship=sponsorship,
-                template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                command_logger=logger,
-                force=force,
-                dry_run=dry_run,
-            )
-            if sponsor_notified:
-                sponsorship_emailed += did_queue
-                sponsorship_skipped += not did_queue
-
             if dry_run:
                 logger.info(
                     "[dry-run] Would delete sponsorship org=%s membership_type=%s.",
                     org.pk,
                     membership_type.code,
                 )
-                sponsorship_removed += 1
+            elif MembershipLog.create_for_expiry(membership=sponsorship) is None:
+                logger.info(
+                    "membership_expired_cleanup: kept sponsorship org=%s membership_type=%s, changed while it was being handled",
+                    org.pk,
+                    membership_type.code,
+                )
+                sponsorship_failed += not restore_membership_group_access(sponsorship)
+                continue
             else:
-                MembershipLog.create_for_expiry(membership=sponsorship)
-                sponsorship_removed += 1
                 logger.info(
                     "membership_expired_cleanup: deleted sponsorship org=%s membership_type=%s",
                     org.pk,
                     membership_type.code,
                 )
+            sponsorship_removed += 1
+
+            try:
+                sponsor_notified, did_queue = send_organization_sponsor_notification(
+                    sponsorship=sponsorship,
+                    template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
+                    command_logger=logger,
+                    force=force,
+                    dry_run=dry_run,
+                )
+            except Exception:
+                sponsor_notified, did_queue = False, False
+                sponsorship_failed += 1
+                logger.exception(
+                    "organization_sponsorship_expired_cleanup_failure org_id=%s membership_type=%s reason=email_failed",
+                    org.pk,
+                    membership_type.code,
+                    extra=current_exception_log_fields(),
+                )
+            if sponsor_notified:
+                sponsorship_emailed += did_queue
+                sponsorship_skipped += not did_queue
+
+            if not dry_run:
                 astra_signals.organization_membership_expired.send(
                     sender=astra_signals.MembershipExpirationCommand,
                     membership=sponsorship,

@@ -10,6 +10,7 @@ from django.core.cache import cache
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind
@@ -430,6 +431,28 @@ def revoke_membership_group_access(
             membership.pk,
             holder,
             membership.membership_type.group_cn,
+        )
+        return False
+    return True
+
+
+def restore_membership_group_access(membership: Membership) -> bool:
+    """Undo revoke_membership_group_access for a membership that turned out not to have ended.
+
+    A membership that is gone by now gets nothing back. False only when FreeIPA failed.
+    """
+    current = Membership.objects.select_related("membership_type", "target_organization").filter(pk=membership.pk).first()
+    if current is None or not current.group_holder or not current.membership_type.group_cn:
+        return True
+    try:
+        FreeIPAGroup(current.membership_type.group_cn).add_member(current.group_holder)
+    except Exception:
+        logger.exception(
+            "restore_membership_group_access failed membership_id=%s holder=%r group_cn=%r",
+            current.pk,
+            current.group_holder,
+            current.membership_type.group_cn,
+            extra=current_exception_log_fields(),
         )
         return False
     return True
