@@ -311,9 +311,7 @@ def get_freeipa_client(username: str, password: str, *, first_host: str | None =
 
 def _get_freeipa_service_client_cached() -> ClientMeta:
     if hasattr(_service_client_local, "client"):
-        client = _service_client_local.client
-        if client is not None:
-            return client
+        return _service_client_local.client
 
     if is_e2e_fake_freeipa_enabled():
         client = get_e2e_service_client()

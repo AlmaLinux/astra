@@ -10,7 +10,6 @@ from core.freeipa.client import (
     _get_freeipa_service_client_cached,
     with_freeipa_service_client_retry,
 )
-from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.utils import (
     _MISSING_CACHE_SECONDS,
     _clean_str_list,
@@ -153,9 +152,6 @@ class _FreeIPAClientMixin:
         commands (e.g. fasagreement_*). All clients expose a raw `_request()`
         method which can call any command the server supports.
         """
-        # hasattr needed: duck-typing check against third-party ClientMeta
-        if not hasattr(client, "_request"):
-            raise FreeIPAOperationFailed("FreeIPA client does not support raw JSON-RPC requests")
         return client._request(method, args or [], params or {})
 
 
@@ -542,37 +538,24 @@ class FreeIPAUser(_FreeIPAClientMixin):
         return tokens
 
     @classmethod
-    def create(cls, username, **kwargs):
+    def create(cls, username: str, *, first_name: str, last_name: str, email: str = "", password: str | None = None):
         """
         Create a new user in FreeIPA.
-        kwargs should match FreeIPA user_add arguments (e.g., givenname, sn, mail, password).
         """
         try:
-            givenname = kwargs.pop('givenname', None) or kwargs.pop('first_name', None)
-            sn = kwargs.pop('sn', None) or kwargs.pop('last_name', None)
-            if not givenname or not sn:
-                raise ValueError('FreeIPA user creation requires givenname/first_name and sn/last_name')
+            if not first_name or not last_name:
+                raise ValueError("FreeIPA user creation requires first_name and last_name")
 
-            ipa_kwargs: dict[str, object] = dict(_derived_name_attrs(str(givenname), str(sn), username))
+            ipa_kwargs: dict[str, object] = dict(_derived_name_attrs(first_name, last_name, username))
             cn = ipa_kwargs.pop("o_cn")
-
-            mail = kwargs.pop('mail', None) or kwargs.pop('email', None)
-            if mail:
-                ipa_kwargs['o_mail'] = mail
-
-            password = kwargs.pop('password', None) or kwargs.pop('userpassword', None)
+            if email:
+                ipa_kwargs["o_mail"] = email
             if password:
-                ipa_kwargs['o_userpassword'] = password
-
-            for key, value in kwargs.items():
-                if key.startswith(('o_', 'a_')):
-                    ipa_kwargs[key] = value
-                else:
-                    ipa_kwargs[f"o_{key}"] = value
+                ipa_kwargs["o_userpassword"] = password
 
             with_freeipa_service_client_retry(
                 cls.get_client,
-                lambda client: client.user_add(username, givenname, sn, cn, **ipa_kwargs),
+                lambda client: client.user_add(username, first_name, last_name, cn, **ipa_kwargs),
             )
             invalidate_users_list_cache()
             return cls.get(username)
