@@ -20,10 +20,6 @@ const chartCanvas = useTemplateRef<HTMLCanvasElement>("chartCanvas");
 
 let chartInstance: { destroy?: () => void } | null = null;
 
-function credentialsText(row: ElectionsTurnoutReportRow, value: number): string {
-  return row.credentials_issued ? `${value}%` : "";
-}
-
 function startDateText(row: ElectionsTurnoutReportRow): string {
   return formatUtcDate(row.election.start_datetime);
 }
@@ -188,11 +184,11 @@ onBeforeUnmount(() => {
                       <td class="text-end">{{ row.participating_count }}</td>
                       <td class="text-end">{{ row.participating_weight }}</td>
                       <td class="text-end">
-                        <template v-if="row.credentials_issued">{{ credentialsText(row, row.turnout_count_pct) }}</template>
+                        <template v-if="row.credentials_issued">{{ row.turnout_count_pct }}%</template>
                         <span v-else class="text-muted">credentials not yet issued</span>
                       </td>
                       <td class="text-end">
-                        <template v-if="row.credentials_issued">{{ credentialsText(row, row.turnout_weight_pct) }}</template>
+                        <template v-if="row.credentials_issued">{{ row.turnout_weight_pct }}%</template>
                         <span v-else class="text-muted">credentials not yet issued</span>
                       </td>
                       <td class="text-end">{{ row.candidates_count }} / {{ row.seats }}</td>
