@@ -16,7 +16,8 @@ from django.urls import reverse
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
 
-from core.elections_services.ballots import count_unreached_voters, submit_ballot
+from core.elections_services import ElectionNotClosedError
+from core.elections_services.ballots import anonymize_election, count_unreached_voters, submit_ballot
 from core.elections_services.chain import record_chain_head_checkpoints
 from core.elections_services.close_tally import close_election
 from core.elections_services.emails import (
@@ -404,6 +405,30 @@ class VoteRacingTheCloseTests(_DraftElectionCase):
         self.assertEqual(
             entry.timestamp, entry.timestamp.astimezone(datetime.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         )
+
+
+    def test_a_quorum_check_that_fails_after_the_vote_does_not_lose_the_ballot(self) -> None:
+        with (
+            patch(
+                "core.elections_services.ballots.election_quorum_status",
+                side_effect=RuntimeError("database gone"),
+            ),
+            self.assertLogs("core.elections_services.ballots", "ERROR") as logs,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._vote()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Ballot.objects.filter(election=self.election).count(), 1)
+        self.assertIn(f"election_id={self.election.id}", "\n".join(logs.output))
+        self.assertFalse(AuditLogEntry.objects.filter(election=self.election, event_type="quorum_reached").exists())
+
+    def test_an_open_election_cannot_be_anonymized(self) -> None:
+        with self.assertRaises(ElectionNotClosedError):
+            anonymize_election(election=Election.objects.get(pk=self.election.pk))
+
+        self.assertFalse(VotingCredential.objects.filter(election=self.election, freeipa_username=None).exists())
+        self.assertFalse(AuditLogEntry.objects.filter(election=self.election, event_type="election_anonymized").exists())
 
 
 class ChainHeadCheckpointScheduleTests(_DraftElectionCase):

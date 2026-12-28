@@ -7,10 +7,12 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from core.elections_services import ElectionError
 from core.elections_services.ballots import issue_credentials_at_start_transition
 from core.elections_services.close_tally import close_election
 from core.freeipa.user import FreeIPAUser
 from core.models import (
+    AuditLogEntry,
     Election,
     ElectionRoll,
     Membership,
@@ -77,6 +79,25 @@ class ElectionRollPopulationTests(_CoreCategoriesTestCase):
             ElectionRoll.objects.filter(election=election).values_list("freeipa_username", flat=True)
         )
         self.assertEqual(roll_usernames, {"alice", "bob", "carol"})
+
+    def test_credentials_are_only_issued_to_an_open_election_that_was_never_anonymized(self) -> None:
+        election = self._make_election_and_members(usernames=["alice"])
+
+        for status, anonymized, error in (
+            (Election.Status.draft, False, "only be issued during election start"),
+            (Election.Status.closed, False, "only be issued during election start"),
+            (Election.Status.open, True, "anonymized election"),
+        ):
+            with self.subTest(status=status, anonymized=anonymized):
+                election.status = status
+                if anonymized:
+                    AuditLogEntry.objects.create(election=election, event_type="election_anonymized", payload={})
+
+                with self.assertRaisesMessage(ElectionError, error):
+                    issue_credentials_at_start_transition(election=election)
+
+                self.assertFalse(VotingCredential.objects.filter(election=election).exists())
+                self.assertFalse(ElectionRoll.objects.filter(election=election).exists())
 
     def test_election_roll_survives_anonymization(self) -> None:
         """After closing nulls credential usernames, the roll is intact."""
