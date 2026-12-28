@@ -737,7 +737,7 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         self.assertNotIn("invoice_url", self._last_context(self.welcome_template.name))
         self.assertEqual(self._invoice_logs(), [])
 
-    def _approve_with_custom_email(self) -> dict[str, object]:
+    def _approve_with_custom_email(self, *, render_error: Exception | None = None) -> dict[str, object]:
         """The Send Mail prefill the approval API hands to the page."""
         from django.urls import reverse
 
@@ -755,7 +755,11 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         with (
             patch_freeipa_users(self.rep, committee),
             patch.object(FreeIPAUser, "add_to_group", autospec=True),
-            patch("core.sponsorship_invoices.render_invoice_pdf", return_value=b"%PDF-welcome"),
+            patch(
+                "core.sponsorship_invoices.render_invoice_pdf",
+                return_value=b"%PDF-welcome",
+                side_effect=render_error,
+            ),
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.client.post(
@@ -785,6 +789,14 @@ class SponsorshipWelcomeInvoiceTests(SponsorshipInvoiceTestMixin, TestCase):
         )
         [log] = self._invoice_logs()
         self.assertEqual(log["actor_username"], "committee")
+
+    def test_custom_email_approval_opens_send_mail_without_an_invoice_that_cannot_be_rendered(self) -> None:
+        with self.assertLogs("core.sponsorship_invoices", level="ERROR"):
+            send_mail = self._approve_with_custom_email(render_error=RuntimeError("pango exploded"))
+
+        self.assertEqual(send_mail["attachments"], [])
+        self.assertNotIn("invoice_url", send_mail["context"])
+        self.assertEqual(self._invoice_logs(), [])
 
     def test_custom_email_approval_of_a_held_lapsed_renewal_has_no_invoice(self) -> None:
         self._membership(expires_at=datetime.datetime.now(tz=datetime.UTC) - datetime.timedelta(days=10))

@@ -696,6 +696,11 @@ class MembershipRequestsFlowTests(TestCase):
                     self.assertEqual(resp.status_code, 400)
                     self.assertIn("Only pending or on-hold requests", resp.json()["error"])
 
+                    missing = self.client.post(reverse(route, args=[req.pk + 1000]), data=data)
+                    self.assertEqual(
+                        (missing.status_code, missing.json()["error"]), (404, "Membership request not found.")
+                    )
+
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.approved)
 

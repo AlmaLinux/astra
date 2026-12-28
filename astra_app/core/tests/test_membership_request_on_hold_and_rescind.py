@@ -9,6 +9,7 @@ from django.utils import timezone
 from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
+from core.membership_constants import MEMBERSHIP_LONG_TEXT_MAX_LENGTH
 from core.models import FreeIPAPermissionGrant, MembershipRequest
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
@@ -1566,6 +1567,49 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             ),
             content_type="application/json",
         )
+
+    def test_membership_bulk_api_refuses_a_selection_it_cannot_act_on(self) -> None:
+        [on_hold] = self._on_hold_requests("alice")
+        rejected = MembershipRequest.objects.create(
+            requested_username="bob", membership_type_id="individual", status=MembershipRequest.Status.rejected
+        )
+        self._login_committee_reviewer()
+        cases = (
+            ({"bulk_action": "delete", "selected": [on_hold.pk]}, 400, "Choose a valid bulk action."),
+            # An unknown scope is the pending one, so it reaches no on-hold request.
+            (
+                {"bulk_scope": "everything", "bulk_action": "ignore", "selected": [on_hold.pk]},
+                400,
+                "No matching pending requests were found.",
+            ),
+            (
+                {"bulk_scope": "on_hold", "bulk_action": "ignore", "selected": [rejected.pk]},
+                400,
+                "No matching on-hold requests were found.",
+            ),
+            ({"bulk_action": "ignore", "selected": [rejected.pk + 1000]}, 404, "No matching requests were found."),
+            (
+                {
+                    "bulk_scope": "on_hold",
+                    "bulk_action": "approve",
+                    "selected": [on_hold.pk],
+                    "justification": "x" * (MEMBERSHIP_LONG_TEXT_MAX_LENGTH + 1),
+                },
+                400,
+                f"Override justification must be at most {MEMBERSHIP_LONG_TEXT_MAX_LENGTH} characters.",
+            ),
+        )
+
+        for data, status, error in cases:
+            with self.subTest(data=data.get("bulk_action"), error=error):
+                response = self.client.post(
+                    reverse("api-membership-requests-bulk"), data=data, content_type="application/json"
+                )
+
+                self.assertEqual((response.status_code, response.json()["error"]), (status, error))
+
+        on_hold.refresh_from_db()
+        self.assertEqual(on_hold.status, MembershipRequest.Status.on_hold)
 
     def test_membership_bulk_api_on_hold_approve_needs_justification(self) -> None:
         requests = self._on_hold_requests("alice")

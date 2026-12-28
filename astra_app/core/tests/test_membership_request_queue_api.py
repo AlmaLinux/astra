@@ -508,6 +508,21 @@ class MembershipRequestQueueApiTests(TestCase):
                     self.assertEqual(response.status_code, 400)
                     self.assertEqual(response.json()["error"], "Invalid query parameters.")
 
+    def test_queues_reject_an_unknown_filter_or_a_bad_page(self) -> None:
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch_freeipa_users(reviewer):
+            for route, params in (
+                ("api-membership-requests-pending", {**self._page_query(length=25), "queue_filter": "everything"}),
+                ("api-membership-requests-on-hold", {"page": "0", "page_size": "25"}),
+            ):
+                with self.subTest(route=route):
+                    response = self.client.get(reverse(route), data=params)
+
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()["error"], "Invalid query parameters.")
+
     def test_pending_endpoint_accepts_length_up_to_100(self) -> None:
         MembershipRequest.objects.create(
             requested_username="alice",

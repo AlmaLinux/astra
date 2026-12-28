@@ -181,3 +181,45 @@ class MembershipNotesApiEndpointTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"ok": False, "error": "Invalid target."})
+
+    def test_notes_that_name_no_request_or_cannot_be_saved_are_refused(self) -> None:
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        login_as_freeipa(self.client, "reviewer")
+        aggregate = reverse("api-membership-notes-aggregate-add")
+        own = reverse("api-membership-request-notes-add", args=[req.pk])
+        cases = (
+            (aggregate, {"message": "x"}, 400, "Missing target."),
+            (aggregate, {"target_type": "team", "target": "alice", "message": "x"}, 400, "Invalid target type."),
+            (
+                aggregate,
+                {"target_type": "user", "target": "nobody", "message": "x"},
+                404,
+                "No matching membership request.",
+            ),
+            (
+                reverse("api-membership-request-notes-add", args=[req.pk + 1000]),
+                {"message": "x"},
+                404,
+                "Membership request not found.",
+            ),
+            (own, {"note_action": "approve", "message": "x"}, 400, "Invalid note action."),
+            # A vote belongs to one request, so the aggregate timeline does not take one.
+            (
+                aggregate,
+                {"target_type": "user", "target": "alice", "note_action": "vote_approve"},
+                400,
+                "Invalid note action.",
+            ),
+        )
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+            for url, data, status, error in cases:
+                with self.subTest(data=data):
+                    response = self.client.post(url, data=data)
+                    self.assertEqual((response.status_code, response.json()["error"]), (status, error))
+
+            with patch("core.views_membership.committee.add_note", side_effect=RuntimeError("database gone")):
+                response = self.client.post(own, data={"message": "x"})
+
+        self.assertEqual((response.status_code, response.json()["error"]), (500, "Failed to add note."))
+        self.assertFalse(Note.objects.exists())

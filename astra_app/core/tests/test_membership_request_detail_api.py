@@ -20,6 +20,7 @@ from core.tests.utils_test_data import (
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
 )
 
@@ -323,6 +324,38 @@ class MembershipRequestDetailApiTests(TestCase):
         )
 
     @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["IR"])
+    def test_committee_detail_of_an_organization_nobody_can_be_reached_at_has_no_contact_or_warning(self) -> None:
+        MembershipTypeCategory.objects.update_or_create(
+            pk="sponsorship",
+            defaults={"is_individual": False, "is_organization": True, "sort_order": 1},
+        )
+        MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "group_cn": "almalinux-gold", "category_id": "sponsorship", "enabled": True},
+        )
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        login_as_freeipa(self.client, "reviewer")
+
+        # "gone" is a representative whose account FreeIPA no longer has.
+        for representative in ("", "gone"):
+            with self.subTest(representative=representative):
+                organization = Organization.objects.create(
+                    name=f"Unreachable {representative}", representative=representative
+                )
+                membership_request = MembershipRequest.objects.create(
+                    requested_organization=organization, membership_type_id="gold"
+                )
+
+                with patch_freeipa_users(reviewer):
+                    response = self.client.get(
+                        reverse("api-membership-request-detail", args=[membership_request.pk])
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                committee = response.json()["committee"]
+                self.assertIsNone(committee["contact"])
+                self.assertIsNone(committee["compliance_warning"])
+
     def test_committee_detail_api_includes_embargo_compliance_warning(self) -> None:
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
