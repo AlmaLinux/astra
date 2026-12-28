@@ -330,13 +330,6 @@ async function submitCustomEmail(): Promise<void> {
   emit("close");
 }
 
-function closeModal(): void {
-  if (isSubmitting.value) {
-    return;
-  }
-  emit("close");
-}
-
 async function submitAction(): Promise<void> {
   if (!props.action || isSubmitting.value || blockedReason.value) {
     return;
@@ -397,7 +390,7 @@ async function submitAction(): Promise<void> {
     :dismissible="!isSubmitting"
     dialog-style="text-align: left;"
     footer-class="justify-content-between"
-    @close="closeModal"
+    @close="emit('close')"
   >
     <div class="alert alert-light border py-2 px-3 small" role="note">
       <div>Confirming action for:</div>
@@ -464,7 +457,7 @@ async function submitAction(): Promise<void> {
 
     <div v-if="error" class="alert alert-danger py-2 px-3 mb-0" role="alert">{{ error }}</div>
     <template #footer>
-      <button type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="closeModal">Cancel</button>
+      <button type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="emit('close')">Cancel</button>
       <div class="d-flex flex-wrap justify-content-end" style="gap: .5rem;">
         <GuardedButton
           v-if="customEmailLabel"
