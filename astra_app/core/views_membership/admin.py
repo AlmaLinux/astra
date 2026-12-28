@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
-from django.utils import timezone
+from django.utils import dateformat, timezone
 from django.views.decorators.http import require_safe
 
 from core.api_pagination import paginate
@@ -111,7 +111,8 @@ def _build_membership_sponsor_rows(*, q: str) -> list[dict[str, object]]:
                     rep_username,
                     rep_fullname,
                     membership.membership_type.name,
-                    # The table shows the expiry date, so it is searchable.
+                    # Searchable as the table shows the expiry date and as the CSV export writes it.
+                    dateformat.format(membership.expires_at, "M j, Y"),
                     f"{membership.expires_at:%Y-%m-%d}",
                 )
             ).lower()

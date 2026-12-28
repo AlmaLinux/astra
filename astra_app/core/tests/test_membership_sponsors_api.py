@@ -254,6 +254,28 @@ class MembershipSponsorsApiTests(TestCase):
         self.assertEqual(rows["Full Price Org"]["dues_usd"], 20000)
         self.assertIsNone(rows["Full Price Org"]["dues_reason"])
 
+    def test_membership_sponsors_search_finds_the_expiry_date_as_the_page_and_the_export_write_it(self) -> None:
+        self._grant_membership_permission()
+        login_as_freeipa(self.client, "reviewer")
+        for name, expires_on in (("January", datetime.date(2099, 1, 6)), ("February", datetime.date(2099, 2, 16))):
+            Membership.objects.create(
+                target_organization=Organization.objects.create(name=name, representative=""),
+                membership_type_id="sponsor-standard",
+                expires_at=datetime.datetime.combine(expires_on, datetime.time(23, 59, 59), tzinfo=datetime.UTC),
+            )
+
+        with patch_freeipa_users(self._committee_reviewer()):
+            for query in ("Jan 6, 2099", "2099-01-06"):
+                with self.subTest(query=query):
+                    response = self.client.get(
+                        reverse("api-membership-sponsors"),
+                        data={**self._page_query(), "q": query},
+                        HTTP_ACCEPT="application/json",
+                    )
+
+                    names = [row["organization"]["name"] for row in response.json()["data"]]
+                    self.assertEqual(names, ["January"])
+
     def test_membership_sponsors_api_rejects_invalid_query_parameters(self) -> None:
         self._grant_membership_permission()
         login_as_freeipa(self.client, "reviewer")
