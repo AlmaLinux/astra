@@ -11,7 +11,6 @@ from django.test import RequestFactory, TestCase, override_settings
 from core.freeipa.utils import first_attr_ci
 from core.tests.utils_test_data import (
     capture_sent_emails,
-    ensure_membership_type,
     patch_freeipa_users,
     request_with_session,
 )
