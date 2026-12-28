@@ -80,6 +80,17 @@ describe("ElectionConcludeAction", () => {
     expect(body.confirm_without_quorum).toBe(true);
   });
 
+  it("asks for the quorum confirmation again after the dialog is cancelled", async () => {
+    const wrapper = mount(ElectionConcludeAction, { props });
+    await wrapper.get("button.btn-danger").trigger("click");
+    await wrapper.get("#conclude-confirm-without-quorum").setValue(true);
+
+    await wrapper.get(".modal-footer button.btn-outline-secondary").trigger("click");
+    await wrapper.get("button.btn-danger").trigger("click");
+
+    expect(wrapper.get<HTMLInputElement>("#conclude-confirm-without-quorum").element.checked).toBe(false);
+  });
+
   it.each([
     ["met", { ...quorumNotMet, quorum_met: true }],
     ["not required", { ...quorumNotMet, quorum_required: false }],
