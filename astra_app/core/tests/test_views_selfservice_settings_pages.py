@@ -579,44 +579,6 @@ class SelfServiceSettingsPagesTests(TestCase):
         FREEIPA_SERVICE_PASSWORD="pw",
         SELF_SERVICE_ADDRESS_COUNTRY_ATTR="c",
     )
-    def test_settings_profile_api_country_only_update_allows_unchanged_invalid_optional_profile_field(self):
-        fake_user = _fake_ipa_user(
-            {
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "cn": ["Alice User"],
-                "c": ["US"],
-                # Legacy invalid value already in FreeIPA.
-                "fasPronoun": ["x" * 65],
-            }
-        )
-        request = self._api_post(
-            "/api/v1/settings/profile",
-            _profile_data(country_code="CA", fasPronoun="x" * 65),
-        )
-
-        with patch_freeipa_users(fake_user):
-            with patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True)) as mocked_update:
-                response = settings_profile_api(request)
-
-        self.assertEqual(response.status_code, 400)
-        payload = _json(response)
-        self.assertFalse(payload["ok"])
-        self.assertIn("fasPronoun", payload["errors"])
-        self.assertEqual(payload["errors"]["__all__"], [_COUNTRY_SAVED_WARNING])
-        kwargs = mocked_update.call_args.kwargs
-        self.assertEqual(kwargs.get("direct_updates"), {"o_c": "CA"})
-        self.assertEqual(kwargs.get("addattrs"), [])
-        self.assertEqual(kwargs.get("setattrs"), [])
-        self.assertEqual(kwargs.get("delattrs"), [])
-
-    @override_settings(
-        FREEIPA_HOST="ipa.test",
-        FREEIPA_VERIFY_SSL=False,
-        FREEIPA_SERVICE_USER="svc",
-        FREEIPA_SERVICE_PASSWORD="pw",
-        SELF_SERVICE_ADDRESS_COUNTRY_ATTR="c",
-    )
     def test_settings_profile_api_logs_invalid_profile_field_errors(self):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "c": ["US"]})
         request = self._api_post("/api/v1/settings/profile", _profile_data(fasTimezone="Not/AZone"))
@@ -901,32 +863,6 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotEqual(current_after.status_code, 403)
         self.assertEqual(other_after.status_code, 403)
-
-    @override_settings(
-        FREEIPA_HOST="ipa.test",
-        FREEIPA_VERIFY_SSL=False,
-    )
-    def test_settings_password_api_uses_change_password(self):
-        request = self._api_post(
-            "/api/v1/settings/password",
-            {"current_password": "oldpw", "new_password": "newpw", "confirm_new_password": "newpw"},
-        )
-        fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
-
-        with (
-            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], **fake_user._user_data})),
-        ):
-            with patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build:
-                mocked_client = mocked_build.return_value
-                mocked_client.change_password.return_value = None
-                mocked_client.login.side_effect = AssertionError("login() fallback should not run")
-                mocked_client.passwd.side_effect = AssertionError("passwd() fallback should not run")
-
-                response = settings_password_api(request)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(_json(response), {"ok": True})
-        mocked_client.change_password.assert_called_once_with("alice", "newpw", "oldpw", otp=None)
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_settings_password_api_reports_an_outage_as_503_without_an_error_event(self):

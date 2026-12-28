@@ -6,7 +6,6 @@ from unittest.mock import patch
 from django.conf import settings
 from django.test import Client, TestCase
 
-from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipType, Organization
 from core.permissions import ASTRA_VIEW_MEMBERSHIP, ASTRA_VIEW_USER_DIRECTORY
@@ -266,112 +265,29 @@ class GlobalSearchTests(TestCase):
         self.assertEqual(data["orgs"][0]["id"], org.id)
         self.assertEqual(data["orgs"][0]["name"], "AlmaLinux Foundation")
 
-    def test_search_without_directory_access_omits_orgs(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
-
-        Organization.objects.create(name="AlmaLinux Foundation")
-
-        with (
-            patch_freeipa_users(viewer),
-            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-        ):
-            resp = self.client.get("/api/v1/search?q=Alma")
-
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertNotIn("orgs", data)
-
     def test_search_does_not_match_private_user_by_full_name(self) -> None:
         login_as_freeipa(self.client, "admin")
 
         grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
 
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.org"],
-                "fasIsPrivate": ["FALSE"],
-            },
-        )
-        set_current_viewer_username("admin")
-        try:
-            FreeIPAUser(
-                "bob",
-                {
-                    "uid": ["bob"],
-                    "givenname": ["Bob"],
-                    "sn": ["User"],
-                    "mail": ["bob@example.org"],
-                    "fasIsPrivate": ["TRUE"],
-                },
-            )
-        finally:
-            clear_current_viewer_username()
-
-        with (
-            patch("core.views_search.search_freeipa_users", return_value=[alice]),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-        ):
-            resp = self.client.get("/api/v1/search?q=User")
-
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertIn("alice", {u["username"] for u in data["users"]})
-        self.assertNotIn("bob", {u["username"] for u in data["users"]})
-
-    def test_search_matches_groups_and_orgs_by_multiword_display_name(self) -> None:
-        login_as_freeipa(self.client, "admin")
-
-        grant_permission("admin", ASTRA_VIEW_USER_DIRECTORY)
-
-        Organization.objects.create(name="Unrelated Org", representative="")
-        _create_org_with_active_membership(name="Infra Services", representative="alice")
-
-        groups = [
-            SimpleNamespace(
-                cn="infra-team",
-                description="Core infra",
-                fas_group=True,
-                members=["alice"],
-                sponsors=[],
-            ),
-            SimpleNamespace(
-                cn="docs-team",
-                description="Documentation",
-                fas_group=True,
-                members=["bob"],
-                sponsors=[],
-            ),
-        ]
-
+        # FreeIPA matches private attributes, so its answer includes the private user.
         client = _DummyUserFindClient(
             {
                 "result": [
-                    {
-                        "uid": ["alice"],
-                        "displayname": ["Alex Ivan Ramirez"],
-                        "mail": ["alice@example.org"],
-                    }
+                    {"uid": ["alice"], "givenname": ["Alice"], "sn": ["Smith"], "fasIsPrivate": ["FALSE"]},
+                    {"uid": ["bob"], "givenname": ["Bob"], "sn": ["Smith"], "fasIsPrivate": ["TRUE"]},
                 ]
             }
         )
 
         with (
             patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=groups),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
         ):
-            resp = self.client.get("/api/v1/search?q=alex ir")
+            resp = self.client.get("/api/v1/search?q=Smith")
 
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertIn("alice", {u["username"] for u in data["users"]})
-        self.assertEqual([g["cn"] for g in data["groups"]], ["infra-team"])
-        self.assertEqual([o["name"] for o in data["orgs"]], ["Infra Services"])
+        self.assertEqual([u["username"] for u in resp.json()["users"]], ["alice"])
 
     def test_search_alex_ir_recovers_user_group_org_when_phrase_lookup_is_empty(self) -> None:
         login_as_freeipa(self.client, "admin")

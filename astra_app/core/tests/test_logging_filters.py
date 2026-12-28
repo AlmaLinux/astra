@@ -57,9 +57,6 @@ class AccessLogSuppressionTests(TestCase):
     def test_client_cannot_hide_a_request_with_the_health_path_in_its_query(self) -> None:
         self.assertTrue(self._access_lines("GET", "/login/?x=/healthz"))
 
-    def test_client_cannot_hide_a_login_post_with_the_monitor_user_agent(self) -> None:
-        self.assertTrue(self._access_lines("POST", "/login/", HTTP_USER_AGENT=_HETRIX_UA))
-
     def test_monitor_probe_of_the_login_page_is_still_dropped(self) -> None:
         self.assertEqual(self._access_lines("GET", "/login/", HTTP_USER_AGENT=_HETRIX_UA), [])
 

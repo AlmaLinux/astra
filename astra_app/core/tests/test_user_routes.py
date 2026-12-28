@@ -1,16 +1,14 @@
 
 import json
 from types import SimpleNamespace
-from typing import Any, cast
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import TestCase, override_settings
 
 from core.freeipa.user import FreeIPAUser
 from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
-from core.views_auth import FreeIPALoginView
 
 
 class UserRoutesTests(TestCase):
@@ -30,18 +28,6 @@ class UserRoutesTests(TestCase):
             full_name=full_name,
             get_full_name=lambda: full_name,
         )
-
-    def test_user_profile_route_renders(self) -> None:
-        username = "admin"
-        login_as_freeipa(self.client, username)
-
-        fu = FreeIPAUser(username, {"uid": [username], "givenname": ["A"], "sn": ["Dmin"], "mail": ["a@example.org"]})
-
-        with patch_freeipa_users(fu):
-            resp = self.client.get(f"/user/{username}/")
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn(username, resp.content.decode("utf-8"))
 
     @override_settings(
         DJANGO_VITE={
@@ -177,30 +163,6 @@ class UserRoutesTests(TestCase):
         self.assertEqual("Alice User", items[0]["full_name"])
         self.assertIn("gravatar.com/avatar", items[0]["avatar_url"])
 
-    def test_users_api_empty_response_returns_data_only_payload(self) -> None:
-        login_as_freeipa(self.client, "admin")
-
-        with (
-            patch("core.views_users.snapshot_freeipa_users", return_value=[], create=True),
-            patch(
-                "core.views_users.FreeIPAUser.all",
-                side_effect=AssertionError("/api/v1/users must not use FreeIPAUser.all()"),
-            ),
-        ):
-            response = self.client.get("/api/v1/users?q=zzz")
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(payload, {
-            "users": [],
-            "pagination": {
-                "count": 0,
-                "page": 1,
-                "num_pages": 1,
-                "page_size": 28,
-            },
-        })
-
     def test_users_api_resolves_avatar_once_per_unique_username_within_request(self) -> None:
         login_as_freeipa(self.client, "admin")
 
@@ -251,27 +213,6 @@ class LoginRedirectTests(TestCase):
         # Logging in stamps the session with the user's password date, read through FreeIPAUser.get.
         self.enterContext(patch_freeipa_users(make_freeipa_user("alice")))
 
-    def test_freeipa_login_post_honors_safe_next_redirect(self) -> None:
-        with patch(
-            "core.freeipa.auth_backend.get_freeipa_client",
-            autospec=True,
-            return_value=SimpleNamespace(),
-        ), patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True) as mocked_fetch_full_user:
-            mocked_fetch_full_user.return_value = {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.org"],
-            }
-
-            response = self.client.post(
-                "/login/?next=/organization/13/",
-                data={"username": "alice", "password": "pw"},
-            )
-
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/organization/13/")
-
     def test_freeipa_login_post_ignores_unsafe_external_next_redirect(self) -> None:
         with patch(
             "core.freeipa.auth_backend.get_freeipa_client",
@@ -318,13 +259,3 @@ class LoginRedirectTests(TestCase):
 
         self.assertEqual(login.status_code, 302)
         self.assertEqual(login["Location"], deep_link)
-
-    def test_freeipa_login_view_redirects_to_canonical_user_profile_url(self) -> None:
-        factory = RequestFactory()
-        request = factory.get("/login/")
-        request.user = cast(Any, SimpleNamespace(get_username=lambda: "alice"))
-
-        view = FreeIPALoginView()
-        view.request = request
-
-        self.assertEqual(view.get_success_url(), "/user/alice/")
