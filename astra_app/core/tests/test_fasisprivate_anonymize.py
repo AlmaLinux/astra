@@ -360,19 +360,25 @@ class FASIsPrivateAnonymizeTests(TestCase):
                 "mail": ["bob@example.org"],
                 "fasPronoun": ["they/them"],
                 "fasWebsiteUrl": ["example.invalid/path"],
-                "fasCountryCode": ["US"],
+                settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR: ["US"],
                 "fasIsPrivate": ["TRUE"],
                 "memberof_group": ["packagers"],
             },
             respect_privacy=False,
         )
 
+        lookup_fails = False
+
+        def get_user(username: str, *, respect_privacy: bool = True) -> FreeIPAUser:
+            if respect_privacy:
+                return bob
+            if lookup_fails:
+                raise RuntimeError("FreeIPA down")
+            return full_profile
+
         with (
             patch_freeipa_users(bob),
-            patch(
-                "core.views_users.FreeIPAUser.get",
-                side_effect=lambda username, *, respect_privacy=True: bob if respect_privacy else full_profile,
-            ),
+            patch("core.views_users.FreeIPAUser.get", side_effect=get_user),
             patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
             patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False),
             patch(
@@ -387,11 +393,18 @@ class FASIsPrivateAnonymizeTests(TestCase):
             ),
         ):
             resp = views_users.user_profile_detail_api(request, "bob")
+            lookup_fails = True
+            without_full_record = views_users.user_profile_detail_api(request, "bob")
 
         self.assertEqual(resp.status_code, 200)
         payload = json.loads(resp.content)
         self.assertEqual(payload["summary"]["full_name"], "bob")
         self.assertEqual(payload["summary"]["email"], "bob@example.org")
+        self.assertEqual(payload["summary"]["country_code"], "US")
         self.assertEqual(payload["summary"]["website_urls"], [])
         self.assertEqual(payload["summary"]["social_profiles"], [])
         self.assertTrue(payload["membership"]["show_card"])
+
+        # The committee still gets the profile, with the redacted values, when the full record can't be read.
+        self.assertEqual(without_full_record.status_code, 200)
+        self.assertEqual(json.loads(without_full_record.content)["summary"]["country_code"], "")

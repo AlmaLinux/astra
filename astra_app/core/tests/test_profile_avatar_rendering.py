@@ -104,6 +104,15 @@ class PrivateUserIdenticonTests(TestCase):
         self.assertIn("d=identicon", url)
         self.assertNotIn(hashlib.md5(b"alice@private.example").hexdigest(), url)
 
+    def test_private_user_gets_no_email_derived_libravatar(self) -> None:
+        private_user = SimpleNamespace(username="alice", email="alice@private.example", fas_is_private=True)
+
+        with override_settings(AVATAR_PROVIDERS=("core.avatar_providers.PublicUsersLibRAvatarProvider",)):
+            url = self._urls(private_user)["alice"]
+
+        self.assertNotIn(hashlib.md5(b"alice@private.example").hexdigest(), url)
+        self.assertNotIn(hashlib.sha256(b"alice@private.example").hexdigest(), url)
+
     def test_public_user_url_is_unchanged(self) -> None:
         public_user = FreeIPAUser("bob", user_data={"uid": ["bob"], "mail": ["bob@example.org"]})
 

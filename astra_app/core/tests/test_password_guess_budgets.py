@@ -192,13 +192,18 @@ class PasswordGuessBudgetTests(TestCase):
             self.assertEqual(self._login("alice", ip="198.51.100.20"), 429)
             self.assertEqual(freeipa_login.call_count, 3)
 
+            name = device_cookie_name("alice")
+            # A cookie that can't be checked against the account does not count.
+            with patch("core.auth_throttle.FreeIPAUser.get", autospec=True, side_effect=exceptions.FreeIPAError()):
+                unverifiable = self._login("alice", ip="198.51.100.25", cookies={name: _device_cookie("alice")})
+            self.assertEqual((unverifiable, freeipa_login.call_count), (429, 3))
+
             with patch(
                 "core.auth_throttle.FreeIPAUser.get",
                 autospec=True,
                 return_value=SimpleNamespace(last_password_change=_CURRENT_PASSWORD_CHANGE),
             ):
-                name = device_cookie_name("alice")
-                owner = self._login("alice", ip="198.51.100.21", cookies={name: _device_cookie("alice")})
+                owner =self._login("alice", ip="198.51.100.21", cookies={name: _device_cookie("alice")})
                 other_account = self._login("alice", ip="198.51.100.22", cookies={name: _device_cookie("bob")})
                 tampered = self._login("alice", ip="198.51.100.23", cookies={name: _device_cookie("alice")[:-2] + "xx"})
                 # A password change since the cookie was issued revokes it.
