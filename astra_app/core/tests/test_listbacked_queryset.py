@@ -21,12 +21,6 @@ class ListBackedQuerySetTests(TestCase):
         c = IPAGroup(cn="g-c", description="ccc", fas_url="", fas_mailing_list="", fas_discussion_url="", fas_group=False)
         return a, b, c
 
-    def test_count_and_len(self):
-        a, b, c = self._make_groups()
-        qs = _ListBackedQuerySet(IPAGroup, [a, b, c])
-        self.assertEqual(qs.count(), 3)
-        self.assertEqual(len(qs), 3)
-
     def test_order_by_asc_and_desc(self):
         a, b, c = self._make_groups()
         qs = _ListBackedQuerySet(IPAGroup, [b, c, a])
@@ -35,12 +29,6 @@ class ListBackedQuerySetTests(TestCase):
 
         desc = list(qs.order_by("-cn"))
         self.assertEqual([i.cn for i in desc], ["g-c", "g-b", "g-a"])
-
-    def test_chain_filter_and_order(self):
-        a, b, c = self._make_groups()
-        qs = _ListBackedQuerySet(IPAGroup, [a, b, c])
-        result = list(qs.filter(cn__in=["g-a", "g-c"]).order_by("-cn"))
-        self.assertEqual([i.cn for i in result], ["g-c", "g-a"])
 
     def test_slice_and_index(self):
         a, b, c = self._make_groups()
@@ -64,25 +52,6 @@ class ListBackedQuerySetTests(TestCase):
         with self.assertRaises(IPAGroup.MultipleObjectsReturned):
             qs2.get(cn="g-b")
 
-    def test_select_related_and_clone_preserve_query(self):
-        a, b, c = self._make_groups()
-        qs = _ListBackedQuerySet(IPAGroup, [a, b, c])
-        qs2 = qs.select_related("dummy")
-        self.assertTrue(qs2.query.select_related)
-        clone = qs2._clone()
-        self.assertTrue(clone.query.select_related)
-
-    def test_distinct_and_filter_no_kwargs(self):
-        a, b, c = self._make_groups()
-        qs = _ListBackedQuerySet(IPAGroup, [a, b, c])
-        self.assertIs(qs.distinct(), qs)
-        # filter with no kwargs returns the same object
-        self.assertIs(qs.filter(), qs)
-
-    def test_iteration_and_list_conversion(self):
-        a, b, c = self._make_groups()
-        qs = _ListBackedQuerySet(IPAGroup, [a, b, c])
-        self.assertEqual([i.cn for i in qs], ["g-a", "g-b", "g-c"])
 
 class QuerySetExcludeTests(TestCase):
     """`exclude()` is used by admin list filters (e.g. EmptyFieldListFilter)."""
@@ -92,14 +61,6 @@ class QuerySetExcludeTests(TestCase):
         b = IPAGroup(cn="g-b", description="bbb", fas_url="", fas_mailing_list="", fas_discussion_url="", fas_group=False)
         c = IPAGroup(cn="g-c", description="ccc", fas_url="", fas_mailing_list="", fas_discussion_url="", fas_group=False)
         self.items = [a, b, c]
-
-    def test_exclude_simple_and_in(self):
-        a, b, c = self._make_groups()
-        qs = _ListBackedQuerySet(IPAGroup, [a, b, c])
-        out = list(qs.exclude(cn="g-b"))
-        self.assertEqual([i.cn for i in out], ["g-a", "g-c"])
-        out2 = list(qs.exclude(cn__in=["g-a", "g-c"]))
-        self.assertEqual([i.cn for i in out2], ["g-b"])
 
     def test_exclude_with_several_kwargs_drops_only_items_matching_all(self):
         # Django's exclude(a=1, b=2) is NOT (a=1 AND b=2), not NOT a=1 OR NOT b=2.

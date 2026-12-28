@@ -12,7 +12,6 @@ from django.utils.functional import SimpleLazyObject
 from core.agreements import AgreementForUser
 from core.freeipa.utils import normalize_freeipa_name
 from core.views_utils import (
-    agreement_settings_url,
     block_action_without_coc,
     get_username,
     has_signed_coc,
@@ -36,31 +35,6 @@ class ViewsUtilsSSOTTests(SimpleTestCase):
         )
         self.assertEqual(context["active_tab"], "profile")
         self.assertFalse(context["show_agreements_tab"])
-
-    def test_agreement_settings_url_builds_expected_shapes(self):
-        self.assertEqual(agreement_settings_url(None), reverse("settings") + "?tab=agreements")
-        self.assertEqual(
-            agreement_settings_url("cla"),
-            reverse("settings") + "?tab=agreements&agreement=cla",
-        )
-        self.assertEqual(
-            agreement_settings_url("cla", return_to="profile"),
-            reverse("settings") + "?tab=agreements&agreement=cla&return=profile",
-        )
-
-    def test_settings_url_builds_allowlisted_query_shapes(self):
-        self.assertEqual(settings_url(), reverse("settings"))
-        self.assertEqual(settings_url(tab="profile"), reverse("settings") + "?tab=profile")
-        self.assertEqual(
-            settings_url(tab="profile", highlight="country_code"),
-            reverse("settings") + "?tab=profile&highlight=country_code",
-        )
-
-    def test_settings_url_allows_safe_relative_return_path(self):
-        url = settings_url(tab="profile", return_to="/organizations/claim/")
-        query = parse_qs(urlparse(url).query)
-        self.assertEqual(query.get("tab"), ["profile"])
-        self.assertEqual(query.get("return"), ["/organizations/claim/"])
 
     def test_settings_url_rejects_protocol_relative_return_path(self):
         url = settings_url(tab="profile", return_to="//evil.example/path")

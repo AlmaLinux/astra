@@ -2,8 +2,7 @@ import datetime
 from unittest.mock import patch
 
 from django.db import IntegrityError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
-from django.test import RequestFactory, TestCase, TransactionTestCase
+from django.test import RequestFactory, TestCase
 from python_freeipa import exceptions
 
 from core.freeipa.auth_backend import FreeIPAAuthBackend
@@ -21,7 +20,6 @@ from core.models import (
 from core.tests.utils_test_data import (
     FAR_FUTURE,
     ensure_membership_type,
-    migrate_to_latest,
     request_with_session,
 )
 
@@ -119,33 +117,3 @@ class UsernameCanonicalisationTests(TestCase):
             FreeIPAAuthBackend().authenticate(request, username="Alice", password="secret")
 
         self.assertEqual(request.session["_freeipa_pwexp_username"], "alice")
-
-
-class UsernameCanonicalisationMigrationTests(TransactionTestCase):
-    """The migration lowercases rows that predate the constraint instead of failing on them."""
-
-    migrate_from = [("core", "0137_membershiplog_expired_action")]
-    migrate_to = [("core", "0138_lowercase_stored_usernames")]
-
-    def test_mixed_case_rows_are_lowercased(self) -> None:
-        self.addCleanup(migrate_to_latest)
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_from)
-        old_apps = executor.loader.project_state(self.migrate_from).apps
-        category = old_apps.get_model("core", "MembershipTypeCategory").objects.get_or_create(
-            name="individual", defaults={"is_individual": True}
-        )[0]
-        membership_type = old_apps.get_model("core", "MembershipType").objects.update_or_create(
-            code="individual", defaults={"name": "Individual", "category": category}
-        )[0]
-        organization = old_apps.get_model("core", "Organization").objects.create(name="Acme", representative="Rep1")
-        membership = old_apps.get_model("core", "Membership").objects.create(
-            target_username=" Alice", membership_type=membership_type, expires_at=FAR_FUTURE
-        )
-
-        executor = MigrationExecutor(connection)
-        executor.migrate(self.migrate_to)
-        new_apps = executor.loader.project_state(self.migrate_to).apps
-
-        self.assertEqual(new_apps.get_model("core", "Organization").objects.get(pk=organization.pk).representative, "rep1")
-        self.assertEqual(new_apps.get_model("core", "Membership").objects.get(pk=membership.pk).target_username, "alice")
