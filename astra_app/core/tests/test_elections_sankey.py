@@ -1,6 +1,7 @@
 
 from django.test import TestCase
 
+from core.elections_meek import tally_meek
 from core.elections_sankey import build_sankey_flows
 
 
@@ -77,6 +78,21 @@ class SankeyFlowTests(TestCase):
         self.assertEqual([row for row in flows if row["from"] == "Round 2 · B"], [
             {"from": "Round 2 · B", "to": "Round 3 · B", "flow": 2.5},
         ])
+
+    def test_an_election_nobody_voted_in_has_no_flows(self) -> None:
+        tally_result = tally_meek(
+            ballots=[],
+            candidates=[{"id": i, "name": f"C{i}", "tiebreak_uuid": str(i)} for i in (1, 2)],
+            seats=1,
+        )
+
+        flows, elected_nodes, eliminated_nodes = build_sankey_flows(
+            tally_result=tally_result, candidate_username_by_id={1: "A", 2: "B"}, votes_cast=0
+        )
+
+        self.assertEqual(flows, [])
+        # The lot still eliminates one and seats the other, and the chart marks both.
+        self.assertEqual((len(elected_nodes), len(eliminated_nodes)), (1, 1))
 
     def test_flows_that_round_to_nothing_are_left_out(self) -> None:
         # Version 2.0 publishes 9 decimals; the chart draws 4, so billionths of a vote would be zero-width links.
