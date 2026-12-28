@@ -39,16 +39,7 @@ def validate_http_urls(value: str, *, field_label: str) -> str:
     Each URL is validated individually via validate_http_url.
     Returns normalized newline-separated output.
     """
-    urls = [u.strip() for u in split_list_field(value)]
-    normalized: list[str] = []
-    for u in urls:
-        if not u:
-            continue
-        # validate_http_url already checks length, scheme, and netloc
-        validated = validate_http_url(u, field_label=field_label)
-        if validated:
-            normalized.append(validated)
-    return "\n".join(normalized)
+    return "\n".join(validate_http_url(u, field_label=field_label) for u in split_list_field(value))
 
 
 def clean_password_confirm(
