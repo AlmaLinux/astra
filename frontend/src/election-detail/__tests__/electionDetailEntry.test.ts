@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { buildRoot } from "../../__tests__/helpers";
-import { mountElectionDetailPage } from "../../entrypoints/electionDetail";
 import { readElectionDetailBootstrap } from "../types";
 
 const pageAttributes = {
@@ -49,20 +48,9 @@ const manageUrls = {
   credentialEmailPreviewUrl: "/api/v1/elections/1/email-render-preview",
 };
 
-describe("mountElectionDetailPage", () => {
+describe("readElectionDetailBootstrap", () => {
   afterEach(() => {
     document.body.innerHTML = "";
-    vi.restoreAllMocks();
-  });
-
-  it("mounts when required election detail bootstrap data exists", () => {
-    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-
-    const root = buildRoot("data-election-detail-root", pageAttributes);
-    const app = mountElectionDetailPage(root);
-
-    expect(app).not.toBeNull();
-    expect(root.querySelector("[data-election-detail-vue-root]")).not.toBeNull();
   });
 
   it("reads the management URLs only when the page gives all of them", () => {

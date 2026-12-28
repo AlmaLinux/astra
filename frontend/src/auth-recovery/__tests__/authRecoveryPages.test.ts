@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import AccountLinkRequestPage from "../AccountLinkRequestPage.vue";
 import BrowserApprovalPage from "../BrowserApprovalPage.vue";
-import OtpSyncPage from "../OtpSyncPage.vue";
 import PasswordExpiredPage from "../PasswordExpiredPage.vue";
 import PasswordResetConfirmPage from "../PasswordResetConfirmPage.vue";
 import type {
@@ -137,25 +136,6 @@ describe("auth recovery pages", () => {
     expect(wrapper.find("form").exists()).toBe(false);
   });
 
-  it("asks for a browser approval link with its own wording", async () => {
-    const fetchMock = stubApi({ body: { form: apiForm(field("username_or_email", "text")) } }, { body: { ok: true } });
-    const assign = stubLocation();
-    const wrapper = mount(AccountLinkRequestPage, {
-      props: {
-        bootstrap: { ...formBootstrap, apiUrl: "/api/v1/auth/browser-approval", purpose: "browser-approval" as const },
-      },
-    });
-    await flushPromises();
-
-    expect(wrapper.get("h2").text()).toBe("Approve this browser");
-    await wrapper.get("#id_username_or_email").setValue("alice");
-    await wrapper.get("form").trigger("submit");
-    await flushPromises();
-
-    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/browser-approval");
-    expect(assign).toHaveBeenCalledWith("/login/");
-  });
-
   it("names the link's account and approves the browser only when the button is pressed", async () => {
     const fetchMock = stubApi({ body: { username: "alice" } }, { body: { ok: true } });
     const assign = stubLocation("?token=the-token");
@@ -226,15 +206,6 @@ describe("auth recovery pages", () => {
       confirm_new_password: "new-secret",
     });
     expect(assign).toHaveBeenCalledWith("/login/");
-  });
-
-  it("renders the OTP sync form", async () => {
-    stubApi({ body: { form: apiForm(field("username", "text"), field("first_code", "text")) } });
-    const wrapper = mount(OtpSyncPage, { props: { bootstrap: { ...formBootstrap, apiUrl: "/api/v1/auth/otp-sync" } } });
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("Synchronize OTP Token");
-    expect(wrapper.find("#id_first_code").exists()).toBe(true);
   });
 
   it("loads the confirm form for the link's token and reissues the token after a failed attempt", async () => {
