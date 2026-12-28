@@ -99,20 +99,6 @@ class OrganizationSponsorRecipientTests(TestCase):
 
         self.assertEqual("rep@example.com", recipient)
 
-    def test_returns_representative_email_when_available(self) -> None:
-        organization = Organization.objects.create(
-            name="Example Org",
-            representative="org-rep",
-            business_contact_email="fallback@example.com",
-        )
-
-        rep = type("_Rep", (), {"email": "rep@example.com"})()
-        with patch("core.membership_notifications.FreeIPAUser.get", return_value=rep):
-            recipient, representative = organization_notification_recipient(organization)
-
-        self.assertEqual("rep@example.com", recipient)
-        self.assertIs(representative, rep)
-
     def test_falls_back_to_primary_contact_when_representative_missing_email(self) -> None:
         organization = Organization.objects.create(
             name="Example Org",
