@@ -50,6 +50,17 @@ class ProfileFormValidationTests(SimpleTestCase):
         self.assertFalse(form.is_valid())
         self.assertEqual(form.errors["fasTimezone"], ["Choose a timezone from the list, such as Europe/Madrid."])
 
+    def test_locale_and_pronouns_are_refused_when_freeipa_would_not_take_them(self):
+        base = {"givenname": "Alice", "sn": "User", "country_code": "US"}
+        for field, value, error in (
+            ("fasPronoun", "they, " + "x" * 65, "Invalid Pronouns: each value must be at most 64 characters"),
+            ("fasLocale", "klingon-empire", "Locale must be a valid locale short-code"),
+            ("fasLocale", "en-" + "x" * 64, "Locale must be at most 64 characters"),
+        ):
+            with self.subTest(error=error):
+                form = ProfileForm(data=base | {field: value})
+                self.assertEqual(form.errors.get(field), [error])
+
     def test_names_reject_characters_that_make_lures(self):
         # Names are echoed in validation mail sent to addresses the user picks.
         for field in ("givenname", "sn"):
@@ -72,9 +83,16 @@ class SocialsFormValidationTests(SimpleTestCase):
         self.assertIn("fasGitHubUsername", form.errors)
 
     def test_github_username_accepts_profile_url_and_normalizes_handle(self):
-        form = SocialsForm(data={"fasGitHubUsername": "https://github.com/octo-cat/?tab=repositories"})
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["fasGitHubUsername"], "octo-cat")
+        for value in ("https://github.com/octo-cat/?tab=repositories", "www.github.com/octo-cat"):
+            with self.subTest(value=value):
+                form = SocialsForm(data={"fasGitHubUsername": value})
+                self.assertTrue(form.is_valid(), form.errors)
+                self.assertEqual(form.cleaned_data["fasGitHubUsername"], "octo-cat")
+
+    def test_github_username_refuses_an_address_that_names_nobody(self):
+        form = SocialsForm(data={"fasGitHubUsername": "https://github.com/"})
+        self.assertFalse(form.is_valid())
+        self.assertIn("fasGitHubUsername", form.errors)
 
     def test_gitlab_username_strips_at_and_validates(self):
         form = SocialsForm(data={"fasGitLabUsername": "@good.name"})
