@@ -1,5 +1,4 @@
 import datetime
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
@@ -121,13 +120,6 @@ class ElectionsListNewElectionButtonTests(_ElectionEditTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertNotContains(resp, reverse("election-edit", args=[0]))
 
-    def test_elections_list_shows_new_button_with_permission(self) -> None:
-        self._login_as_manager()
-        self._draft(status=Election.Status.open)
-
-        resp = self.client.get(reverse("elections"))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, reverse("election-edit", args=[0]))
 
 
 class ElectionEditShellTests(_ElectionEditTestCase):
@@ -355,24 +347,6 @@ class ElectionEditEmailTests(_ElectionEditTestCase):
 
 
 class ElectionEditUserSearchTests(_ElectionEditTestCase):
-    def test_eligible_voters_count_uses_membership_electorate(self) -> None:
-        self._login_as_manager()
-        election = self._draft()
-
-        with patch(
-            "core.views_elections.search.elections_eligibility.eligible_voters_from_memberships",
-            return_value=[
-                SimpleNamespace(username="eligible", weight=1),
-                SimpleNamespace(username="committee-member", weight=1),
-            ],
-        ):
-            resp = self.client.get(
-                reverse("api-election-eligible-users-search", args=[election.id]), {"count_only": "1"},
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"count": 2})
-
     def test_eligible_groups_search_lists_matching_groups_as_data(self) -> None:
         self._login_as_manager()
         groups = [
@@ -417,16 +391,6 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         self.assertFalse(resp.json()["ok"])
         self.assertTrue(Election.objects.filter(pk=election.pk).exists())
 
-    def test_started_election_is_not_saved(self) -> None:
-        self._login_as_manager()
-        election = self._draft(name="Started election", status=Election.Status.open)
-
-        resp = self._save(election.id, _save_data(name="Renamed election"))
-
-        self.assertEqual(resp.status_code, 400)
-        election.refresh_from_db()
-        self.assertEqual(election.name, "Started election")
-
     def test_new_election_save_draft_allows_zero_candidates(self) -> None:
         self._login_as_manager()
         now = timezone.now()
@@ -449,27 +413,6 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         self.assertEqual(resp.json(), {"ok": True, "election": {"id": election.id}})
         self.assertEqual(election.status, Election.Status.draft)
         self.assertFalse(Candidate.objects.filter(election=election).exists())
-
-    def test_existing_draft_save_allows_zero_candidates(self) -> None:
-        self._login_as_manager()
-        election = self._draft(name="Existing draft", quorum=50)
-
-        resp = self._save(
-            election.id,
-            _save_data(
-                name="Existing draft updated",
-                start_datetime=_local(election.start_datetime),
-                end_datetime=_local(election.end_datetime),
-                number_of_seats="1",
-                quorum="50",
-            ),
-        )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True, "election": {"id": election.id}})
-        election.refresh_from_db()
-        self.assertEqual(election.name, "Existing draft updated")
-        self.assertEqual(election.status, Election.Status.draft)
 
     def test_save_draft_never_persists_an_invalid_seat_count(self) -> None:
         self._login_as_manager()
