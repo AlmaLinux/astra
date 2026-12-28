@@ -138,6 +138,10 @@ class AccountInvitationReconcileTests(TestCase):
         now = timezone.make_aware(datetime.datetime(2026, 2, 15, 10, 0, 0), datetime.UTC)
         invitation = AccountInvitation.objects.create(email="invitee@example.com", invited_by_username="committee")
 
+        reconcile_account_invitation_for_username(invitation=invitation, username=" ", now=now)
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.accepted_at)
+
         reconcile_account_invitation_for_username(invitation=invitation, username="Alice", now=now)
 
         invitation.refresh_from_db()

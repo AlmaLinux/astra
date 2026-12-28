@@ -20,6 +20,7 @@ from core.account_invitations import (
     parse_invitation_csv,
     refresh_accepted_invitations,
     refresh_account_invitations,
+    send_organization_claim_invitation,
 )
 from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import AccountInvitation, AccountInvitationSend, FreeIPAPermissionGrant, Organization
@@ -128,6 +129,22 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
         self.assertEqual(invitations[3].freeipa_matched_usernames, ["shared"])
         invitations[0].refresh_from_db()
         self.assertEqual(invitations[0].freeipa_matched_usernames, ["claimed0", "shared"])
+
+    def test_parse_invitation_csv_reads_columns_by_position_without_a_header(self) -> None:
+        rows = parse_invitation_csv("one@example.com,One,Hello\ntwo@example.com\n", max_rows=10)
+
+        self.assertEqual(
+            rows,
+            [
+                {"email": "one@example.com", "full_name": "One", "note": "Hello"},
+                {"email": "two@example.com", "full_name": "", "note": ""},
+            ],
+        )
+
+    def test_parse_invitation_csv_refuses_a_file_with_no_values(self) -> None:
+        for content in ("", " \n", ",,\n,,\n"):
+            with self.subTest(content=content), self.assertRaisesMessage(ValueError, "CSV is empty."):
+                parse_invitation_csv(content, max_rows=10)
 
     def test_parse_invitation_csv_supports_cr_separated_rows_with_multiline_notes(self) -> None:
         rows = parse_invitation_csv(
@@ -530,6 +547,64 @@ class AccountInvitationViewsTests(TestCase):
         self.assertEqual(send_resp.status_code, 200)
         self.assertEqual(send_resp.json()["invalid"], 2)
         self.assertEqual(list(AccountInvitation.objects.values_list("email", flat=True)), ["fine@example.com"])
+
+    def test_account_invitations_repeated_address_is_mailed_once(self) -> None:
+        login_as_freeipa(self.client, "committee")
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]),
+            patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=1)) as queue_mock,
+        ):
+            preview = self._upload(b"email\nalice@example.com\nAlice@Example.com\n")
+            send_resp = self._send()
+
+        self.assertEqual(preview.json()["counts"]["duplicate"], 1)
+        self.assertEqual((send_resp.json()["queued"], send_resp.json()["duplicate"]), (1, 1))
+        queue_mock.assert_called_once()
+
+    def test_account_invitations_send_refuses_a_template_deleted_since_the_preview(self) -> None:
+        login_as_freeipa(self.client, "committee")
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]),
+        ):
+            self._upload(b"email\nalice@example.com\n")
+            EmailTemplate.objects.filter(name="account-invite").delete()
+            response = self._send()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "The selected email template is not available.")
+        self.assertFalse(AccountInvitation.objects.exists())
+
+    def test_organization_claim_invitation_to_a_bad_address_creates_nothing(self) -> None:
+        organization = Organization.objects.create(name="Example Org")
+        for address in ("  ", "not-an-address"):
+            with self.subTest(address=address):
+                result = send_organization_claim_invitation(
+                    organization=organization,
+                    actor_username="committee",
+                    recipient_email=address,
+                    now=timezone.now(),
+                )
+
+                self.assertEqual(result, ("invalid_email", None))
+                self.assertFalse(AccountInvitation.objects.exists())
+
+    def test_refresh_keeps_an_invitation_accepted_without_any_account(self) -> None:
+        # A claimed organization's invitation is accepted and names no matched accounts.
+        invitation = AccountInvitation.objects.create(
+            email="claimed@example.com", invited_by_username="committee", accepted_at=timezone.now()
+        )
+
+        with patch("core.account_invitations.FreeIPAUser.get_many", return_value={}):
+            refresh_account_invitations(actor_username="committee", now=timezone.now())
+
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.accepted_at)
 
     def test_account_invitations_send_consumes_the_preview(self) -> None:
         login_as_freeipa(self.client, "committee")

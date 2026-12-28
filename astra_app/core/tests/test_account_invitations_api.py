@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import requests
 from django.conf import settings
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import Email
@@ -621,6 +621,70 @@ class AccountInvitationsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"ok": False, "error": "Select at least one invitation."})
+
+    def _bulk(self, **payload: object):
+        return self.client.post(
+            reverse("api-account-invitations-bulk"),
+            data=json.dumps({"bulk_action": "dismiss", "bulk_scope": "pending"} | payload),
+            content_type="application/json",
+            HTTP_ACCEPT="application/json",
+        )
+
+    def test_bulk_endpoint_refuses_malformed_requests_and_dismisses_nothing(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        invitation = AccountInvitation.objects.create(email="kept@example.com", invited_by_username="committee")
+
+        with patch_freeipa_users(self._committee_user()):
+            for payload in (
+                {"selected": str(invitation.pk)},
+                {"selected": [invitation.pk], "bulk_action": "delete"},
+                {"selected": [invitation.pk], "bulk_scope": "all"},
+                {"selected": [invitation.pk, "x"]},
+            ):
+                with self.subTest(payload=payload):
+                    self.assertEqual(self._bulk(**payload).status_code, 400)
+
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.dismissed_at)
+
+    @override_settings(ACCOUNT_INVITATION_RESEND_LIMIT=1)
+    def test_bulk_resend_is_rate_limited(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        invitation = AccountInvitation.objects.create(email="pending@example.com", invited_by_username="committee")
+
+        with (
+            patch_freeipa_users(self._committee_user()),
+            patch("core.views_invitations_api.mail_runs.start", autospec=True, side_effect=mail_runs.MailRunActive) as start,
+        ):
+            statuses = [self._bulk(bulk_action="resend", selected=[invitation.pk]).status_code for _ in range(2)]
+
+        self.assertEqual(statuses, [409, 429])
+        start.assert_called_once()
+
+    def test_unexpected_failures_answer_json_without_the_error_text(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        invitation = AccountInvitation.objects.create(email="pending@example.com", invited_by_username="committee")
+        failure = RuntimeError("database secret detail")
+
+        for target, url in (
+            ("refresh_account_invitations", reverse("api-account-invitations-refresh")),
+            ("find_account_invitation_matches", reverse("api-account-invitations-resend", args=[invitation.pk])),
+            ("dismiss_account_invitations", reverse("api-account-invitations-dismiss", args=[invitation.pk])),
+            ("dismiss_account_invitations", None),
+        ):
+            with (
+                self.subTest(target=target, url=url),
+                patch_freeipa_users(self._committee_user()),
+                patch(f"core.views_invitations_api.{target}", autospec=True, side_effect=failure),
+            ):
+                if url is None:
+                    response = self._bulk(selected=[invitation.pk])
+                else:
+                    response = self.client.post(url, HTTP_ACCEPT="application/json")
+
+                self.assertEqual(response.status_code, 500)
+                self.assertFalse(response.json()["ok"])
+                self.assertNotIn(b"secret detail", response.content)
 
     def test_bulk_endpoint_accepts_json_payload(self) -> None:
         """Bulk endpoint must accept JSON body payload used by Vue fetch."""
