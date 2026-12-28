@@ -31,6 +31,8 @@ from core.membership_targets import MembershipTargetKind
 from core.models import (
     AccountDeletionRequest,
     Ballot,
+    Candidate,
+    Election,
     MattermostWebhookEndpoint,
     Membership,
     MembershipRequest,
@@ -966,30 +968,13 @@ def _render_attachments_template(
         return None
 
 
-def _extract_tallied_winner_usernames(tally_result: object) -> list[str]:
-    if not isinstance(tally_result, dict):
-        return []
-
-    elected = tally_result.get("elected")
-    if not isinstance(elected, list):
-        return []
-
-    winners: list[str] = []
-    for item in elected:
-        if isinstance(item, str):
-            normalized = item.strip()
-            if normalized:
-                winners.append(normalized)
-            continue
-
-        if isinstance(item, dict):
-            for key in ("freeipa_username", "username", "name"):
-                candidate_name = normalize_str(item.get(key))
-                if candidate_name:
-                    winners.append(candidate_name)
-                    break
-
-    return list(dict.fromkeys(winners))
+def _winner_usernames(election: Election) -> list[str]:
+    """The elected candidates in the order the tally elected them; it names them by candidate ID."""
+    elected_ids: list[int] = (election.tally_result or {}).get("elected", [])
+    usernames = dict(
+        Candidate.objects.filter(election_id=election.pk, pk__in=elected_ids).values_list("pk", "freeipa_username")
+    )
+    return [usernames[candidate_id] for candidate_id in elected_ids if candidate_id in usernames]
 
 
 def _non_empty(values: dict[str, object]) -> dict[str, object]:
@@ -1056,7 +1041,7 @@ def _election_template_context(event_key: str, kwargs: dict[str, object]) -> dic
             Ballot.objects.latest_chain_head_hash_for_election(election=election) or genesis_hash
         )
     if event_key == "election_tallied":
-        context["election_winners"] = _extract_tallied_winner_usernames(election.tally_result)
+        context["election_winners"] = _winner_usernames(election)
     return context
 
 

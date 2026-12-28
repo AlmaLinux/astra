@@ -39,6 +39,7 @@ from core.models import (
     AccountDeletionRequest,
     AccountInvitation,
     Ballot,
+    Candidate,
     Election,
     MattermostWebhookEndpoint,
     Membership,
@@ -584,7 +585,7 @@ class MattermostWebhookTemplateVariableRegistryTests(TestCase):
         organization = Organization(pk=5, name="Acme Corp", representative="jdoe")
         org_request = MembershipRequest(pk=43, requested_organization=organization, membership_type=gold)
         sponsorship = Membership(target_organization=organization, membership_type=gold, expires_at=now)
-        election = Election(pk=1, name="Board", end_datetime=now, tally_result={"elected": ["alice"]})
+        election = Election(pk=1, name="Board", end_datetime=now, tally_result={"elected": [1]})
         account_deletion = {
             "account_deletion_request": AccountDeletionRequest(pk=9, username="bob", status="pending_review"),
             "actor": "bob",
@@ -1924,7 +1925,21 @@ class MattermostWebhookRestrictedTemplateTests(TestCase):
 
     def test_a_loop_over_a_list_that_is_also_counted_is_accepted_and_renders(self) -> None:
         template = "{{ election_winners|length }} winners: {% for w in election_winners %}{{ w }};{% endfor %}"
-        election = Election(pk=9, name="Board 2026", tally_result={"elected": ["alice", "bob"]})
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Board",
+            description="",
+            start_datetime=now,
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=2,
+            status=Election.Status.draft,
+        )
+        candidates = [
+            Candidate.objects.create(election=election, freeipa_username=username, nominated_by="nominator")
+            for username in ("alice", "carol", "bob")
+        ]
+        # The tally names the elected candidates by ID, in the order they were elected.
+        election.tally_result = {"elected": [candidates[0].pk, candidates[2].pk]}
 
         self.assertEqual(template_errors(template, ["election_tallied"]), [])
         payload = _build_payload(
