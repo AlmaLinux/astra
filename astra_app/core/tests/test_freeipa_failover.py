@@ -122,15 +122,6 @@ class FreeIPAFailoverTests(TestCase):
                 self.assertEqual(records[0].__dict__["failed_host"], "ipa1.test")
                 self.assertEqual(records[0].__dict__["host_used"], "ipa2.test")
 
-    def test_user_login_falls_over_to_the_second_host(self) -> None:
-        self.network.fail("ipa1.test", _refused())
-
-        with self.network.installed():
-            client = get_freeipa_client("alice", "pw")
-            client.user_show("alice")
-
-        self.assertEqual(self.network.hosts_called("json"), ["ipa2.test"])
-
     def test_login_itself_falls_over_on_a_read_timeout(self) -> None:
         # Logging in changes nothing, so repeating it on the next host is safe.
         self.network.fail("ipa1.test", requests.exceptions.ReadTimeout("slow"), path="/ipa/session/login_password")

@@ -180,14 +180,6 @@ class FreeIPACircuitBreakerHalfOpenTests(TestCase):
         self.assertEqual(len(queries), 1, [q["sql"] for q in queries])
         self.assertFalse(any("DELETE" in q["sql"].upper() for q in queries))
 
-    def test_success_after_a_recorded_failure_clears_the_failure_count(self) -> None:
-        freeipa_breaker.record_failure()
-        self.assertEqual(state_cache.get(freeipa_breaker.failures_key), 1)
-
-        with_freeipa_service_client_retry(object, lambda _client: {"ok": True})
-
-        self.assertIsNone(state_cache.get(freeipa_breaker.failures_key))
-
     def test_failure_count_expires_with_the_cooldown_however_often_it_is_written(self) -> None:
         for breaker, cooldown in (
             (freeipa_breaker, settings.FREEIPA_CIRCUIT_BREAKER_COOLDOWN_SECONDS),

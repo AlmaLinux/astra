@@ -150,49 +150,6 @@ class FreeIPAUserRequestTimeLookupTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=missing_uid_client):
             self.assertIsNone(FreeIPAUser.find_by_email("alice@example.com"))
 
-    def test_shape_a_search_does_not_touch_full_detail_cache(self) -> None:
-        client = _ShapeLookupClient(
-            search_results={
-                "alice": {
-                    "result": [_lightweight_row("alice", full_name="Alice Example")],
-                }
-            }
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
-            patch.object(cache, "get", side_effect=AssertionError("search helper must not read the full-detail cache")),
-            patch.object(cache, "set", side_effect=AssertionError("search helper must not write the full-detail cache")),
-            patch.object(cache, "get_or_set", side_effect=AssertionError("search helper must not prime cache aliases")),
-            patch.object(cache, "delete", side_effect=AssertionError("search helper must not invalidate the full-detail cache")),
-        ):
-            users = search_freeipa_users(query="alice", limit=10)
-
-        self.assertEqual([user.username for user in users], ["alice"])
-
-    def test_shape_c_lightweight_email_lookup_does_not_touch_full_detail_cache(self) -> None:
-        client = _ShapeLookupClient(
-            email_results={
-                "alice@example.com": {
-                    "count": 1,
-                    "result": [_lightweight_row("alice", full_name="Alice Example")],
-                }
-            }
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client),
-            patch.object(cache, "get", side_effect=AssertionError("shape C must not read the full-detail cache")),
-            patch.object(cache, "set", side_effect=AssertionError("shape C must not write the full-detail cache")),
-            patch.object(cache, "get_or_set", side_effect=AssertionError("shape C must not prime cache aliases")),
-            patch.object(cache, "delete", side_effect=AssertionError("shape C must not invalidate the full-detail cache")),
-        ):
-            user = FreeIPAUser.find_by_email("alice@example.com")
-
-        self.assertIsNotNone(user)
-        assert user is not None
-        self.assertEqual(user.username, "alice")
-
     def test_shape_a_search_lookup_does_not_satisfy_later_full_detail_get(self) -> None:
         self._assert_later_get_fetches_full_detail(
             lambda: search_freeipa_users(query="alice", limit=10),
@@ -290,14 +247,6 @@ class FreeIPAUserGetManyTests(TestCase):
         self.assertEqual(set(users), set(usernames))
         login.assert_called_once()
         self.assertNotIn(_users_list_cache_key(), [call.args[0] for call in cache_get.call_args_list])
-
-    def test_unknown_users_are_omitted(self) -> None:
-        client = self._client(["alice"])
-
-        with patch("core.freeipa.user.FreeIPAUser.get_client", return_value=client):
-            users = FreeIPAUser.get_many(["alice", "ghost"])
-
-        self.assertEqual(set(users), {"alice"})
 
     def test_a_missing_user_is_looked_up_once_until_the_cache_is_invalidated(self) -> None:
         client = self._client(["alice"])

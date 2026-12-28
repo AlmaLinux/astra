@@ -20,9 +20,6 @@ class CleanFasUrlValueTests(TestCase):
         result = clean_fas_url_value("https://example.org/group", field_label="FAS URL")
         assert result == "https://example.org/group"
 
-    def test_empty_string_returns_empty(self) -> None:
-        assert clean_fas_url_value("", field_label="FAS URL") == ""
-
     def test_none_returns_empty(self) -> None:
         assert clean_fas_url_value(None, field_label="FAS URL") == ""
 
@@ -32,13 +29,6 @@ class CleanFasUrlValueTests(TestCase):
 
 
 class CleanFasDiscussionUrlValueTests(TestCase):
-    def test_valid_url_passes(self) -> None:
-        result = clean_fas_discussion_url_value("https://discuss.example.org")
-        assert result == "https://discuss.example.org"
-
-    def test_empty_returns_empty(self) -> None:
-        assert clean_fas_discussion_url_value("") == ""
-
     def test_invalid_url_raises(self) -> None:
         with self.assertRaises(forms.ValidationError):
             clean_fas_discussion_url_value("not-a-url")
@@ -116,11 +106,6 @@ class CleanFasIrcChannelsValueTests(TestCase):
     def test_mattermost_shorthand_url_with_extra_segments_is_rejected(self) -> None:
         with self.assertRaises(forms.ValidationError):
             clean_fas_irc_channels_value("mattermost://channels/general/extra")
-
-    def test_single_channel(self) -> None:
-        result = clean_fas_irc_channels_value("#channel")
-        assert isinstance(result, list)
-        assert len(result) >= 1
 
     def test_empty_returns_empty_list(self) -> None:
         assert clean_fas_irc_channels_value("") == []

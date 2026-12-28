@@ -24,4 +24,6 @@ class FreeIPAGroupNoOpSaveTests(TestCase):
             patch("core.freeipa.group.invalidate_groups_list_cache"),
             patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
         ):
+            # An unchanged group returns before calling FreeIPA; this one differs from the cached copy.
+            group.description = "desc already applied elsewhere"
             group.save()

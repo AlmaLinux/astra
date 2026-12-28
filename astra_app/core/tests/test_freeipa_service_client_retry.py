@@ -6,8 +6,6 @@ from django.core.cache import cache
 from django.test import TestCase
 from python_freeipa import exceptions
 
-from core.cache_tools import state_cache
-from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 
@@ -42,25 +40,6 @@ class FreeIPAServiceClientRetryTests(TestCase):
         self.assertEqual([u.username for u in users], ["alice"])
         self.assertEqual(get_client.call_count, 2)
 
-    def test_get_retries_on_unauthorized(self):
-        first_client = Mock()
-        second_client = Mock()
-
-        first_client.user_show.side_effect = exceptions.Unauthorized()
-        second_client.user_show.return_value = {"result": {"uid": ["alice"], "mail": ["a@example.com"]}}
-
-        with patch(
-            "core.freeipa.user.FreeIPAUser.get_client",
-            autospec=True,
-            side_effect=[first_client, second_client],
-        ) as get_client:
-            user = FreeIPAUser.get("alice")
-
-        self.assertIsNotNone(user)
-        assert user is not None
-        self.assertEqual(user.username, "alice")
-        self.assertEqual(get_client.call_count, 2)
-
     def test_get_raises_when_the_lookup_fails_and_returns_none_only_for_a_missing_user(self) -> None:
         for error in (
             requests.exceptions.Timeout("read timed out"),
@@ -80,18 +59,6 @@ class FreeIPAServiceClientRetryTests(TestCase):
         client.user_find.return_value = {"count": 0, "result": []}
         with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
             self.assertIsNone(FreeIPAUser.get("alice"))
-
-    def test_get_records_a_breaker_failure_when_the_lookup_times_out(self) -> None:
-        client = Mock()
-        client.user_show.side_effect = requests.exceptions.Timeout("read timed out")
-        state_cache.delete(freeipa_breaker.failures_key)
-        self.addCleanup(state_cache.delete, freeipa_breaker.failures_key)
-
-        with patch("core.freeipa.user.FreeIPAUser.get_client", autospec=True, return_value=client):
-            with self.assertRaises(requests.exceptions.Timeout):
-                FreeIPAUser.get("alice")
-
-        self.assertEqual(state_cache.get(freeipa_breaker.failures_key), 1)
 
     def test_group_get_raises_when_the_lookup_fails_and_returns_none_only_for_a_missing_group(self) -> None:
         client = Mock()

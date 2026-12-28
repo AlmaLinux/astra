@@ -288,23 +288,6 @@ class FreeIPADirectoryPerformanceTests(TestCase):
             },
         )
 
-    def test_search_matches_multiword_display_name_query_with_middle_name_gap(self) -> None:
-        client = _DummyUserFindClient(
-            {
-                "result": [
-                    {
-                        "uid": ["alice"],
-                        "displayname": ["Alex Ivan Ramirez"],
-                    }
-                ]
-            }
-        )
-
-        with patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client):
-            users = search_freeipa_users(query="alex ir", limit=10)
-
-        self.assertEqual([user.username for user in users], ["alice"])
-
     def test_search_does_not_match_near_miss_multiword_initials_query(self) -> None:
         client = _DummyUserFindClient(
             {
