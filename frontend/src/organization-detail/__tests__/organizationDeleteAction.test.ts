@@ -34,6 +34,18 @@ describe("OrganizationDeleteAction", () => {
     expect(assign).toHaveBeenCalledWith("/organizations/");
   });
 
+  it("deletes nothing when the dialog is cancelled", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(OrganizationDeleteAction, { props: { bootstrap } });
+    await wrapper.get("button").trigger("click");
+
+    await wrapper.findAll("#organization-delete-modal button").find((button) => button.text() === "Cancel")!.trigger("click");
+
+    expect(wrapper.find("#organization-delete-modal").exists()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("keeps the dialog open with the error when deletion fails", async () => {
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });

@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import MembershipNotesCard from "../../membership-requests/components/MembershipNotesCard.vue";
 import OrganizationDetailPage from "../OrganizationDetailPage.vue";
 import type { OrganizationDetailBootstrap } from "../types";
 
@@ -599,6 +600,55 @@ describe("OrganizationDetailPage", () => {
     await flushPromises();
 
     expect(wrapper.findAll("address div").map((line) => line.text())).toEqual(lines);
+  });
+
+  it("says what an unclaimed organization has not provided, and shows no notes to a viewer without them", async () => {
+    const wrapper = mountWithOrganization(
+      { status: "unclaimed", memberships: [], representative: { username: "", full_name: "" } },
+      { membershipNotes: null },
+    );
+    await flushPromises();
+
+    expect(wrapper.get(".ribbon").text()).toBe("Unclaimed");
+    expect(wrapper.find(".organization-hero-logo img").exists()).toBe(false);
+    expect(wrapper.findAll("dd").map((value) => value.text())).toEqual(["Not provided.", "Not provided."]);
+    expect(wrapper.find('a[href^="/user/"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("No address provided.");
+    expect(wrapper.text()).not.toContain("Billing notes");
+    expect(wrapper.text()).toContain("No membership selected");
+    expect(wrapper.findComponent(MembershipNotesCard).exists()).toBe(false);
+  });
+
+  it("shows the logo, full address, billing notes and each contact", async () => {
+    const wrapper = mountWithOrganization({
+      logo_url: "/media/acme.png",
+      memberships: [],
+      address: { street: "1 Main St", city: "Durham", state: "NC", postal_code: "27701", country_code: "US" },
+      billing_notes: "PO 42",
+      contact_groups: [{ key: "technical", name: "", email: "", phone: "" }],
+    });
+    await flushPromises();
+
+    expect(wrapper.get(".organization-hero-logo img").attributes("src")).toBe("/media/acme.png");
+    expect(wrapper.findAll("address div").map((line) => line.text())).toEqual(["1 Main St", "Durham, NC, 27701", "United States"]);
+    expect(wrapper.text()).toContain("PO 42");
+    expect(wrapper.find(".ribbon").exists()).toBe(false);
+
+    const [representativeTab, technicalTab] = wrapper.findAll("button.nav-link");
+    await technicalTab!.trigger("click");
+    expect(technicalTab!.text()).toBe("Technical");
+    expect(wrapper.findAll("dd").map((value) => value.text())).toEqual(["Not provided.", "Not provided.", "Not provided."]);
+    await representativeTab!.trigger("click");
+    expect(wrapper.findAll("dd").map((value) => value.text())).toEqual(["Alice Example", "alice"]);
+  });
+
+  it("says that the organization cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Server Error</html>", { status: 500 })));
+
+    const wrapper = mount(OrganizationDetailPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toBe("Unable to load organization details right now.");
   });
 
   it("links contact emails with mailto: for viewers who cannot use Send Mail", async () => {
