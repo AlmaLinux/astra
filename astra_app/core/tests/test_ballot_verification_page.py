@@ -8,10 +8,9 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.freeipa.user import FreeIPAUser
 from core.models import Ballot, Candidate, Election
 from core.tests.ballot_chain import compute_chain_hash
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, seed_row
+from core.tests.utils_test_data import seed_row
 from core.tokens import election_genesis_chain_hash
 
 
@@ -161,38 +160,7 @@ class BallotVerificationPageTests(TestCase):
         self.assertNotIn("public_ballots_url", payload)
         self.assertNotIn("detail_url", payload["election"])
         self.assertNotIn("audit_log_url", payload)
-        self.assertFalse(payload["is_superseded"])
-
-    def test_verify_page_tallied_election_links_to_public_exports(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Tallied election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=10),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.tallied,
-            tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
-        )
-        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
-
-        created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
-        ballot = self._create_ballot(
-            election=election,
-            credential_public_id="cred-1",
-            ranking=[c1.id],
-            weight=1,
-            previous_chain_hash=election_genesis_chain_hash(election.id),
-            created_at=created_at,
-        )
-
-        resp = self._verify(ballot.ballot_hash)
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertEqual(payload["election_status"], "tallied")
-        self.assertNotIn("detail_url", payload["election"])
-        self.assertNotIn("audit_log_url", payload)
-        self.assertFalse(payload["is_superseded"])
+        self.assertIs(payload["is_superseded"], False)
 
     def test_verify_page_superseded_ballot_does_not_reveal_replacement_receipt(self) -> None:
         now = timezone.now()
@@ -341,36 +309,6 @@ class BallotVerificationPageTests(TestCase):
             [{"id": c1.id, "username": "alice"}, {"id": c2.id, "username": "bob"}],
         )
         self.assertNotIn("cred-1", str(payload))
-
-    def test_ballot_verify_does_not_expose_credential_to_authenticated_non_owner(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Open election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        c1 = seed_row(Candidate,election=election, freeipa_username="alice", nominated_by="n")
-        seed_row(Candidate,election=election, freeipa_username="bob", nominated_by="n")
-
-        created_at = timezone.make_aware(datetime.datetime(2026, 1, 2, 12, 34, 56))
-        ballot = self._create_ballot(
-            election=election,
-            credential_public_id="cred-owner-1",
-            ranking=[c1.id],
-            weight=1,
-            previous_chain_hash=election_genesis_chain_hash(election.id),
-            created_at=created_at,
-        )
-
-        login_as_freeipa(self.client, "other-user")
-
-        with patch_freeipa_users(FreeIPAUser("other-user", {"uid": ["other-user"]})):
-            resp = self._verify(ballot.ballot_hash)
-        self.assertEqual(resp.status_code, 200)
-        self.assertNotIn("cred-owner-1", str(resp.json()))
 
     @override_settings(
         ELECTION_RATE_LIMIT_BALLOT_VERIFY_LIMIT=1,

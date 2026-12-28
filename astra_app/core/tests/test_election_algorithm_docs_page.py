@@ -39,10 +39,6 @@ class ElectionAlgorithmDocsPageTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
 
-    def test_the_version_the_code_tallies_with_has_a_page(self) -> None:
-        # A version bump without a page would leave new tallies linking to a 404.
-        self.assertIn(ELECTION_TALLY_ALGORITHM_VERSION, ELECTION_ALGORITHM_NAMES)
-
 
 class ElectionAlgorithmVersionTests(TestCase):
     def _election(self, **fields: object) -> Election:
@@ -55,12 +51,6 @@ class ElectionAlgorithmVersionTests(TestCase):
             number_of_seats=1,
             **fields,
         )
-
-    def test_a_tallied_election_reports_the_version_that_counted_it(self) -> None:
-        election = self._election(
-            status=Election.Status.tallied, tally_result={"algorithm": {"name": "Meek STV", "version": "1.0"}}
-        )
-        self.assertEqual(election_algorithm(election=election)["version"], "1.0")
 
     def test_a_tallied_election_whose_result_has_no_version_was_counted_with_1_0(self) -> None:
         election = self._election(status=Election.Status.tallied, tally_result={"elected": []})

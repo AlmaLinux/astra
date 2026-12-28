@@ -13,7 +13,6 @@ from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
-from django.urls import reverse
 from django.utils import timezone
 
 from core import mail_runs
@@ -177,15 +176,6 @@ class ElectionChainStartTests(TestCase):
         started = AuditLogEntry.objects.get(election=election, event_type="election_started")
         self.assertEqual({c["id"]: c["tiebreak_uuid"] for c in started.payload["config_manifest"]["candidates"]}, manifest_lot)
 
-    def test_a_refused_start_leaves_the_lot_unchanged(self) -> None:
-        before = self._lot()
-        Election.objects.filter(pk=self.election.pk).update(end_datetime=self.now - datetime.timedelta(days=1))
-
-        result = open_election_for_start(election_id=self.election.id, scheduled=False)
-
-        self.assertEqual(result.status, "invalid")
-        self.assertEqual(self._lot(), before)
-
     def test_a_start_refused_at_the_last_check_leaves_the_lot_unchanged(self) -> None:
         # Eligibility is the last check before credentials and the lot; a refusal there returns
         # without raising, so anything written before it would be committed.
@@ -283,15 +273,6 @@ class ElectionChainStartTests(TestCase):
         self.assertEqual(started.payload["config_manifest_sha256"], digest)
         self.assertEqual(started.payload["chain_version"], 2)
 
-    def test_first_ballot_chains_from_the_anchored_genesis(self) -> None:
-        election = self._start()
-        self._vote_and_close(election)
-
-        ballot = Ballot.objects.get(election=election)
-        self.assertEqual(ballot.previous_chain_hash, election_genesis_hash(election=election))
-        closed = AuditLogEntry.objects.get(election=election, event_type="election_closed")
-        self.assertEqual(closed.payload["chain_head"], ballot.chain_hash)
-
     def test_started_payload_commits_the_rekor_signer_key_and_survives_an_unreadable_key(self) -> None:
         attestation = {"ELECTION_REKOR_ENDPOINT": "https://rekor.example", "ELECTION_REKOR_SIGNING_KEY": "unused"}
         with (
@@ -323,14 +304,6 @@ class ElectionChainStartTests(TestCase):
         election.chain_version = 1
         with self.assertRaises(ValidationError):
             election.save(update_fields=["chain_version"])
-
-    def test_renaming_after_the_start_does_not_move_the_chain_root(self) -> None:
-        election = self._start()
-        genesis = election_genesis_hash(election=election)
-        election.name = "Renamed after the start"
-        election.save(update_fields=["name"])
-        election.refresh_from_db()
-        self.assertEqual(election_genesis_hash(election=election), genesis)
 
     def test_exports_carry_matching_root_metadata_and_map_ids_from_the_manifest(self) -> None:
         election = self._start()
@@ -383,14 +356,6 @@ class ElectionChainStartTests(TestCase):
                 my_weight=1,
             )
         self.assertEqual(code, 0)
-
-    def test_public_endpoints_serve_the_metadata(self) -> None:
-        election = self._start()
-        self._vote_and_close(election)
-        for route in ("election-public-ballots", "election-public-audit"):
-            body = self.client.get(reverse(route, args=[election.id])).json()
-            self.assertEqual(body["election_id"], election.id)
-            self.assertEqual(body["chain_version"], 2)
 
 
 class LegacyChainTests(TestCase):

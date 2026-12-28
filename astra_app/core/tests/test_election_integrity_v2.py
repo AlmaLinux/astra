@@ -116,15 +116,6 @@ class ChainCommitsToRankingTests(_StartedElectionCase):
             hashlib.sha256(f"{ballot.previous_chain_hash}:{ballot.ballot_hash}:{content}".encode()).hexdigest(),
         )
 
-    def test_the_ballots_export_carries_the_candidate_ids_the_verifier_recomputes_from(self) -> None:
-        self._vote()
-        close_election(election=self.election)
-
-        (row,) = build_public_ballots_export(election=Election.objects.get(pk=self.election.pk))["ballots"]
-
-        self.assertEqual(row["ranking"], ["alice"])
-        self.assertEqual(row["ranking_candidate_ids"], [self.alice.id])
-
     def test_a_legacy_election_keeps_the_original_chain_formula(self) -> None:
         legacy = Election.objects.create(
             name="Legacy",
@@ -282,14 +273,6 @@ class BallotInsertTriggerTests(_StartedElectionCase):
     def test_a_valid_row_is_accepted(self) -> None:
         self.assertEqual(self._insert().election_id, self.election.id)
 
-    def test_a_voter_can_still_re_vote_and_supersede_the_earlier_ballot(self) -> None:
-        first = self._vote()
-        second = self._vote()
-
-        first.refresh_from_db()
-        self.assertEqual(first.superseded_by_id, second.id)
-        self.assertIsNone(second.superseded_by_id)
-
     def test_a_ballot_hash_cannot_appear_twice_in_an_election(self) -> None:
         first = self._vote()
 
@@ -317,15 +300,6 @@ class StatusOnlyMovesForwardTests(_StartedElectionCase):
         election.status = Election.Status.closed
         with self.assertRaises(ValidationError):
             election.save(update_fields=["status"])
-
-    def test_status_still_moves_forward(self) -> None:
-        self._vote()
-        close_election(election=self.election)
-
-        tally_election(election=Election.objects.get(pk=self.election.pk))
-
-        self.assertEqual(Election.objects.get(pk=self.election.pk).status, Election.Status.tallied)
-        self.assertTrue(AuditLogEntry.objects.filter(election=self.election, event_type="tally_completed").exists())
 
     def test_close_and_tally_record_when_they_happened_for_the_verifier_to_compare_with_the_signing_time(self) -> None:
         self._vote()

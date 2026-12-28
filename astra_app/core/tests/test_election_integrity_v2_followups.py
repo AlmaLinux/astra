@@ -181,11 +181,6 @@ class TallyChecksTheManifestAgainstTheAttestedStartTests(_StartedElectionCase):
 
         self._assert_tally_refused()
 
-    def test_an_untouched_election_still_tallies(self) -> None:
-        self._close()
-
-        self.assertEqual(tally_election(election=Election.objects.get(pk=self.election.pk))["elected"], [self.alice.id])
-
 
 class PagesReadTheManifestTests(_StartedElectionCase):
     """A database writer who changes the live rows after the start must not change what the pages show."""

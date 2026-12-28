@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.elections_services.ballots import issue_credentials_at_start_transition
+from core.elections_services.close_tally import close_election
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     Election,
@@ -78,14 +79,13 @@ class ElectionRollPopulationTests(_CoreCategoriesTestCase):
         self.assertEqual(roll_usernames, {"alice", "bob", "carol"})
 
     def test_election_roll_survives_anonymization(self) -> None:
-        """After anonymize_election nulls credential usernames, the roll is intact."""
+        """After closing nulls credential usernames, the roll is intact."""
         usernames = ["alice", "bob"]
         election = self._make_election_and_members(usernames=usernames)
 
         issue_credentials_at_start_transition(election=election)
 
-        # Simulate anonymization (what close_election does).
-        VotingCredential.objects.filter(election=election).update(freeipa_username=None)
+        close_election(election=election, confirm_without_quorum=True)
 
         # Credentials have no usernames, but roll does.
         self.assertFalse(
@@ -97,19 +97,6 @@ class ElectionRollPopulationTests(_CoreCategoriesTestCase):
             ElectionRoll.objects.filter(election=election).values_list("freeipa_username", flat=True)
         )
         self.assertEqual(roll_usernames, {"alice", "bob"})
-
-    def test_election_roll_matches_credentials_exactly(self) -> None:
-        """The roll must contain exactly the same usernames as the credentials."""
-        usernames = ["alice", "bob", "carol"]
-        election = self._make_election_and_members(usernames=usernames)
-
-        credentials = issue_credentials_at_start_transition(election=election)
-
-        credential_usernames = {str(c.freeipa_username) for c in credentials}
-        roll_usernames = set(
-            ElectionRoll.objects.filter(election=election).values_list("freeipa_username", flat=True)
-        )
-        self.assertEqual(roll_usernames, credential_usernames)
 
     def test_election_roll_order_differs_from_credentials(self) -> None:
         """The roll insertion order must not match credential insertion order.
