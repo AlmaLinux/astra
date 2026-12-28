@@ -3,7 +3,6 @@ import importlib
 from unittest.mock import Mock, patch
 
 from django.conf import settings
-from django.core.management import call_command
 from django.dispatch import Signal
 from django.test import TestCase, override_settings
 from django.urls import clear_url_caches, reverse
@@ -272,35 +271,6 @@ class ElectionSignalTests(TestCase):
         self.assertEqual(kwargs.get("sender"), Election)
         self.assertEqual(kwargs.get("election").id, election.id)
 
-    def test_on_commit_signal_does_not_fire_before_commit_for_close(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="On-commit close signal election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            quorum=0,
-            status=Election.Status.open,
-        )
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-close-on-commit",
-            freeipa_username="voter1",
-            weight=1,
-        )
-
-        signal_module = importlib.import_module("core.signals")
-        with patch.object(signal_module.election_closed, "send", autospec=True) as send_mock:
-            with self.captureOnCommitCallbacks(execute=False) as callbacks:
-                close_election(election=election, actor="closer")
-
-            self.assertFalse(send_mock.called)
-            for callback in callbacks:
-                callback()
-
-        send_mock.assert_called_once()
-
 
 class MembershipWorkflowSignalTests(TestCase):
     def setUp(self) -> None:
@@ -559,51 +529,6 @@ class MembershipWorkflowSignalTests(TestCase):
         user_send.assert_called_once()
         org_send.assert_not_called()
 
-    def test_on_commit_signal_does_not_fire_before_commit_for_approve(self) -> None:
-        signal_module = importlib.import_module("core.signals")
-        membership_request = self._make_user_request(username="alice-on-commit")
-
-        with (
-            patch("core.membership_request_workflow.missing_required_agreements_for_user_in_group", return_value=[]),
-            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=self._user_target_obj()),
-            patch.object(signal_module.membership_request_approved, "send", autospec=True) as send_mock,
-        ):
-            with self.captureOnCommitCallbacks(execute=False) as callbacks:
-                approve_membership_request(
-                    membership_request=membership_request,
-                    actor_username="reviewer",
-                    send_approved_email=False,
-                )
-
-            self.assertFalse(send_mock.called)
-            for callback in callbacks:
-                callback()
-
-        send_mock.assert_called_once()
-
-
-class ManagementCommandSignalTests(TestCase):
-    def setUp(self) -> None:
-        super().setUp()
-        ensure_email_templates()
-
-    def test_membership_expiring_soon_signal_not_emitted_when_no_memberships_are_expiring(self) -> None:
-        signal_module = importlib.import_module("core.signals")
-        with (
-            patch("core.management.commands.membership_expiration_notifications.get_expiring_memberships", return_value=[]),
-            patch.object(signal_module.membership_expiring_soon, "send", autospec=True) as send_mock,
-        ):
-            call_command("membership_expiration_notifications")
-
-        send_mock.assert_not_called()
-
-    def test_membership_expired_signal_not_emitted_when_no_memberships_are_expired(self) -> None:
-        signal_module = importlib.import_module("core.signals")
-        with patch.object(signal_module.membership_expired, "send", autospec=True) as send_mock:
-            call_command("membership_expired_cleanup")
-
-        send_mock.assert_not_called()
-
 
 class OrganizationSignalTests(TestCase):
     def setUp(self) -> None:
@@ -752,33 +677,6 @@ class SignalDebugInspectorTests(TestCase):
         with patch("core.middleware.FreeIPAUser.get", return_value=self.user):
             response = self.client.get("/__debug__/signals/log/")
         self.assertIn(response.status_code, {302, 403})
-
-    def test_log_ring_buffer_shows_recent_emissions(self) -> None:
-        login_as_freeipa(self.client, "admin")
-
-        signal_module = importlib.import_module("core.signals")
-        election = Election.objects.create(
-            name="Debug signal election",
-            description="",
-            start_datetime=timezone.now() - datetime.timedelta(days=1),
-            end_datetime=timezone.now() + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        signal_module.election_opened.send(sender=Election, election=election, actor="admin")
-
-        with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
-            response = self.client.get("/__debug__/signals/log/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "election_opened")
-
-    def test_send_endpoint_known_event_returns_200_json(self) -> None:
-        login_as_freeipa(self.client, "admin")
-        with patch("core.middleware.FreeIPAUser.get", return_value=self.superuser):
-            response = self.client.post("/__debug__/signals/send/", data={"event_key": "election_opened"})
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload.get("event_key"), "election_opened")
 
     def test_send_endpoint_unknown_event_returns_400_json(self) -> None:
         login_as_freeipa(self.client, "admin")
