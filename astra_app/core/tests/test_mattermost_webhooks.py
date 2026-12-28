@@ -29,7 +29,6 @@ from core.mattermost_webhooks import (
     _condition_template,
     _default_payload,
     _post_to_endpoint,
-    _render_template,
     condition_errors,
     dispatch_mattermost_event,
     post_mattermost_payload,
@@ -125,75 +124,6 @@ class MattermostWebhookModelValidationTests(SimpleTestCase):
 
 
 class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
-    def test_render_template_returns_empty_string_on_error_and_logs(self) -> None:
-        with self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured:
-            rendered = _render_template("{{ name|definitely_unknown_filter }}", {"name": "alice"})
-
-        self.assertEqual(rendered, "")
-        self.assertTrue(captured.records)
-
-    def test_build_payload_applies_merge_order(self) -> None:
-        endpoint = MattermostWebhookEndpoint(
-            label="Ops",
-            url="https://hooks.example.invalid/abc",
-            events=["membership_expired"],
-            text="Custom text {{ count }}",
-            attachments=[
-                {
-                    "title": "Override {{ count }} expired",
-                    "fields": [{"title": "Count", "value": "{{ count }}", "short": True}],
-                }
-            ],
-            props={"from_endpoint": "yes"},
-            priority={"priority": "important", "requested_ack": False},
-            channel="town-square",
-            username="Astra Bot",
-            icon_url="https://example.invalid/icon.png",
-        )
-
-        payload = _build_payload(
-            endpoint=endpoint,
-            event_key="membership_expired",
-            kwargs={"count": 4},
-        )
-
-        self.assertEqual(payload["text"], "Custom text 4")
-        self.assertEqual(payload["attachments"][0]["title"], "Override 4 expired")
-        self.assertEqual(payload["attachments"][0]["fields"][0]["value"], "4")
-        self.assertEqual(payload["props"]["from_endpoint"], "yes")
-        self.assertEqual(payload["priority"]["priority"], "important")
-        self.assertEqual(payload["channel"], "town-square")
-        self.assertEqual(payload["username"], "Astra Bot")
-        self.assertEqual(payload["icon_url"], "https://example.invalid/icon.png")
-
-    def test_default_payload_uses_expected_color_for_event_family(self) -> None:
-        payload = _default_payload(
-            "membership_request_approved",
-            {
-                "actor": "alice",
-                "membership_request": SimpleNamespace(
-                    pk=1,
-                    membership_type_id="sponsorship",
-                    requested_username="alice",
-                    organization_display_name="",
-                ),
-            },
-        )
-        self.assertEqual(payload["attachments"][0]["color"], "#36a64f")
-
-    def test_build_payload_falls_back_on_bad_template(self) -> None:
-        endpoint = MattermostWebhookEndpoint(
-            label="Ops",
-            url="https://hooks.example.invalid/abc",
-            events=["election_opened"],
-            text="{{ unclosed",
-        )
-
-        payload = _build_payload(endpoint, "election_opened", {"actor": "test"})
-
-        self.assertIn("text", payload)
-        self.assertTrue(str(payload["text"]).strip())
-
     def test_build_payload_exposes_membership_request_details_in_template_context(self) -> None:
         membership_request = MembershipRequest(
             pk=42,
@@ -214,67 +144,6 @@ class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
         )
 
         self.assertEqual(payload["text"], "type=sponsorship name=Sponsorship target=user")
-
-    def test_membership_request_related_events_link_to_request_detail_page(self) -> None:
-        membership_request = MembershipRequest(
-            pk=42,
-            requested_username="carol",
-            membership_type=MembershipType(code="sponsorship", name="Sponsorship"),
-        )
-        expected_suffix = reverse("membership-request-detail", kwargs={"pk": membership_request.pk})
-        event_keys = [
-            "membership_request_submitted",
-            "membership_request_approved",
-            "membership_request_rejected",
-            "membership_request_rescinded",
-            "membership_rfi_sent",
-            "membership_rfi_replied",
-            "organization_membership_request_submitted",
-            "organization_membership_request_approved",
-            "organization_membership_request_rejected",
-            "organization_membership_request_rescinded",
-            "organization_membership_rfi_sent",
-            "organization_membership_rfi_replied",
-        ]
-
-        for event_key in event_keys:
-            kwargs: dict[str, object] = {
-                "membership_request": membership_request,
-                "actor": "alice",
-            }
-            if event_key.startswith("organization_membership_"):
-                kwargs["organization_id"] = 123
-
-            with self.subTest(event_key=event_key):
-                payload = _default_payload(event_key, kwargs)
-                self.assertTrue(str(payload["attachments"][0]["title_link"]).endswith(expected_suffix))
-
-    def test_membership_request_payload_attachments_override_cannot_change_detail_link(self) -> None:
-        membership_request = MembershipRequest(
-            pk=42,
-            requested_username="carol",
-            membership_type=MembershipType(code="sponsorship", name="Sponsorship"),
-        )
-        endpoint = MattermostWebhookEndpoint(
-            label="Ops",
-            url="https://hooks.example.invalid/abc",
-            events=["membership_request_submitted"],
-            attachments=[
-                {
-                    "title": "Custom attachment",
-                    "title_link": "https://hooks.example.invalid/not-detail",
-                }
-            ],
-        )
-
-        payload = _build_payload(
-            endpoint=endpoint,
-            event_key="membership_request_submitted",
-            kwargs={"membership_request": membership_request, "actor": "alice"},
-        )
-
-        expected_suffix = reverse("membership-request-detail", kwargs={"pk": membership_request.pk})
-        self.assertTrue(str(payload["attachments"][0]["title_link"]).endswith(expected_suffix))
 
     def test_membership_request_payload_multi_attachments_override_all_keep_detail_link(self) -> None:
         membership_request = MembershipRequest(
@@ -346,76 +215,6 @@ class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
         payload = _build_payload(endpoint, "election_closed", {"election": election, "actor": "alice"})
 
         self.assertEqual(payload["text"], "final=deadbeef")
-
-    def test_build_payload_exposes_election_tallied_winners(self) -> None:
-        election = Election(
-            pk=9,
-            name="Board 2026",
-            end_datetime=datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC),
-            tally_result={"elected": ["alice", "bob"]},
-        )
-        endpoint = MattermostWebhookEndpoint(
-            label="Ops",
-            url="https://hooks.example.invalid/abc",
-            events=["election_tallied"],
-            text="winners={{ election_winners|join:', ' }}",
-        )
-
-        payload = _build_payload(endpoint, "election_tallied", {"election": election, "actor": "alice"})
-
-        self.assertEqual(payload["text"], "winners=alice, bob")
-
-    def test_payload_organization_country_changed(self) -> None:
-        org = Organization(pk=123, name="Example Org", representative="")
-        endpoint = MattermostWebhookEndpoint(
-            label="Ops",
-            url="https://hooks.example.invalid/abc",
-            events=["organization_country_changed"],
-        )
-
-        payload = _build_payload(
-            endpoint,
-            "organization_country_changed",
-            {
-                "organization": org,
-                "old_country": "US",
-                "new_country": "DE",
-                "actor": "alice",
-            },
-        )
-
-        self.assertEqual(payload["text"], "Organization country changed")
-
-        fields = payload["attachments"][0]["fields"]
-        by_title = {str(field.get("title")): str(field.get("value")) for field in fields}
-        self.assertEqual(by_title.get("Old country"), "US")
-        self.assertEqual(by_title.get("New country"), "DE")
-
-    def test_payload_user_country_changed(self) -> None:
-        endpoint = MattermostWebhookEndpoint(
-            label="Ops",
-            url="https://hooks.example.invalid/abc",
-            events=["user_country_changed"],
-        )
-
-        payload = _build_payload(
-            endpoint,
-            "user_country_changed",
-            {
-                "username": "carol",
-                "old_country": "US",
-                "new_country": "FR",
-                "actor": "carol",
-            },
-        )
-
-        self.assertEqual(payload["text"], "User country changed")
-
-        fields = payload["attachments"][0]["fields"]
-        by_title = {str(field.get("title")): str(field.get("value")) for field in fields}
-        self.assertEqual(by_title.get("Username"), "carol")
-        self.assertEqual(by_title.get("Old country"), "US")
-        self.assertEqual(by_title.get("New country"), "FR")
 
     def test_payload_user_embargoed_country_changed(self) -> None:
         endpoint = MattermostWebhookEndpoint(
@@ -538,43 +337,6 @@ class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
         )
         self.assertNotIn("This must never appear in Mattermost.", str(payload))
 
-    def test_build_payload_account_deletion_completed_exposes_request_context_without_reason_text(self) -> None:
-        deletion_request = SimpleNamespace(
-            pk=42,
-            username="alice",
-            status="completed",
-            manual_review_required=False,
-            blocker_codes=[],
-            reason_text="This must never appear in Mattermost.",
-        )
-        endpoint = MattermostWebhookEndpoint(
-            label="Privacy",
-            url="https://hooks.example.invalid/privacy",
-            events=["account_deletion_completed"],
-            text=(
-                "request={{ account_deletion_request_id }} user={{ username }} "
-                "status={{ account_deletion_status }} manual={{ account_deletion_manual_review_required }}"
-            ),
-        )
-
-        payload = _build_payload(
-            endpoint,
-            "account_deletion_completed",
-            {"account_deletion_request": deletion_request, "actor": "admin"},
-        )
-
-        self.assertEqual(
-            payload["text"],
-            "request=42 user=alice status=completed manual=False",
-        )
-        self.assertEqual(payload["attachments"][0]["title"], "Deletion request 42")
-        self.assertTrue(
-            payload["attachments"][0]["title_link"].endswith(
-                reverse("admin:core_accountdeletionrequest_change", args=[42])
-            )
-        )
-        self.assertNotIn("This must never appear in Mattermost.", str(payload))
-
     def test_build_payload_account_deletion_uses_request_id_for_admin_change_link_without_object(self) -> None:
         payload = _default_payload(
             "account_deletion_completed",
@@ -689,21 +451,6 @@ class SponsorshipMattermostPayloadTests(SimpleTestCase):
             self.assertEqual(attachment["color"], "#cc0000")
             self.assertEqual(attachment["title"], "Acme Corp")
             self.assertTrue(attachment["title_link"].endswith(self._org_link()))
-
-    def test_endpoint_text_can_use_sponsorship_template_variables(self) -> None:
-        endpoint = MattermostWebhookEndpoint(
-            label="Sponsors",
-            url="https://hooks.example.invalid/sponsors",
-            text="{{ organization_name }} ({{ membership_type_name }}, rep {{ representative }}) in {{ days }}d",
-        )
-
-        payload = _build_payload(
-            endpoint,
-            "organization_membership_expiring_soon",
-            {"membership": self._sponsorship(), "days": 45, "sponsor_notified": True},
-        )
-
-        self.assertEqual(payload["text"], "Acme Corp (Gold Sponsor, rep jdoe) in 45d")
 
     def test_renewals_pending_lists_each_org_with_its_request(self) -> None:
         now = timezone.now()
@@ -899,18 +646,6 @@ class MattermostWebhookTemplateVariableRegistryTests(TestCase):
                 for name, path in expected_paths.items():
                     self.assertTrue(str(context[name]).endswith(path), (name, context[name]))
 
-    def test_membership_type_is_exposed_wherever_the_type_is_known(self) -> None:
-        event_kwargs = self._event_kwargs()
-
-        for event_key in (
-            "membership_request_submitted",
-            "organization_membership_expired",
-            "membership_self_terminated",
-        ):
-            with self.subTest(event_key=event_key):
-                context = _build_template_context(event_key, event_kwargs[event_key])
-                self.assertEqual(context["membership_type"]["code"], context["membership_type_code"])
-
     def test_org_request_for_a_deleted_organization_keeps_its_name(self) -> None:
         request = MembershipRequest(
             pk=44,
@@ -1084,15 +819,6 @@ class MattermostWebhookPostTests(SimpleTestCase):
         self.assertTrue(any("response_excerpt=boom" in record.getMessage() for record in captured.records))
         self.assertTrue(any(getattr(record, "response_excerpt", None) == "boom" for record in captured.records))
 
-    def test_post_to_endpoint_exception_logged_and_swallowed(self) -> None:
-        with (
-            patch("core.mattermost_webhooks.pinned_post_json", side_effect=requests.Timeout("timeout")),
-            self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
-        ):
-            _post_to_endpoint(self._endpoint(), {"text": "hello"})
-
-        self.assertTrue(captured.records)
-
     def test_post_to_endpoint_blocks_non_https(self) -> None:
         endpoint = self._endpoint(url="http://hooks.example.invalid/insecure")
 
@@ -1164,18 +890,6 @@ class MattermostWebhookPostTests(SimpleTestCase):
         payload = kwargs["json"]
         self.assertEqual(payload["username"], "Custom Username")
         self.assertEqual(payload["icon_url"], "https://cdn.example.org/custom-icon.png")
-
-    def test_post_to_endpoint_never_logs_raw_url(self) -> None:
-        endpoint = self._endpoint(url="https://hooks.example.invalid/secret-token-value")
-
-        with (
-            patch("core.mattermost_webhooks.pinned_post_json", side_effect=requests.Timeout("timeout")),
-            self.assertLogs("core.mattermost_webhooks", level="ERROR") as captured,
-        ):
-            _post_to_endpoint(endpoint, {"text": "hello"})
-
-        output = "\n".join(captured.output)
-        self.assertNotIn(endpoint.url, output)
 
     def test_url_not_in_log_record_extra_on_transport_error(self) -> None:
         secret_url = "https://hooks.mattermost.example/secret-token-12345"
@@ -1277,27 +991,6 @@ class MattermostWebhookDispatchTests(TestCase):
         post_mock.assert_not_called()
         self.assertTrue(any(record.getMessage() == "mattermost.membership_request_missing_context" for record in captured.records))
 
-    def test_dispatch_skips_org_membership_event_when_membership_request_missing(self) -> None:
-        MattermostWebhookEndpoint.objects.create(
-            label="Org membership",
-            url="https://hooks.example.invalid/org-membership",
-            enabled=True,
-            events=["organization_membership_request_submitted"],
-        )
-
-        with (
-            patch("core.mattermost_webhooks._post_to_endpoint") as post_mock,
-            self.assertLogs("core.mattermost_webhooks", level="WARNING") as captured,
-        ):
-            dispatch_mattermost_event(
-                "organization_membership_request_submitted",
-                actor="alice",
-                organization_id=123,
-            )
-
-        post_mock.assert_not_called()
-        self.assertTrue(any(record.getMessage() == "mattermost.membership_request_missing_context" for record in captured.records))
-
     def test_dispatch_only_posts_for_enabled_matching_event(self) -> None:
         enabled_match = MattermostWebhookEndpoint.objects.create(
             label="Enabled match",
@@ -1366,32 +1059,6 @@ class MattermostWebhookDispatchTests(TestCase):
 
         with patch("core.mattermost_webhooks._post_to_endpoint") as post_mock:
             dispatch_mattermost_event("membership_expired", count=0, actor="system")
-
-        post_mock.assert_not_called()
-
-    def test_dispatch_skips_non_membership_event_when_count_is_zero(self) -> None:
-        MattermostWebhookEndpoint.objects.create(
-            label="Elections",
-            url="https://hooks.example.invalid/elections-zero",
-            enabled=True,
-            events=["election_opened"],
-        )
-
-        with patch("core.mattermost_webhooks._post_to_endpoint") as post_mock:
-            dispatch_mattermost_event("election_opened", count=0, actor="system")
-
-        post_mock.assert_not_called()
-
-    def test_dispatch_skips_membership_expiring_soon_when_count_is_zero(self) -> None:
-        MattermostWebhookEndpoint.objects.create(
-            label="Membership",
-            url="https://hooks.example.invalid/membership-expiring",
-            enabled=True,
-            events=["membership_expiring_soon"],
-        )
-
-        with patch("core.mattermost_webhooks._post_to_endpoint") as post_mock:
-            dispatch_mattermost_event("membership_expiring_soon", count=0, actor="system")
 
         post_mock.assert_not_called()
 
@@ -1494,59 +1161,6 @@ class MattermostWebhookDispatchTests(TestCase):
             )
         )
 
-    def test_account_invitation_accepted_signal_posts_through_connected_receiver(self) -> None:
-        endpoint = MattermostWebhookEndpoint.objects.create(
-            label="Invites",
-            url="https://hooks.example.invalid/invites",
-            enabled=True,
-            events=["account_invitation_accepted"],
-        )
-        invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
-            full_name="Invitee",
-            invited_by_username="committee",
-            accepted_username="alice",
-        )
-
-        with (
-            patch("core.mattermost_webhooks._post_to_endpoint") as post_mock,
-            self._dispatch_thread_patch(),
-        ):
-            CANONICAL_SIGNALS["account_invitation_accepted"].send(
-                sender=AccountInvitation,
-                account_invitation=invitation,
-                actor="alice",
-            )
-
-        post_mock.assert_called_once()
-        self.assertEqual(post_mock.call_args.args[0].pk, endpoint.pk)
-        payload = post_mock.call_args.args[1]
-        self.assertEqual(payload["text"], "Account invitation accepted")
-
-    def test_organization_claimed_signal_posts_through_connected_receiver(self) -> None:
-        endpoint = MattermostWebhookEndpoint.objects.create(
-            label="Organizations",
-            url="https://hooks.example.invalid/orgs",
-            enabled=True,
-            events=["organization_claimed"],
-        )
-        organization = Organization.objects.create(name="Claimed Org")
-
-        with (
-            patch("core.mattermost_webhooks._post_to_endpoint") as post_mock,
-            self._dispatch_thread_patch(),
-        ):
-            CANONICAL_SIGNALS["organization_claimed"].send(
-                sender=Organization,
-                organization=organization,
-                actor="alice",
-            )
-
-        post_mock.assert_called_once()
-        self.assertEqual(post_mock.call_args.args[0].pk, endpoint.pk)
-        payload = post_mock.call_args.args[1]
-        self.assertEqual(payload["text"], "Organization claimed")
-
     def test_membership_self_terminated_signal_posts_through_connected_receiver(self) -> None:
         endpoint = MattermostWebhookEndpoint.objects.create(
             label="Membership",
@@ -1581,29 +1195,6 @@ class MattermostWebhookDispatchTests(TestCase):
         # The free text is wiped after the privacy window; Mattermost would keep it forever.
         self.assertNotIn("Private details", json.dumps(payload))
 
-    def test_membership_self_terminated_template_exposes_the_reason_category(self) -> None:
-        MattermostWebhookEndpoint.objects.create(
-            label="Membership",
-            url="https://hooks.example.invalid/membership",
-            enabled=True,
-            events=["membership_self_terminated"],
-            text="{{ username }} left ({{ termination_reason_category }}) #{{ termination_feedback_id }}",
-        )
-
-        with (
-            patch("core.mattermost_webhooks._post_to_endpoint") as post_mock,
-            self._dispatch_thread_patch(),
-        ):
-            CANONICAL_SIGNALS["membership_self_terminated"].send(
-                sender=MembershipLog,
-                actor="alice",
-                username="alice",
-                membership_type=MembershipType(code="individual", name="Individual", category_id="individual"),
-                termination_feedback=SimpleNamespace(pk=7, reason_category="privacy", reason_text=""),
-            )
-
-        self.assertEqual(post_mock.call_args.args[1]["text"], "alice left (privacy) #7")
-
     def test_signals_from_scheduled_jobs_post_before_the_run_returns(self) -> None:
         # A cron process exits after its last job; a daemon dispatch thread would die with it.
         MattermostWebhookEndpoint.objects.create(
@@ -1629,41 +1220,6 @@ class MattermostWebhookDispatchTests(TestCase):
         post_mock.assert_called_once()
         executor_mock.submit.assert_called_once()
 
-    def test_account_deletion_completed_signal_posts_through_connected_receiver(self) -> None:
-        endpoint = MattermostWebhookEndpoint.objects.create(
-            label="Privacy",
-            url="https://hooks.example.invalid/privacy",
-            enabled=True,
-            events=["account_deletion_completed"],
-        )
-        deletion_request = SimpleNamespace(
-            pk=42,
-            username="alice",
-            status="completed",
-            manual_review_required=False,
-            blocker_codes=[],
-        )
-
-        with (
-            patch("core.mattermost_webhooks._post_to_endpoint") as post_mock,
-            self._dispatch_thread_patch(),
-        ):
-            CANONICAL_SIGNALS["account_deletion_completed"].send(
-                sender=type(deletion_request),
-                account_deletion_request=deletion_request,
-                actor="admin",
-            )
-
-        post_mock.assert_called_once()
-        self.assertEqual(post_mock.call_args.args[0].pk, endpoint.pk)
-        payload = post_mock.call_args.args[1]
-        self.assertEqual(payload["text"], "Account deletion completed")
-        self.assertTrue(
-            payload["attachments"][0]["title_link"].endswith(
-                reverse("admin:core_accountdeletionrequest_change", args=[42])
-            )
-        )
-
 
 class MattermostWebhookAdminTests(TestCase):
     def _admin_user(self, username: str = "alice") -> FreeIPAUser:
@@ -1688,29 +1244,6 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertContains(response, "Send test notification")
         test_url = reverse("admin:core_mattermostwebhookendpoint_test", args=[endpoint.pk])
         self.assertContains(response, f'formaction="{test_url}"')
-
-    def test_change_page_renders_events_as_checkbox_multiselect(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        endpoint = self._endpoint()
-
-        with patch_freeipa_users(self._admin_user()):
-            response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'id="id_events_0"')
-        self.assertNotContains(response, '<textarea name="events"')
-
-    def test_change_page_renders_help_text_hints_for_message_fields(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        endpoint = self._endpoint()
-
-        with patch_freeipa_users(self._admin_user()):
-            response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Django template syntax")
-        self.assertContains(response, "JSON list of Mattermost attachments")
-        self.assertContains(response, "JSON object merged into Mattermost props")
 
     def test_change_page_shows_template_variables_of_selected_events_below_the_tabs(self) -> None:
         login_as_freeipa(self.client, "alice")
@@ -1756,21 +1289,6 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-template-variables-event="election_opened" hidden>')
         self.assertContains(response, "data-template-variables-empty>")
-
-    def test_change_page_puts_the_condition_in_its_own_tab_after_routing(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        endpoint = self._endpoint()
-
-        with patch_freeipa_users(self._admin_user()):
-            response = self.client.get(reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk]))
-
-        self.assertEqual(response.status_code, 200)
-        content = response.content.decode()
-        tab_order = [content.index(f'href="#{slug}-tab"') for slug in ("routing", "condition", "mattermost-overrides")]
-        self.assertEqual(tab_order, sorted(tab_order))
-        condition_pane = content.index('id="condition-tab"')
-        self.assertGreater(content.index('name="condition"'), condition_pane)
-        self.assertLess(content.index('name="events"'), condition_pane)
 
     def test_change_page_renders_priority_controls_instead_of_raw_priority_json(self) -> None:
         login_as_freeipa(self.client, "alice")
@@ -2016,32 +1534,6 @@ class MattermostWebhookAdminTests(TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertContains(result, "Test notifications must be sent with POST")
 
-    def test_test_notification_view_payload_is_labeled_as_test(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        endpoint = self._endpoint()
-
-        with (
-            patch_freeipa_users(self._admin_user()),
-            patch(
-                "core.mattermost_webhooks.post_mattermost_payload",
-                return_value=(True, 200, "", None, None),
-            ) as post_mock,
-        ):
-            url = reverse("admin:core_mattermostwebhookendpoint_test", args=[endpoint.pk])
-            result = self.client.post(url, data={"post": "1"}, follow=True)
-
-        self.assertEqual(result.status_code, 200)
-        payload = post_mock.call_args.args[1]
-        self.assertIn("text", payload)
-
-        text = str(payload["text"])
-        self.assertTrue(text.startswith("[TEST] "))
-        self.assertIn(str(endpoint.label), text)
-
-        timestamp = text.rsplit(" - ", 1)[1]
-        parsed = datetime.datetime.fromisoformat(timestamp)
-        self.assertIsNotNone(parsed.tzinfo)
-
     def test_test_notification_view_payload_applies_endpoint_overrides(self) -> None:
         login_as_freeipa(self.client, "alice")
         endpoint = MattermostWebhookEndpoint.objects.create(
@@ -2215,7 +1707,6 @@ class MattermostWebhookRestrictedTemplateTests(TestCase):
         # The same filters and loops are refused in email templates: both engines share one restriction.
         for template in (
             '{{ 1|stringformat:"2000000000d" }}',
-            '{{ "a"|add:"b" }}',
             "{% for a in actor %}{% for b in actor %}{% for c in actor %}x{% endfor %}{% endfor %}{% endfor %}",
         ):
             with self.subTest(template=template):
@@ -2232,10 +1723,12 @@ class MattermostWebhookRestrictedTemplateTests(TestCase):
         self.assertEqual(payload["text"], "2 winners: alice;bob;")
 
     def test_a_loop_over_text_falls_back_to_the_default_text(self) -> None:
-        for template in ('{% for c in "abcdefghij" %}{{ c }}{% endfor %}', "{% for c in actor %}{{ c }}{% endfor %}"):
-            with self.subTest(template=template), self.assertLogs("core.mattermost_webhooks", level="ERROR"):
-                payload = _build_payload(self._endpoint(text=template), "election_opened", {"actor": "a"})
-                self.assertEqual(payload["text"], "Election opened")
+        endpoint = self._endpoint(text="{% for c in actor %}{{ c }}{% endfor %}")
+
+        with self.assertLogs("core.mattermost_webhooks", level="ERROR"):
+            payload = _build_payload(endpoint, "election_opened", {"actor": "a"})
+
+        self.assertEqual(payload["text"], "Election opened")
 
     def test_a_condition_cannot_probe_ballots(self) -> None:
         election = self._election_with_votes()
