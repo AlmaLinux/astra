@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { htmlToPlainText } from "../htmlToPlainText";
 
-// The same cases as core/tests/test_email_template_text_from_html.py: the two converters must agree.
 describe("htmlToPlainText", () => {
   it("preserves Django template tags and drops images", () => {
     const text = htmlToPlainText(

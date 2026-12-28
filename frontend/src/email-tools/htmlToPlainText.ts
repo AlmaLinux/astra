@@ -1,7 +1,6 @@
 // HTML -> plain text for the compose card's "copy HTML to text" button.
-// Mirrors `text_from_html()` in astra_app/core/migration_helpers/email_template_text.py, which a
-// migration uses; keep the two in step (core/tests/test_email_template_text_from_html.py and
-// __tests__/htmlToPlainText.test.ts share their cases).
+// Migrations made the seeded templates' text with `text_from_html()` in
+// astra_app/core/migration_helpers/email_template_text.py, which follows the same rules.
 
 const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
