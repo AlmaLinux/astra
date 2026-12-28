@@ -18,7 +18,7 @@ const privacy = page.section("privacy", (data) => ({ privacy: data.form, deletio
 
 const fieldLabels: Record<string, string> = {
   fasIsPrivate: "Hide profile details",
-  acknowledge_retained_data: "I understand that some records may be retained for legal, security, or audit reasons.",
+  acknowledge_retained_data: "I understand that some records may be retained for legal, security, election or audit reasons.",
 };
 
 const accountDeletionStatusLabels: Record<string, string> = {

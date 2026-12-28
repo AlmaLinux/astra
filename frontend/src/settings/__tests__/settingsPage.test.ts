@@ -736,6 +736,7 @@ describe("SettingsTabs", () => {
     expect(checkbox.classes()).toContain("form-check-input");
     expect(checkbox.classes()).not.toContain("custom-control-input");
     expect(wrapper.get('label[for="id_acknowledge_retained_data"] .visually-hidden').text()).toBe("Required");
+    expect(wrapper.get('label[for="id_acknowledge_retained_data"]').text()).toContain("legal, security, election or audit reasons.");
   });
 
   /** The detail API's answer for a viewer with an agreements tab, once `cla` is signed. */

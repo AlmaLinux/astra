@@ -465,7 +465,7 @@ class AccountDeletionRequestForm(StyledForm):
         help_text=f"{_REASON_READERS} We delete it {PRIVACY_REASON_RETENTION_DAYS} days after the request is closed.",
     )
     acknowledge_retained_data = forms.BooleanField(
-        label="I understand that some records may be retained for legal, security, or audit reasons.",
+        label="I understand that some records may be retained for legal, security, election or audit reasons.",
         required=True,
     )
     current_password = make_password_field(

@@ -147,6 +147,14 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self.assertIn("account_deletion_form", payload["privacy"])
         self.assertIn("active_memberships", payload["membership"])
 
+    def test_the_deletion_acknowledgement_lists_election_records_too(self) -> None:
+        from core.forms_selfservice import AccountDeletionRequestForm  # noqa: PLC0415
+
+        self.assertEqual(
+            AccountDeletionRequestForm().fields["acknowledge_retained_data"].label,
+            "I understand that some records may be retained for legal, security, election or audit reasons.",
+        )
+
     def test_profile_tab_no_longer_includes_private_profile_toggle(self) -> None:
         payload = self._settings_detail("profile")
 
