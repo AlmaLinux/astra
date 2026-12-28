@@ -1198,6 +1198,7 @@ describe("Settings layout", () => {
       ]),
     ).toEqual(cards);
     expect(section.findAll(".card").at(-1)!.get(".card-footer").text()).toBe(save);
+    expect(pane(wrapper, "profile").text()).toContain("Separate several with commas.");
   });
 
   it("explains the address format of the chosen chat services only", async () => {

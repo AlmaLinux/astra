@@ -93,7 +93,6 @@ onMounted(() => {
           <button type="submit" class="btn btn-primary" title="Save profile changes" :disabled="submitting">Save profile</button>
         </template>
       </SettingsCard>
-
     </form>
     <UnsavedElsewhere :sections="page.unsavedElsewhere(profile)" />
   </div>
