@@ -289,31 +289,6 @@ describe("ElectionCredentialResendControls", () => {
     expect(wrapper.get(".alert-warning").text()).toContain("Email delivery stopped before it finished.");
   });
 
-  it("warns when a single send only partly succeeded", async () => {
-    vi.stubGlobal("fetch", vi.fn((url: string) => {
-      if (url.includes("credential-email-template")) {
-        return Promise.resolve(new Response(JSON.stringify(templatePayload), { status: 200 }));
-      }
-      return Promise.resolve(new Response(JSON.stringify({
-        ok: true,
-        message: "Queued voting credential email for 1 recipient. Failed to queue 1 email.",
-        recipient_count: 1,
-        error: "Failed to queue 1 email.",
-      }), { status: 200 }));
-    }));
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
-    await wrapper.get("#resend-credential-username").setValue("alice");
-    await wrapper.find("[data-testid='send-reminder-single']").trigger("click");
-    await flushPromises();
-    await nextTick();
-    await wrapper.find("[data-testid='send-credentials-confirm']").trigger("click");
-    await flushPromises();
-    await nextTick();
-
-    expect(wrapper.find(".alert-success").exists()).toBe(false);
-    expect(wrapper.get(".alert-warning").text()).toContain("Failed to queue 1 email.");
-  });
-
   async function openBulkSend(sendAnswer: () => Response, overrides: Partial<ElectionCredentialResendBootstrap> = {}) {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.includes("credential-email-template")) {

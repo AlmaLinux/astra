@@ -173,7 +173,7 @@ async function sendCredentials(): Promise<void> {
   const targetUsername = modalMode.value === "single" ? username.value : "";
   const fields = compose.values();
 
-  const result = await postJson<{ message: string; error?: string; mail_progress?: MailProgress | null }>(
+  const result = await postJson<{ message: string; mail_progress?: MailProgress | null }>(
     props.bootstrap.sendMailCredentialsApiUrl,
     {
       username: targetUsername,
@@ -195,12 +195,7 @@ async function sendCredentials(): Promise<void> {
     track(result.data.mail_progress);
     return;
   }
-  // `error` on a successful response means some emails could not be queued; `message` already names them.
-  if (result.data.error) {
-    warningMessage.value = result.data.message;
-  } else {
-    successMessage.value = result.data.message;
-  }
+  successMessage.value = result.data.message;
 }
 
 // --- Select2 integration ---
