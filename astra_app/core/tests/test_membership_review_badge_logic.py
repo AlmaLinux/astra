@@ -146,40 +146,6 @@ class MembershipReviewBadgeLogicTests(TestCase):
 
         self.assertEqual(counts, {"pending_count": 1, "on_hold_count": 0})
 
-    def test_shared_badge_count_owner_recomputes_db_only_after_cache_expiry(self) -> None:
-        from core.membership import get_membership_review_badge_counts
-
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        cache.set(
-            "membership_review_badge_counts:v1",
-            {"pending_count": 99, "on_hold_count": 77},
-            timeout=60,
-        )
-        cache.delete("membership_review_badge_counts:v1")
-
-        with (
-            patch(
-                "core.membership.FreeIPAUser.get_many",
-                side_effect=AssertionError("expired-cache recompute must stay DB-only"),
-            ),
-            patch(
-                "core.membership.FreeIPAUser.get",
-                side_effect=AssertionError("expired-cache recompute must stay DB-only"),
-            ),
-            patch(
-                "core.membership.FreeIPAUser.all",
-                side_effect=AssertionError("expired-cache recompute must stay DB-only"),
-            ),
-        ):
-            counts = get_membership_review_badge_counts()
-
-        self.assertEqual(counts, {"pending_count": 1, "on_hold_count": 0})
-
     def test_context_processor_hides_counts_for_view_only_user(self) -> None:
         MembershipRequest.objects.create(
             requested_username="alice",

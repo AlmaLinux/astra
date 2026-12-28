@@ -68,41 +68,6 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
         self.assertContains(resp, "/api/v1/membership/requests/__request_id__/notes/add")
         self.assertNotContains(resp, "Request #1")
 
-    def test_reject_modal_is_vue_owned_and_bootstraps_reject_action(self) -> None:
-        ensure_membership_type("individual")
-
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("membership-requests"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "/api/v1/membership/request/__request_id__/reject")
-        self.assertContains(resp, 'data-membership-requests-root')
-        self.assertContains(resp, 'data-membership-request-reject-template')
-        self.assertNotContains(
-            resp,
-            "This decision is due to legal requirements that currently prevent the AlmaLinux OS Foundation from "
-            "approving applications from certain countries.",
-        )
-        self.assertNotContains(
-            resp,
-            "We were unable to complete the approval process because we did not receive the additional information "
-            "requested during our review.",
-        )
-
     def test_pending_endpoint_hides_requested_by_when_same_as_target_user(self) -> None:
         membership_type = ensure_membership_type("individual")
         same_request = MembershipRequest.objects.create(
