@@ -21,8 +21,6 @@ def build_public_absolute_url(
 ) -> str:
     normalized_base = normalize_public_base_url(base_url if base_url is not None else settings.PUBLIC_BASE_URL)
     normalized_path = str(path or "").strip()
-    if not normalized_path:
-        return ""
     if not normalized_path.startswith("/"):
         normalized_path = f"/{normalized_path}"
 
