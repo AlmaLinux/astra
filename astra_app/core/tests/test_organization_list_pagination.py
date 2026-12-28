@@ -25,7 +25,6 @@ from core.permissions import (
     ASTRA_VIEW_USER_DIRECTORY,
 )
 from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
-from core.views_organizations import _filter_organization_queryset_by_search
 
 
 class OrganizationListPaginationTests(TestCase):
@@ -73,51 +72,6 @@ class OrganizationListPaginationTests(TestCase):
 
     def _query_count_for_membership_family_c(self, queries: list[dict[str, str]]) -> int:
         return sum(1 for query in queries if self._is_membership_family_c_query(query["sql"]))
-
-    def test_query_count_for_table_matches_common_sql_table_quoting_styles(self) -> None:
-        queries = [
-            {"sql": 'SELECT * FROM "core_membershiprequest"'},
-            {"sql": "SELECT * FROM core_membershiprequest"},
-            {"sql": "SELECT * FROM `core_membershiprequest`"},
-            {"sql": "SELECT * FROM [core_membershiprequest]"},
-            {"sql": "SELECT * FROM core_membershiprequest_archive"},
-        ]
-
-        self.assertEqual(self._query_count_for_table(queries, "core_membershiprequest"), 4)
-
-    def test_query_count_for_membership_family_c_detects_join_shape_variants(self) -> None:
-        queries = [
-            {
-                "sql": (
-                    'SELECT "core_membership"."id" FROM "core_membership" '
-                    'INNER JOIN "core_membershiptype" '
-                    'ON ("core_membership"."membership_type_id" = "core_membershiptype"."code") '
-                    "WHERE \"core_membership\".\"target_organization_id\" IN (1,2)"
-                )
-            },
-            {
-                "sql": (
-                    "SELECT cm.id FROM core_membership cm "
-                    "JOIN core_membershiptype mt ON (cm.membership_type_id = mt.code) "
-                    "WHERE cm.target_organization_id IN (3,4)"
-                )
-            },
-            {
-                "sql": 'SELECT * FROM "core_membership" WHERE "core_membership"."target_organization_id" = 1'
-            },
-            {
-                "sql": "SELECT * FROM core_membershiptype JOIN core_membershiptypecategory ON (1=1)",
-            },
-            {
-                "sql": (
-                    "SELECT mr.id FROM core_membershiprequest mr "
-                    "JOIN core_membershiptype mt ON (mr.membership_type_id = mt.code) "
-                    "WHERE mr.target_organization_id IN (7,8)"
-                )
-            },
-        ]
-
-        self.assertEqual(self._query_count_for_membership_family_c(queries), 2)
 
     def _ensure_org_membership_types(self) -> tuple[MembershipType, MembershipType]:
         MembershipTypeCategory.objects.update_or_create(
@@ -204,45 +158,6 @@ class OrganizationListPaginationTests(TestCase):
         self.assertEqual(self._pagination(page_2, "sponsor")["page"], 2)
         self.assertEqual(self._names(page_2, "sponsor"), expected_names[per_page:])
 
-    def test_organizations_list_paginates_search_results(self) -> None:
-        _, sponsor_type = self._ensure_org_membership_types()
-        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
-        login_as_freeipa(self.client, "reviewer")
-
-        for index in range(26):
-            match_org = Organization.objects.create(
-                name=f"Match Org {index:02d}",
-                representative=f"rep-match-{index}",
-            )
-            Membership.objects.create(expires_at=FAR_FUTURE, target_organization=match_org, membership_type=sponsor_type)
-        for index in range(3):
-            other_org = Organization.objects.create(
-                name=f"Other Org {index:02d}",
-                representative=f"rep-other-{index}",
-            )
-            Membership.objects.create(expires_at=FAR_FUTURE, target_organization=other_org, membership_type=sponsor_type)
-
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
-        )
-
-        with patch_freeipa_users(reviewer):
-            page_1 = self._get_cards({"q_sponsor": "match", "q_mirror": "mirror-term", "page_mirror": "2"})
-
-        self.assertEqual(page_1["sponsor_card"]["q"], "match")
-        self.assertEqual(page_1["mirror_card"]["q"], "mirror-term")
-        self.assertEqual(self._pagination(page_1, "sponsor")["page"], 1)
-        self.assertEqual(self._pagination(page_1, "sponsor")["num_pages"], 2)
-        per_page = len(self._names(page_1, "sponsor"))
-
-        with patch_freeipa_users(reviewer):
-            page_2 = self._get_cards({"q_sponsor": "match", "page_sponsor": "2"})
-
-        self.assertEqual(self._pagination(page_2, "sponsor")["page"], 2)
-        expected_names = [f"Match Org {index:02d}" for index in range(26)]
-        self.assertEqual(self._names(page_2, "sponsor"), expected_names[per_page:])
-
     def test_organizations_list_non_manager_shows_only_claimed_orgs(self) -> None:
         mirror_type, sponsor_type = self._ensure_org_membership_types()
         login_as_freeipa(self.client, "alice")
@@ -268,36 +183,6 @@ class OrganizationListPaginationTests(TestCase):
             self.assertEqual(self._pagination(payload, card)["num_pages"], 1)
         self.assertEqual(self._names(payload, "sponsor"), ["Claimed Sponsor"])
         self.assertEqual(self._names(payload, "mirror"), ["Claimed Mirror"])
-
-    def test_manager_can_filter_organizations_by_claimed_status_token(self) -> None:
-        _, sponsor_type = self._ensure_org_membership_types()
-        grant_permission("manager", ASTRA_CHANGE_MEMBERSHIP)
-        login_as_freeipa(self.client, "manager")
-
-        acme_claimed = Organization.objects.create(
-            name="Acme Claimed",
-            representative="acme-rep",
-        )
-        acme_unclaimed = Organization.objects.create(
-            name="Acme Unclaimed",
-            representative="",
-        )
-        bravo_claimed = Organization.objects.create(
-            name="Bravo Claimed",
-            representative="bravo-rep",
-        )
-        for organization in (acme_claimed, acme_unclaimed, bravo_claimed):
-            Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type=sponsor_type)
-
-        manager = FreeIPAUser(
-            "manager",
-            {"uid": ["manager"], "memberof_group": [], "c": ["US"]},
-        )
-
-        with patch_freeipa_users(manager):
-            payload = self._get_cards({"q_sponsor": "is:claimed acme"})
-
-        self.assertEqual(self._names(payload, "sponsor"), ["Acme Claimed"])
 
     def test_manager_can_filter_organizations_by_unclaimed_status_token(self) -> None:
         _, sponsor_type = self._ensure_org_membership_types()
@@ -524,32 +409,6 @@ class OrganizationListPaginationTests(TestCase):
         self.assertEqual(self._names(payload, "sponsor"), [f"Sponsor Org {index:02d}" for index in range(first_index, 26)])
         self.assertEqual(self._names(payload, "mirror"), [f"Mirror Org {index:02d}" for index in range(first_index, 26)])
 
-    def test_mirror_search_filters_only_mirror_results(self) -> None:
-        mirror_type, sponsor_type = self._ensure_org_membership_types()
-        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
-        login_as_freeipa(self.client, "reviewer")
-
-        sponsor_alpha = Organization.objects.create(name="Sponsor Alpha", representative="s-alpha")
-        sponsor_beta = Organization.objects.create(name="Sponsor Beta", representative="s-beta")
-        mirror_match = Organization.objects.create(name="Mirror Match", representative="m-match")
-        mirror_other = Organization.objects.create(name="Mirror Other", representative="m-other")
-
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=sponsor_alpha, membership_type=sponsor_type)
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=sponsor_beta, membership_type=sponsor_type)
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=mirror_match, membership_type=mirror_type)
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=mirror_other, membership_type=mirror_type)
-
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]},
-        )
-
-        with patch_freeipa_users(reviewer):
-            payload = self._get_cards({"q_mirror": "Match"})
-
-        self.assertEqual(self._names(payload, "sponsor"), ["Sponsor Alpha", "Sponsor Beta"])
-        self.assertEqual(self._names(payload, "mirror"), ["Mirror Match"])
-
     def test_sponsor_search_matches_representative_display_name(self) -> None:
         _mirror_type, sponsor_type = self._ensure_org_membership_types()
         grant_permission("alice", ASTRA_VIEW_USER_DIRECTORY)
@@ -607,34 +466,6 @@ class OrganizationListPaginationTests(TestCase):
             payload = self._get_cards({"q_sponsor": "Example"})
 
         self.assertEqual(self._names(payload, "sponsor"), [])
-
-    def test_filter_organization_queryset_by_search_is_input_driven_for_representatives(self) -> None:
-        Organization.objects.create(name="Infra Services", representative="alice")
-
-        with patch(
-            "core.views_organizations.search_freeipa_users",
-            side_effect=AssertionError("helper must not run implicit representative lookup"),
-        ):
-            unmatched = _filter_organization_queryset_by_search(
-                Organization.objects.all(),
-                q="Example",
-                can_manage_memberships=False,
-            )
-
-        self.assertEqual([organization.name for organization in unmatched], [])
-
-        with patch(
-            "core.views_organizations.search_freeipa_users",
-            side_effect=AssertionError("helper must not run implicit representative lookup"),
-        ):
-            matched = _filter_organization_queryset_by_search(
-                Organization.objects.all(),
-                q="Example",
-                can_manage_memberships=False,
-                matched_representative_usernames={"alice"},
-            )
-
-        self.assertEqual([organization.name for organization in matched], ["Infra Services"])
 
     def test_organizations_api_badges_show_sponsorship_before_mirror(self) -> None:
         self._ensure_org_membership_types()

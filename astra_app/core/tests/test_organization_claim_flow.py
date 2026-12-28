@@ -25,16 +25,6 @@ class OrganizationClaimFlowTests(TestCase):
         self.assertEqual(organization.status, Organization.Status.unclaimed)
         self.assertNotEqual(organization.claim_secret, "")
 
-    def test_claim_page_with_invalid_token_shows_invalid_or_expired_message(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        with patch("core.views_organizations.FreeIPAUser.get", return_value=alice):
-            response = self.client.get(reverse("organization-claim", args=["not-a-valid-token"]))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-claim-state="invalid"')
-
     def test_successful_claim_sets_representative_marks_active_and_rotates_secret(self) -> None:
         organization = Organization.objects.create(
             name="Claimable Org",

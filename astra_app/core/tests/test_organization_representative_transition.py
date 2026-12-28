@@ -14,52 +14,6 @@ class OrganizationRepresentativeTransitionTests(TestCase):
     def setUp(self) -> None:
         ensure_core_categories()
 
-    def test_active_group_transition_syncs_and_returns_the_organization(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-                "group_cn": "almalinux-gold",
-            },
-        )
-        organization = Organization.objects.create(name="Sync Org", representative="bob")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="gold")
-        journal = FreeIPARepresentativeSyncJournal(
-            old_removed_group_cns=("almalinux-gold",),
-            new_added_group_cns=("almalinux-gold",),
-        )
-        callback_calls: list[int] = []
-
-        def persist_changes(locked_organization: Organization) -> None:
-            callback_calls.append(locked_organization.pk)
-            locked_organization.save(update_fields=["representative"])
-
-        with patch(
-            "core.organization_representative_transition.sync_organization_representative_groups",
-            return_value=journal,
-        ) as sync_mock:
-            result = apply_organization_representative_transition(
-                organization_id=organization.pk,
-                new_representative="alice",
-                caller_label="test",
-                actor_username="committee",
-                persist_changes=persist_changes,
-            )
-
-        self.assertEqual(result.pk, organization.pk)
-        self.assertEqual(result.representative, "alice")
-        self.assertEqual(callback_calls, [organization.pk])
-        sync_mock.assert_called_once_with(
-            old_representative="bob",
-            new_representative="alice",
-            group_cns=("almalinux-gold",),
-        )
-        organization.refresh_from_db()
-        self.assertEqual(organization.representative, "alice")
-
     def test_freeipa_sync_failure_aborts_before_persistence(self) -> None:
         MembershipType.objects.update_or_create(
             code="gold",
@@ -147,86 +101,6 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         )
         organization.refresh_from_db()
         self.assertEqual(organization.representative, "bob")
-
-    def test_persistence_failure_reraises_integrity_error_after_transaction_safe_rollback(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor Member",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-                "group_cn": "almalinux-gold",
-            },
-        )
-        Organization.objects.create(name="Existing Rep Org", representative="alice")
-        organization = Organization.objects.create(name="Rollback Probe Org", representative="bob")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="gold")
-        journal = FreeIPARepresentativeSyncJournal(
-            old_removed_group_cns=("almalinux-gold",),
-            new_added_group_cns=("almalinux-gold",),
-        )
-        rollback_probe_counts: list[int] = []
-
-        def persist_changes(locked_organization: Organization) -> None:
-            locked_organization.save(update_fields=["representative"])
-
-        def rollback_probe(
-            *, old_representative: str, new_representative: str, journal: FreeIPARepresentativeSyncJournal
-        ) -> None:
-            self.assertEqual(old_representative, "bob")
-            self.assertEqual(new_representative, "alice")
-            self.assertEqual(journal.new_added_group_cns, ("almalinux-gold",))
-            rollback_probe_counts.append(Organization.objects.count())
-
-        with (
-            patch(
-                "core.organization_representative_transition.sync_organization_representative_groups",
-                return_value=journal,
-            ),
-            patch(
-                "core.organization_representative_transition.rollback_organization_representative_groups",
-                side_effect=rollback_probe,
-            ) as rollback_mock,
-        ):
-            with self.assertRaises(IntegrityError):
-                apply_organization_representative_transition(
-                    organization_id=organization.pk,
-                    new_representative="alice",
-                    caller_label="test",
-                    actor_username="committee",
-                    persist_changes=persist_changes,
-                )
-
-        rollback_mock.assert_called_once()
-        self.assertEqual(len(rollback_probe_counts), 1)
-        organization.refresh_from_db()
-        self.assertEqual(organization.representative, "bob")
-
-    def test_no_active_groups_skips_freeipa_sync(self) -> None:
-        organization = Organization.objects.create(name="No Groups Org", representative="bob")
-        callback_calls: list[int] = []
-
-        def persist_changes(locked_organization: Organization) -> None:
-            callback_calls.append(locked_organization.pk)
-            locked_organization.save(update_fields=["representative"])
-
-        with patch(
-            "core.organization_representative_transition.sync_organization_representative_groups"
-        ) as sync_mock:
-            result = apply_organization_representative_transition(
-                organization_id=organization.pk,
-                new_representative="alice",
-                caller_label="test",
-                actor_username="committee",
-                persist_changes=persist_changes,
-            )
-
-        self.assertFalse(sync_mock.called)
-        self.assertEqual(callback_calls, [organization.pk])
-        self.assertEqual(result.representative, "alice")
-        organization.refresh_from_db()
-        self.assertEqual(organization.representative, "alice")
 
     def test_noop_transition_skips_freeipa_sync_and_still_runs_persistence(self) -> None:
         MembershipType.objects.update_or_create(

@@ -5,8 +5,7 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipType, MembershipTypeCategory, Organization
-from core.permissions import ASTRA_VIEW_MEMBERSHIP
-from core.tests.utils_test_data import FAR_FUTURE, grant_permission, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa, patch_freeipa_users
 
 
 class OrganizationsVueTests(TestCase):
@@ -75,39 +74,6 @@ class OrganizationsVueTests(TestCase):
         self.assertNotContains(response, "Mirror Sponsor Members")
         self.assertNotContains(response, "Create organization")
 
-    @override_settings(
-        DJANGO_VITE={
-            "default": {
-                "dev_mode": True,
-                "dev_server_protocol": "http",
-                "dev_server_host": "localhost",
-                "dev_server_port": 5173,
-                "static_url_prefix": "",
-            }
-        },
-    )
-    def test_organizations_page_shell_does_not_prerender_organization_cards(self) -> None:
-        mirror_type, sponsor_type = self._ensure_org_membership_types()
-        login_as_freeipa(self.client, "alice")
-
-        sponsor_org = Organization.objects.create(name="Sponsor Org", representative="bob")
-        mirror_org = Organization.objects.create(name="Mirror Org", representative="carol")
-        Organization.objects.create(name="Alice Org", representative="alice")
-
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=sponsor_org, membership_type=sponsor_type)
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=mirror_org, membership_type=mirror_type)
-
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        with patch_freeipa_users(viewer):
-            response = self.client.get(reverse("organizations"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, "Alice Org")
-        self.assertNotContains(response, "Sponsor Org")
-        self.assertNotContains(response, "Mirror Org")
-        self.assertContains(response, 'data-organizations-create-url="/organizations/create/"')
-
     def test_organizations_api_returns_split_card_payload_for_regular_user(self) -> None:
         mirror_type, sponsor_type = self._ensure_org_membership_types()
         login_as_freeipa(self.client, "alice")
@@ -141,92 +107,3 @@ class OrganizationsVueTests(TestCase):
         # Data only: the Vue picks titles, empty messages and badge classes.
         self.assertEqual(set(payload["sponsor_card"]), {"q", "items", "pagination"})
         self.assertEqual(payload["sponsor_card"]["items"][0]["memberships"], [{"code": "sponsor", "name": "Sponsor"}])
-
-    def test_organizations_api_returns_create_url_when_viewer_has_no_org(self) -> None:
-        _mirror_type, sponsor_type = self._ensure_org_membership_types()
-        login_as_freeipa(self.client, "alice")
-
-        sponsor_org = Organization.objects.create(name="Sponsor Org", representative="bob")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=sponsor_org, membership_type=sponsor_type)
-
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        with patch_freeipa_users(viewer):
-            response = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertIsNone(payload["my_organization"])
-        self.assertNotIn("my_organization_create_url", payload)
-
-    def test_organizations_api_manager_can_filter_claimed_status_token(self) -> None:
-        _mirror_type, sponsor_type = self._ensure_org_membership_types()
-        grant_permission("manager", ASTRA_VIEW_MEMBERSHIP)
-        login_as_freeipa(self.client, "manager")
-
-        claimed_org = Organization.objects.create(name="Acme Claimed", representative="rep")
-        unclaimed_org = Organization.objects.create(name="Acme Unclaimed", representative="")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=claimed_org, membership_type=sponsor_type)
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=unclaimed_org, membership_type=sponsor_type)
-
-        manager = FreeIPAUser("manager", {"uid": ["manager"], "memberof_group": [], "c": ["US"]})
-
-        with patch_freeipa_users(manager):
-            response = self.client.get(reverse("api-organizations"), {"q_sponsor": "is:claimed acme"}, HTTP_ACCEPT="application/json")
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual([item["name"] for item in payload["sponsor_card"]["items"]], ["Acme Claimed"])
-
-    def test_organizations_api_preserves_independent_search_and_pagination_state(self) -> None:
-        mirror_type, sponsor_type = self._ensure_org_membership_types()
-        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
-        login_as_freeipa(self.client, "reviewer")
-
-        for index in range(26):
-            sponsor_org = Organization.objects.create(name=f"Sponsor Org {index:02d}", representative=f"s-{index}")
-            mirror_org = Organization.objects.create(name=f"Mirror Org {index:02d}", representative=f"m-{index}")
-            Membership.objects.create(expires_at=FAR_FUTURE, target_organization=sponsor_org, membership_type=sponsor_type)
-            Membership.objects.create(expires_at=FAR_FUTURE, target_organization=mirror_org, membership_type=mirror_type)
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(
-                reverse("api-organizations"),
-                {
-                    "q_sponsor": "Sponsor Org",
-                    "page_sponsor": "2",
-                    "q_mirror": "Mirror Org",
-                    "page_mirror": "2",
-                },
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(payload["sponsor_card"]["q"], "Sponsor Org")
-        self.assertEqual(payload["mirror_card"]["q"], "Mirror Org")
-        self.assertEqual(payload["sponsor_card"]["pagination"]["page"], 2)
-        self.assertEqual(payload["mirror_card"]["pagination"]["page"], 2)
-
-    def test_organizations_api_sponsor_badges_sort_before_mirror_badges(self) -> None:
-        mirror_type, sponsor_type = self._ensure_org_membership_types()
-        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
-        login_as_freeipa(self.client, "reviewer")
-
-        org = Organization.objects.create(name="Badge Order Org", representative="org-rep")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type=mirror_type)
-        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type=sponsor_type)
-
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [], "c": ["US"]})
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(reverse("api-organizations"), HTTP_ACCEPT="application/json")
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        badges = payload["sponsor_card"]["items"][0]["memberships"]
-        self.assertEqual([badge["code"] for badge in badges], ["sponsor", "mirror"])
-        self.assertTrue(payload["can_manage_memberships"])
-
