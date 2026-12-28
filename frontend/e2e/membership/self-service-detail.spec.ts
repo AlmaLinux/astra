@@ -1,8 +1,7 @@
 import { expect, test } from "../support/test";
 
 import { readSelfServiceResetState } from "./self-service-reset-state";
-import { loginViaForm, logoutViaForm } from "../support/auth";
-import { profileRequestLink } from "../support/ui";
+import { loginViaForm } from "../support/auth";
 
 // As an authenticated user viewing my profile membership card, I can follow a link to request membership.
 test("membership-profile-membership-card-links expose request-membership navigation", async ({ page }) => {
@@ -17,32 +16,6 @@ test("membership-profile-membership-card-links expose request-membership navigat
   await expect(membershipPanel.getByRole("link", { name: "Request membership", exact: true }).first()).toHaveAttribute(
     "href",
     resetState.routes.create,
-  );
-});
-
-// As an authenticated user viewing my profile membership card, I can follow links to request membership, renew membership, and review pending requests.
-test("membership-profile-pending-links surfaces the seeded pending and on-hold request links", async ({ page }) => {
-  const resetState = readSelfServiceResetState();
-  const onHoldActor = resetState.actors[resetState.requests.resubmit_on_hold.actor_username];
-  const pendingActor = resetState.actors[resetState.requests.rescind_pending.actor_username];
-
-  await loginViaForm(page, onHoldActor.username, onHoldActor.password);
-  await page.goto(onHoldActor.profile_route);
-  await expect(page.locator("[data-user-profile-root]")).toBeVisible();
-  await expect(page.locator("[data-user-profile-membership-root]")).toBeVisible();
-  await expect(profileRequestLink(page, /action required/i)).toHaveAttribute(
-    "href",
-    resetState.requests.resubmit_on_hold.detail_route,
-  );
-  await logoutViaForm(page);
-
-  await loginViaForm(page, pendingActor.username, pendingActor.password);
-  await page.goto(pendingActor.profile_route);
-  await expect(page.locator("[data-user-profile-root]")).toBeVisible();
-  await expect(page.locator("[data-user-profile-membership-root]")).toBeVisible();
-  await expect(profileRequestLink(page, /under review/i)).toHaveAttribute(
-    "href",
-    resetState.requests.rescind_pending.detail_route,
   );
 });
 

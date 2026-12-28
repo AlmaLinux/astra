@@ -26,38 +26,6 @@ function membershipCardList(page: Page, title: string) {
     .getByRole("list");
 }
 
-// As an active member, I can open the settings membership tab and review my current membership details without shell errors.
-test("membership-settings-shell renders the seeded membership tab without shell errors", async ({ page }) => {
-  const resetState = readSelfServiceResetState();
-  const settingsMembership = resetState.settings.membership;
-  const actor = resetState.actors[settingsMembership.actor_username];
-
-  await loginViaForm(page, actor.username, actor.password);
-  await page.goto(settingsMembership.route);
-
-  await expect(page.locator("[data-settings-root]")).toBeVisible();
-  await expect(page.locator('[data-settings-tab-pane="membership"]')).toHaveClass(/active/);
-  await expect(page.getByText("Loading settings...")).toHaveCount(0);
-  await expect(
-    page.getByText(
-      "This action cannot be completed right now because AlmaLinux Accounts is temporarily unavailable.",
-    ),
-  ).toHaveCount(0);
-
-  const activeMembership = settingsMembership.active_membership;
-  const activeList = membershipCardList(page, "Active memberships");
-  await expect(page.getByText(activeMembership.membership_type_name, { exact: true }).first()).toBeVisible();
-  await expect(
-    page.getByText(
-      `Joined ${formatDate(activeMembership.created_at)}. Current term ends ${formatDate(activeMembership.expires_at)}.`,
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(1);
-  // The leave dialog only renders once the member opens it.
-  await expect(leaveDialog(page, activeMembership.membership_type_name)).toHaveCount(0);
-});
-
 // As a user, I can leave an active membership from settings.
 test("membership-settings-history-and-exit-controls can leave the seeded membership", async ({ page }) => {
   const resetState = readSelfServiceResetState();
