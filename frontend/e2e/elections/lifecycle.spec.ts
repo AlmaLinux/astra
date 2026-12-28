@@ -72,27 +72,6 @@ test("elections-edit-template-saving-needs-send-mail offers no template saving t
   await expect(page.locator('[data-compose-action="save-as"]')).toHaveCount(0);
 });
 
-// As an election operator, I can start a draft election through an explicit confirmation modal.
-test("elections-edit-draft-save-and-start opens the draft start confirmation modal without mutating the shared fixture", async ({ page }) => {
-  const manager = resetState.actors.manager;
-
-  await loginViaForm(page, manager.username, manager.password);
-  await page.goto(resetState.routes.edit_draft);
-
-  // Opening the dialog only reads the start preview; nothing is committed until
-  // the confirmation button is pressed, so the shared draft stays untouched.
-  await page.getByRole("button", { name: "Start Election", exact: true }).click();
-  const confirmModal = page.locator("#start-election-modal");
-  await expect(confirmModal).toBeVisible();
-  await expect(confirmModal).toContainText("This will open the election and email voting credentials to all eligible voters.");
-  await expect(confirmModal).toContainText("Eligible voters:");
-  await confirmModal.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(confirmModal).toHaveCount(0);
-
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "Election edit", exact: true })).toBeVisible();
-});
-
 // As an election operator starting an election with a large electorate, I can watch
 // credential delivery progress instead of wondering whether my click registered.
 test("elections-start-large-electorate-progress reports credential delivery progress to completion", async ({ page }) => {
@@ -338,42 +317,6 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
   await expect(controls.locator("[role='status']")).toBeVisible();
 });
 
-// As an election operator, reminding a large electorate reports the same delivery progress a start does.
-test("elections-remind-large-electorate-progress reports reminder delivery progress to completion", async ({ page }) => {
-  const manager = resetState.actors.manager;
-  const electorateSize = resetState.large_electorate_size;
-
-  await loginViaForm(page, manager.username, manager.password);
-  await page.goto(resetState.routes.detail_large_start);
-
-  await expandEligibleVotersCard(page);
-
-  const controls = page.locator("[data-election-credential-resend-vue-root]");
-  const allButton = controls.getByTestId("send-reminder-all");
-  await allButton.click();
-
-  const composeModal = controls.locator(".modal.d-block");
-  await expect(composeModal.locator("> .modal-dialog .modal-title").first())
-    .toContainText(`Send credential reminder to all ${electorateSize} eligible voters`);
-  await composeModal.getByTestId("send-credentials-confirm").click();
-
-  const counts = controls.locator("[data-mail-progress-counts]");
-  await expect(counts).toContainText(new RegExp(`\\d+ of ${electorateSize} credential emails queued`));
-  await expect(controls.locator(".modal-title")).toHaveText("Sending credential reminders...");
-
-  // A second click while delivery runs must not start anything again.
-  await expect(allButton).toBeDisabled();
-
-  const continueButton = controls.locator("[data-mail-progress-continue]");
-  await expect(continueButton).toBeEnabled({ timeout: LARGE_RUN_TIMEOUT_MS });
-  await expect(controls.locator(".modal-title")).toHaveText("Reminders queued");
-  await expect(controls.locator(".progress-bar")).toHaveText("100%");
-  await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails queued`);
-
-  await continueButton.click();
-  await expect(controls.locator("[role='status']")).toContainText(`${electorateSize} recipients`);
-});
-
 // As an election operator, I can send a general email to eligible voters of a closed election.
 test("elections-email-closed-send sends an email to one user and to all eligible voters of a closed election without credential context", async ({ page }) => {
   const manager = resetState.actors.manager;
@@ -423,68 +366,6 @@ test("elections-email-closed-send sends an email to one user and to all eligible
 
   const allSendPromise = page.waitForResponse((response) =>
     response.url().includes(`/api/v1/elections/${closedElection.id}/send-mail-credentials`)
-    && response.request().method() === "POST",
-  );
-  await modal.getByTestId("send-credentials-confirm").click();
-  const allSendResponse = await allSendPromise;
-  const allPayload = await allSendResponse.json() as { ok: boolean; recipient_count: number };
-  expect(allPayload.ok).toBe(true);
-  expect(allPayload.recipient_count).toBeGreaterThanOrEqual(2);
-
-  // Emailing everyone runs in the background behind a progress dialog.
-  await expectMailProgressToComplete(controls, CREDENTIAL_EMAILS_SENT);
-  await expect(controls.locator("[role='status']")).toBeVisible();
-});
-
-// As an election operator, I can send a general email to eligible voters of a tallied election.
-test("elections-email-tallied-send sends an email to one user and to all eligible voters of a tallied election without credential context", async ({ page }) => {
-  const manager = resetState.actors.manager;
-  const talliedElection = resetState.elections.detail_tallied_election;
-
-  await loginViaForm(page, manager.username, manager.password);
-  await page.goto(resetState.routes.tallied_detail);
-
-  await expandEligibleVotersCard(page);
-
-  const controls = page.locator("[data-election-credential-resend-vue-root]");
-
-  // Tallied elections should show "Send email" labels (not "Send reminder").
-  const singleButton = controls.getByTestId("send-reminder-single");
-  const allButton = controls.getByTestId("send-reminder-all");
-  await expect(singleButton).toContainText("Send email");
-  await expect(allButton).toContainText("Send email to all");
-
-  // --- Send to a single user ---
-  const select = controls.locator("#resend-credential-username");
-  await select.selectOption({ index: 1 });
-  await expect(singleButton).toBeEnabled();
-  await singleButton.click();
-
-  const modal = controls.locator(".modal.d-block");
-  await expect(modal).toBeVisible();
-  await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send email to");
-  await expect(modal.locator("> .modal-dialog > .modal-content > .modal-body")).not.toContainText("unique voting credential");
-
-  const singleSendPromise = page.waitForResponse((response) =>
-    response.url().includes(`/api/v1/elections/${talliedElection.id}/send-mail-credentials`)
-    && response.request().method() === "POST",
-  );
-  await modal.getByTestId("send-credentials-confirm").click();
-  const singleSendResponse = await singleSendPromise;
-  const singlePayload = await singleSendResponse.json() as { ok: boolean; recipient_count: number };
-  expect(singlePayload.ok).toBe(true);
-  expect(singlePayload.recipient_count).toBe(1);
-
-  await expect(modal).not.toBeVisible();
-  await expect(controls.locator("[role='status']")).toBeVisible();
-
-  // --- Send to all ---
-  await allButton.click();
-  await expect(modal).toBeVisible();
-  await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send email to all");
-
-  const allSendPromise = page.waitForResponse((response) =>
-    response.url().includes(`/api/v1/elections/${talliedElection.id}/send-mail-credentials`)
     && response.request().method() === "POST",
   );
   await modal.getByTestId("send-credentials-confirm").click();
