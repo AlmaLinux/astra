@@ -194,6 +194,9 @@ describe("MembershipRequestDetailPage", () => {
     expect(wrapper.text()).toContain("Compliance warning:");
     expect(wrapper.text()).toContain("This user's declared country, Iran, is on the list of embargoed countries.");
     expect(wrapper.text()).toContain("(deleted)");
+    // Their profiles are gone, so the names are not links.
+    expect(wrapper.text()).toContain("Alice Example");
+    expect(wrapper.find('[data-test="request-card"] a[href^="/user/"]').exists()).toBe(false);
 
     await wrapper.get('[data-test="reopen-request"]').trigger("click");
     await flushPromises();
@@ -518,6 +521,7 @@ describe("MembershipRequestDetailPage", () => {
     expect(detailLabels).not.toContain("Requested for");
     expect(wrapper.text()).toContain("Please update your request below and submit it to resume review.");
     expect(headerContact()).toBeNull();
+    expect(wrapper.find('[data-test="committee-card"]').exists()).toBe(false);
   });
 
   it("renders the requester RFI response form when the requester is also a committee viewer", async () => {
@@ -609,6 +613,7 @@ describe("MembershipRequestDetailPage", () => {
                 fields: [
                   { name: "q_domain", label: "Domain name of the mirror", widget: "text", value: "mirror.example.org", required: true, disabled: false, help_text: "", errors: [] },
                   { name: "q_pull_request", label: "Please provide a link to your pull request on https://github.com/AlmaLinux/mirrors/", widget: "text", value: "https://github.com/AlmaLinux/mirrors/pull/123", required: true, disabled: false, help_text: "", errors: [] },
+                  { name: "q_additional_information", label: "Anything else?", widget: "textarea", value: "", required: false, disabled: false, help_text: "", errors: [] },
                 ],
                 non_field_errors: [],
               },
@@ -661,6 +666,7 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
 
     await wrapper.get('input[name="q_domain"]').setValue("not a url");
+    await wrapper.get('textarea[name="q_additional_information"]').setValue("Now synced hourly.");
     await wrapper.get("form").trigger("submit.prevent");
     await flushPromises();
 
@@ -670,6 +676,7 @@ describe("MembershipRequestDetailPage", () => {
     expect(Object.fromEntries((init.body as FormData).entries())).toEqual({
       q_domain: "not a url",
       q_pull_request: "https://github.com/AlmaLinux/mirrors/pull/123",
+      q_additional_information: "Now synced hourly.",
     });
     expect(wrapper.text()).toContain("Enter a valid URL.");
     expect(wrapper.get("#q_domain").element.parentElement?.textContent).toContain("Enter a valid URL.");
@@ -784,6 +791,19 @@ describe("MembershipRequestDetailPage", () => {
     expect(wrapper.text()).toContain("Rescinded");
     expect(wrapper.find('[data-test="rescind-request"]').exists()).toBe(false);
     expect(wrapper.find("#rescind-confirm-modal").exists()).toBe(false);
+  });
+
+  it("rescinds nothing when the confirmation is closed", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(selfServicePayload("pending", true));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestDetailPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('[data-test="rescind-request"]').trigger("click");
+    await wrapper.get('#rescind-confirm-modal [aria-label="Close"]').trigger("click");
+
+    expect(wrapper.find("#rescind-confirm-modal").exists()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("shows the API error when rescinding fails", async () => {
