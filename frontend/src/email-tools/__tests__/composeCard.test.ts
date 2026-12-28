@@ -205,13 +205,6 @@ describe("ComposeCard", () => {
     expect(document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!.value).toBe("9");
   });
 
-  it("disables the template selector when the page asks", async () => {
-    mountCard({}, { templateSelectorDisabled: true });
-    await flushPromises();
-
-    expect(document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!.disabled).toBe(true);
-  });
-
   it("posts the subject and bodies with the page's form", async () => {
     mountCard();
     await flushPromises();

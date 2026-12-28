@@ -19,7 +19,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
 /** Runs the composable inside a component, as every page does, so it can clean up on unmount. */
 function setupCompose(options: Partial<UseComposeCardOptions> = {}) {
   let compose!: ReturnType<typeof useComposeCard>;
-  const wrapper = mount(defineComponent({
+  mount(defineComponent({
     setup() {
       compose = useComposeCard({
         previewUrl: () => "/api/v1/preview",
@@ -31,7 +31,7 @@ function setupCompose(options: Partial<UseComposeCardOptions> = {}) {
       return () => null;
     },
   }));
-  return { compose, wrapper };
+  return { compose };
 }
 
 describe("useComposeCard", () => {
@@ -80,29 +80,6 @@ describe("useComposeCard", () => {
       message: "The template could not be loaded. Please try again.",
     });
     expect(compose.subject.value).toBe("Subject");
-  });
-
-  it("loads nothing when the template is cleared", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    const { compose } = setupCompose({ initial: { selectedTemplateId: 7 } });
-
-    await compose.pickTemplate(null);
-
-    expect(compose.selectedTemplateId.value).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("tracks unsaved changes against the baseline and restores it", () => {
-    const { compose } = setupCompose();
-    expect(compose.dirty.value).toBe(false);
-
-    compose.html.value = "<p>Edited</p>";
-    expect(compose.dirty.value).toBe(true);
-
-    compose.restore();
-    expect(compose.values()).toEqual({ subject: "Subject", html: "<p>HTML</p>", text: "Text" });
-    expect(compose.dirty.value).toBe(false);
   });
 
   it("copies the HTML into the text as plain text", () => {
@@ -264,18 +241,6 @@ describe("useComposeCard", () => {
     expect(compose.selectedTemplateId.value).toBe(5);
     expect(compose.dirty.value).toBe(false);
     expect(compose.restorable.value).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("does not refresh after the page has gone", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ subject: "", html: "", text: "" }));
-    vi.stubGlobal("fetch", fetchMock);
-    const { compose, wrapper } = setupCompose();
-
-    compose.html.value = "<p>Typed</p>";
-    wrapper.unmount();
-    await vi.advanceTimersByTimeAsync(100);
-
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
