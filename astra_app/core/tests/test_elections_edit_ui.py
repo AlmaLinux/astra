@@ -370,6 +370,116 @@ class ElectionEditUserSearchTests(_ElectionEditTestCase):
         )
 
 
+class ElectionEditSearchAndPreviewEdgeTests(_ElectionEditTestCase):
+    def _member_since_2020(self, **target: object) -> None:
+        category = "individual" if "target_username" in target else "sponsorship"
+        voter_type, _created = MembershipType.objects.update_or_create(
+            code=f"{category}-voter",
+            defaults={"name": f"{category} voter", "votes": 1, "category_id": category, "enabled": True},
+        )
+        membership = Membership.objects.create(
+            membership_type=voter_type, expires_at=datetime.datetime(2099, 1, 1, tzinfo=datetime.UTC), **target
+        )
+        Membership.objects.filter(pk=membership.pk).update(created_at=datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC))
+
+    def test_pickers_of_a_new_election_answer_nothing_until_the_start_date_parses(self) -> None:
+        self._login_as_manager()
+        self._member_since_2020(target_username="alice")
+
+        for route, empty in (
+            ("api-election-eligible-users-search", {"users": []}),
+            ("api-election-nomination-users-search", {"users": [], "organizations": []}),
+        ):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route, args=[0]), {"start_datetime": "next spring"})
+
+                self.assertEqual((response.status_code, response.json()), (200, empty))
+
+    def test_pickers_of_a_missing_election_are_404(self) -> None:
+        self._login_as_manager()
+
+        for route in ("api-election-eligible-users-search", "api-election-nomination-users-search"):
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(reverse(route, args=[987654])).status_code, 404)
+
+    def test_nominator_picker_filters_organizations_by_name_and_stops_at_twenty(self) -> None:
+        self._login_as_manager()
+        for name in [f"Mirror {index:02d}" for index in range(21)] + ["Acme"]:
+            self._member_since_2020(target_organization=Organization.objects.create(name=name))
+        url = reverse("api-election-nomination-users-search", args=[0])
+
+        def names(q: str) -> list[str]:
+            response = self.client.get(url, {"q": q, "start_datetime": "2030-01-01T00:00"})
+            return [organization["name"] for organization in response.json()["organizations"]]
+
+        self.assertEqual(names("acm"), ["Acme"])
+        self.assertEqual(names("mirror"), [f"Mirror {index:02d}" for index in range(20)])
+
+    def test_nominator_picker_reports_a_missing_committee_group(self) -> None:
+        self._login_as_manager()
+        self._member_since_2020(target_username="alice")
+
+        with override_settings(FREEIPA_ELECTION_COMMITTEE_GROUP=""):
+            response = self.client.get(
+                reverse("api-election-nomination-users-search", args=[0]), {"start_datetime": "2030-01-01T00:00"}
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.json()["ok"])
+        self.assertTrue(response.json()["error"])
+
+    def test_preview_of_a_saved_draft_shows_the_unsaved_edits_and_saves_none(self) -> None:
+        self._login_as_manager()
+        election = self._draft(name="Old name", description="old", url="https://old.example.org", number_of_seats=2)
+        variables = (
+            "{{ election_name }}|{{ election_description }}|{{ election_url }}|"
+            "{{ election_start_datetime }}|{{ election_end_datetime }}|{{ election_number_of_seats }}"
+        )
+        url = reverse("api-election-email-render-preview", args=[election.id])
+
+        edited = self.client.post(
+            url,
+            {
+                "subject": variables,
+                "html_content": "",
+                "text_content": "",
+                "name": "New name",
+                "description": "new",
+                "url": "https://new.example.org",
+                "start_datetime": "2027-03-01T10:00",
+                "end_datetime": "2027-03-06T14:00",
+                "number_of_seats": "3",
+            },
+        )
+        # A half-typed seat count keeps the saved one.
+        half_typed = self.client.post(
+            url,
+            {"subject": "{{ election_number_of_seats }}", "html_content": "", "text_content": "", "number_of_seats": "x"},
+        )
+
+        self.assertEqual(
+            edited.json()["subject"],
+            "New name|new|https://new.example.org|Mar 01, 2027 10:00 (UTC)|Mar 06, 2027 14:00 (UTC)|3",
+        )
+        self.assertEqual(half_typed.json()["subject"], "2")
+        election.refresh_from_db()
+        self.assertEqual((election.name, election.number_of_seats), ("Old name", 2))
+
+    def test_preview_shows_the_managers_own_details_when_the_electorate_cannot_be_checked(self) -> None:
+        self._login_as_manager()
+        election = self._draft(eligible_group_cn="gone-group")
+        self._member_since_2020(target_username="alice")
+        alice = make_freeipa_user("alice", email="alice@example.com")
+
+        with patch_freeipa_users(make_freeipa_user("admin", email="admin@example.com"), alice):
+            response = self.client.post(
+                reverse("api-election-email-render-preview", args=[election.id]),
+                {"preview_username": "alice", "subject": "{{ email }}", "html_content": "", "text_content": ""},
+            )
+
+        self.assertEqual(response.json()["subject"], "admin@example.com")
+
+
 class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
     def test_draft_election_is_deletable(self) -> None:
         self._login_as_manager()
@@ -403,13 +513,15 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
                 end_datetime=_local(now + datetime.timedelta(days=11)),
                 number_of_seats="1",
                 quorum="50",
-                # The page's empty extra row.
+                # The page's empty extra rows.
                 candidates=[{"id": "", "freeipa_username": "", "nominated_by": "", "description": "", "url": ""}],
+                groups=[{"id": "", "name": "", "max_elected": "1"}],
             ),
         )
 
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 200, resp.json())
         election = Election.objects.get(name="New draft")
+        self.assertFalse(ExclusionGroup.objects.exists())
         self.assertEqual(resp.json(), {"ok": True, "election": {"id": election.id}})
         self.assertEqual(election.status, Election.Status.draft)
         self.assertFalse(Candidate.objects.filter(election=election).exists())
@@ -510,8 +622,8 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
             election.id,
             _save_data(
                 name="",
-                start_datetime=_local(election.start_datetime),
-                end_datetime=_local(election.end_datetime),
+                start_datetime=_local(election.end_datetime),
+                end_datetime=_local(election.start_datetime),
                 number_of_seats="1",
                 quorum="50",
                 candidates=[{"id": "", "freeipa_username": "", "nominated_by": "bob", "description": "", "url": ""}],
@@ -522,6 +634,7 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         payload = resp.json()
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["errors"]["name"], ["This field is required."])
+        self.assertEqual(payload["errors"]["end_datetime"], ["End must be after start."])
         self.assertEqual(payload["candidate_errors"], [{"freeipa_username": ["This field is required."]}])
         self.assertEqual(payload["group_errors"], [])
         election.refresh_from_db()
@@ -835,6 +948,47 @@ class ElectionCommitteeDisqualificationDraftTests(_ElectionEditTestCase):
                     candidates=[{"id": "", "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""}],
                 ),
             )
+
+    def test_save_draft_rejects_a_candidate_and_nominator_without_membership(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(
+            0,
+            _save_data(
+                name="New draft",
+                candidates=[{"id": "", "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""}],
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(
+            resp.json()["candidate_errors"],
+            [
+                {
+                    "freeipa_username": ["User is not eligible."],
+                    "nominated_by": ["Selected nominator is not eligible for this election."],
+                }
+            ],
+        )
+        self.assertFalse(Election.objects.exists())
+
+    def test_save_draft_says_why_eligibility_could_not_be_checked(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(
+            0,
+            _save_data(
+                name="New draft",
+                eligible_group_cn="gone-group",
+                candidates=[{"id": "", "freeipa_username": "alice", "nominated_by": "bob", "description": "", "url": ""}],
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        payload = resp.json()
+        self.assertTrue(payload["error"])
+        self.assertEqual(payload["errors"]["eligible_group_cn"], ["Unknown group."])
+        self.assertFalse(Election.objects.exists())
 
     def test_save_draft_rejects_committee_member_candidate(self) -> None:
         self._login_as_manager()
