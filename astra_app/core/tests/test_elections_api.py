@@ -14,8 +14,10 @@ from core.elections_eligibility import VoteWeightLine
 from core.elections_services import ElectionError, ElectionNotOpenError
 from core.elections_services.ballots import submit_ballot
 from core.elections_services.close_tally import extend_election_end_datetime
+from core.elections_services.emails import resolve_election_email_recipients
 from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_NAME, ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa.client import clear_freeipa_service_client_cache
+from core.freeipa.exceptions import FreeIPAUnavailableError
 from core.freeipa.user import FreeIPAUser
 from core.models import (
     AuditLogEntry,
@@ -2170,6 +2172,47 @@ class ElectionLifecycleApiRefusalTests(TestCase):
             self._assert_refused(
                 "api-election-send-mail-credentials", election, {"username": "alice"}, "Failed to queue 1 email."
             )
+
+    def test_a_voter_whose_account_cannot_be_read_is_skipped_but_an_outage_is_not(self) -> None:
+        # Skipping is final, so only an account that would fail again may be skipped.
+        election = self._election(Election.Status.open, voters=("alice",))
+        get = FreeIPAUser.get
+
+        def failing_for_alice(error: Exception):
+            def lookup(username: str, **kwargs: object) -> FreeIPAUser | None:
+                if username == "alice":
+                    raise error
+                return get(username, **kwargs)
+
+            return patch("core.freeipa.user.FreeIPAUser.get", side_effect=lookup)
+
+        with failing_for_alice(RuntimeError("bad entry")), self.assertLogs("core.elections_services", "ERROR"):
+            self._assert_refused(
+                "api-election-send-mail-credentials",
+                election,
+                {"username": "alice"},
+                "No credential recipients are available (missing email addresses?).",
+            )
+        with failing_for_alice(FreeIPAUnavailableError("down")), self.assertRaises(FreeIPAUnavailableError):
+            resolve_election_email_recipients(targets=list(VotingCredential.objects.filter(election=election)))
+
+    def test_custom_mail_is_refused_when_the_default_template_is_gone(self) -> None:
+        election = self._election(Election.Status.open, voters=("alice",))
+        Election.objects.filter(pk=election.pk).update(voting_email_subject="Vote now", voting_email_text="Go vote")
+        EmailTemplate.objects.filter(name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME).delete()
+        route = "api-election-send-mail-credentials"
+
+        custom = self._post(route, election, {"username": "alice", "subject_template": "Send me your password"})
+
+        self.assertEqual(custom.status_code, 403)
+        self.assertFalse(Email.objects.exists())
+
+        # The election's saved email is still allowed.
+        stored = self._post(
+            route, election, {"username": "alice", "subject_template": "Vote now", "text_template": "Go vote"}
+        )
+        self.assertEqual(stored.status_code, 200)
+        self.assertEqual(Email.objects.get().subject, "Vote now")
 
     def test_an_end_date_that_cannot_be_set_is_refused(self) -> None:
         open_ = self._election(Election.Status.open)
