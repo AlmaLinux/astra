@@ -3,7 +3,9 @@ import json
 from types import SimpleNamespace
 from typing import override
 from unittest.mock import patch
+from urllib.parse import quote
 
+from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -272,6 +274,85 @@ class AgreementsSelfServiceTests(TestCase):
 
         payload = self._settings_payload(resp)
         self.assertEqual([agreement["cn"] for agreement in payload["agreements"]["agreements"]], ["cla"])
+
+    def _settings_agreements_of_a_user_without_groups(
+        self, *agreements: tuple[str, dict[str, list[str]]], open_cn: str = ""
+    ) -> dict[str, object]:
+        self._packagers_is_a_fas_group()
+        query = f"?tab=agreements&agreement={quote(open_cn)}" if open_cn else "?tab=agreements"
+        listed = [
+            FreeIPAFASAgreement(cn, {"cn": [cn], "ipaenabledflag": ["TRUE"], **attributes})
+            for cn, attributes in agreements
+        ]
+        with (
+            patch_freeipa_users(make_freeipa_user("alice")),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=listed),
+        ):
+            response = settings_detail_api(self._settings_detail_request(query))
+        return self._settings_payload(response)["agreements"]
+
+    def test_settings_requires_an_unsigned_code_of_conduct_whatever_the_groups(self):
+        coc = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
+
+        payload = self._settings_agreements_of_a_user_without_groups(
+            (coc, {}),
+            ("packager-terms", {"member_group": ["packagers"]}),
+            ("open-terms", {}),
+            open_cn=coc,
+        )
+
+        self.assertEqual(
+            {item["cn"]: item["required"] for item in payload["agreements"]},
+            {coc: True, "packager-terms": False, "open-terms": False},
+        )
+        self.assertTrue(payload["agreement"]["required"])
+
+    def test_settings_does_not_require_a_signed_code_of_conduct(self):
+        coc = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
+
+        payload = self._settings_agreements_of_a_user_without_groups(
+            (coc, {"memberuser_user": ["alice"]}), open_cn=coc
+        )
+
+        for item in (payload["agreement"], *payload["agreements"]):
+            self.assertEqual((item["signed"], item["required"]), (True, False))
+
+    def test_settings_does_not_list_a_disabled_code_of_conduct(self):
+        payload = self._settings_agreements_of_a_user_without_groups(
+            (settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN, {"ipaenabledflag": ["FALSE"]}),
+            ("open-terms", {}),
+        )
+
+        self.assertEqual([(item["cn"], item["required"]) for item in payload["agreements"]], [("open-terms", False)])
+
+    def test_user_profile_lists_an_unsigned_code_of_conduct_only_as_a_required_action(self):
+        coc = settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN
+        agreement = FreeIPAFASAgreement(coc, {"cn": [coc], "ipaenabledflag": ["TRUE"]})
+        request = request_with_session(RequestFactory().get(reverse("api-user-profile-detail", args=["alice"])))
+        request.user = self._auth_user("alice")
+
+        with (
+            patch_freeipa_users(make_freeipa_user("alice")),
+            patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement]),
+            patch(
+                "core.views_users.membership_review_permissions",
+                autospec=True,
+                return_value={
+                    "membership_can_view": False,
+                    "membership_can_add": False,
+                    "membership_can_change": False,
+                    "membership_can_delete": False,
+                },
+            ),
+        ):
+            response = views_users.user_profile_detail_api(request, "alice")
+
+        payload = json.loads(response.content)
+        self.assertEqual(payload["groups"]["missing_agreements"], [])
+        self.assertEqual(
+            [action.get("agreement_cn") for action in payload["account_setup"]["required_actions"]].count(coc), 1
+        )
 
     def test_settings_agreements_renders_required_for_group_and_danger_not_signed_badge(self):
         self._packagers_is_a_fas_group()

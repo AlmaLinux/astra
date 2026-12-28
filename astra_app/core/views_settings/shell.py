@@ -249,7 +249,9 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                 "groups": list(item.groups),
                 "fas_groups": [cn for cn in item.groups if cn.lower() in fas_group_keys],
                 "signed": bool(item.signed),
-                "required": item.cn in required_agreements,
+                # Everyone needs the Code of Conduct, whatever their groups, as on My Profile.
+                "required": item.cn in required_agreements
+                or (not item.signed and item.cn == settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN),
             }
 
         payload["agreements"] = {

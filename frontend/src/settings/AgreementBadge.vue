@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// Red is for something wrong: an agreement a group of theirs needs and they haven't signed.
+// Red is for something wrong: an unsigned agreement they need, being the Code of Conduct or one a
+// group of theirs asks for.
 defineProps<{ signed: boolean; required: boolean }>();
 </script>
 
