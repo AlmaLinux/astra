@@ -85,7 +85,8 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
         self.assertContains(resp, reverse("api-election-detail-page", args=[election.id]))
 
         self.assertEqual(api_resp.status_code, 200)
-        self.assertEqual(api_resp.json()["election"]["viewer_email"], "viewer@example.com")
+        # No credential email was stored, so the account's address is not passed off as where it went.
+        self.assertIsNone(api_resp.json()["election"]["credential_sent_to"])
 
     def test_shows_eligible_voters_and_allows_resend(self) -> None:
         login_as_freeipa(self.client, "viewer")

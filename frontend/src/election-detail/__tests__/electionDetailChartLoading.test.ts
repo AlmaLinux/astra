@@ -33,7 +33,7 @@ it("does not load Chart.js for an election without a turnout chart", async () =>
           algorithm_version: "2.0",
           eligible_group_cn: "voters",
           can_vote: false,
-          viewer_email: null,
+          credential_sent_to: null,
           credential_issued_at: null,
           eligibility_min_membership_age_days: 30,
           show_turnout_chart: false,

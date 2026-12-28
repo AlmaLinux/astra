@@ -32,7 +32,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
   <div data-election-action-card-vue-root>
     <template v-if="showOpenVoterState">
       <a class="btn btn-primary w-100" :href="bootstrap.voteUrl" title="Cast your ballot in this election">Vote</a>
-      <p v-if="election.viewer_email" class="text-muted small mb-0">You'll need your voting credential, which was sent to <b>{{ election.viewer_email }}</b>.</p>
+      <p v-if="election.credential_sent_to" class="text-muted small mb-0">You'll need your voting credential, which was sent to <b>{{ election.credential_sent_to }}</b>.</p>
       <p v-else class="text-muted small mb-0 mt-2">You'll need your voting credential.</p>
       <p v-if="credentialIssuedDisplay" class="text-muted small mb-1">Voting credential issued: {{ credentialIssuedDisplay }}</p>
     </template>

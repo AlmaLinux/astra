@@ -44,7 +44,8 @@ export interface ElectionInfoPayload {
   algorithm_version: string;
   eligible_group_cn: string;
   can_vote: boolean;
-  viewer_email: string | null;
+  // Where the viewer's voting credential was emailed; null unless they can vote and it is known.
+  credential_sent_to: string | null;
   credential_issued_at: string | null;
   eligibility_min_membership_age_days: number;
   show_turnout_chart: boolean;

@@ -258,7 +258,7 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = json.loads(response.content)
-        self.assertEqual(payload["election"]["viewer_email"], "viewer@example.com")
+        self.assertIsNone(payload["election"]["credential_sent_to"])
         self.assertNotIn("vote_url", payload["election"])
         self.assertNotIn("membership_request_url", payload["election"])
         self.assertEqual(

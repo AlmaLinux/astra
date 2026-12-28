@@ -19,6 +19,7 @@ from core.elections_eligibility import ElectionEligibilityError
 from core.elections_services import manifest
 from core.elections_services.ballots import (
     count_unreached_voters,
+    credential_sent_to,
     election_quorum_status,
     pending_voter_credentials,
 )
@@ -101,7 +102,7 @@ def _serialize_election_list_item(election: Election) -> dict[str, object]:
 def _serialize_election_detail_page_payload(
     election: Election,
     *,
-    request: HttpRequest,
+    viewer_username: str,
     can_manage_elections: bool,
     can_vote: bool,
     credential_issued_at: datetime.datetime | None,
@@ -123,7 +124,8 @@ def _serialize_election_detail_page_payload(
         "algorithm_version": algorithm["version"],
         "eligible_group_cn": election.eligible_group_cn,
         "can_vote": can_vote,
-        "viewer_email": request.user.email or None,
+        # Only shown beside the Vote button, so only looked up for someone who can vote now.
+        "credential_sent_to": credential_sent_to(election=election, username=viewer_username) if can_vote else None,
         "credential_issued_at": credential_issued_at.isoformat() if credential_issued_at is not None else None,
         "eligibility_min_membership_age_days": settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS,
         "show_turnout_chart": summary_context["show_turnout_chart"],
@@ -315,7 +317,8 @@ def election_detail(request, election_id: int):
 @json_get_only
 def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election, can_manage_elections = _visible_election(request, election_id)
-    vote_access = _vote_access(election=election, username=get_username(request))
+    username = get_username(request)
+    vote_access = _vote_access(election=election, username=username)
     candidate_username_by_id = candidate_username_by_id_map(election=election)
     summary_context = _election_detail_summary_context(
         election=election,
@@ -328,7 +331,7 @@ def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResp
         {
             "election": _serialize_election_detail_page_payload(
                 election,
-                request=request,
+                viewer_username=username,
                 can_manage_elections=can_manage_elections,
                 can_vote=vote_access.can_vote,
                 credential_issued_at=vote_access.credential_issued_at,

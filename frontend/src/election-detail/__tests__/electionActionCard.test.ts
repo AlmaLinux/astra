@@ -42,7 +42,7 @@ function electionPayload(overrides: Partial<ElectionInfoPayload> = {}): Election
     algorithm_version: "2.0",
     eligible_group_cn: "voters",
     can_vote: false,
-    viewer_email: null,
+    credential_sent_to: null,
     credential_issued_at: null,
     eligibility_min_membership_age_days: 30,
     show_turnout_chart: false,
@@ -64,15 +64,22 @@ describe("ElectionActionCard", () => {
   it("renders the open voter state with email hint and issued timestamp", () => {
     const election = electionPayload({
       can_vote: true,
-      viewer_email: "viewer@example.com",
+      credential_sent_to: "viewer@example.com",
       // A non-UTC offset must be converted, not dropped, before printing "UTC".
       credential_issued_at: "2026-04-01T14:30:00+02:00",
     });
     const wrapper = mount(ElectionActionCard, { props: { bootstrap, election } });
 
     expect(wrapper.text()).toContain("Vote");
-    expect(wrapper.text()).toContain("viewer@example.com");
+    expect(wrapper.text()).toContain("You'll need your voting credential, which was sent to viewer@example.com.");
     expect(wrapper.text()).toContain("Voting credential issued: Apr 1, 2026, 12:30 UTC");
+  });
+
+  it("names no address when none is known to have received the credential", () => {
+    const wrapper = mount(ElectionActionCard, { props: { bootstrap, election: electionPayload({ can_vote: true }) } });
+
+    expect(wrapper.text()).toContain("You'll need your voting credential.");
+    expect(wrapper.text()).not.toContain("sent to");
   });
 
   it("renders the open ineligible state with membership request link", () => {

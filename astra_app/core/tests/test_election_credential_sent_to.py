@@ -1,4 +1,4 @@
-"""The address the vote page says a voter's credential was emailed to."""
+"""The address the vote and election pages say a voter's credential was emailed to."""
 
 import datetime
 from unittest.mock import patch
@@ -60,6 +60,48 @@ class CredentialSentToTests(_DraftElectionCase):
             response = self.client.get(reverse("api-election-vote", args=[self.election.id]))
         self.assertEqual(response.status_code, 200)
         return response.json()["credential_sent_to"]
+
+    def _election_page(self, username: str = "voter1") -> dict[str, object]:
+        login_as_freeipa(self.client, username)
+        with patch_freeipa_users(*self.users):
+            response = self.client.get(reverse("api-election-detail-page", args=[self.election.id]))
+        self.assertEqual(response.status_code, 200)
+        return response.json()["election"]
+
+    def test_the_election_page_names_where_it_went_not_the_account_address(self) -> None:
+        self.users[1] = FreeIPAUser(
+            "voter1", {"uid": ["voter1"], "memberof_group": [], "mail": ["moved@example.com"]}
+        )
+
+        payload = self._election_page()
+
+        self.assertEqual(payload["credential_sent_to"], _STARTED_AT)
+        self.assertNotIn("viewer_email", payload)
+
+    def test_the_election_page_names_no_address_after_a_bounce(self) -> None:
+        Email.objects.filter(to=[_STARTED_AT]).update(recipient_delivery_status=RecipientDeliveryStatus.HARD_BOUNCED)
+
+        payload = self._election_page()
+
+        self.assertTrue(payload["can_vote"])
+        self.assertIsNone(payload["credential_sent_to"])
+
+    def test_the_election_page_looks_no_address_up_for_someone_who_cannot_vote(self) -> None:
+        with patch("core.views_elections.detail.credential_sent_to") as lookup:
+            payload = self._election_page("admin")
+
+        self.assertFalse(payload["can_vote"])
+        self.assertIsNone(payload["credential_sent_to"])
+        lookup.assert_not_called()
+
+    def test_the_election_page_looks_no_address_up_once_the_election_is_not_open(self) -> None:
+        close_election(election=self.election)
+
+        with patch("core.views_elections.detail.credential_sent_to") as lookup:
+            payload = self._election_page()
+
+        self.assertIsNone(payload["credential_sent_to"])
+        lookup.assert_not_called()
 
     def test_the_account_address_changing_after_the_send_does_not_change_it(self) -> None:
         self.users[1] = FreeIPAUser(
