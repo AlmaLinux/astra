@@ -262,39 +262,6 @@ describe("ElectionVotePage", () => {
     expect(wrapper.text()).toContain("Your vote was recorded. (A ballot receipt email could not be sent.)");
   });
 
-  it("shows the vote breakdown tooltip content on hover", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        new Response(
-          JSON.stringify({
-            election: {
-              id: 1,
-              name: "Board election",
-              start_datetime: "2026-04-01T10:00:00+00:00",
-              end_datetime: "2026-04-10T10:00:00+00:00",
-              can_submit_vote: true,
-              voter_votes: 2,
-            },
-            vote_weight_breakdown: [{ votes: 2, membership_type_name: "Individual", org_name: null }],
-            candidates: [],
-          }),
-        ),
-      ),
-    );
-
-    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
-    await flushPromises();
-    await flushPromises();
-
-    await wrapper.get("#vote-breakdown-tooltip").trigger("mouseenter");
-
-    const tooltip = wrapper.get("#vote-breakdown-tooltip-content");
-    expect(tooltip.classes()).toContain("show");
-    expect(tooltip.text()).toContain("Individual member");
-    expect(tooltip.text()).toContain("Total Votes");
-  });
-
   it("copies the receipt through the selection fallback when clipboard API is unavailable", async () => {
     document.cookie = "csrftoken=test-token; path=/";
     Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => true) });
@@ -484,6 +451,18 @@ describe("ElectionVotePage", () => {
     );
   }
 
+  it("leaves the order alone when the first moves up or the last moves down", async () => {
+    const wrapper = await mountThree();
+    for (const name of ["alice", "bob", "carol"]) {
+      await press(wrapper, `Add ${name} to ranking`);
+    }
+
+    await press(wrapper, "Move alice up");
+    await press(wrapper, "Move carol down");
+
+    expect(wrapper.get<HTMLInputElement>("#election-ranking-input").element.value).toBe("11,12,13");
+  });
+
   it("keeps focus with the candidate added or moved, for the first, a middle and the last one", async () => {
     const wrapper = await mountThree();
 
@@ -547,6 +526,95 @@ describe("ElectionVotePage", () => {
 
     await wrapper.get('#election-ranking-list button[aria-label="Move alice up"]').trigger("click");
     expect(arrows()).toEqual(["Move alice up", "Move alice down", "Move bob up", "Move bob down"]);
+  });
+
+  // Pressing Enter in a field submits the form; a ballot must be complete to be sent.
+  it("sends no ballot without a ranking, or without a credential", async () => {
+    const wrapper = await mountBallot();
+    const requests = () => vi.mocked(fetch).mock.calls.length;
+
+    await wrapper.get("#election-credential").setValue("cred-1");
+    await wrapper.get("#election-vote-form").trigger("submit.prevent");
+    await wrapper.get("#election-credential").setValue("  ");
+    await wrapper.get('[data-action="election-add"][data-candidate-id="11"]').trigger("click");
+    await wrapper.get("#election-vote-form").trigger("submit.prevent");
+
+    // Only the ballot itself was fetched.
+    expect(requests()).toBe(1);
+  });
+
+  it.each([
+    ["is used and removed from the address", "#credential=cred-9", "cred-9", ""],
+    ["is left alone when it holds no credential", "#section", "", "#section"],
+  ])("a link's fragment %s", async (_case, fragment, credential, remaining) => {
+    window.history.replaceState(null, "", `/elections/1/vote/${fragment}`);
+
+    const wrapper = await mountBallot();
+
+    expect(wrapper.get<HTMLInputElement>("#election-credential").element.value).toBe(credential);
+    expect(window.location.hash).toBe(remaining);
+  });
+
+  it("still fills in the credential when the address cannot be rewritten", async () => {
+    window.history.replaceState(null, "", "/elections/1/vote/#credential=cred-9");
+    vi.spyOn(window.history, "replaceState").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+
+    const wrapper = await mountBallot();
+
+    expect(wrapper.get<HTMLInputElement>("#election-credential").element.value).toBe("cred-9");
+  });
+
+  it("explains a weighted vote on click or focus, naming represented organizations", async () => {
+    const wrapper = await mountBallot({
+      election: {
+        id: 1, name: "Board election", start_datetime: "2026-04-01T10:00:00+00:00",
+        end_datetime: "2026-04-10T10:00:00+00:00", can_submit_vote: true, voter_votes: 6,
+      },
+      vote_weight_breakdown: [
+        { votes: 1, membership_type_name: "Individual", org_name: null },
+        { votes: 5, membership_type_name: "Gold Sponsor", org_name: "Acme" },
+      ],
+    });
+    const button = wrapper.get("#vote-breakdown-tooltip");
+    const shown = () => wrapper.get("#vote-breakdown-tooltip-content").classes().includes("show");
+
+    for (const [open, close] of [["focus", "blur"], ["mouseenter", "mouseleave"], ["click", "click"]] as const) {
+      await button.trigger(open);
+      expect(shown()).toBe(true);
+      await button.trigger(close);
+      expect(shown()).toBe(false);
+    }
+    expect(wrapper.findAll(".vote-breakdown-line").map((line) => line.text().replace(/\s+/g, " "))).toEqual([
+      "1:Individual member",
+      "+ 5:Representative of Gold Sponsor member (Acme)",
+    ]);
+    expect(wrapper.get(".vote-breakdown-total").text().replace(/\s+/g, " ")).toBe("6:Total Votes");
+  });
+
+  // A receipt on screen after a refusal would read as if the refused ballot had been recorded.
+  it("drops the earlier receipt when a new ballot is refused", async () => {
+    const wrapper = await mountBallot();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        ok: true, election_id: 1, email_queued: true, ballot_hash: "receipt-123",
+        nonce: "nonce-123", previous_chain_hash: "prev-123", chain_hash: "chain-123",
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "Election is closed." }), { status: 400 }));
+    await wrapper.get('[data-action="election-add"][data-candidate-id="11"]').trigger("click");
+    await wrapper.get("#election-credential").setValue("cred-1");
+
+    await wrapper.get("#election-vote-form").trigger("submit.prevent");
+    await flushPromises();
+    expect(wrapper.html()).toContain("receipt-123");
+
+    await wrapper.get("#election-vote-form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(wrapper.get("#election-vote-result").text()).toBe("Election is closed.");
+    expect(wrapper.findAll("input").map((input) => input.element.value)).not.toContain("receipt-123");
+    expect(wrapper.text()).not.toContain("receipt-123");
   });
 
   it("shows a loading message while the ballot is being fetched", async () => {
