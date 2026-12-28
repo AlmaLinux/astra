@@ -115,14 +115,7 @@ class ElectionDetailsForm(StyledModelForm):
 
         # The editor's group picker searches the server, so the only valid choice is the
         # current selection; clean_eligible_group_cn checks the group exists.
-        raw: str = ""
-        if self.is_bound:
-            raw = str(self.data.get("eligible_group_cn") or "").strip()
-        else:
-            raw = self.initial.get("eligible_group_cn") or ""
-            if not raw and self.instance.pk is not None:
-                raw = self.instance.eligible_group_cn
-
+        raw = str(self.data.get("eligible_group_cn") or "").strip()
         choices: list[tuple[str, str]] = [("", "")]
         if raw:
             choices.append((raw, raw))
