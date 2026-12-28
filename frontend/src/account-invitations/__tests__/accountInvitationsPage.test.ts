@@ -93,6 +93,22 @@ describe("AccountInvitationsPage", () => {
     expect(href("accepted", 5)).toBe("/membership/invitations/?pending_page=2&accepted_page=5");
   });
 
+  it("turns one table's page from its pagination and says which tables are empty", async () => {
+    window.history.replaceState(null, "", "/membership/invitations/");
+    vi.stubGlobal("fetch", vi.fn(async (url: unknown) =>
+      String(url).includes("/pending/") ? tablePageResponse(url) : emptyTable(),
+    ));
+    const wrapper = mount(AccountInvitationsPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("No accepted invitations.");
+    expect(wrapper.text()).toContain("No pending invitations.");
+
+    await wrapper.get('a.page-link[aria-label="Next"]').trigger("click");
+    await flushPromises();
+
+    expect(window.location.search).toBe("?pending_page=2");
+  });
+
   it("restores pending_page and accepted_page from the URL on mount", async () => {
     const fetchMock = vi.fn(async (url: unknown) => tablePageResponse(url));
     vi.stubGlobal("fetch", fetchMock);

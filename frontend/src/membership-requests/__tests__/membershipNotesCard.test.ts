@@ -575,6 +575,9 @@ describe("MembershipNotesCard", () => {
 
     await modal.get(".modal-footer .btn-secondary").trigger("click");
     expect(wrapper.find(".modal").exists()).toBe(false);
+    await wrapper.get('button[aria-label="View email"]').trigger("click");
+    await wrapper.get(".modal-header button").trigger("click");
+    expect(wrapper.find(".modal").exists()).toBe(false);
   });
 
   it("says what an email has no record of, and shows codes it has no name for", () => {

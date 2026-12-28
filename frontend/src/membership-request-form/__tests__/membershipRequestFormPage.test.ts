@@ -292,6 +292,15 @@ describe("MembershipRequestFormPage", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it("marks a required question as soon as it is left empty", async () => {
+    const { wrapper } = await mountPage();
+    const question = wrapper.get("#id_q_contributions");
+
+    await question.trigger("focusout");
+
+    expect(question.classes()).toContain("is-invalid");
+  });
+
   it("shows the API's field and form errors without leaving the page", async () => {
     const assign = stubLocation();
     const { wrapper } = await mountPage(formPayload, {}, [400, {

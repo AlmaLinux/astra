@@ -230,6 +230,17 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("success")?.[0]?.[0]).toMatchObject({ actionKind });
   });
 
+  it.each([".modal-footer .btn-secondary", ".modal-header button"])("closes from %s without sending anything", async (selector) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestActionModal, { props: { action: rejectAction } });
+
+    await wrapper.get(selector).trigger("click");
+
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each<[string, Partial<MembershipRequestActionIntent>]>([
     ["one request", {}],
     ["a bulk approval", { actionKind: "approve_on_hold", bulkRequestIds: [7, 9] }],

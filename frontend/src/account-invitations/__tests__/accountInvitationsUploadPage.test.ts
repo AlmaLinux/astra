@@ -186,6 +186,20 @@ describe("AccountInvitationsUploadPage", () => {
     expect(wrapper.find("form[data-test='upload-form']").exists()).toBe(true);
   });
 
+  it("sends nothing when the confirmation is cancelled", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(previewPayload));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+    await uploadCsv(wrapper);
+    await wrapper.get("[data-test='open-send-modal']").trigger("click");
+
+    await wrapper.findAll(".modal button").find((button) => button.text() === "Cancel")!.trigger("click");
+
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(wrapper.find("[data-test='preview-counts']").exists()).toBe(true);
+  });
+
   it("keeps the preview and shows the error when sending is refused", async () => {
     vi.stubGlobal(
       "fetch",
