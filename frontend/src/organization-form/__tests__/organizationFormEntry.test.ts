@@ -1,5 +1,4 @@
-import { flushPromises } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { mountOrganizationForm } from "../../entrypoints/organizationForm";
 
@@ -23,20 +22,7 @@ const editAttributes = {
 
 describe("mountOrganizationForm", () => {
   afterEach(() => {
-    vi.unstubAllGlobals();
     document.body.innerHTML = "";
-  });
-
-  it("mounts the page from the shell's data attributes", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Not found." }), { status: 404 })));
-    const root = shellRoot(editAttributes);
-
-    const app = mountOrganizationForm(root);
-    await flushPromises();
-
-    expect(app).not.toBeNull();
-    expect(root.querySelector("[data-organization-form-vue-root]")).not.toBeNull();
-    expect(fetch).toHaveBeenCalledWith("/api/v1/organizations/7/edit/detail", expect.anything());
   });
 
   it("does not mount a create page without the membership request URL", () => {

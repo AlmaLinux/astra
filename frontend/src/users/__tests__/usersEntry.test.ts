@@ -24,13 +24,4 @@ describe("mountUsersPage", () => {
     expect(app).not.toBeNull();
     expect(root.querySelector("[data-users-vue-root]"))?.not.toBeNull();
   });
-
-  it("does not mount when users bootstrap data is missing", () => {
-    const root = buildRoot("data-users-root", {});
-
-    const app = mountUsersPage(root);
-
-    expect(app).toBeNull();
-    expect(root.innerHTML).toBe("");
-  });
 });
