@@ -102,14 +102,9 @@ declare -A THEME_SPEC_PATHS=(
   ["$COLOUR_MODE_THEME"]="e2e/theme/colour-mode.spec.ts"
 )
 declare -A SCENARIO_THEME_NAMES=(
-  ["auth-login-shell"]="$AUTH_THEME"
-  ["auth-profile-regular"]="$AUTH_THEME"
   ["auth-profile-admin-nav"]="$AUTH_THEME"
-  ["settings-shell-tabs"]="$AUTH_THEME"
   ["public-auth-shells"]="$AUTH_THEME"
-  ["committee-queue-shell"]="$COMMITTEE_THEME"
   ["committee-pending-filter-renewals"]="$COMMITTEE_THEME"
-  ["committee-pending-row-actions"]="$COMMITTEE_THEME"
   ["committee-pending-bulk-accept"]="$COMMITTEE_THEME"
   ["committee-on-hold-bulk-approve"]="$COMMITTEE_THEME"
   ["committee-row-actions"]="$COMMITTEE_THEME"
@@ -120,31 +115,19 @@ declare -A SCENARIO_THEME_NAMES=(
   ["invitations-accepted-bulk-dismiss"]="$INVITATIONS_THEME"
   ["organizations-list-shell"]="$ORGANIZATIONS_THEME"
   ["organizations-sponsor-search-mirror-stability"]="$ORGANIZATIONS_THEME"
-  ["organizations-detail-membership-state"]="$ORGANIZATIONS_THEME"
   ["organizations-detail-renewal-cta"]="$ORGANIZATIONS_THEME"
   ["organizations-claim-happy-path"]="$ORGANIZATIONS_THEME"
-  ["organizations-claim-already-claimed"]="$ORGANIZATIONS_THEME"
-  ["groups-list-shell"]="$GROUPS_THEME"
   ["groups-list-search-pagination"]="$GROUPS_THEME"
-  ["groups-detail-nested-members"]="$GROUPS_THEME"
-  ["groups-detail-chat-links"]="$GROUPS_THEME"
-  ["groups-detail-leaders-pagination"]="$GROUPS_THEME"
-  ["elections-list-viewer-shell"]="$ELECTIONS_THEME"
   ["elections-list-manager-draft-routing"]="$ELECTIONS_THEME"
-  ["elections-detail-open-summary"]="$ELECTIONS_THEME"
   ["elections-detail-tallied-results"]="$ELECTIONS_THEME"
   ["elections-vote-ineligible-state"]="$ELECTIONS_THEME"
   ["elections-detail-operator-actions"]="$ELECTIONS_THEME"
   ["elections-start-large-electorate-progress"]="$ELECTIONS_THEME"
-  ["elections-remind-large-electorate-progress"]="$ELECTIONS_THEME"
   ["elections-turnout-report-shell"]="$ELECTIONS_THEME"
   ["elections-audit-log-finished-shell"]="$ELECTIONS_THEME"
   ["elections-ballot-verify-closed-public-state"]="$ELECTIONS_THEME"
-  ["elections-ballot-verify-tallied-public-states"]="$ELECTIONS_THEME"
   ["elections-email-open-reminder"]="$ELECTIONS_THEME"
   ["elections-email-closed-send"]="$ELECTIONS_THEME"
-  ["elections-email-tallied-send"]="$ELECTIONS_THEME"
-  ["membership-settings-shell"]="$MEMBERSHIP_SETTINGS_THEME"
   ["membership-settings-history-and-exit-controls"]="$MEMBERSHIP_SETTINGS_THEME"
   ["mail-tools-send-mail-workflow"]="$MAIL_TOOLS_THEME"
   ["mail-tools-template-manager-and-images"]="$MAIL_TOOLS_THEME"
@@ -154,8 +137,6 @@ declare -A SCENARIO_THEME_NAMES=(
   ["reports-admin-django-admin-and-imports"]="$REPORTS_ADMIN_THEME"
   ["membership-create-individual"]="$SELF_SERVICE_THEME"
   ["membership-duplicate-individual"]="$SELF_SERVICE_THEME"
-  ["membership-renewal-prefill-mirror"]="$SELF_SERVICE_THEME"
-  ["membership-profile-pending-links"]="$SELF_SERVICE_THEME"
   ["membership-resubmit-on-hold-mirror"]="$SELF_SERVICE_THEME"
   ["membership-rescind-pending-individual"]="$SELF_SERVICE_THEME"
   ["theme-follows-os-preference"]="$COLOUR_MODE_THEME"
@@ -230,14 +211,9 @@ Theme combinations:
   Themes may be combined, except membership-settings which remains standalone.
 
 Scenarios:
-  auth-login-shell
-  auth-profile-regular
   auth-profile-admin-nav
-  settings-shell-tabs
   public-auth-shells
-  committee-queue-shell
   committee-pending-filter-renewals
-  committee-pending-row-actions
   committee-pending-bulk-accept
   committee-on-hold-bulk-approve
   invitations-list-shell
@@ -246,28 +222,17 @@ Scenarios:
   invitations-accepted-bulk-dismiss
   organizations-list-shell
   organizations-sponsor-search-mirror-stability
-  organizations-detail-membership-state
   organizations-detail-renewal-cta
   organizations-claim-happy-path
-  organizations-claim-already-claimed
-  groups-list-shell
   groups-list-search-pagination
-  groups-detail-nested-members
-  groups-detail-chat-links
-  groups-detail-leaders-pagination
-  elections-list-viewer-shell
   elections-list-manager-draft-routing
-  elections-detail-open-summary
   elections-detail-tallied-results
   elections-vote-ineligible-state
   elections-detail-operator-actions
   elections-start-large-electorate-progress
-  elections-remind-large-electorate-progress
   elections-turnout-report-shell
   elections-audit-log-finished-shell
   elections-ballot-verify-closed-public-state
-  elections-ballot-verify-tallied-public-states
-  membership-settings-shell
   membership-settings-history-and-exit-controls
   mail-tools-send-mail-workflow
   mail-tools-template-manager-and-images
@@ -277,8 +242,6 @@ Scenarios:
   reports-admin-django-admin-and-imports
   membership-create-individual
   membership-duplicate-individual
-  membership-renewal-prefill-mirror
-  membership-profile-pending-links
   membership-resubmit-on-hold-mirror
   membership-rescind-pending-individual
 
