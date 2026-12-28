@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import ContactedEmailModal from "../components/ContactedEmailModal.vue";
 import MembershipNotesCard from "../components/MembershipNotesCard.vue";
 import { noteBubbleBackground } from "../noteActions";
 
@@ -201,7 +202,40 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('[data-note-action="vote_approve"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("Failed to add note.");
     expect(wrapper.text()).toContain("No notes yet.");
-    expect(wrapper.find(".card-footer .alert .btn-close").exists()).toBe(true);
+    await wrapper.get('[data-membership-notes-error-close="11"]').trigger("click");
+    expect(wrapper.find(".card-footer .alert").exists()).toBe(false);
+    expect((wrapper.get('textarea[name="message"]').element as HTMLTextAreaElement).value).toBe("Bad note");
+  });
+
+  it.each([
+    ["vote_approve", "approve", "approvals"],
+    ["vote_disapprove", "disapprove", "disapprovals"],
+  ])("posts %s and then highlights the vote cast", async (noteAction, vote, badge) => {
+    let cast: string | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        cast = vote;
+        return new Response(JSON.stringify({ ok: true }));
+      }
+      if (String(input) === "/s") {
+        return new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: cast }));
+      }
+      return new Response(JSON.stringify({ groups: [], avatar_urls: {} }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipNotesCard, {
+      props: { requestId: 3, summaryUrl: "/s", detailUrl: "/d", addUrl: "/a", canWrite: true, initialOpen: true },
+    });
+    await flushPromises();
+    const badgeClasses = () => wrapper.get(`[data-membership-notes-${badge}="3"]`).classes();
+    expect(badgeClasses()).not.toContain("text-bg-warning");
+
+    await wrapper.get(`[data-note-action="${noteAction}"]`).trigger("click");
+    await flushPromises();
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect((post[1]!.body as URLSearchParams).get("note_action")).toBe(noteAction);
+    expect(badgeClasses()).toContain("text-bg-warning");
   });
 
   it("disables message submission until the composer has non-whitespace text", async () => {
@@ -271,7 +305,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('[data-membership-notes-approvals="12"]').exists()).toBe(false);
   });
 
-  it("submits message on Ctrl+Enter in the composer", async () => {
+  it.each([["ctrlKey"], ["metaKey"]])("submits the message on Enter with %s, not on Enter alone", async (modifier) => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "POST") {
@@ -300,12 +334,13 @@ describe("MembershipNotesCard", () => {
 
     const textarea = wrapper.get('textarea[name="message"]');
     await textarea.setValue("Send via keyboard");
-    await textarea.trigger("keydown", { key: "Enter", ctrlKey: true });
-    await flushPromises();
-    await flushPromises();
+    const posted = () => fetchMock.mock.calls.some(([, init]) => init?.method === "POST");
 
-    const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-    expect(postCall).toBeDefined();
+    await textarea.trigger("keydown", { key: "Enter" });
+    expect(posted()).toBe(false);
+    await textarea.trigger("keydown", { key: "Enter", [modifier]: true });
+    await flushPromises();
+    expect(posted()).toBe(true);
   });
 
   it("degrades summary failures to the legacy warning badge state", async () => {
@@ -386,6 +421,14 @@ describe("MembershipNotesCard", () => {
                 membership_request_id: 123,
                 entries: [{ kind: "message", note_id: 3, rendered_html: "<p>Bob's note</p>" }],
               },
+              {
+                username: "alice",
+                is_self: true,
+                is_custos: false,
+                timestamp: "2026-04-23T12:00:00+00:00",
+                membership_request_id: 124,
+                entries: [{ kind: "message", note_id: 4, rendered_html: "<p>My note</p>" }],
+              },
             ],
             avatar_urls: { bob: "https://avatars.example/bob.png" },
           }),
@@ -411,7 +454,8 @@ describe("MembershipNotesCard", () => {
     await flushPromises();
 
     expect(wrapper.find(".direct-chat-messages").attributes("style")).toContain("max-height: 260px");
-    const [custosGroup, bobGroup] = wrapper.findAll(".direct-chat-msg");
+    const [custosGroup, bobGroup, ownGroup] = wrapper.findAll(".direct-chat-msg");
+    expect(ownGroup?.find('.direct-chat-infos a[href="/membership/request/124/"]').text()).toBe("(req. #124)");
     expect(custosGroup?.find(".direct-chat-infos .direct-chat-name.float-start").text()).toBe("Astra Custodia");
     expect(custosGroup?.find(".direct-chat-infos .direct-chat-timestamp.float-end").text()).toContain("Apr 21, 2026, 12:00 UTC");
     expect(custosGroup?.find('.direct-chat-infos a[href="/membership/request/123/"]').text()).toContain("(req. #123)");
@@ -531,6 +575,44 @@ describe("MembershipNotesCard", () => {
 
     await modal.get(".modal-footer .btn-secondary").trigger("click");
     expect(wrapper.find(".modal").exists()).toBe(false);
+  });
+
+  it("says what an email has no record of, and shows codes it has no name for", () => {
+    const email = {
+      email_id: 1,
+      to: ["alice@example.com"],
+      cc: [],
+      bcc: [],
+      subject: "Approval notice",
+      from_email: "",
+      reply_to: "",
+      recipient_delivery_status: null,
+      headers: [],
+      html: "",
+      text: "Plain",
+      logs: [],
+    };
+    const bare = mount(ContactedEmailModal, { props: { modalId: "m1", contactedEmail: email } });
+    expect(bare.text()).toContain("No aggregate recipient status recorded.");
+    expect(bare.text()).toContain("No HTML content.");
+    expect(bare.text()).toContain("No delivery logs recorded.");
+    expect(bare.find("iframe").exists()).toBe(false);
+
+    const unnamed = mount(ContactedEmailModal, {
+      props: {
+        modalId: "m2",
+        contactedEmail: {
+          ...email,
+          recipient_delivery_status: 95,
+          logs: [{ date: "2026-04-21T13:45:00+00:00", status: 96, message: "refused", exception_type: "SMTPDataError" }],
+        },
+      },
+    });
+    expect(unnamed.text()).toContain("95");
+    expect(unnamed.findAll("tbody td").map((cell) => cell.text().replace(/\s+/g, " ")).slice(1)).toEqual([
+      "96",
+      "refused SMTPDataError",
+    ]);
   });
 
   it("links the old and new representatives of a representative change to their profiles", async () => {
