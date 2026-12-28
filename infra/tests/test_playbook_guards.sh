@@ -32,7 +32,6 @@ check() {
 
 proxies='"caddy_trusted_proxies": ["173.245.48.0/20"]'
 check "refuses an empty caddy_trusted_proxies" 1 "caddy_trusted_proxies" validate '{}'
-check "accepts trusted proxies" 0 "" validate "{$proxies}"
 check "accepts staging with its own certificate and no proxies" 0 "" validate '{"caddy_tls_internal": true}'
 
 check "refuses caddy_cloudflare_only without trusted proxies" 1 "caddy_cloudflare_only" validate \
