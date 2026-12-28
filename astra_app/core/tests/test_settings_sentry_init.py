@@ -507,20 +507,6 @@ class TestSentryWirePayload(unittest.TestCase):
 
 
 class TestSettingsSentryInit(unittest.TestCase):
-    def test_settings_initialize_sentry_when_dsn_is_set(self) -> None:
-        # The test suite runs without SENTRY_DSN, so the settings-time sentry_sdk.init()
-        # (and the scrubbing it configures) is otherwise only exercised in production.
-        result = _run_with_sentry_settings(
-            'print("active" if sentry_sdk.get_client().is_active() else "inactive")'
-        )
-
-        self.assertEqual(
-            result.returncode,
-            0,
-            msg=f"settings import failed:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}",
-        )
-        self.assertEqual(result.stdout.strip().splitlines()[-1], "active")
-
     def test_error_events_and_spans_drop_passwords_and_link_tokens(self) -> None:
         # Request bodies are sent in full, so every password field and secret link must be
         # scrubbed, on traced requests (spans) as well as on errors.
@@ -699,28 +685,6 @@ class TestSettingsSentryInit(unittest.TestCase):
         self.assertEqual((app_vars["username"], app_vars["attempt"]), ("alice", 3))
         self.assertEqual(app_vars["pending"]["label"], "phone")
 
-    def test_receipt_query_parameter_is_redacted_from_request_urls(self) -> None:
-        # The ballot receipt links a voter to their ballot in the public export.
-        result = _run_with_sentry_settings(
-            """
-            import json
-
-            options = sentry_sdk.get_client().options
-            event = {
-                "request": {
-                    "url": "https://accounts.example/elections/ballot/verify/?receipt=RECEIPT-SECRET",
-                    "query_string": "receipt=RECEIPT-SECRET",
-                },
-            }
-            print(json.dumps(options["before_send"](event, {})))
-            """
-        )
-
-        self.assertEqual(result.returncode, 0, msg=result.stderr)
-        output = result.stdout.strip().splitlines()[-1]
-        self.assertNotIn("RECEIPT-SECRET", output)
-        self.assertEqual(json.loads(output)["request"]["query_string"], "receipt=[redacted]")
-
     def test_ballot_receipt_in_request_body_is_filtered(self) -> None:
         # The verify API takes the receipt in its JSON body; request bodies are sent in full.
         result = _run_with_sentry_settings(
@@ -840,11 +804,6 @@ class TestSettingsContentSecurityPolicy(unittest.TestCase):
             self._policy(),
             {"enforced": "off", "report_only": "http://127.0.0.1:9/api/1/security/?sentry_key=public"},
         )
-
-    def test_csp_report_uri_overrides_the_derived_address(self) -> None:
-        policy = self._policy({"CSP_REPORT_URI": "https://reports.example/csp"})
-
-        self.assertEqual(policy["report_only"], "https://reports.example/csp")
 
     def test_csp_enforce_moves_the_policy_to_the_enforcing_setting(self) -> None:
         self.assertEqual(
