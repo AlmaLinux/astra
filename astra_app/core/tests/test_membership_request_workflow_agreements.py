@@ -336,3 +336,14 @@ class MembershipRequestWorkflowAgreementTests(TestCase):
                 actor_username="reviewer",
                 justification="Override is justified.",
             )
+
+        # An override is only ever recorded with the reason for it.
+        MembershipRequest.objects.filter(pk=membership_request.pk).update(status=MembershipRequest.Status.on_hold)
+        with self.assertRaisesMessage(ValidationError, "Override justification is required"):
+            workflow_module.approve_on_hold_membership_request(
+                request_id=membership_request.pk,
+                actor_username="reviewer",
+                justification="",
+            )
+        membership_request.refresh_from_db()
+        self.assertEqual(membership_request.status, MembershipRequest.Status.on_hold)

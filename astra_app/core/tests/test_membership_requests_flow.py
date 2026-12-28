@@ -1,6 +1,6 @@
 
 import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.parse import quote_plus
 
 from django.conf import settings
@@ -8,9 +8,18 @@ from django.http import HttpResponse
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, MembershipType, Organization
+from core.membership_request_workflow import approve_membership_request
+from core.models import (
+    FreeIPAPermissionGrant,
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    Organization,
+)
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_ADD_SEND_MAIL,
@@ -2514,3 +2523,291 @@ class MembershipRequestReopenFlowTests(TestCase):
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
         self.assertTrue(resp.json()["error"])
+
+    def test_a_reopen_that_cannot_be_recorded_leaves_the_request_ignored(self) -> None:
+        req = self._make_ignored_request()
+        reviewer = self._committee_user()
+        login_as_freeipa(self.client, "reviewer")
+
+        def reopen(pk: int) -> tuple[int, str]:
+            resp = self.client.post(reverse("api-membership-request-reopen", args=[pk]))
+            req.refresh_from_db()
+            self.assertEqual(req.status, MembershipRequest.Status.ignored)
+            return resp.status_code, resp.json()["error"]
+
+        with patch_freeipa_users(reviewer):
+            self.assertEqual(reopen(req.pk + 1000), (404, "Membership request not found."))
+
+            with patch(
+                "core.membership_request_workflow.MembershipLog.create_for_request",
+                side_effect=RuntimeError("database gone"),
+            ):
+                self.assertEqual(reopen(req.pk), (500, "Failed to reopen the request."))
+
+            # A second open request that slipped past the check is still stopped by the database.
+            MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+            with patch("core.membership_request_workflow.lock_category_and_find_open_request", return_value=None):
+                self.assertEqual(
+                    reopen(req.pk),
+                    (400, "Cannot reopen: another open request for this target already exists."),
+                )
+
+
+class MembershipApprovalFailureTests(TestCase):
+    """What exists after a decision that FreeIPA, the mail queue or missing data got in the way of."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_email_templates()
+        ensure_membership_type("individual")
+        MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "group_cn": "almalinux-gold", "category_id": "sponsorship", "enabled": True},
+        )
+        self.enterContext(patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]))
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        self.users = {
+            name: make_freeipa_user(name, email=f"{name}@example.com") for name in ("reviewer", "alice", "bob")
+        }
+        self.broken_lookups: set[str] = set()
+        get_mock = self.enterContext(patch_freeipa_users(*self.users.values()))
+        get_mock.side_effect = self._get_user
+        login_as_freeipa(self.client, "reviewer")
+
+    def _get_user(self, username: str, **_kwargs: object) -> FreeIPAUser | None:
+        if username in self.broken_lookups:
+            raise RuntimeError("FreeIPA is down")
+        return self.users.get(username)
+
+    def _approve(self, req: MembershipRequest) -> HttpResponse:
+        with self.captureOnCommitCallbacks(execute=True):
+            return self.client.post(reverse("api-membership-request-approve", args=[req.pk]))
+
+    def _assert_nothing_approved(self, req: MembershipRequest, add_mock: MagicMock) -> None:
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.pending)
+        self.assertEqual(req.decided_by_username, "")
+        self.assertFalse(Membership.objects.exists())
+        self.assertFalse(MembershipLog.objects.filter(action=MembershipLog.Action.approved).exists())
+        self.assertFalse(Email.objects.exists())
+        add_mock.assert_not_called()
+
+    def test_a_refused_approval_changes_nothing(self) -> None:
+        org = Organization.objects.create(name="Acme", representative="bob")
+        user_req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        org_req = MembershipRequest.objects.create(
+            requested_username="", requested_organization=org, membership_type_id="gold"
+        )
+        orphan_req = MembershipRequest.objects.create(
+            requested_username="",
+            deleted_organization_id=999,
+            deleted_organization_name="Gone Org",
+            membership_type_id="gold",
+        )
+        alice = self.users["alice"]
+        bob = self.users["bob"]
+        generic = (500, "Failed to approve the request.")
+
+        cases = (
+            ("user lookup fails", user_req, {"alice"}, {}, generic),
+            (
+                "user is gone",
+                user_req,
+                set(),
+                {"alice": None},
+                (400, "Unable to load the requested user from FreeIPA"),
+            ),
+            ("representative lookup fails", org_req, {"bob"}, {}, generic),
+            (
+                "representative is gone",
+                org_req,
+                set(),
+                {"bob": None},
+                (400, "Unable to load the organization representative from FreeIPA"),
+            ),
+            ("organization is gone", orphan_req, set(), {}, (400, "Organization not found")),
+        )
+        for label, req, broken, users, expected in cases:
+            with self.subTest(label), patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock:
+                self.broken_lookups = broken
+                self.users.update({"alice": alice, "bob": bob} | users)
+
+                resp = self._approve(req)
+
+                self.assertEqual((resp.status_code, resp.json()["error"]), expected)
+                self._assert_nothing_approved(req, add_mock)
+
+    def test_a_type_without_a_group_cannot_be_approved_for_a_user(self) -> None:
+        MembershipType.objects.filter(code="individual").update(group_cn="")
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+
+        with patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock:
+            resp = self._approve(req)
+
+        self.assertEqual(
+            (resp.status_code, resp.json()["error"]), (400, "This membership type is not linked to a group")
+        )
+        self._assert_nothing_approved(req, add_mock)
+
+    def test_an_approval_whose_email_cannot_be_queued_is_rolled_back(self) -> None:
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+
+        with (
+            patch("core.membership_request_workflow.queue_templated_email", side_effect=RuntimeError("queue")),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
+        ):
+            resp = self._approve(req)
+
+        self.assertEqual((resp.status_code, resp.json()["error"]), (500, "Failed to approve the request."))
+        self._assert_nothing_approved(req, add_mock)
+
+    def test_an_on_hold_approval_that_fails_stays_on_hold_and_a_failed_group_add_warns(self) -> None:
+        req = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.on_hold,
+            on_hold_at=timezone.now(),
+        )
+        url = reverse("api-membership-request-approve-on-hold", args=[req.pk])
+
+        self.broken_lookups = {"alice"}
+        resp = self.client.post(url, data={"justification": "Verified"})
+
+        self.assertEqual(
+            (resp.status_code, resp.json()["error"]), (500, "Failed to approve the on-hold request.")
+        )
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.on_hold)
+        self.assertFalse(Membership.objects.exists())
+
+        self.broken_lookups = set()
+        # Production runs the view outside a transaction, so on-commit work is done before it answers.
+        with (
+            patch("django.db.transaction.on_commit", side_effect=lambda callback, **kwargs: callback()),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=RuntimeError("FreeIPA is down")),
+        ):
+            resp = self.client.post(url, data={"justification": "Verified"})
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("FreeIPA could not be updated", resp.json()["warning"])
+        req.refresh_from_db()
+        self.assertEqual(req.status, MembershipRequest.Status.approved)
+
+    def test_a_user_who_cannot_be_read_after_the_commit_is_noted_for_reconciliation(self) -> None:
+        for label, broken, user_data in (
+            ("lookup fails", {"alice"}, self.users["alice"]),
+            ("user is gone", set(), None),
+        ):
+            with self.subTest(label), patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock:
+                MembershipRequest.objects.all().delete()
+                Membership.objects.all().delete()
+                Email.objects.all().delete()
+                self.broken_lookups = set()
+                self.users["alice"] = make_freeipa_user("alice", email="alice@example.com")
+                req = MembershipRequest.objects.create(
+                    requested_username="alice", membership_type_id="individual"
+                )
+                failed: list[bool] = []
+
+                with self.captureOnCommitCallbacks() as callbacks:
+                    approve_membership_request(
+                        membership_request=req,
+                        actor_username="reviewer",
+                        send_approved_email=True,
+                        on_group_sync_failed=lambda: failed.append(True),
+                    )
+                self.broken_lookups = broken
+                self.users["alice"] = user_data
+                for callback in callbacks:
+                    callback()
+
+                add_mock.assert_not_called()
+                self.assertEqual(failed, [True])
+                req.refresh_from_db()
+                self.assertEqual(req.status, MembershipRequest.Status.approved)
+                self.assertTrue(Membership.objects.filter(target_username="alice").exists())
+                self.assertEqual(Email.objects.count(), 1)
+                self.assertEqual(
+                    [note.action["group_cn"] for note in req.notes.filter(action__type="freeipa_group_add_failed")],
+                    ["almalinux-individual"],
+                )
+
+    def test_a_failing_follow_up_after_the_group_add_is_not_reported_as_a_freeipa_failure(self) -> None:
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        failed: list[bool] = []
+
+        with (
+            patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            approve_membership_request(
+                membership_request=req,
+                actor_username="reviewer",
+                send_approved_email=False,
+                on_group_add_success=MagicMock(side_effect=RuntimeError("note not saved")),
+                on_group_sync_failed=lambda: failed.append(True),
+            )
+
+        add_mock.assert_called_once()
+        self.assertEqual(failed, [])
+        self.assertFalse(req.notes.filter(action__type="freeipa_group_add_failed").exists())
+
+    def test_a_user_without_an_address_is_approved_without_an_email(self) -> None:
+        self.users["alice"] = make_freeipa_user("alice")
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+
+        with patch.object(FreeIPAUser, "add_to_group", autospec=True) as add_mock:
+            resp = self._approve(req)
+
+        self.assertEqual(resp.status_code, 200)
+        add_mock.assert_called_once()
+        self.assertFalse(Email.objects.exists())
+
+    def test_a_decision_stands_and_warns_when_its_email_cannot_be_queued(self) -> None:
+        cases = (
+            ("api-membership-request-reject", {"reason": "No"}, MembershipRequest.Status.rejected),
+            ("api-membership-request-rfi", {"rfi_message": "Add links."}, MembershipRequest.Status.on_hold),
+        )
+        for route, data, status in cases:
+            with self.subTest(route=route):
+                MembershipRequest.objects.all().delete()
+                req = MembershipRequest.objects.create(
+                    requested_username="alice", membership_type_id="individual"
+                )
+
+                with patch(
+                    "core.membership_request_workflow.queue_templated_email", side_effect=RuntimeError("queue")
+                ):
+                    resp = self.client.post(reverse(route, args=[req.pk]), data=data)
+
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn("the email could not be sent", resp.json()["warning"])
+                req.refresh_from_db()
+                self.assertEqual(req.status, status)
+                self.assertFalse(req.notes.filter(action__type="contacted").exists())
+
+    def test_the_request_of_a_deleted_organization_can_still_be_rejected(self) -> None:
+        for data, warning in (
+            ({"reason": "Gone"}, None),
+            ({"reason": "Gone", "custom_email": "1"}, "No recipient is available for a custom email."),
+        ):
+            with self.subTest(data=data):
+                req = MembershipRequest.objects.create(
+                    requested_username="",
+                    deleted_organization_id=999,
+                    deleted_organization_name="Gone Org",
+                    membership_type_id="gold",
+                    # Legacy rows may hold something other than a list of answers.
+                    responses={},
+                )
+
+                resp = self.client.post(reverse("api-membership-request-reject", args=[req.pk]), data=data)
+
+                self.assertEqual((resp.status_code, resp.json().get("warning")), (200, warning))
+                self.assertNotIn("send_mail", resp.json())
+                req.refresh_from_db()
+                self.assertEqual(req.status, MembershipRequest.Status.rejected)
+                self.assertEqual(req.responses, [{"Rejection reason": "Gone"}])
+                self.assertFalse(Email.objects.exists())

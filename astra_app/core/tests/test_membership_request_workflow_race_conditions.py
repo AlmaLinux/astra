@@ -104,6 +104,28 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
 
         add_mock.assert_not_called()
 
+    def test_on_hold_override_does_not_overturn_a_decision_taken_meanwhile(self) -> None:
+        stale_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.on_hold,
+        )
+        MembershipRequest.objects.filter(pk=stale_request.pk).update(status=MembershipRequest.Status.rejected)
+
+        with self.assertRaisesMessage(ValidationError, "Only pending or on-hold requests can be approved"):
+            approve_membership_request(
+                membership_request=stale_request,
+                actor_username="reviewer",
+                send_approved_email=False,
+                allow_on_hold_override=True,
+                on_hold_override_justification="Verified",
+            )
+
+        self.assertEqual(
+            MembershipRequest.objects.get(pk=stale_request.pk).status, MembershipRequest.Status.rejected
+        )
+        self.assertFalse(Membership.objects.exists())
+
     def test_reject_rechecks_status_from_db_for_stale_request(self) -> None:
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
