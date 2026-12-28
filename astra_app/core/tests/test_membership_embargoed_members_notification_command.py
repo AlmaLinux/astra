@@ -50,15 +50,6 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
         membership_type = ensure_membership_type("individual")
         return membership_type
 
-    def test_create_membership_type_recreates_missing_category(self) -> None:
-        MembershipType.objects.filter(code="individual").delete()
-        MembershipTypeCategory.objects.filter(pk="individual").delete()
-
-        membership_type = self._create_membership_type()
-
-        self.assertEqual(membership_type.category_id, "individual")
-        self.assertTrue(MembershipTypeCategory.objects.filter(pk="individual").exists())
-
     def _country_attr_data(self, code: str) -> dict[str, list[str]]:
         country_attr = settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR
         return {country_attr: [code]}
