@@ -89,6 +89,21 @@ class ViewsUtilsSSOTTests(SimpleTestCase):
         ):
             self.assertTrue(has_signed_coc("alice"))
 
+    def test_nobody_counts_as_having_signed_without_a_configured_code_of_conduct_or_a_name(self):
+        with patch("core.views_utils.get_agreement_for_user") as lookup:
+            lookup.return_value.signed = True
+            for label, agreement_cn, username in (("no code of conduct", "", "alice"), ("blank name", "coc", "  ")):
+                with self.subTest(label), patch("core.views_utils.settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN", agreement_cn):
+                    self.assertFalse(has_signed_coc(username))
+        lookup.assert_not_called()
+
+    def test_settings_context_hides_the_agreements_tab_when_they_cannot_be_listed(self):
+        with patch("core.views_utils.has_enabled_agreements", side_effect=RuntimeError("FreeIPA down")):
+            context = settings_context("agreements")
+
+        self.assertFalse(context["show_agreements_tab"])
+        self.assertEqual(context["active_tab"], "profile")
+
     def test_username_helpers_normalize_case(self):
         self.assertEqual(normalize_freeipa_name(" Infra-Team "), "infra-team")
         self.assertEqual(try_get_username_from_user(SimpleNamespace(username="ALEX")), "alex")

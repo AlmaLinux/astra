@@ -1,6 +1,7 @@
 import os
 import socket
 import sys
+import tempfile
 import unittest
 from collections.abc import Callable
 from functools import lru_cache
@@ -26,6 +27,18 @@ class TestSystemdNotify(unittest.TestCase):
                 send_systemd_notification("READY=1")
 
         socket_factory.assert_not_called()
+
+    def test_message_reaches_a_socket_given_as_a_path(self) -> None:
+        send_systemd_notification = _send_systemd_notification()
+
+        with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
+            path = f"{directory}/notify"
+            server.bind(path)
+            server.settimeout(5)
+            with mock.patch.dict(os.environ, {"NOTIFY_SOCKET": path}, clear=True):
+                send_systemd_notification("READY=1")
+
+            self.assertEqual(server.recv(64), b"READY=1")
 
     def test_abstract_socket_is_used(self) -> None:
         with mock.patch.dict(os.environ, {"NOTIFY_SOCKET": "@notify"}, clear=True):

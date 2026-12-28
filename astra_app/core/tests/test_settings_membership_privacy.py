@@ -774,6 +774,12 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             reason_cleanup_due_at=timezone.now() - datetime.timedelta(hours=1),
         )
 
+        call_command("selfservice_lifecycle_cleanup", "--dry-run")
+        feedback.refresh_from_db()
+        deletion_request.refresh_from_db()
+        self.assertNotEqual(feedback.reason_text, "")
+        self.assertNotEqual(deletion_request.reason_text, "")
+
         with self.assertLogs("core.management.commands.selfservice_lifecycle_cleanup", level="INFO") as logs:
             call_command("selfservice_lifecycle_cleanup")
 

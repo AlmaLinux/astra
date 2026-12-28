@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.http import HttpResponse
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -117,6 +118,15 @@ class AccountBlockRecoveryTests(TestCase):
         record = next(r for r in logs.records if getattr(r, "event", "") == "astra.security.auth.account_block_cleared")
         self.assertEqual(record.reason, "admin")
         self.assertNotIn("alice", record.subject_hash)
+
+    def test_the_management_command_refuses_what_names_no_account(self) -> None:
+        self._block_alice()
+
+        # An operator's typo must not read as "block lifted".
+        with self.assertRaisesMessage(CommandError, "does not name an account"):
+            call_command("clear_login_block", "  ")
+
+        self.assertEqual(self._login("198.51.100.9").status_code, 429)
 
 
 @override_settings(

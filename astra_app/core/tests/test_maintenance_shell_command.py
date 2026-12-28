@@ -33,6 +33,14 @@ class MaintenanceShellNamespaceTests(TestCase):
         self.assertEqual(result.request_id, membership_request.pk)
         self.assertTrue(result.dry_run)
         self.assertTrue(result.trimmed_rejection_reason)
+        membership_request.refresh_from_db()
+        self.assertEqual(membership_request.status, MembershipRequest.Status.rejected)
+
+        namespace["apply_reset_rejected_request"](membership_request.pk, actor_username="deploy", note_content="Reopen")
+
+        membership_request.refresh_from_db()
+        self.assertEqual(membership_request.status, MembershipRequest.Status.pending)
+        self.assertTrue(membership_request.notes.filter(username="deploy", content="Reopen").exists())
 
     def test_inspect_cache_reports_live_process_keys_and_previews(self) -> None:
         cache.set("freeipa_user_alice", {"mail": "alice@example.com"}, timeout=60)

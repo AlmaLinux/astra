@@ -76,6 +76,21 @@ class CountryChangeReceiversTests(TestCase):
             actor="alice",
         )
 
+    def test_organization_country_change_between_other_countries_raises_no_embargo_alert(self) -> None:
+        with (
+            patch.object(astra_signals.organization_embargoed_country_changed, "send") as send_mock,
+            patch("core.mattermost_webhooks.dispatch_mattermost_event"),
+        ):
+            astra_signals.organization_country_changed.send(
+                sender=object(),
+                organization=SimpleNamespace(pk=42),
+                old_country="US",
+                new_country="DE",
+                actor="alice",
+            )
+
+        send_mock.assert_not_called()
+
     def test_organization_country_signal_is_connected_to_embargoed_country_signal(self) -> None:
         sender = object()
         organization = SimpleNamespace(pk=42)

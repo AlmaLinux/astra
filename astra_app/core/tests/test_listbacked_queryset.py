@@ -71,6 +71,11 @@ class QuerySetExcludeTests(TestCase):
         out2 = list(qs.exclude(cn__in=["g-a", "g-b"], description="bbb"))
         self.assertEqual([i.cn for i in out2], ["g-a", "g-c"])
 
+    def test_filter_and_exclude_without_lookups_keep_everything(self):
+        qs = _ListBackedQuerySet(IPAGroup, self.items)
+        self.assertEqual(list(qs.filter()), self.items)
+        self.assertEqual(list(qs.exclude()), self.items)
+
     def _make_groups(self):
         return tuple(self.items)
 

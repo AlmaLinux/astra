@@ -26,6 +26,13 @@ class ResolvePublicIpAddressesTests(SimpleTestCase):
                 resolve_public_ip_addresses("https://example.org/hook")
         self.assertEqual(ctx.exception.category, "unsafe_target")
 
+    def test_a_host_without_an_ip_address_is_unreachable(self) -> None:
+        answer = [(socket.AF_UNIX, socket.SOCK_STREAM, 0, "", "/run/socket")]
+        with patch("core.public_address.socket.getaddrinfo", return_value=answer):
+            with self.assertRaises(UnreachableHostError) as ctx:
+                resolve_public_ip_addresses("https://example.org/hook")
+        self.assertEqual(ctx.exception.category, "no_public_address")
+
     def test_rejects_carrier_grade_nat_address(self) -> None:
         with self.assertRaises(UnsafeAddressError):
             resolve_public_ip_addresses("https://100.64.0.1")
