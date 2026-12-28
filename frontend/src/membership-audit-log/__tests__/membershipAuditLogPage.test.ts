@@ -160,6 +160,54 @@ describe("MembershipAuditLogPage", () => {
     expect(link.text()).toContain("0003-2027-370275");
     expect(wrapper.text()).toContain("0004-2026-111111");
     expect(wrapper.findAll('a[href*="/invoice/"]')).toHaveLength(1);
+    const deletedTarget = wrapper.findAll("tbody tr")[1]!.findAll("td")[2]!;
+    expect(deletedTarget.text()).toBe("Gone Corp (deleted)");
+    expect(deletedTarget.find("a").exists()).toBe(false);
+  });
+
+  it("turns the page and keeps it in the address", async () => {
+    window.history.replaceState(null, "", "/membership/log/");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const page = Number(new URL(String(input), "http://localhost").searchParams.get("page"));
+      return new Response(JSON.stringify({
+        pagination: { count: 60, page, num_pages: 2, page_size: 50 },
+        data: [{
+          log_id: page,
+          created_at: "2026-10-18T10:00:00+00:00",
+          actor_username: `reviewer${page}`,
+          target: { kind: "user", id: null, name: "alice", deleted: false },
+          membership_name: "Individual",
+          action: "ignored",
+          expires_at: null,
+          request: null,
+          invoice: null,
+          representative: null,
+          reason: null,
+          previous_expires_at: null,
+          dues: null,
+          termination_reason_category: null,
+        }],
+      }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipAuditLogPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('a.page-link[aria-label="Next"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("reviewer2");
+    expect(window.location.search).toBe("?page=2");
+  });
+
+  it("says that the log cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Server Error</html>", { status: 500 })));
+
+    const wrapper = mount(MembershipAuditLogPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Failed to load membership audit log.");
+    expect(wrapper.text()).not.toContain("No audit log entries.");
   });
 
   it("shows who a representative change replaced", async () => {

@@ -106,7 +106,10 @@ describe("MembershipSponsorsPage", () => {
     expect(wrapper.find('[data-export-csv]').exists()).toBe(true);
     expect(wrapper.find('[data-export-excel]').exists()).toBe(false);
     expect(wrapper.find('[data-export-pdf]').exists()).toBe(false);
-    expect(wrapper.find('[data-export-print]').exists()).toBe(true);
+    const print = vi.fn();
+    vi.stubGlobal("print", print);
+    await wrapper.get("[data-export-print]").trigger("click");
+    expect(print).toHaveBeenCalledOnce();
     expect(wrapper.find('[data-colvis-toggle]').exists()).toBe(true);
   });
 
@@ -303,6 +306,31 @@ describe("MembershipSponsorsPage", () => {
       expect(lines[1]).toBe('"\'=1+1","","Gold Sponsor","20000","\'+cmd|\' /C calc\'!A0","2026-04-28 (5 days left)"');
       expect(lines[2]).toContain('"\'@SUM(A1)"');
       expect(lines[3]).toContain('"\'@SUM(A1) (bob)"');
+    });
+
+    it("says to copy by hand when the browser refuses the clipboard", async () => {
+      stubSponsorsApi([sponsorRow(1)]);
+      stubClipboard().mockRejectedValue(new Error("denied"));
+      Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
+      const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
+      await flushPromises();
+
+      await wrapper.get("[data-export-copy]").trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get('[role="alert"]').text()).toBe("Could not copy to the clipboard. Select the text and copy it manually.");
+    });
+
+    it("turns the page and keeps it in the address", async () => {
+      stubSponsorsApi(Array.from({ length: 30 }, (_, index) => sponsorRow(index + 1)));
+      const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
+      await flushPromises();
+
+      await wrapper.get('a.page-link[aria-label="Next"]').trigger("click");
+      await flushPromises();
+
+      expect(wrapper.findAll("tbody tr")).toHaveLength(5);
+      expect(window.location.search).toBe("?page=2");
     });
 
     it("says so when the full list cannot be loaded", async () => {
