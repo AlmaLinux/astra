@@ -1,16 +1,22 @@
 import datetime
+import tempfile
 from unittest.mock import Mock, patch
 
 import requests
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.elections_services.exports import build_public_audit_export
 from core.elections_timestamping import (
     _attest_entry,
+    attempt_attestation,
     get_canonical_bytes,
     get_public_payload,
     schedule_attestation,
+    signer_public_key_pem,
 )
 from core.models import AuditLogEntry, Election
 
@@ -387,6 +393,123 @@ class ElectionsTimestampingTests(TestCase):
             is_public=True,
         )
         self.assertEqual(failure.payload, {"error_type": "ValueError"})
+
+    def test_only_the_scheduler_is_named_as_the_actor_of_a_public_entry(self) -> None:
+        election = self._create_election()
+        for event_type in ("election_started", "election_end_extended"):
+            for actor, published in (("alice", None), ("operations_hourly", "operations_hourly")):
+                with self.subTest(event_type=event_type, actor=actor):
+                    entry = AuditLogEntry(election=election, event_type=event_type, payload={"actor": actor})
+
+                    self.assertEqual(get_public_payload(entry).get("actor"), published)
+
+    def test_the_signing_key_is_read_from_text_or_a_file_and_must_be_a_p256_private_key(self) -> None:
+        def pem(key: ec.EllipticCurvePrivateKey | rsa.RSAPrivateKey) -> str:
+            return key.private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+            ).decode("ascii")
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        public_pem = key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        ).decode("ascii")
+
+        with tempfile.NamedTemporaryFile("w", suffix=".pem") as key_file:
+            key_file.write(pem(key))
+            key_file.flush()
+            for what, value in (("PEM text", pem(key)), ("path to a PEM file", key_file.name)):
+                with self.subTest(what), override_settings(ELECTION_REKOR_SIGNING_KEY=value):
+                    self.assertEqual(signer_public_key_pem(), public_pem)
+
+        # The verifiers accept only P-256 signatures, so anything else must fail before it is logged.
+        for message, value in (
+            ("is not configured", " "),
+            ("must be an EC private key", pem(rsa.generate_private_key(public_exponent=65537, key_size=2048))),
+            ("must use curve P-256", pem(ec.generate_private_key(ec.SECP384R1()))),
+        ):
+            with self.subTest(message), override_settings(ELECTION_REKOR_SIGNING_KEY=value):
+                with self.assertRaisesRegex((TypeError, ValueError), message):
+                    signer_public_key_pem()
+
+    @override_settings(
+        ELECTION_REKOR_ENDPOINT="https://rekor.example",
+        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
+        ELECTION_REKOR_RETRY_COUNT=0,
+        ELECTION_REKOR_TIMEOUT_SECONDS=5,
+    )
+    def test_the_id_of_an_existing_entry_is_read_from_a_409_body(self) -> None:
+        for what, body in (
+            ("a Location field", {"Location": "/api/v1/log/entries/uuid-409/", "code": 409}),
+            ("the entry itself", {"uuid-409": {}}),
+        ):
+            with self.subTest(what):
+                entry = self._create_public_entry(event_type="election_closed", payload={"chain_head": "abc"})
+                conflict = Mock(status_code=409, headers={})
+                conflict.json.return_value = body
+
+                with (
+                    patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+                    patch("core.elections_timestamping.requests.post", return_value=conflict),
+                    patch(
+                        "core.elections_timestamping.requests.get", return_value=_rekor_entry_response("uuid-409")
+                    ),
+                ):
+                    _attest_entry(entry)
+
+                entry.refresh_from_db()
+                self.assertEqual(entry.rekor_log_id, "uuid-409")
+
+    @override_settings(
+        ELECTION_REKOR_ENDPOINT="https://rekor.example",
+        ELECTION_REKOR_SIGNING_KEY="-----BEGIN PRIVATE KEY-----fake",
+        ELECTION_REKOR_RETRY_COUNT=0,
+        ELECTION_REKOR_TIMEOUT_SECONDS=5,
+    )
+    def test_an_answer_that_does_not_identify_one_entry_leaves_the_event_unattested(self) -> None:
+        def answer(status: int, body: object) -> Mock:
+            response = Mock(status_code=status, headers={})
+            response.json.return_value = body
+            return response
+
+        entry_body = {"logIndex": 7, "integratedTime": 1_730_000_000}
+        refused = answer(503, {})
+        refused.raise_for_status.side_effect = requests.HTTPError("503")
+        for what, posted, fetched in (
+            ("an empty 201", answer(201, {}), None),
+            ("two entries", answer(201, {"a": entry_body, "b": entry_body}), None),
+            ("an entry that is not an object", answer(201, {"a": "entry"}), None),
+            ("a 409 naming nothing", answer(409, {"code": 409, "message": "conflict"}), None),
+            ("a 409 whose entry is another one", answer(409, {"uuid": "mine"}), answer(200, {"other": entry_body})),
+            ("an unexpected success status", answer(200, {"a": entry_body}), None),
+            ("a server error", refused, None),
+        ):
+            with self.subTest(what):
+                entry = self._create_public_entry(event_type="election_closed", payload={"chain_head": "abc"})
+
+                with (
+                    patch("core.elections_timestamping._load_private_key", return_value=_FakePrivateKey()),
+                    patch("core.elections_timestamping.requests.post", return_value=posted),
+                    patch("core.elections_timestamping.requests.get", return_value=fetched),
+                    self.assertLogs("core.elections_timestamping", level="ERROR"),
+                ):
+                    self.assertFalse(attempt_attestation(entry))
+
+                entry.refresh_from_db()
+                self.assertIsNone(entry.rekor_log_id)
+                self.assertEqual(entry.rekor_failure_count, 1)
+
+    def test_an_attempt_does_not_raise_when_its_failure_cannot_be_recorded(self) -> None:
+        # The election start calls this inside its own transaction.
+        entry = self._create_public_entry(event_type="election_started", payload={})
+
+        with (
+            patch("core.elections_timestamping._attest_entry", side_effect=ValueError("rekor")),
+            patch.object(AuditLogEntry.objects, "create", side_effect=DatabaseError("read only")),
+            self.assertLogs("core.elections_timestamping", level="ERROR") as logs,
+        ):
+            self.assertFalse(attempt_attestation(entry))
+
+        self.assertEqual(len(logs.records), 2)
 
     def test_build_public_audit_export_includes_timestamping_block(self) -> None:
         election = self._create_election()
