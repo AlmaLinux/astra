@@ -318,6 +318,8 @@ describe("ElectionAuditLogPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 10, 2026, 10:00 UTC");
+    // An entry's time sits under its day heading, and names its zone.
+    expect(wrapper.findAll(".time").map((time) => time.text())).toContain("10:15:00 UTC");
     expect(wrapper.text()).toContain("Previous endApr 9, 2026, 10:00 UTC");
     expect(wrapper.text()).toContain("New endApr 10, 2026, 10:00 UTC");
     expect(wrapper.find('a[href="/elections/algorithm/1.0/"]').exists()).toBe(true);

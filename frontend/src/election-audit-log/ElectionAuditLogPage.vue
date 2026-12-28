@@ -68,9 +68,10 @@ const { routeUrl } = useRouteState({
   load: (pushState) => load(pushState, summary.value === null),
 });
 
-// Audit times and day headings are in UTC, like the election window shown above them.
+// The time alone, under its day heading; both are in UTC, like the election window.
 function formatTime(value: string | null | undefined): string {
-  return parseDate(value)?.toISOString().slice(11, 19) ?? "";
+  const parsed = parseDate(value);
+  return parsed ? `${parsed.toISOString().slice(11, 19)} UTC` : "";
 }
 
 function formatDateLabel(value: string | null | undefined): string {
@@ -425,7 +426,7 @@ onBeforeUnmount(() => {
 
                       <template v-else-if="item.event_type === 'chain_head_checkpoint'">
                         <p class="mb-2">
-                          <strong>Chain head at {{ formatTime(item.timestamp) }} UTC:</strong>
+                          <strong>Chain head at {{ formatTime(item.timestamp) }}:</strong>
                           <code class="ms-2" :title="payloadValue(item, 'chain_head')">{{ shortHash(payloadValue(item, "chain_head")) }}</code>
                           <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 ms-2 js-copy-hash" :data-hash="payloadValue(item, 'chain_head')" aria-label="Copy chain head" title="Copy chain head" @click="copyText(payloadValue(item, 'chain_head'))"><i class="fas fa-copy" aria-hidden="true"></i></button>
                         </p>
