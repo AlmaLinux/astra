@@ -133,6 +133,22 @@ class SelfServiceSettingsPagesTests(TestCase):
             ["profile", "emails", "socials", "keys", "security", "privacy", "agreements", "membership"],
         )
 
+    def test_settings_detail_stays_usable_when_agreements_or_tokens_cannot_be_read(self):
+        fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"]})
+        down = RuntimeError("FreeIPA down")
+
+        for label, enabled, listing in (("check", down, None), ("listing", True, down)):
+            with (
+                self.subTest(failing=label),
+                patch("core.views_settings.shell.has_enabled_agreements", side_effect=[enabled]),
+                patch("core.views_settings.shell.list_agreements_for_user", side_effect=listing),
+                patch("core.freeipa.user.FreeIPAUser.otp_tokens", side_effect=down),
+            ):
+                payload = self._settings_detail(fake_user, "?tab=agreements")
+
+                self.assertNotIn("agreements", payload["tabs"])
+                self.assertEqual(payload["active_tab"], "profile")
+
     def test_settings_root_rejects_post(self) -> None:
         request = RequestFactory().post("/settings/", data={"tab": "profile", "givenname": "Alicia"})
         request_with_session(request)

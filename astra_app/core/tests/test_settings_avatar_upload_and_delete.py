@@ -170,6 +170,32 @@ class SettingsAvatarUploadAndDeleteTests(TestCase):
         self.assertNotEqual(before, after)
 
     @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_failures_around_an_upload_do_not_lose_it(self) -> None:
+        user = self._auth_user("carol", "carol@example.org")
+        key = avatar_path_handler(instance=SimpleNamespace(user=user), ext="png")
+
+        with (
+            patch("core.views_settings.avatar.default_storage.delete", side_effect=OSError("cannot remove old")),
+            patch("avatar.utils.invalidate_cache", side_effect=RuntimeError("cache down")),
+        ):
+            response = self._upload(user, {"avatar": self._make_upload(color=(10, 20, 30))})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(default_storage.exists(key))
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
+    def test_a_broken_provider_falls_through_to_the_next(self) -> None:
+        with (
+            override_settings(AVATAR_PROVIDERS=("core.no.SuchProvider", "avatar.providers.GravatarAvatarProvider",
+                                                "avatar.providers.DefaultAvatarProvider")),
+            patch("avatar.providers.GravatarAvatarProvider.get_avatar_url", side_effect=OSError("DNS")),
+        ):
+            provider_path, avatar_url = _detect_avatar_provider(self._auth_user())
+
+        self.assertEqual(provider_path, "avatar.providers.DefaultAvatarProvider")
+        self.assertTrue(avatar_url)
+
+    @override_settings(**_LOCAL_AVATAR_SETTINGS)
     def test_avatar_upload_resizes_large_images(self) -> None:
         user = self._auth_user("alice", "alice@example.org")
 
