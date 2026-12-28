@@ -16,6 +16,7 @@ from post_office.models import Email
 from core import mail_runs
 from core import signals as astra_signals
 from core.elections_services import close_tally
+from core.elections_services.ballots import election_quorum_status
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import process_mail_runs
@@ -423,7 +424,7 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(election.status, Election.Status.closed)
         self.assertFalse(election.auto_end_enabled)
 
-    def _due_end_election(self, name: str) -> Election:
+    def _due_end_election(self, name: str, *, quorum: int = 0) -> Election:
         now = timezone.now()
         election = Election.objects.create(
             name=name,
@@ -431,11 +432,98 @@ class OperationsHourlyCommandTests(TestCase):
             start_datetime=now - datetime.timedelta(days=1),
             end_datetime=now - datetime.timedelta(hours=1),
             number_of_seats=1,
-            quorum=0,
+            quorum=quorum,
             status=Election.Status.open,
         )
         Election.objects.filter(pk=election.pk).update(auto_end_enabled=True)
         return election
+
+    def _due_end_without_quorum(self) -> Election:
+        election = self._due_end_election("No quorum", quorum=50)
+        VotingCredential.objects.create(election=election, public_id="cred-voter1", freeipa_username="voter1", weight=1)
+        return election
+
+    def test_a_due_election_without_quorum_stays_open_and_is_deferred_once(self) -> None:
+        election = self._due_end_without_quorum()
+        outputs = [StringIO(), StringIO()]
+
+        for output in outputs:
+            call_command("election_lifecycle_automation", verbosity=2, stdout=output)
+
+        self.assertIn("deferred for unmet quorum", outputs[0].getvalue())
+        self.assertIn("already deferred for unmet quorum", outputs[1].getvalue())
+        election.refresh_from_db()
+        self.assertEqual(election.status, Election.Status.open)
+        entry = AuditLogEntry.objects.get(election=election, event_type="election_auto_end_deferred_quorum")
+        self.assertFalse(entry.is_public)
+        self.assertEqual(entry.payload["scheduled_for"], election.end_datetime.isoformat())
+
+    def test_a_dry_run_says_what_would_end_and_changes_nothing(self) -> None:
+        closable = self._due_end_election("Closable")
+        short_of_quorum = self._due_end_without_quorum()
+        output = StringIO()
+
+        with patch("core.management.commands.election_lifecycle_automation.attest_pending_entries") as attest:
+            call_command("election_lifecycle_automation", "--dry-run", verbosity=2, stdout=output)
+
+        lines = {line.split("(")[0].strip(): line for line in output.getvalue().splitlines() if "scheduled end" in line}
+        self.assertIn("would close.", lines[f"Election {closable.pk}"])
+        self.assertIn("would defer quorum.", lines[f"Election {short_of_quorum.pk}"])
+        self.assertEqual(set(Election.objects.values_list("status", flat=True)), {Election.Status.open})
+        self.assertFalse(AuditLogEntry.objects.exists())
+        attest.assert_not_called()
+
+    def test_an_election_extended_after_it_was_listed_as_due_is_not_closed(self) -> None:
+        election = self._due_end_election("Extended just now")
+        real_quorum_status = election_quorum_status
+
+        def _extend_then_report(*, election: Election) -> dict[str, object]:
+            # The manager's extension lands between the listing and the locked re-check.
+            Election.objects.filter(pk=election.pk).update(end_datetime=timezone.now() + datetime.timedelta(days=1))
+            return real_quorum_status(election=election)
+
+        output = StringIO()
+        with patch(
+            "core.management.commands.election_lifecycle_automation.election_quorum_status",
+            side_effect=_extend_then_report,
+        ):
+            call_command("election_lifecycle_automation", verbosity=2, stdout=output)
+
+        self.assertIn("skipped because it is no longer due", output.getvalue())
+        election.refresh_from_db()
+        self.assertEqual(election.status, Election.Status.open)
+        self.assertFalse(AuditLogEntry.objects.filter(election=election).exists())
+
+    @override_settings(ELECTION_LIFECYCLE_AUTOMATION_ENABLED=False)
+    def test_disabled_automation_starts_and_closes_nothing_but_still_attests(self) -> None:
+        ending = self._due_end_election("Due to close")
+        starting = Election.objects.create(
+            name="Due to start",
+            description="",
+            start_datetime=ending.start_datetime,
+            end_datetime=timezone.now() + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.draft,
+            auto_start_enabled=True,
+        )
+        sweep = "core.management.commands.election_lifecycle_automation.attest_pending_entries"
+
+        with patch(sweep, return_value=0) as attest:
+            call_command("election_lifecycle_automation")
+
+        attest.assert_called_once_with()
+        ending.refresh_from_db()
+        starting.refresh_from_db()
+        self.assertEqual((ending.status, starting.status), (Election.Status.open, Election.Status.draft))
+        self.assertFalse(AuditLogEntry.objects.exists())
+
+        # A failed sweep still fails the command.
+        with (
+            patch(sweep, side_effect=RuntimeError("Rekor is down")),
+            self.assertLogs("core.management.commands.election_lifecycle_automation", level="ERROR"),
+            self.assertRaises(CommandError),
+        ):
+            call_command("election_lifecycle_automation")
 
     def test_a_failed_automatic_close_keeps_one_audit_entry_per_schedule_retries_and_fails_every_run(self) -> None:
         election = self._due_end_election("Unclosable")
