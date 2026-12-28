@@ -29,6 +29,14 @@ class LoginInviteTokenSemanticsTests(TestCase):
         self.assertNotIn(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, client.session)
         self.assertTrue(any("different email" in str(m) for m in resp.context["messages"]))
 
+    def test_login_from_a_link_whose_invitation_is_gone_still_logs_in(self) -> None:
+        user = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"]})
+
+        with patch("django.contrib.auth.forms.authenticate", return_value=user), patch_freeipa_users(user):
+            resp = Client().post("/login/?invite=no-such-invitation", data={"username": "alice", "password": "pw"})
+
+        self.assertEqual(resp.status_code, 302)
+
     def test_login_with_non_org_invite_marks_invitation_accepted(self) -> None:
         client = Client()
 
