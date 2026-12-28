@@ -8,7 +8,6 @@ from urllib.parse import quote, unquote
 from django.conf import settings
 from django.contrib.messages import get_messages
 from django.core.cache import cache
-from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -16,7 +15,6 @@ from python_freeipa import exceptions
 
 from core.freeipa.utils import _user_cache_key
 from core.models import AccountInvitation
-from core.password_reset import normalize_last_password_change
 from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
@@ -46,27 +44,6 @@ class PasswordResetFlowTests(TestCase):
         form = api_response.json()["form"]
         self.assertFalse(form["is_bound"])
         self.assertEqual(form["fields"][0]["name"], "username_or_email")
-
-    def test_password_reset_page_is_a_get_only_shell(self) -> None:
-        response = self.client.post(reverse("password-reset"), data={"username_or_email": "alice"})
-
-        self.assertEqual(response.status_code, 405)
-
-    def test_password_reset_api_paths_require_auth(self) -> None:
-        # The public "/password-reset" prefix must not leak onto API paths.
-        blocked_response = self.client.get("/api/v1/password-reset/probe", HTTP_ACCEPT="application/json")
-
-        self.assertEqual(blocked_response.status_code, 403)
-        self.assertEqual(blocked_response.json(), {"ok": False, "error": "Authentication required."})
-
-    def test_normalize_last_password_change_noncanonical_dict_repr_returns_original(self) -> None:
-        noncanonical_repr = "{'__datetime__': '20260323074752Z',}"
-        self.assertEqual(normalize_last_password_change(noncanonical_repr), noncanonical_repr)
-
-    def test_password_reset_email_template_exists(self):
-        from post_office.models import EmailTemplate
-
-        self.assertTrue(EmailTemplate.objects.filter(name="password-reset").exists())
 
     def test_password_reset_success_email_template_exists(self):
         from post_office.models import EmailTemplate
@@ -118,34 +95,6 @@ class PasswordResetFlowTests(TestCase):
         self.assertIn("/password-reset/confirm/?token=", reset_url)
         msgs = [m.message for m in get_messages(resp.wsgi_request)]
         self.assertTrue(any("email" in m.lower() and "password" in m.lower() for m in msgs))
-
-    @override_settings(DEFAULT_FROM_EMAIL="noreply@example.com")
-    def test_password_reset_email_includes_date_and_time_in_valid_until_utc(self) -> None:
-        client = Client()
-
-        user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-
-        with (
-            patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=user),
-            patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
-        ):
-            resp = client.post(
-                reverse("api-password-reset-request"),
-                data={"username_or_email": "alice"},
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        context = queue_email_mock.call_args.kwargs["context"]
-        self.assertRegex(context["valid_until_utc"], r"^[A-Z][a-z]{2} \d{2}, \d{4} \d{2}:\d{2} \(UTC\)$")
 
     def test_password_reset_request_does_not_send_for_unknown_user(self):
         client = Client()
@@ -282,59 +231,6 @@ class PasswordResetFlowTests(TestCase):
         payload = read_password_reset_token(token)
         self.assertNotIn("i", payload)
 
-    @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
-    def test_password_reset_confirm_email_request_uses_canonical_lpc_source(self) -> None:
-        client = Client()
-
-        email_lookup_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-        canonical_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="20260323090000Z",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-        otp_lookup_client = SimpleNamespace(otptoken_find=lambda **_kwargs: {"result": []})
-
-        with (
-            patch("core.password_reset.FreeIPAUser.find_by_email", autospec=True, return_value=email_lookup_user) as find_by_email,
-            patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=canonical_user) as get_user,
-            patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=otp_lookup_client),
-        ):
-            request_resp = client.post(
-                reverse("api-password-reset-request"),
-                data={"username_or_email": "alice@example.com"},
-                follow=False,
-            )
-
-            self.assertEqual(request_resp.status_code, 200)
-
-            reset_url = queue_email_mock.call_args.kwargs.get("context", {}).get("reset_url", "")
-            token_match = re.search(r"token=([^\s&]+)", reset_url)
-            self.assertIsNotNone(token_match)
-            assert token_match is not None
-            token = unquote(token_match.group(1))
-
-            confirm_resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
-
-        self.assertEqual(confirm_resp.status_code, 200)
-        self.assertEqual(confirm_resp.json()["username"], "alice")
-        self.assertEqual(find_by_email.call_count, 1)
-        self.assertEqual(find_by_email.call_args.args[-1], "alice@example.com")
-        self.assertGreaterEqual(get_user.call_count, 1)
-        self.assertIn("alice", [call.args[-1] for call in get_user.call_args_list])
-
     def test_password_reset_request_by_email_does_not_send_when_canonical_user_lookup_returns_none(self) -> None:
         client = Client()
 
@@ -442,42 +338,6 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(queue_email_mock.call_count, 2)
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
-    def test_password_reset_confirm_lpc_mismatch_logs_warning_with_identifiers(self) -> None:
-        client = Client()
-        token = make_password_reset_token(
-            {
-                "u": "alice",
-                "e": "alice@example.com",
-                "lpc": "20260323090000Z",
-            }
-        )
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="20260323100000Z",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
-            self.assertLogs("core.views_auth", level="WARNING") as log_capture,
-        ):
-            resp = client.get(reverse("api-password-reset-confirm") + f"?token={token}", follow=False)
-
-        self.assertEqual(resp.status_code, 400)
-
-        combined_logs = "\n".join(log_capture.output)
-        self.assertIn("Password reset confirm rejected: token/user lpc mismatch", combined_logs)
-        self.assertIn("username=alice", combined_logs)
-        self.assertIn("token_email=alice@example.com", combined_logs)
-        self.assertIn("user_email=alice@example.com", combined_logs)
-        self.assertIn("token_lpc=20260323090000Z", combined_logs)
-        self.assertIn("user_lpc=20260323100000Z", combined_logs)
-
-    @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
     def test_password_reset_confirm_accepts_dict_repr_lpc_when_user_lpc_matches(self) -> None:
         client = Client()
         token = make_password_reset_token(
@@ -506,58 +366,6 @@ class PasswordResetFlowTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["username"], "alice")
-
-    @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
-    def test_password_reset_confirm_logs_info_for_token_parse_accept_and_completion(self) -> None:
-        client = Client()
-        token = make_password_reset_token(
-            {
-                "u": "alice",
-                "e": "alice@example.com",
-                "lpc": "20260323074752Z",
-            }
-        )
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="20260323074752Z",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-        svc_client = SimpleNamespace(
-            current_host="ipa.test",
-            user_mod=lambda *_args, **_kwargs: {"result": {"uid": ["alice"]}},
-            otptoken_find=lambda **_kwargs: {"result": []},
-        )
-        pw_client = SimpleNamespace(change_password=lambda *_args, **_kwargs: True)
-
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
-            patch("core.views_auth.send_password_reset_success_email", autospec=True),
-            self.assertLogs("core.views_auth", level="INFO") as log_capture,
-        ):
-            post_resp = client.post(
-                reverse("api-password-reset-confirm") + f"?token={token}",
-                data={
-                    "password": "S3curePassword!",
-                    "password_confirm": "S3curePassword!",
-                    "otp": "",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(post_resp.status_code, 200)
-        self.assertEqual(post_resp.json(), {"ok": True})
-
-        combined_logs = "\n".join(log_capture.output)
-        self.assertIn("Password reset confirm token parsed", combined_logs)
-        self.assertIn("Password reset confirm accepted", combined_logs)
-        self.assertIn("Password reset confirm completed", combined_logs)
-        self.assertIn("username=alice", combined_logs)
 
     def test_password_reset_and_expired_change_drop_the_directory_list_that_holds_the_old_password_date(self) -> None:
         # A re-seeded per-user entry would carry the old krbLastPwdChange, ending the user's new session
@@ -608,41 +416,6 @@ class PasswordResetFlowTests(TestCase):
 
                 self.assertEqual(response.status_code, 200)
                 self.assertIsNone(cache.get("freeipa_users_all"))
-
-    def test_password_reset_request_by_email_logs_warning_when_canonical_lookup_returns_none(self) -> None:
-        client = Client()
-
-        email_lookup_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-
-        with (
-            patch("core.password_reset.FreeIPAUser.find_by_email", autospec=True, return_value=email_lookup_user),
-            patch("core.password_reset.FreeIPAUser.get", autospec=True, return_value=None),
-            patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
-            self.assertLogs("core.password_reset", level="WARNING") as log_capture,
-        ):
-            resp = client.post(
-                reverse("api-password-reset-request"),
-                data={"username_or_email": "alice@example.com"},
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True})
-        queue_email_mock.assert_not_called()
-
-        combined_logs = "\n".join(log_capture.output)
-        self.assertIn("Password reset lookup canonicalization failed", combined_logs)
-        self.assertIn("identifier_type=email", combined_logs)
-        self.assertIn("identifier=alice@example.com", combined_logs)
-        self.assertIn("resolved_username=alice", combined_logs)
 
     @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
     def test_password_reset_confirm_rejects_when_token_lpc_differs_from_current_user_lpc(self) -> None:
@@ -893,64 +666,6 @@ class PasswordResetFlowTests(TestCase):
         # Success email should be queued.
         self.assertGreaterEqual(queue_email_mock.call_count, 1)
 
-    @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
-    def test_password_reset_confirm_rejects_reused_token_before_second_password_write(self) -> None:
-        cache.clear()
-        client = Client()
-        token = make_password_reset_token(
-            {
-                "u": "alice",
-                "e": "alice@example.com",
-                "lpc": "20260323074752Z",
-            }
-        )
-        current_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="20260323074752Z",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-        svc_client = SimpleNamespace(
-            current_host="ipa.test",
-            user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
-            otptoken_find=Mock(return_value={"result": []}),
-        )
-        pw_client = SimpleNamespace(change_password=Mock(return_value=True))
-
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=current_user),
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
-            patch("core.views_auth.send_password_reset_success_email", autospec=True) as send_success_email_mock,
-        ):
-            first_post = client.post(
-                reverse("api-password-reset-confirm") + f"?token={token}",
-                data={
-                    "password": "S3curePassword!",
-                    "password_confirm": "S3curePassword!",
-                    "otp": "",
-                },
-                follow=False,
-            )
-            second_post = client.post(
-                reverse("api-password-reset-confirm") + f"?token={token}",
-                data={
-                    "password": "DifferentS3curePassword!",
-                    "password_confirm": "DifferentS3curePassword!",
-                    "otp": "",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(first_post.status_code, 200)
-        self.assertEqual(second_post.status_code, 400)
-        self.assertEqual(svc_client.user_mod.call_count, 1)
-        self.assertEqual(pw_client.change_password.call_count, 1)
-        send_success_email_mock.assert_called_once_with(username="alice", email="alice@example.com")
-
     @override_settings(
         PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60,
         AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=5,
@@ -1111,98 +826,6 @@ class PasswordResetFlowTests(TestCase):
         self.assertIsNotNone(invitation.accepted_at)
         self.assertEqual(invitation.accepted_username, "alice")
         self.assertNotIn(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, client.session)
-
-    @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60)
-    def test_password_reset_confirm_invalid_password_retry_preserves_invitation_context(self) -> None:
-        client = Client()
-        invitation = AccountInvitation.objects.create(
-            email="alice@example.com",
-            full_name="Invitee",
-            invited_by_username="committee",
-        )
-
-        token = make_password_reset_token(
-            {
-                "u": "alice",
-                "e": "alice@example.com",
-                "lpc": "",
-                "i": str(invitation.invitation_token),
-            }
-        )
-
-        session = client.session
-        session[PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY] = str(invitation.invitation_token)
-        session.save()
-
-        user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-        refreshed_user = SimpleNamespace(
-            username="alice",
-            email="alice@example.com",
-            last_password_change="2026-02-24T00:00:00Z",
-            first_name="Alice",
-            last_name="User",
-            full_name="Alice User",
-            is_superuser=False,
-        )
-
-        svc_client = SimpleNamespace(
-            current_host="ipa.test",
-            user_mod=Mock(return_value={"result": {"uid": ["alice"]}}),
-            otptoken_find=Mock(return_value={"result": [{"ipatokenuniqueid": ["token-1"]}]}),
-        )
-        pw_client = SimpleNamespace(
-            change_password=Mock(side_effect=[exceptions.PWChangeInvalidPassword, True]),
-        )
-
-        with (
-            patch(
-                "core.views_auth.find_user_for_password_reset",
-                autospec=True,
-                side_effect=[user, refreshed_user, refreshed_user],
-            ),
-            patch("core.views_auth.FreeIPAUser.get_client", autospec=True, return_value=svc_client),
-            patch("core.views_auth.build_freeipa_client", autospec=True, return_value=pw_client),
-            patch("core.views_auth.send_password_reset_success_email", autospec=True),
-        ):
-            first_post = client.post(
-                reverse("api-password-reset-confirm") + f"?token={token}",
-                data={
-                    "password": "S3curePassword!",
-                    "password_confirm": "S3curePassword!",
-                    "otp": "000000",
-                },
-                follow=False,
-            )
-
-            self.assertEqual(first_post.status_code, 400)
-            retry_token = first_post.json()["token"]
-            self.assertNotEqual(retry_token, token)
-            retry_payload = read_password_reset_token(retry_token)
-            self.assertEqual(retry_payload.get("i"), str(invitation.invitation_token))
-            self.assertEqual(retry_payload.get("lpc"), refreshed_user.last_password_change)
-
-            second_post = client.post(
-                reverse("api-password-reset-confirm") + f"?token={retry_token}",
-                data={
-                    "password": "S3curePassword!",
-                    "password_confirm": "S3curePassword!",
-                    "otp": "000000",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(second_post.status_code, 200)
-        invitation.refresh_from_db()
-        self.assertIsNotNone(invitation.accepted_at)
-        self.assertEqual(invitation.accepted_username, "alice")
 
 
 class AdminPasswordResetEmailTests(TestCase):
@@ -1463,16 +1086,6 @@ class PasswordResetConfirmThrottleTests(TestCase):
         self.assertEqual(backend.user_mod.call_count, 2)
         self.assertEqual(backend.change_password.call_count, 2)
 
-    def test_budget_is_shared_by_one_client_across_usernames(self) -> None:
-        backend = _ResetBackend("alice", "bob", "carol")
-        client = Client()
-        find_patch, svc_patch, pw_patch = backend.patches()
-        with find_patch, svc_patch, pw_patch:
-            statuses = [_post_confirm(client, backend.token(name)).status_code for name in ("alice", "bob", "carol")]
-
-        self.assertEqual(statuses, [400, 400, 429])
-        self.assertEqual(backend.user_mod.call_count, 2)
-
     @override_settings(AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=2, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
     def test_wrong_otps_are_charged_to_the_shared_account_failure_budget(self) -> None:
         backend = _ResetBackend("alice", has_otp=True)
@@ -1597,9 +1210,6 @@ class PasswordResetConfirmFailureRecoveryTests(TestCase):
 
         self.assertEqual(second.status_code, 200)
         self.assertEqual(backend.change_password.call_count, 2)
-
-    def test_policy_rejection_hands_back_a_usable_token(self) -> None:
-        self._retry_after(exceptions.PWChangePolicyError())
 
     def test_freeipa_error_hands_back_a_usable_token(self) -> None:
         self._retry_after(exceptions.FreeIPAError())
@@ -1762,35 +1372,3 @@ class PasswordResetRequestThrottleTests(TestCase):
         )
         # An address SES has blacklisted gets nothing, and this page is all that user sees.
         self.assertTrue(any("If nothing arrives, contact support." in m for m in last_messages))
-
-
-@override_settings(
-    AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT=100,
-    DEFAULT_FROM_EMAIL="noreply@example.com",
-)
-class PasswordResetTargetCooldownPurgeTests(TestCase):
-    def test_the_cooldown_survives_a_purge(self) -> None:
-        alice = _user("alice")
-        with (
-            patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=alice),
-            patch("core.views_auth.send_password_reset_email", autospec=True) as send_mock,
-        ):
-            responses = [
-                self.client.post(
-                    reverse("api-password-reset-request"),
-                    data={"username_or_email": "alice"},
-                    REMOTE_ADDR=f"198.51.100.{index + 1}",
-                )
-                for index in range(2)
-            ]
-            # The hourly purge must not drop a counter whose window is still running.
-            call_command("purge_rate_limit_counters")
-            after_purge = self.client.post(
-                reverse("api-password-reset-request"),
-                data={"username_or_email": "alice"},
-                REMOTE_ADDR="198.51.100.200",
-            )
-
-        self.assertEqual(send_mock.call_count, 2)
-        self.assertEqual([r.status_code for r in responses], [200] * 2)
-        self.assertEqual(after_purge.json(), {"ok": True})

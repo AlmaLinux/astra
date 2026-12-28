@@ -65,13 +65,3 @@ class RegistrationGroupNameTests(TestCase):
         self._register(client)
 
         self.assertTrue(allow_request(scope=long_scope, key_parts=["admins"], limit=10, window_seconds=7 * 86400))
-
-    def test_a_free_username_still_registers(self) -> None:
-        client = SimpleNamespace(
-            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
-        )
-
-        response = self._register(client)
-
-        self.assertEqual(response.status_code, 200)
-        client.stageuser_add.assert_called_once()

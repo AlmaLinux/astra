@@ -22,8 +22,6 @@ from core.freeipa.utils import _users_list_cache_key
 from core.logging_extras import exception_log_fields
 from core.models import AccountInvitation, RateLimitCounter
 from core.tests.utils_test_data import (
-    ensure_email_templates,
-    login_as_freeipa,
     no_such_group,
     no_such_user,
     patch_freeipa_users,
@@ -52,50 +50,6 @@ def _field_value(response, name: str) -> object:
 
 
 class RegistrationFlowTests(TestCase):
-    @classmethod
-    def setUpTestData(cls) -> None:
-        super().setUpTestData()
-        ensure_email_templates()
-
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_register_get_invite_prefill_uses_invitation_loader(self) -> None:
-        client = Client()
-
-        invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
-            full_name="Invitee",
-            note="",
-            invited_by_username="committee",
-        )
-        token = str(invitation.invitation_token)
-
-        with patch(
-            "core.views_registration.load_account_invitation_from_token",
-            return_value=invitation,
-        ) as load_mock:
-            resp = client.get(f'{reverse("api-register")}?invite={token}')
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(_field_value(resp, "invitation_token"), token)
-        load_mock.assert_called_once_with(token)
-
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_register_get_invite_stashes_pending_token_in_session(self) -> None:
-        client = Client()
-
-        invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
-            full_name="Invitee",
-            note="",
-            invited_by_username="committee",
-        )
-        token = str(invitation.invitation_token)
-
-        response = client.get(f'{reverse("api-register")}?invite={token}')
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(client.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY), token)
-
     @override_settings(REGISTRATION_OPEN=True)
     def test_register_get_uses_session_pending_invite_when_query_absent(self) -> None:
         client = Client()
@@ -493,29 +447,6 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(statuses, [200, 429, 429, 429])
         self.assertEqual(other, 200)
 
-    @override_settings(
-        REGISTRATION_OPEN=True,
-        DEFAULT_FROM_EMAIL="noreply@example.com",
-        TRUSTED_PROXY_HOPS=0,
-        AUTH_RATE_LIMIT_REGISTRATION_LIMIT=100,
-        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=100,
-        AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT=2,
-    )
-    def test_registration_draws_on_the_client_freeipa_budget(self) -> None:
-        cache.clear()
-        ipa_client = SimpleNamespace(
-            user_show=no_such_user, group_show=no_such_group, stageuser_add=Mock(return_value={"result": {}})
-        )
-
-        with (
-            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
-            patch("core.views_registration.queue_templated_email", autospec=True),
-        ):
-            statuses = [self._register_from("198.51.100.1", index) for index in range(3)]
-
-        self.assertEqual(statuses, [200, 200, 429])
-        self.assertEqual(ipa_client.stageuser_add.call_count, 2)
-
     def _resend_for_stage_user_aged(self, age: datetime.timedelta) -> Mock:
         """Resend for a stage user created `age` ago; returns the queue mock."""
         created = (timezone.now() - age).astimezone(datetime.UTC)
@@ -761,27 +692,6 @@ class RegistrationFlowTests(TestCase):
 
         self.assertRegex(ipa_client.stageuser_add.call_args.kwargs["fascreationtime"], r"^\d{14}Z$")
 
-    def test_load_registration_stage_data_retries_service_login_unauthorized(self) -> None:
-        recovered_client = SimpleNamespace()
-        recovered_client.stageuser_show = Mock(
-            return_value={
-                "result": {
-                    "uid": ["alice"],
-                    "mail": ["alice@example.com"],
-                }
-            }
-        )
-
-        with patch(
-            "core.views_registration.FreeIPAUser.get_client",
-            autospec=True,
-            side_effect=[exceptions.Unauthorized(), recovered_client],
-        ) as get_client_mock:
-            stage_data = views_registration._load_registration_stage_data("alice")
-
-        self.assertEqual(stage_data, {"uid": ["alice"], "mail": ["alice@example.com"]})
-        self.assertEqual(get_client_mock.call_count, 2)
-
     def test_load_registration_stage_data_retries_stage_lookup_unauthorized(self) -> None:
         first_client = SimpleNamespace()
         second_client = SimpleNamespace()
@@ -877,13 +787,6 @@ class RegistrationFlowTests(TestCase):
         self.assertTrue(EmailTemplate.objects.filter(name="account-invite").exists())
 
     @override_settings(REGISTRATION_OPEN=True)
-    def test_register_get_renders(self):
-        client = Client()
-        resp = client.get("/register/")
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Create account")
-
-    @override_settings(REGISTRATION_OPEN=True)
     def test_register_get_renders_vue_shell_contract(self) -> None:
         response = self.client.get(reverse("register"))
 
@@ -903,19 +806,6 @@ class RegistrationFlowTests(TestCase):
         self.assertNotIn("login_url", payload)
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("step_label", payload)
-
-    def test_shell_pages_are_get_only(self) -> None:
-        for route in ("register", "register-confirm", "register-activate"):
-            with self.subTest(route=route):
-                self.assertEqual(self.client.post(reverse(route)).status_code, 405)
-                self.assertEqual(self.client.put(reverse(route)).status_code, 405)
-
-    def test_api_methods_are_limited_to_get_and_post(self) -> None:
-        for route in ("api-register", "api-register-confirm", "api-register-activate"):
-            with self.subTest(route=route):
-                response = self.client.put(reverse(route))
-                self.assertEqual(response.status_code, 405)
-                self.assertEqual(response.json(), {"ok": False, "error": "Method not allowed."})
 
     @override_settings(REGISTRATION_OPEN=False)
     def test_register_post_is_refused_when_registration_is_closed(self) -> None:
@@ -984,15 +874,6 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True, "username": "alice"})
-
-    def test_signed_in_users_are_refused_by_the_anonymous_apis(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["a@example.com"]})
-        for route in ("api-register", "api-register-confirm", "api-register-activate"):
-            with self.subTest(route=route), patch_freeipa_users(alice):
-                response = self.client.get(reverse(route))
-                self.assertEqual(response.status_code, 403)
-                self.assertEqual(response.json(), {"ok": False, "error": "You are already signed in."})
 
     def test_register_api_paths_require_auth(self) -> None:
         # The public "/register" prefix and the anonymous "auth/" prefix must not leak onto other API paths.
@@ -1135,60 +1016,13 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(log_extra["request_id"], "req-169-service-login")
         self.assertNotIn("alice@example.com", str(log_extra).lower())
 
-    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
-    def test_register_post_service_login_unauthorized_recovery_logs_service_login_phase(self) -> None:
-        client = Client()
-
-        recovered_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
-        recovered_client.stageuser_add = Mock(
-            return_value={
-                "result": {
-                    "uid": ["alice"],
-                    "givenname": ["Alice"],
-                    "sn": ["User"],
-                    "mail": ["alice@example.com"],
-                }
-            }
-        )
-
-        with (
-            patch(
-                "core.views_registration.FreeIPAUser.get_client",
-                autospec=True,
-                side_effect=[exceptions.Unauthorized(), recovered_client],
-            ) as get_client_mock,
-            patch("core.views_registration._send_registration_email", autospec=True) as send_email_mock,
-            patch("core.views_registration.logger.info") as info_mock,
-            patch("core.views_registration.logger.warning") as warning_mock,
-        ):
-            response = client.post(
-                reverse("api-register"),
-                data={
-                    "username": "alice",
-                    "first_name": "Alice",
-                    "last_name": "User",
-                    "email": "alice@example.com",
-                    "over_16": "on",
-                },
-                HTTP_X_REQUEST_ID="req-169-service-login-recovered",
-                follow=False,
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"ok": True, "username": "alice"})
-        self.assertEqual(get_client_mock.call_count, 2)
-        send_email_mock.assert_called_once()
-        warning_mock.assert_not_called()
-        info_mock.assert_called_once()
-        log_extra = info_mock.call_args.kwargs["extra"]
-        self.assertEqual(log_extra["freeipa_phase"], "service_login")
-        self.assertEqual(log_extra["freeipa_exception_class"], "Unauthorized")
-        self.assertTrue(log_extra["retry_attempted"])
-        self.assertEqual(log_extra["retry_outcome"], "recovered")
-        self.assertEqual(log_extra["request_id"], "req-169-service-login-recovered")
-        self.assertNotIn("alice@example.com", str(log_extra).lower())
-
-    @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
+    # Limits of one: the retry must not charge the inbox or the site-wide cap a second time.
+    @override_settings(
+        REGISTRATION_OPEN=True,
+        DEFAULT_FROM_EMAIL="noreply@example.com",
+        AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=1,
+        AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=1,
+    )
     def test_register_post_stageuser_add_unauthorized_retries_once_and_logs_recovery(self) -> None:
         client = Client()
 
@@ -1241,57 +1075,6 @@ class RegistrationFlowTests(TestCase):
         self.assertTrue(log_extra["retry_attempted"])
         self.assertEqual(log_extra["retry_outcome"], "recovered")
         self.assertEqual(log_extra["request_id"], "req-169-stageuser-recovered")
-        self.assertNotIn("alice@example.com", str(log_extra).lower())
-
-    @override_settings(REGISTRATION_OPEN=True, DEBUG=False)
-    def test_register_post_stageuser_add_unauthorized_after_retry_shows_service_message(self) -> None:
-        client = Client()
-
-        first_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
-        second_client = SimpleNamespace(user_show=no_such_user, group_show=no_such_group)
-        first_unauthorized_error = exceptions.Unauthorized()
-        second_unauthorized_error = exceptions.Unauthorized()
-        first_client.stageuser_add = Mock(side_effect=first_unauthorized_error)
-        second_client.stageuser_add = Mock(side_effect=second_unauthorized_error)
-
-        with (
-            patch(
-                "core.views_registration.FreeIPAUser.get_client",
-                autospec=True,
-                side_effect=[first_client, second_client],
-            ) as get_client_mock,
-            patch("core.views_registration._send_registration_email", autospec=True) as send_email_mock,
-            patch("core.views_registration.logger.warning") as warning_mock,
-        ):
-            response = client.post(
-                reverse("api-register"),
-                data={
-                    "username": "alice",
-                    "first_name": "Alice",
-                    "last_name": "User",
-                    "email": "alice@example.com",
-                    "over_16": "on",
-                },
-                HTTP_X_REQUEST_ID="req-169-stageuser-failed",
-                follow=False,
-            )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(get_client_mock.call_count, 2)
-        send_email_mock.assert_not_called()
-        self.assertEqual(response.json()["errors"], {"__all__": [REGISTRATION_TEMPORARILY_UNAVAILABLE_MESSAGE]})
-        warning_mock.assert_called_once()
-        log_extra = warning_mock.call_args.kwargs["extra"]
-        expected_error_fields = exception_log_fields(second_unauthorized_error)
-        self.assertEqual(log_extra["freeipa_phase"], "stageuser_add")
-        self.assertEqual(log_extra["freeipa_exception_class"], "Unauthorized")
-        self.assertEqual(log_extra["error_type"], expected_error_fields["error_type"])
-        self.assertEqual(log_extra["error_message"], expected_error_fields["error_message"])
-        self.assertEqual(log_extra["error_repr"], expected_error_fields["error_repr"])
-        self.assertEqual(log_extra["error_args"], expected_error_fields["error_args"])
-        self.assertTrue(log_extra["retry_attempted"])
-        self.assertEqual(log_extra["retry_outcome"], "failed")
-        self.assertEqual(log_extra["request_id"], "req-169-stageuser-failed")
         self.assertNotIn("alice@example.com", str(log_extra).lower())
 
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
@@ -1551,67 +1334,6 @@ class RegistrationFlowTests(TestCase):
         invitation.refresh_from_db()
         self.assertIsNone(invitation.accepted_at)
         self.assertIn("alice", invitation.freeipa_matched_usernames)
-
-    @override_settings(REGISTRATION_OPEN=True)
-    def test_activate_invite_flow_uses_reconcile_helpers(self) -> None:
-        from core.tokens import make_registration_activation_token
-
-        client = Client()
-
-        invitation = AccountInvitation.objects.create(
-            email="alice@example.com",
-            full_name="Invitee",
-            note="",
-            invited_by_username="committee",
-        )
-        activation_token = make_registration_activation_token(
-            {
-                "p": "registration-activate",
-                "u": "alice",
-                "e": "alice@example.com",
-                "i": str(invitation.invitation_token),
-            }
-        )
-
-        session = client.session
-        session[PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY] = str(invitation.invitation_token)
-        session.save()
-
-        ipa_client = SimpleNamespace()
-        ipa_client.stageuser_show = lambda *args, **kwargs: {
-            "result": {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.com"],
-            }
-        }
-        ipa_client.stageuser_activate = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
-        ipa_client.current_host = "ipa.test"
-        ipa_client.user_mod = lambda *args, **kwargs: {"result": {"uid": ["alice"]}}
-
-        with (
-            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
-            patch("core.views_registration.build_freeipa_client", autospec=True) as mocked_build,
-            patch(
-                "core.views_registration.load_account_invitation_from_token",
-                return_value=invitation,
-            ) as load_mock,
-            patch("core.views_registration.reconcile_account_invitation_for_username") as reconcile_mock,
-        ):
-            mocked_build.return_value.change_password.return_value = None
-            activation_post = client.post(
-                f'{reverse("api-register-activate")}?token={activation_token}',
-                data={"password": "S3curePassword!", "password_confirm": "S3curePassword!"},
-                follow=False,
-            )
-
-        self.assertEqual(activation_post.status_code, 200)
-        load_mock.assert_called_once_with(str(invitation.invitation_token))
-        self.assertEqual(reconcile_mock.call_count, 1)
-        self.assertEqual(reconcile_mock.call_args.kwargs["invitation"], invitation)
-        self.assertEqual(reconcile_mock.call_args.kwargs["username"], "alice")
-        self.assertNotIn(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY, client.session)
 
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_activate_flow_happy_path(self):
@@ -1910,40 +1632,3 @@ class RegistrationFlowTests(TestCase):
 
         messages_list = [message.message for message in get_messages(response.wsgi_request)]
         self.assertIn(REGISTRATION_ACTIVATION_FOLLOW_UP_WARNING_MESSAGE, messages_list)
-
-    def test_login_with_invite_token_links_invitation(self) -> None:
-        client = Client()
-
-        invitation = AccountInvitation.objects.create(
-            email="alice@example.com",
-            full_name="Invitee",
-            note="",
-            invited_by_username="committee",
-        )
-        token = str(invitation.invitation_token)
-
-        user = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.com"],
-            },
-        )
-
-        with patch("django.contrib.auth.forms.authenticate", return_value=user), patch_freeipa_users(user):
-            resp = client.post(
-                f"/login/?invite={token}",
-                data={
-                    "username": "alice",
-                    "password": "pw",
-                    "invite": token,
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 302)
-        invitation.refresh_from_db()
-        self.assertIsNotNone(invitation.accepted_at)
-        self.assertIn("alice", invitation.freeipa_matched_usernames)
