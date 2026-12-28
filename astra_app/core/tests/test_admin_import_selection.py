@@ -127,14 +127,33 @@ class MembershipImportSelectionTests(TestCase):
     def test_confirm_with_unparsable_selection_is_rejected(self) -> None:
         preview, users = self._alice_preview()
         confirm_data = dict(preview.context["confirm_form"].initial)
-        confirm_data["selected_row_numbers"] = "one,two"
 
-        with patch_freeipa_users(*users):
+        # Row 0 would be read as the file's last row.
+        for selection in ("one,two", "0"):
+            with self.subTest(selection=selection), patch_freeipa_users(*users):
+                confirm_data["selected_row_numbers"] = selection
+                confirm = self.client.post(reverse("admin:core_membershipcsvimportlink_process_import"), data=confirm_data)
+
+                self.assertEqual(confirm.status_code, 200)
+                self.assertIn("selected_row_numbers", confirm.context["confirm_form"].errors)
+                self.assertEqual(MembershipRequest.objects.count(), 0)
+
+    def test_confirm_ignores_a_selected_row_the_file_does_not_have(self) -> None:
+        preview, users = self._alice_preview()
+        confirm_data = dict(preview.context["confirm_form"].initial)
+        confirm_data["selected_row_numbers"] = "1,999"
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=users),
+            patch_freeipa_users(*users),
+            patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True),
+        ):
             confirm = self.client.post(reverse("admin:core_membershipcsvimportlink_process_import"), data=confirm_data)
 
-        self.assertEqual(confirm.status_code, 200)
-        self.assertIn("selected_row_numbers", confirm.context["confirm_form"].errors)
-        self.assertEqual(MembershipRequest.objects.count(), 0)
+        self.assertEqual(confirm.status_code, 302)
+        self.assertEqual(list(MembershipRequest.objects.values_list("requested_username", flat=True)), ["alice"])
 
 
 class OrganizationImportSelectionTests(TestCase):

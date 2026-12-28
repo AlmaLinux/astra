@@ -1,3 +1,4 @@
+import csv
 import datetime
 import io
 import uuid
@@ -179,6 +180,49 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
         self.assertEqual(decision, "SKIP")
         self.assertIn("Ambiguous organization name", reason)
+
+    def test_skipped_rows_are_listed_for_download_with_the_reason(self) -> None:
+        membership_type = self._membership_type(code="silver", category_id="sponsorship")
+        acme = Organization.objects.create(name="Acme", business_contact_email="biz@example.com")
+        unknown = str(acme.pk + 1000)
+        rows = [
+            # id, name, start, end, skip reason ("" when imported)
+            ("", "", "", "", "Missing organization identifier"),
+            ("acme", "", "", "", "Invalid organization ID"),
+            (unknown, "", "", "", "Organization not found"),
+            ("", "Globex", "", "", "Organization not found"),
+            (str(acme.pk), "", "soon", "", "Invalid membership start date"),
+            (str(acme.pk), "", "", "later", "Invalid membership end date"),
+            (str(acme.pk), "", "2024-01-02", "2024-01-02", "Membership end date must be after start date"),
+            # An ID that does not help falls back to the name.
+            ("acme", "ACME", "", "", ""),
+            (unknown, "Acme", "", "", ""),
+        ]
+        dataset = Dataset(headers=["organization_id", "organization_name", "Start date", "End date"])
+        for row in rows:
+            dataset.append(list(row[:4]))
+
+        result = OrganizationMembershipCSVImportResource(
+            membership_type=membership_type, actor_username="alex"
+        ).import_data(dataset, dry_run=True)
+
+        skipped = {
+            int(item["row_number"]): item["skip_reason"]
+            for item in csv.DictReader(io.StringIO(result.unmatched_csv_content))
+        }
+        self.assertEqual(skipped, {number: row[4] for number, row in enumerate(rows, start=1) if row[4]})
+        self.assertEqual(result.totals["new"], 2)
+
+    def test_a_file_that_names_no_organization_column_is_refused(self) -> None:
+        dataset = Dataset(headers=["Company", "Start date"])
+        dataset.append(["Acme", "2024-01-02"])
+
+        result = OrganizationMembershipCSVImportResource(
+            membership_type=self._membership_type(code="silver", category_id="sponsorship"), actor_username="alex"
+        ).import_data(dataset, dry_run=True)
+
+        [error] = result.base_errors
+        self.assertEqual(str(error.error), "CSV must include organization_id and/or organization_name columns")
 
     def test_decision_skips_active_same_type_membership_when_option_enabled(self) -> None:
         membership_type = self._membership_type(code="active-skip", category_id="sponsorship")

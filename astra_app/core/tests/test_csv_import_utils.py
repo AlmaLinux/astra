@@ -200,6 +200,11 @@ class ImportResultAccessHelpersTests(TestCase):
         self.assertEqual(get_result_totals(SimpleNamespace()), {})
         self.assertEqual(get_result_totals(BrokenTotalsResult()), {})
         self.assertEqual(get_result_totals(SimpleNamespace(totals={"error": 2})), {"error": 2})
+        self.assertEqual(get_result_totals(SimpleNamespace(totals=5)), {})
+
+        # Reporting a finished import must not fail on row errors of an unexpected shape.
+        for row_errors in (5, lambda: 5, lambda required: []):
+            self.assertEqual(get_result_row_errors(SimpleNamespace(row_errors=row_errors)), [])
 
     def test_get_result_row_errors_supports_tuple_and_flat_shapes(self) -> None:
         pair_error = SimpleNamespace(error=ValueError("bad row"), traceback="traceback")

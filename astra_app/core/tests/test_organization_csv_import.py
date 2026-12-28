@@ -55,6 +55,13 @@ class OrganizationCSVImportUtilitiesTests(TestCase):
 
         self.assertEqual(headers, ["Name", "Country Code", "Website"])
 
+    def test_extract_headers_of_a_file_with_no_delimiter_or_nothing_in_it(self) -> None:
+        for content, headers in ((b"Email\nalice@example.com\n", ["Email"]), (b" \n\n", [])):
+            with self.subTest(content=content):
+                uploaded = SimpleUploadedFile("orgs.csv", content, content_type="text/csv")
+
+                self.assertEqual(extract_csv_headers_from_uploaded_file(uploaded), headers)
+
 
 class OrganizationCSVImportResourceTests(TestCase):
     @override
@@ -224,6 +231,59 @@ class OrganizationCSVImportResourceTests(TestCase):
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Invalid email address: business_contact_email")
+
+    def test_preview_rows_with_bad_values_or_representatives_say_why(self) -> None:
+        headers = [
+            "name",
+            "business_contact_name",
+            "business_contact_email",
+            "website",
+            "country_code",
+            "business_contact_phone",
+            "representative_username",
+        ]
+
+        def row(name: str, *, website: str = "https://example.com", phone: str = "", hint: str = "") -> list[str]:
+            return [name, "Biz", "biz@example.com", website, "US", phone, hint]
+
+        dataset = Dataset(headers=headers)
+        for values in (
+            row("BadUrl", website="not a url"),
+            row("Letters", phone="call us"),
+            row("LongPhone", phone="1" * 65),
+            row("UnknownHint", hint="ghost"),
+            row("GoneChoice"),
+            row("OtherChoice", hint="ghost"),
+        ):
+            dataset.append(values)
+
+        def row_key(name: str) -> str:
+            return hashlib.sha256(f"{name}|US|biz@example.com|".encode()).hexdigest()[:16]
+
+        # The admin's picks in the preview: an account deleted since, and one the listing did not have.
+        selections = {row_key("GoneChoice"): "gone", row_key("OtherChoice"): "carol"}
+        with patch_freeipa_users(FreeIPAUser("carol", {"uid": ["carol"]})):
+            result = OrganizationCSVImportResource(representative_selections=selections).import_data(
+                dataset, dry_run=True
+            )
+
+        shown = [
+            (row.instance.decision_reason, row.instance.selected_representative, row.instance.representative_source)
+            for row in result.rows
+        ]
+        self.assertEqual(
+            [reason for reason, _selected, _source in shown],
+            [
+                "Invalid URL: website",
+                "Invalid phone number: business_contact_phone",
+                "Invalid phone number: business_contact_phone",
+                "Ready to import",
+                "Representative not found (organization will be unclaimed)",
+                "Ready to import",
+            ],
+        )
+        self.assertEqual(shown[3][1:], ("", ""))
+        self.assertEqual(shown[5][1:], ("carol", "admin's choice"))
 
     def test_decision_allows_empty_optional_phone_fields(self) -> None:
         dataset = Dataset(
@@ -975,6 +1035,17 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
 
 class OrganizationCSVImportAdminVisibilityTests(TestCase):
+    def test_the_importers_offer_no_way_to_add_their_link_rows(self) -> None:
+        login_as_freeipa(self.client, "alex")
+        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "memberof_group": ["admins"]})
+
+        with patch_freeipa_users(admin_user):
+            for importer in ("membershipcsvimportlink", "organizationcsvimportlink", "organizationmembershipcsvimportlink"):
+                with self.subTest(importer=importer):
+                    response = self.client.get(reverse(f"admin:core_{importer}_add"))
+
+                    self.assertEqual(response.status_code, 403)
+
     def test_changelist_redirects_to_import_view(self) -> None:
         site = AdminSite()
         admin_instance = OrganizationCSVImportLinkAdmin(OrganizationCSVImportLink, site)
