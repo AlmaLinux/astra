@@ -146,8 +146,8 @@ class TallyChecksTheManifestAgainstTheAttestedStartTests(_StartedElectionCase):
     def _started_entry(self) -> AuditLogEntry:
         return AuditLogEntry.objects.get(election=self.election, event_type="election_started")
 
-    def _assert_tally_refused(self) -> None:
-        with self.assertRaises(ElectionError):
+    def _assert_tally_refused(self, reason: str = "is not the one its start committed to") -> None:
+        with self.assertRaisesMessage(ElectionError, reason):
             tally_election(election=Election.objects.get(pk=self.election.pk))
         election = Election.objects.get(pk=self.election.pk)
         self.assertEqual(election.status, Election.Status.closed)
@@ -177,9 +177,18 @@ class TallyChecksTheManifestAgainstTheAttestedStartTests(_StartedElectionCase):
             rekor_log_id="uuid", rekor_message_digest_hex=hashlib.sha256(get_canonical_bytes(entry)).hexdigest()
         )
         entry = self._started_entry()
-        AuditLogEntry.objects.filter(pk=entry.pk).update(payload={**entry.payload, "genesis_chain_hash": "f" * 64})
+        # A public field the manifest checks above do not read: only the attested digest can notice it.
+        AuditLogEntry.objects.filter(pk=entry.pk).update(
+            payload={**entry.payload, "transitioned_at": "2000-01-01T00:00:00+00:00"}
+        )
 
-        self._assert_tally_refused()
+        self._assert_tally_refused("differs from what was attested")
+
+    def test_an_election_without_a_recorded_start_is_not_tallied(self) -> None:
+        self._close()
+        AuditLogEntry.objects.filter(pk=self._started_entry().pk).delete()
+
+        self._assert_tally_refused("no recorded start")
 
 
 class PagesReadTheManifestTests(_StartedElectionCase):
