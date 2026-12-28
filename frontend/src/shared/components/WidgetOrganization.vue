@@ -67,14 +67,16 @@ const props = defineProps<{
           <a v-if="props.linkToDetail" :href="props.detailUrl">{{ props.name }}</a>
           <template v-else>{{ props.name }}</template>
         </div>
-        <div class="mt-1 organization-widget-memberships">
+        <!-- What the page says about this organization goes directly under its name. -->
+        <slot />
+        <!-- Empty, it still holds the height that keeps the cards of a grid alike. -->
+        <div v-if="!props.plain || props.memberships.length" class="mt-1 organization-widget-memberships">
           <span
             v-for="membership in props.memberships"
             :key="membership.code"
             :class="[membershipTierClass(membership.code), 'rounded-pill p-2 organization-widget-badge']"
           >{{ membership.name }}</span>
         </div>
-        <slot />
       </div>
 
       <div v-if="$slots.action" class="flex-shrink-0 ms-3">

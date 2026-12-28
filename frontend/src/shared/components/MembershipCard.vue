@@ -25,7 +25,7 @@ withDefaults(
 <template>
   <ul class="list-group mb-3" data-membership-card-root>
     <li class="list-group-item d-flex justify-content-between align-items-center">
-      <strong>{{ title }}</strong>
+      <h3 class="card-title mb-0">{{ title }}</h3>
       <div v-if="$slots.actions" class="d-flex align-items-center flex-wrap" style="gap: .5rem;">
         <slot name="actions" />
       </div>

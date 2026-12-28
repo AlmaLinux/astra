@@ -41,6 +41,10 @@ test("organizations-list-shell renders the real organizations shell with determi
   await expect(myOrganizationCard.getByRole("link", { name: resetState.organizations.my_org.name, exact: true })).toBeVisible();
   await expect(myOrganizationCard.getByText("You are its representative", { exact: true })).toBeVisible();
   await expect(myOrganizationCard.getByRole("link", { name: "Edit details", exact: true })).toBeVisible();
+  // It sits directly under the name.
+  const name = (await myOrganizationCard.getByRole("link", { name: resetState.organizations.my_org.name }).boundingBox())!;
+  const line = (await myOrganizationCard.getByText("You are its representative", { exact: true }).boundingBox())!;
+  expect(line.y - (name.y + name.height)).toBeLessThanOrEqual(8);
   await expect(page.getByText(/Create an organization profile only if/)).toHaveCount(0);
   await expect(page.getByText(resetState.organizations.sponsor_shell_observer.name, { exact: true })).toBeVisible();
   await expect(page.getByText(resetState.organizations.mirror_shell_observer.name, { exact: true })).toBeVisible();
