@@ -3,7 +3,7 @@ import threading
 from unittest.mock import patch
 
 from django.apps import apps
-from django.db import close_old_connections, connection
+from django.db import DatabaseError, close_old_connections, connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django_ses.signals import bounce_received, click_received, complaint_received, message_sent, open_received
 from post_office.models import STATUS as POST_OFFICE_STATUS
@@ -185,6 +185,9 @@ class SESPostOfficeAuditLogTests(TestCase):
                         "diagnosticCode": "smtp; 552 5.2.2 Mailbox full",
                     },
                     {"emailAddress": "bare@example.com"},
+                    # Entries that name nobody must not cost the event its log line.
+                    {"status": "5.0.0"},
+                    "junk",
                 ],
             },
             raw_message=b"{}",
@@ -541,6 +544,28 @@ class SESEmailCorrelationAttemptTests(TestCase):
         self.assertEqual(persistence_event["outcome"], "missing_provider_message_id")
         self.assertEqual(persistence_event["smtp_message_id_hash"], _message_id_hash(email.message_id))
         self.assertFalse(persistence_event["provider_message_id_present"])
+
+    def test_message_sent_for_an_email_not_in_the_mail_store_creates_no_attempt(self) -> None:
+        email = self._create_email(message_id="<gone@example.com>")
+        sent_message = self._build_sent_message(email, provider_message_id="ses-provider-gone")
+        email.delete()
+
+        with patch("core.ses_signals.logger.info") as info_mock:
+            message_sent.send(sender=self.__class__, message=sent_message)
+
+        self.assertEqual(self._attempt_model().objects.count(), 0)
+        self.assertEqual(self._persistence_event(info_mock)["outcome"], "missing_match")
+
+    def test_a_failure_to_record_the_attempt_does_not_fail_the_send(self) -> None:
+        email = self._create_email(message_id="<db-down@example.com>")
+        sent_message = self._build_sent_message(email, provider_message_id="ses-provider-db-down")
+
+        # SES has already accepted the message: an exception here would have post_office send it again.
+        with (
+            patch.object(self._attempt_model().objects, "get_or_create", side_effect=DatabaseError("down")),
+            self.assertLogs("core.ses_signals", level="ERROR"),
+        ):
+            message_sent.send(sender=self.__class__, message=sent_message)
 
     def test_message_sent_with_ambiguous_parent_email_logs_noop_and_does_not_create_attempt(self) -> None:
         duplicate_message_id = "<ambiguous-parent@example.com>"

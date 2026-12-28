@@ -7,6 +7,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -24,11 +25,13 @@ from core.models import (
     MailRun,
     MailRunKind,
     MailRunRecipient,
+    MembershipRequest,
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
 from core.templated_email import bulk_save_emails, queue_composed_email
 from core.tests.utils_test_data import (
     deliver_mail_runs_inline,
+    ensure_membership_type,
     grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
@@ -215,10 +218,46 @@ class MailRunFailureTests(TestCase):
                 deliver_one_round()
 
         call_command("requeue_mail_run", run.pk)
-        process_mail_runs()
+        # The command the scheduler runs.
+        call_command("process_mail_runs")
 
         progress = mail_runs.read(scope="operator", kind=MailRunKind.send_mail)
         self.assertEqual((progress.state, progress.emailed, progress.failure), ("done", 2, ""))
+
+    def test_a_failed_run_is_not_requeued_beside_a_newer_one(self) -> None:
+        failed = _start_send_mail(["a@example.com"])
+        MailRun.objects.filter(pk=failed.pk).update(finished_at=timezone.now(), failure="RuntimeError: boom")
+        _start_send_mail(["b@example.com"])
+
+        # The savepoint keeps the test's transaction usable after the database refuses the update.
+        with self.assertRaisesRegex(CommandError, "newer run"), transaction.atomic():
+            call_command("requeue_mail_run", failed.pk)
+
+        failed.refresh_from_db()
+        self.assertEqual(failed.failure, "RuntimeError: boom")
+
+    def test_a_contact_note_that_cannot_be_written_neither_stalls_the_run_nor_resends(self) -> None:
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice", membership_type=ensure_membership_type("individual")
+        )
+        cases = (("deleted", membership_request.pk + 1000), ("unwritable", membership_request.pk))
+        for label, request_id in cases:
+            with self.subTest(label):
+                mail_runs.start(
+                    kind=MailRunKind.send_mail,
+                    scope=label,
+                    actor="operator",
+                    spec=_send_mail_spec(membership_request_id=request_id, email_kind="custom"),
+                    recipients=[{"context": {"email": f"{label}@example.com"}, "note": True}],
+                )
+
+                with patch("core.mail_runner.add_note", side_effect=RuntimeError("no note")):
+                    process_mail_runs()
+                    process_mail_runs()
+
+                progress = mail_runs.read(scope=label, kind=MailRunKind.send_mail)
+                self.assertEqual((progress.state, progress.emailed), ("done", 1))
+                self.assertEqual(Email.objects.filter(to=f"{label}@example.com").count(), 1)
 
     def test_requeueing_is_refused_for_a_run_that_has_not_failed(self) -> None:
         run = _start_send_mail(["a@example.com"])
@@ -596,6 +635,20 @@ class InvitationResendRunTests(TestCase):
 
         progress = mail_runs.read(scope="committee", kind=MailRunKind.invitation_resend)
         self.assertEqual((progress.emailed, progress.failures), (1, 1))
+
+    def test_invitations_settled_while_the_run_waited_are_not_sent_again(self) -> None:
+        dismissed, deleted, waiting = self._invitations(3)
+        self._resend([dismissed, deleted, waiting])
+        AccountInvitation.objects.filter(pk=dismissed).update(dismissed_at=timezone.now())
+        AccountInvitation.objects.filter(pk=deleted).delete()
+
+        with patch("core.account_invitations.queue_templated_email", return_value=None) as queue:
+            process_mail_runs()
+
+        self.assertEqual(queue.call_args.kwargs["recipients"], ["pending2@example.com"])
+        queue.assert_called_once()
+        progress = mail_runs.read(scope="committee", kind=MailRunKind.invitation_resend)
+        self.assertEqual((progress.state, progress.emailed, progress.skipped), ("done", 1, 2))
 
     def test_a_second_resend_while_the_first_is_running_is_refused(self) -> None:
         selected = self._invitations(2)

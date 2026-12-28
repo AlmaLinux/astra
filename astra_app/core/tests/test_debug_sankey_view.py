@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from django.test import RequestFactory, TestCase
 
-from core.debug_views import sankey_debug_view
+from core.debug_views import cache_debug_view, sankey_debug_view
 
 
 class SankeyDebugViewTests(TestCase):
@@ -50,10 +50,13 @@ class SankeyDebugViewTests(TestCase):
         self.assertEqual(html.count('<script id="debug-sankey-data"'), 1)
 
     def test_non_superuser_is_redirected(self) -> None:
-        request = self.factory.get("/__debug__/sankey/")
-        request.user = self._user()
+        # The cache page dumps stored values, so it matters more than the sample tally.
+        for view in (sankey_debug_view, cache_debug_view):
+            with self.subTest(view=view.__name__):
+                request = self.factory.get("/__debug__/")
+                request.user = self._user()
 
-        response = sankey_debug_view(request)
+                response = view(request)
 
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/admin/login/", response["Location"])
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("/admin/login/", response["Location"])

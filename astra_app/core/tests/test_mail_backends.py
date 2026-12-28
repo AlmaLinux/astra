@@ -10,7 +10,7 @@ from django_ses.models import BlacklistedEmail
 from django_ses.signals import bounce_received, complaint_received
 from post_office.models import STATUS, Email
 
-from core.mail_backends import RelatedInlineImagesMixin
+from core.mail_backends import SEND_DESPITE_COMPLAINT_HEADER, RelatedInlineImagesMixin
 from core.password_reset import send_password_reset_email
 from core.templated_email import queue_composed_email
 from core.tests.utils_test_data import ensure_email_templates, make_freeipa_user, patch_freeipa_users
@@ -193,6 +193,23 @@ class SESBlacklistTests(TestCase):
         )
         email.dispatch(log_level=2)
         return email
+
+    @override_settings(SES_BLACKLIST_ENABLED=False)
+    def test_with_the_blacklist_off_mail_goes_out_without_the_internal_marker(self) -> None:
+        email = Email.objects.create(
+            from_email="noreply@example.com",
+            to=["blocked@example.com"],
+            subject="Hello",
+            message="Hi",
+            headers={SEND_DESPITE_COMPLAINT_HEADER: "1"},
+            backend_alias="ses",
+        )
+
+        email.dispatch(log_level=2)
+
+        self.assertEqual(email.status, STATUS.sent)
+        raw = self.ses_client.send_email.call_args.kwargs["Content"]["Raw"]["Data"]
+        self.assertNotIn(SEND_DESPITE_COMPLAINT_HEADER.encode(), raw)
 
     def test_email_with_only_blacklisted_recipients_is_logged_as_failed(self) -> None:
         email = self._dispatch(to=["Blocked <Blocked@example.com>"])
