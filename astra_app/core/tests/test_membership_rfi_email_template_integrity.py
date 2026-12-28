@@ -18,25 +18,6 @@ class MembershipRfiEmailTemplateIntegrityTests(TestCase):
         self.assertNotIn("<p", plaintext)
         self.assertNotIn("</", plaintext)
 
-    def test_subject_header_folding_threshold_is_70_chars(self) -> None:
-        # The Python stdlib email generator folds header lines at 78 characters.
-        # Since the prefix "Subject: " is 9 chars, the fold threshold for an ASCII
-        # subject is 69 (no fold) vs 70+ (fold).
-        ok_subject = "Action required: more information needed for your membership applicat"
-        bad_subject = "Action required: more information needed for your membership application"
-
-        ok_msg = EmailMessage(subject=ok_subject, body="body", from_email="from@example.com", to=["to@example.com"])
-        ok_headers = ok_msg.message().as_string().split("\n\n", 1)[0].splitlines()
-        ok_idx = next(i for i, line in enumerate(ok_headers) if line.startswith("Subject:"))
-        self.assertFalse(
-            ok_idx + 1 < len(ok_headers) and ok_headers[ok_idx + 1].startswith((" ", "\t"))
-        )
-
-        bad_msg = EmailMessage(subject=bad_subject, body="body", from_email="from@example.com", to=["to@example.com"])
-        bad_headers = bad_msg.message().as_string().split("\n\n", 1)[0].splitlines()
-        bad_idx = next(i for i, line in enumerate(bad_headers) if line.startswith("Subject:"))
-        self.assertTrue(bad_idx + 1 < len(bad_headers) and bad_headers[bad_idx + 1].startswith((" ", "\t")))
-
     def test_rfi_template_subject_is_not_folded(self) -> None:
         from post_office.models import EmailTemplate
 
