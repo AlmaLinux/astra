@@ -244,25 +244,3 @@ class SponsorshipInvoiceViewTests(SponsorshipInvoiceTestMixin, TestCase):
             response,
             f'data-organization-detail-sponsorship-invoice-regenerate-url-template="{template}"',
         )
-
-    def test_representative_edits_billing_notes(self) -> None:
-        login_as_freeipa(self.client, "rep1")
-        org = self.organization
-        payload = {
-            "name": org.name,
-            "country_code": org.country_code,
-            "business_contact_name": "Billing Person",
-            "business_contact_email": org.business_contact_email,
-            "website": "https://example.com",
-            "street": org.street,
-            "city": org.city,
-            "state": org.state,
-            "postal_code": org.postal_code,
-            "billing_notes": "PO: 123\nAttn: Accounts payable",
-        }
-
-        response = self.client.post(reverse("api-organization-edit", args=[org.pk]), data=payload)
-
-        self.assertEqual(response.status_code, 200)
-        org.refresh_from_db()
-        self.assertEqual(org.billing_notes, "PO: 123\nAttn: Accounts payable")

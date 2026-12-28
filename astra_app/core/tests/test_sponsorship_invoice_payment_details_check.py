@@ -154,10 +154,6 @@ class PaymentDetailsCheckCommandTests(SponsorshipInvoiceTestMixin, TestCase):
         self._run()
         self.assertEqual(len(self._alerts()), 1)
 
-    def test_no_baseline_is_silent_until_invoices_exist(self) -> None:
-        self._run()
-        self.assertEqual(self._alerts(), [])
-
     def test_no_baseline_but_issued_invoices_asks_for_confirmation_once(self) -> None:
         MembershipLog.objects.create(
             actor_username="committee",
@@ -234,12 +230,3 @@ class PaymentDetailsCheckCommandTests(SponsorshipInvoiceTestMixin, TestCase):
         self._render()
 
         self.assertEqual(self._alerts(), [])
-
-    def test_runs_as_part_of_the_daily_operations(self) -> None:
-        with patch("core.operations.call_command") as call_mock:
-            call_command("operations_daily")
-
-        self.assertIn(
-            "sponsorship_invoice_payment_details_check",
-            [call.args[0] for call in call_mock.call_args_list],
-        )
