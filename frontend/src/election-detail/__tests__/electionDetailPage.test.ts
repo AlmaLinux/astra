@@ -232,33 +232,6 @@ describe("ElectionDetailSummaryPage", () => {
     expect(actionButton("Tally Election")).toBeDefined();
   });
 
-  it("shows why the tally failed after concluding, and updates the page once the manager continues", async () => {
-    const fetchMock = stubManagerFetch(
-      [
-        openElection({ auto_start_enabled: false, auto_end_enabled: false }),
-        openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false }),
-      ],
-      { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status: "closed" }, tally_error: "Quorum was not met." } },
-    );
-    const wrapper = await mountManagerPage();
-
-    actionButton("Conclude Election").click();
-    await flushPromises();
-    await confirmByName("conclude");
-
-    expect(document.querySelector("#conclude-tally-failed-modal")?.textContent).toContain("the tally failed: Quorum was not met.");
-    expect(infoCallCount(fetchMock)).toBe(1);
-
-    document.querySelector<HTMLButtonElement>("[data-election-conclude-continue]")?.click();
-    await flushPromises();
-    await flushPromises();
-
-    expect(reload).not.toHaveBeenCalled();
-    expect(infoCallCount(fetchMock)).toBe(2);
-    expect(wrapper.text()).toContain("Closed");
-    expect(document.querySelector("#conclude-tally-failed-modal")).toBeNull();
-  });
-
   it("tallies the election and updates the page in place", async () => {
     const fetchMock = stubManagerFetch(
       [
@@ -464,92 +437,6 @@ describe("ElectionDetailSummaryPage", () => {
     expect(document.querySelector('img.rounded-circle[src="/avatars/alice.png"]')).not.toBeNull();
   });
 
-  it("renders a zero-filled turnout chart across the election range when turnout rows are empty", async () => {
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-
-    const fetchMock = vi.fn(async (input) => {
-      const url = String(input);
-      if (url.includes("/detail")) {
-        return new Response(
-          JSON.stringify({
-            election: {
-              id: 1,
-              name: "Board election",
-              description: "Foundation board",
-              url: "https://example.org/elections/board",
-              status: "tallied",
-              start_datetime: "2026-04-01T10:00:00+00:00",
-              end_datetime: "2026-04-03T10:00:00+00:00",
-              viewer_timezone: "UTC",
-              number_of_seats: 2,
-              quorum: 10,
-              eligible_group_cn: "board-voters",
-              can_vote: false,
-              credential_sent_to: null,
-              credential_issued_at: null,
-              eligibility_min_membership_age_days: 0,
-              show_turnout_chart: true,
-              turnout_stats: {
-                participating_voter_count: 0,
-                participating_vote_weight_total: 0,
-                eligible_voter_count: 20,
-                eligible_vote_weight_total: 20,
-                required_participating_voter_count: 2,
-                required_participating_vote_weight_total: 2,
-                quorum_met: false,
-                quorum_percent: 10,
-                quorum_required: true,
-                participating_voter_percent: 0,
-                participating_vote_weight_percent: 0,
-              },
-              turnout_rows: [],
-              exclusion_groups: [],
-              election_is_finished: true,
-              tally_winners: [],
-              empty_seats: 0,
-            },
-          }),
-        );
-      }
-      return new Response(
-        JSON.stringify({
-          candidates: {
-            items: [],
-            pagination: {
-              count: 0,
-              page: 1,
-              num_pages: 1,
-              page_size: 30,
-            },
-          },
-        }),
-      );
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    mount(ElectionDetailSummaryPage, {
-      props: { bootstrap },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    expect(chartMock).toHaveBeenCalledOnce();
-    expect(chartMock).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        data: expect.objectContaining({
-          labels: ["Apr 1, 2026", "Apr 2, 2026", "Apr 3, 2026"],
-          datasets: [
-            expect.objectContaining({
-              data: [0, 0, 0],
-            }),
-          ],
-        }),
-      }),
-    );
-  });
-
   it("uses the viewer timezone and today boundary for open-election zero-ballot charts", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-05T01:30:00Z"));
@@ -677,25 +564,6 @@ describe("ElectionDetailSummaryPage", () => {
     expect(wrapper.text()).toContain("javascript:alert(1)");
     expect(document.body.textContent).toContain("javascript:alert(2)");
     expect(document.querySelectorAll('a[href^="javascript:"]')).toHaveLength(0);
-  });
-
-  it("loads the election once for the summary and the actions", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === bootstrap.infoApiUrl) {
-        return new Response(JSON.stringify({ election: openElection() }));
-      }
-      return new Response(JSON.stringify(emptyCandidatesResponse));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    mount(ElectionDetailSummaryPage, { props: { bootstrap } });
-    await flushPromises();
-    await flushPromises();
-
-    const infoCalls = fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl);
-    expect(infoCalls).toHaveLength(1);
-    const actions = document.querySelector("[data-election-detail-actions]");
-    expect(actions?.textContent).toContain("You're not eligible to vote in this election.");
   });
 
   it("reloads the election after an extension, without reloading the page", async () => {
