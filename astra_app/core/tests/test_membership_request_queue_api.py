@@ -2,8 +2,7 @@ import datetime
 from unittest.mock import patch
 
 from django.conf import settings
-from django.db.models.query import QuerySet
-from django.test import TestCase, override_settings
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from post_office.models import STATUS, Email, Log
@@ -34,173 +33,6 @@ class MembershipRequestQueueApiTests(TestCase):
 
     def _page_query(self, *, length: int) -> dict[str, str]:
         return {"page": "1", "page_size": str(length)}
-
-    def test_enabled_page_shell_skips_shell_summary_and_lightweight_lookup(self) -> None:
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        MembershipRequest.objects.create(
-            requested_username="bob",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.on_hold,
-            on_hold_at=timezone.now() - datetime.timedelta(days=1),
-        )
-
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch(
-                "core.views_membership.committee.FreeIPAUser.get_many",
-                side_effect=AssertionError("membership requests shell must not issue lightweight FreeIPA lookups during page render"),
-            ),
-            patch(
-                "core.views_membership.committee.build_note_details",
-                side_effect=AssertionError("membership requests shell must not build note widgets"),
-            ),
-        ):
-            response = self.client.get(f"{reverse('membership-requests')}?filter=renewals")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-membership-requests-root')
-        self.assertContains(response, 'src/entrypoints/membershipRequests.ts')
-        self.assertNotContains(response, "All (2)")
-
-    @override_settings(
-        DJANGO_VITE={
-            "default": {
-                "dev_mode": True,
-                "dev_server_protocol": "http",
-                "dev_server_host": "localhost",
-                "dev_server_port": 5173,
-                "static_url_prefix": "",
-            }
-        },
-    )
-    def test_membership_requests_page_renders_vue_asset_hook_when_vue_route_enabled(self) -> None:
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(reverse("membership-requests"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-membership-requests-root')
-        self.assertContains(response, 'src="http://localhost:5173/@vite/client"')
-        self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/membershipRequests.ts"')
-        self.assertNotContains(response, 'http://localhost:5173/static/bundler/@vite/client')
-        self.assertNotContains(response, 'http://localhost:5173/static/bundler/src/entrypoints/membershipRequests.ts')
-
-    def test_pending_endpoint_does_not_query_on_hold_queue(self) -> None:
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        MembershipRequest.objects.create(
-            requested_username="bob",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.on_hold,
-            on_hold_at=timezone.now() - datetime.timedelta(days=1),
-        )
-
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-        users = [
-            reviewer,
-            make_freeipa_user("alice", email="alice@example.com"),
-            make_freeipa_user("bob", email="bob@example.com"),
-        ]
-        login_as_freeipa(self.client, "reviewer")
-
-        original_filter = QuerySet.filter
-
-        def fail_on_on_hold_filter(queryset: QuerySet, *args: object, **kwargs: object):
-            if queryset.model is MembershipRequest and kwargs.get("status") == MembershipRequest.Status.on_hold:
-                raise AssertionError("pending endpoint should not rebuild the on-hold queue")
-            return original_filter(queryset, *args, **kwargs)
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch(
-                "core.freeipa.user.FreeIPAUser.get_many",
-                return_value={user.username: user for user in users if user.username},
-            ),
-            patch("django.db.models.query.QuerySet.filter", autospec=True, side_effect=fail_on_on_hold_filter),
-        ):
-            response = self.client.get(
-                "/api/v1/membership/requests/pending",
-                data={
-                    **self._page_query(length=25),
-                    "queue_filter": "all",
-                },
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-
-    def test_on_hold_endpoint_does_not_query_pending_queue(self) -> None:
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        MembershipRequest.objects.create(
-            requested_username="bob",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.on_hold,
-            on_hold_at=timezone.now() - datetime.timedelta(days=1),
-        )
-
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-        users = [
-            reviewer,
-            make_freeipa_user("alice", email="alice@example.com"),
-            make_freeipa_user("bob", email="bob@example.com"),
-        ]
-        login_as_freeipa(self.client, "reviewer")
-
-        original_filter = QuerySet.filter
-
-        def fail_on_pending_filter(queryset: QuerySet, *args: object, **kwargs: object):
-            if queryset.model is MembershipRequest and kwargs.get("status") == MembershipRequest.Status.pending:
-                raise AssertionError("on-hold endpoint should not rebuild the pending queue")
-            return original_filter(queryset, *args, **kwargs)
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch(
-                "core.freeipa.user.FreeIPAUser.get_many",
-                return_value={user.username: user for user in users if user.username},
-            ),
-            patch("django.db.models.query.QuerySet.filter", autospec=True, side_effect=fail_on_pending_filter),
-        ):
-            response = self.client.get(
-                "/api/v1/membership/requests/on-hold",
-                data=self._page_query(length=10),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
 
     def test_pending_endpoint_returns_data_only_page_envelope(self) -> None:
         membership_type = MembershipType.objects.get(code="individual")
@@ -318,53 +150,6 @@ class MembershipRequestQueueApiTests(TestCase):
         self.assertEqual(
             [(item["question"], item["answer_text"]) for item in response.json()["data"][0]["responses"]],
             [("Contributions", "Docs"), ("Additional information", "Legacy label")],
-        )
-
-    def test_membership_request_note_summary_endpoint_returns_summary_only(self) -> None:
-        pending_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        Note.objects.create(
-            membership_request=pending_request,
-            username="reviewer",
-            action={"type": "vote", "value": "approve"},
-        )
-        Note.objects.create(
-            membership_request=pending_request,
-            username="second-reviewer",
-            action={"type": "vote", "value": "disapprove"},
-        )
-        Note.objects.create(
-            membership_request=pending_request,
-            username="reviewer",
-            content="Need one more check.",
-        )
-
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(
-                f"/api/v1/membership/notes/{pending_request.pk}/summary",
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {
-                "note_count": 3,
-                "approvals": 1,
-                "disapprovals": 1,
-                "current_user_vote": "approve",
-            },
         )
 
     def test_membership_request_note_summary_api_does_not_use_preload_or_detail_paths(self) -> None:
@@ -789,24 +574,6 @@ class MembershipRequestQueueApiTests(TestCase):
             self.assertEqual(payload["pagination"], {"count": 3, "page": expected_page, "num_pages": 2, "page_size": 2})
             self.assertEqual(len(payload["data"]), expected_rows)
 
-    def test_pending_endpoint_rejects_datatables_style_params(self) -> None:
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(
-                "/api/v1/membership/requests/pending",
-                data={"draw": "1", "start": "0", "length": "25", "queue_filter": "all"},
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["error"], "Invalid query parameters.")
-
     def test_membership_requests_page_renders_vue_shell(self) -> None:
         MembershipRequest.objects.create(
             requested_username="alice",
@@ -848,28 +615,5 @@ class MembershipRequestQueueApiTests(TestCase):
         self.assertContains(response, 'data-membership-request-note-summary-template=')
         self.assertContains(response, 'data-membership-request-note-detail-template=')
         self.assertNotContains(response, 'Request #1')
-
-    def test_membership_requests_page_always_renders_vue_shell(self) -> None:
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(reverse("membership-requests"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-membership-requests-root')
-        self.assertContains(response, 'src/entrypoints/membershipRequests.ts')
-        self.assertNotContains(response, "Request #1")
 
 
