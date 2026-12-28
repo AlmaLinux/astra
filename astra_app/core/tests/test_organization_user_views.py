@@ -185,6 +185,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertEqual(detail_resp.status_code, 200)
         self.assertContains(detail_resp, "AlmaLinux")
         self.assertContains(detail_resp, reverse("organizations"))
+        self.assertNotContains(detail_resp, "data-organization-detail-membership-notes")
         self.assertEqual(detail_api_resp.status_code, 200)
         membership = detail_api_resp.json()["organization"]["memberships"][0]
         self.assertEqual(membership["membership_type"]["code"], "silver")
@@ -355,6 +356,7 @@ class OrganizationUserViewsTests(TestCase):
                 detail_response,
                 f'data-organization-detail-api-url="{reverse("api-organization-detail-page", args=[organization.pk])}"',
             )
+            self.assertNotContains(detail_response, "Compose claim invitation email")
             self.assertEqual(detail_api_response.status_code, 200)
             self.assertEqual(detail_api_response.json()["organization"]["status"], Organization.Status.unclaimed)
 
@@ -2476,8 +2478,10 @@ class OrganizationUserViewsTests(TestCase):
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
             resp = self.client.get(reverse("organization-detail", args=[org.pk]))
+            api_resp = self.client.get(reverse("api-organization-detail-page", args=[org.pk]))
 
         self.assertEqual(resp.status_code, 404)
+        self.assertEqual(api_resp.status_code, 404)
 
     def test_deleting_organization_ignores_open_membership_requests_and_keeps_audit_logs(self) -> None:
         from core.models import MembershipLog, MembershipRequest, MembershipType, Organization
