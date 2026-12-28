@@ -7,12 +7,20 @@ import requests
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from python_freeipa import exceptions
 
-from core.models import Election, Membership, MembershipLog, MembershipType, Organization, VotingCredential
+from core.models import (
+    Election,
+    Membership,
+    MembershipLog,
+    MembershipType,
+    Organization,
+    RateLimitCounter,
+    VotingCredential,
+)
 from core.tests.utils_test_data import ensure_core_categories, request_with_session
 from core.views_settings.account_deletion import (
     settings_account_deletion_cancel_api,
@@ -515,6 +523,8 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         reauth.assert_not_called()
         self.assertFalse(AccountDeletionRequest.objects.filter(username="alice").exists())
 
+    # The password-guess budgets would trip first and hide the per-action limit.
+    @override_settings(AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=50, AUTH_RATE_LIMIT_LOGIN_LIMIT=50)
     def test_password_guessing_through_the_destructive_actions_is_cut_off(self) -> None:
         self._create_active_individual_membership()
         fields = {"reason_category": "privacy", "reason_text": "", "current_password": "guess"}
@@ -546,6 +556,8 @@ class SelfServiceMembershipPrivacyTests(TestCase):
                 ) as reauth,
             ):
                 cache.clear()
+                # Each action starts with fresh password-guess counters.
+                RateLimitCounter.objects.all().delete()
                 statuses = [call().status_code for _ in range(limit + 1)]
 
                 self.assertEqual(statuses, [400] * limit + [429])
