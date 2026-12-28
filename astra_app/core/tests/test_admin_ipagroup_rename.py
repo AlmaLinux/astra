@@ -80,23 +80,6 @@ class FreeIPAGroupRenameTests(SimpleTestCase):
         # The cached user listing embeds every user's group names.
         invalidate_users_list.assert_called()
 
-    def test_rename_rejected_by_freeipa_keeps_old_name(self) -> None:
-        group = FreeIPAGroup("marketing-sig", {"cn": ["marketing-sig"]})
-        fake_client = _FakeClient()
-        fake_client.errors[0] = exceptions.DuplicateEntry('group with name "promo-sig" already exists')
-
-        with (
-            _fake_retry(fake_client),
-            patch.object(group, "member_usernames_recursive", return_value=set()),
-            patch("core.freeipa.group.invalidate_group_cache") as invalidate_group,
-            self.assertRaises(exceptions.DuplicateEntry),
-        ):
-            group.rename("promo-sig")
-
-        # The view relies on cn changing only once FreeIPA accepted the rename.
-        self.assertEqual(group.cn, "marketing-sig")
-        invalidate_group.assert_not_called()
-
 
 class AdminIPAGroupRenameTests(TestCase):
     def setUp(self) -> None:

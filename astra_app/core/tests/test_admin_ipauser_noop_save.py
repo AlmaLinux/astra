@@ -59,8 +59,8 @@ class AdminIPAUserNoOpSaveTests(TestCase):
                 follow=False,
             )
 
-        # Desired behavior: do not crash the admin on a no-op update.
-        self.assertEqual(resp.status_code, 302)
+        # A failed save also redirects, but back to the change form with an error.
+        self.assertRedirects(resp, reverse("admin:core_ipauser_changelist"), fetch_redirect_response=False)
 
     def test_admin_user_change_rejects_blank_email_and_names(self) -> None:
         """FreeIPAUser.save() skips blank values, so a blank field must be a form error, not a silent no-op."""

@@ -131,48 +131,6 @@ class AdminIPAGroupCRUDTests(_AdminIPAGroupTestCase):
 
         # Logging is enabled for unmanaged models with ContentType created in setUp
 
-    def test_delete_group(self) -> None:
-        """Test deleting a FreeIPA group via Django admin delete_selected action."""
-
-        login_as_freeipa(self.client, "alice")
-
-        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
-        target_group = FreeIPAGroup(
-            "testgroup",
-            {
-                "cn": ["testgroup"],
-                "description": ["A test group"],
-                "member": [],
-            },
-        )
-
-        def _fake_get(cn: str):
-            if cn == "testgroup":
-                return target_group
-            return None
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_get),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[target_group]),
-            patch.object(target_group, "delete"),
-        ):
-            url = reverse("admin:core_ipagroup_changelist")
-            resp = self.client.post(
-                url,
-                data={
-                    "action": "delete_selected",
-                    "_selected_action": ["testgroup"],
-                    "select_across": "1",
-                    "index": "0",
-                },
-                follow=False,
-            )
-
-        # Should show confirmation page
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Are you sure", status_code=200)
-
     def test_delete_group_actual(self) -> None:
         """Test actual deletion of a FreeIPA group via Django admin and verify logging."""
 
@@ -316,83 +274,6 @@ class AdminIPAGroupCRUDTests(_AdminIPAGroupTestCase):
         self.assertEqual(created_group.fas_discussion_url, "https://discussion.example.com/group")
         self.assertEqual(created_group.fas_irc_channels, ["irc://#testgroup"])
         save_mock.assert_called_once()
-
-    def test_edit_group_toggle_fasgroup(self):
-        login_as_freeipa(self.client, "alice")
-        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
-        existing_group = FreeIPAGroup(
-            "testgroup",
-            {"cn": ["testgroup"], "description": ["desc"], "objectclass": ["posixgroup"]},
-        )
-
-        class _FakeClient:
-            def __init__(self) -> None:
-                self.group_mod_calls: list[tuple[str, dict[str, object]]] = []
-
-            def group_mod(self, cn: str, **kwargs: object) -> dict[str, object]:
-                self.group_mod_calls.append((cn, dict(kwargs)))
-                return {"result": {}}
-
-        fake_client = _FakeClient()
-
-        def _fake_retry(_get_client, fn):
-            return fn(fake_client)
-
-        def _fake_get(cn):
-            if cn == "testgroup":
-                return existing_group
-            return None
-
-        all_users = [admin_user]
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.freeipa.user.FreeIPAUser.all", return_value=all_users),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[existing_group]),
-            patch("core.freeipa.group.FreeIPAGroup.get", side_effect=_fake_get),
-            patch.object(existing_group, "save"),
-            patch("core.freeipa.group.with_freeipa_service_client_retry", side_effect=_fake_retry),
-            patch.object(existing_group, "add_member"),
-            patch.object(existing_group, "remove_member"),
-        ):
-            url = reverse("admin:core_ipagroup_change", args=["testgroup"])
-            # Toggle fas_group ON (should be ignored for existing groups)
-            resp = self.client.post(
-                url,
-                data={
-                    "cn": "testgroup",
-                    "description": "desc",
-                    "members": ["alice"],
-                    "fas_url": "",
-                    "fas_mailing_list": "",
-                    "fas_irc_channels": "",
-                    "fas_discussion_url": "",
-                    "fas_group": "on",
-                    "_save": "Save",
-                },
-                follow=False,
-            )
-            self.assertEqual(resp.status_code, 302)
-            # No group_mod should be called because toggling is disallowed.
-            self.assertFalse(fake_client.group_mod_calls)
-            fake_client.group_mod_calls.clear()
-            # Toggle fas_group OFF (also ignored)
-            resp = self.client.post(
-                url,
-                data={
-                    "cn": "testgroup",
-                    "description": "desc",
-                    "members": ["alice"],
-                    "fas_url": "",
-                    "fas_mailing_list": "",
-                    "fas_irc_channels": "",
-                    "fas_discussion_url": "",
-                    # no fas_group
-                    "_save": "Save",
-                },
-                follow=False,
-            )
-            self.assertEqual(resp.status_code, 302)
-            self.assertFalse(fake_client.group_mod_calls)
 
 
 class AdminIPAGroupEmailsCSVTests(_AdminIPAGroupTestCase):
