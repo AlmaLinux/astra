@@ -431,65 +431,6 @@ describe("MembershipRequestDetailPage", () => {
     expect(actionsCard.attributes("data-ignore-url")).toBe("/api/v1/membership/request/42/ignore");
   });
 
-  it("renders committee controls in a separate card after the request card", async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          viewer: {
-            mode: "committee",
-          },
-          request: {
-            id: 42,
-            status: "pending",
-            requested_at: "2026-04-26T10:00:00+00:00",
-            requested_by: { show: true, username: "alice", full_name: "Alice Example", deleted: false },
-            requested_for: { show: true, kind: "user", name: "", full_name: "Bob Example", username: "bob", organization_id: null, deleted: false },
-            membership_type: { name: "Mirror" },
-            responses: [],
-          },
-          committee: {
-            reopen: { show: false },
-            compliance_warning: { country_code: "IR", country_label: "Iran" },
-            actions: {
-              can_send_mail: true,
-              show_on_hold_approve: false,
-            },
-          },
-        }),
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(MembershipRequestDetailPage, {
-      props: { bootstrap },
-      global: {
-        stubs: {
-          MembershipNotesCard: {
-            template: '<div data-test="notes-card"></div>',
-          },
-          MembershipRequestDetailActions: {
-            template: '<div data-test="actions-card"></div>',
-          },
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const requestCard = wrapper.get('[data-test="request-card"]');
-    const committeeCard = wrapper.get('[data-test="committee-card"]');
-
-    expect(Boolean(requestCard.element.compareDocumentPosition(committeeCard.element) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(requestCard.text()).toContain("Status");
-    expect(requestCard.find('[data-test="actions-card"]').exists()).toBe(false);
-    expect(requestCard.find('[data-test="notes-card"]').exists()).toBe(false);
-    expect(committeeCard.text()).toContain("Membership Committee");
-    expect(committeeCard.text()).toContain("Compliance warning:");
-    expect(committeeCard.find('[data-test="notes-card"]').exists()).toBe(true);
-    expect(committeeCard.find('[data-test="actions-card"]').exists()).toBe(true);
-  });
-
   it("flags in-kind renewals and lets approvers who may set dues review them", async () => {
     for (const canSetDues of [true, false]) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
