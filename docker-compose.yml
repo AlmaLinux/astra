@@ -2,6 +2,9 @@ services:
   db:
     image: postgres:18
     restart: always
+    # As PID 1, Postgres adopts orphaned `podman exec` processes and takes one killed by a signal
+    # (`psql | head`) for a crash of its own, restarting for everyone. An init reaps them instead.
+    init: true
     environment:
       - POSTGRES_DB=almalinux_members
       - POSTGRES_USER=postgres
