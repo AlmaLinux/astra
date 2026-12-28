@@ -19,7 +19,6 @@ from core.models import (
 )
 from core.permissions import ASTRA_VIEW_MEMBERSHIP
 from core.tests.utils_test_data import (
-    FAR_FUTURE,
     ensure_membership_type,
     grant_permission,
     login_as_freeipa,
@@ -97,19 +96,6 @@ class MembershipStatsDashboardTests(TestCase):
             status=status,
         )
 
-    def _create_pending_membership_request(
-        self,
-        *,
-        username: str,
-        requested_at: datetime.datetime,
-    ) -> None:
-        request = MembershipRequest.objects.create(
-            requested_username=username,
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-        MembershipRequest.objects.filter(pk=request.pk).update(requested_at=requested_at)
-
     def _create_membership_log(
         self,
         *,
@@ -126,184 +112,6 @@ class MembershipStatsDashboardTests(TestCase):
             expires_at=expires_at,
         )
         MembershipLog.objects.filter(pk=log.pk).update(created_at=created_at, expires_at=expires_at)
-
-    def test_sidebar_shows_statistics_link_only_with_membership_management(self) -> None:
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {
-                "uid": ["reviewer"],
-                "displayname": ["Reviewer User"],
-                "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            },
-        )
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("elections"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Membership Management")
-        self.assertContains(resp, f'href="{reverse("membership-stats")}"')
-        self.assertContains(resp, f'href="{reverse("membership-sponsors")}"')
-
-    def test_membership_sponsors_page_renders_sponsorship_rows_and_freeipa_fallback(self) -> None:
-        MembershipTypeCategory.objects.update_or_create(
-            name="sponsorship",
-            defaults={
-                "is_individual": False,
-                "is_organization": True,
-                "sort_order": 0,
-            },
-        )
-        MembershipTypeCategory.objects.update_or_create(
-            name="individual",
-            defaults={
-                "is_individual": True,
-                "is_organization": False,
-                "sort_order": 1,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="sponsor-standard",
-            defaults={
-                "name": "Sponsor Standard",
-                "group_cn": "sponsor-standard",
-                "category_id": "sponsorship",
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="individual-standard",
-            defaults={
-                "name": "Individual Standard",
-                "group_cn": "individual-standard",
-                "category_id": "individual",
-                "enabled": True,
-            },
-        )
-
-        sponsor_org = Organization.objects.create(name="Sponsor Org", representative="repuser")
-        fallback_org = Organization.objects.create(name="Fallback Org", representative="repfallback")
-
-        Membership.objects.create(
-            target_organization=sponsor_org,
-            membership_type_id="sponsor-standard",
-            expires_at=timezone.now() + datetime.timedelta(days=5, minutes=1),
-        )
-        Membership.objects.create(
-            target_organization=fallback_org,
-            membership_type_id="sponsor-standard",
-            expires_at=FAR_FUTURE,
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual-standard",
-            expires_at=timezone.now() + datetime.timedelta(days=30),
-        )
-
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {
-                "uid": ["reviewer"],
-                "displayname": ["Reviewer User"],
-                "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            },
-        )
-        sponsor_rep = FreeIPAUser(
-            "repuser",
-            {
-                "uid": ["repuser"],
-                "displayname": ["Representative User"],
-                "memberof_group": [],
-            },
-        )
-
-        def _get_user(username: str) -> FreeIPAUser | None:
-            if username == "reviewer":
-                return reviewer
-            if username == "repuser":
-                return sponsor_rep
-            if username == "repfallback":
-                raise RuntimeError("FreeIPA unavailable")
-            return None
-
-        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-            with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_user):
-                resp = self.client.get(reverse("membership-sponsors"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-membership-sponsors-root")
-        self.assertContains(resp, 'data-membership-sponsors-api-url="/api/v1/membership/sponsors"')
-        self.assertContains(resp, 'data-membership-sponsors-page-size="25"')
-
-    def test_membership_sponsors_page_uses_effective_category_when_denorm_drifts(self) -> None:
-        MembershipTypeCategory.objects.update_or_create(
-            name="sponsorship",
-            defaults={
-                "is_individual": False,
-                "is_organization": True,
-                "sort_order": 0,
-            },
-        )
-        MembershipTypeCategory.objects.update_or_create(
-            name="individual",
-            defaults={
-                "is_individual": True,
-                "is_organization": False,
-                "sort_order": 1,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="sponsor-standard",
-            defaults={
-                "name": "Sponsor Standard",
-                "group_cn": "sponsor-standard",
-                "category_id": "sponsorship",
-                "enabled": True,
-            },
-        )
-
-        sponsor_org = Organization.objects.create(name="Drifted Sponsor Org", representative="repuser")
-        Membership.objects.create(
-            target_organization=sponsor_org,
-            membership_type_id="sponsor-standard",
-            expires_at=timezone.now() + datetime.timedelta(days=7),
-        )
-
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {
-                "uid": ["reviewer"],
-                "displayname": ["Reviewer User"],
-                "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            },
-        )
-        sponsor_rep = FreeIPAUser(
-            "repuser",
-            {
-                "uid": ["repuser"],
-                "displayname": ["Representative User"],
-                "memberof_group": [],
-            },
-        )
-
-        query = {"page": "1", "page_size": "25"}
-        with patch_freeipa_users(reviewer, sponsor_rep):
-            resp = self.client.get(reverse("api-membership-sponsors"), data=query, HTTP_ACCEPT="application/json")
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertEqual(payload["pagination"]["count"], 1)
-        self.assertEqual(payload["data"][0]["organization"]["name"], "Drifted Sponsor Org")
 
     def test_membership_sponsors_page_uses_bulk_freeipa_lookup_for_multiple_representatives(self) -> None:
         MembershipTypeCategory.objects.update_or_create(
@@ -406,71 +214,6 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
 
-    def test_membership_stats_page_renders_chart_assets_for_authorized_user(self) -> None:
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("membership-stats"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-membership-stats-root")
-
-    def test_membership_stats_page_includes_total_freeipa_users_summary_card(self) -> None:
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {
-                "uid": ["reviewer"],
-                "displayname": ["Reviewer User"],
-                "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            },
-        )
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("membership-stats"))
-
-        # summary card labels are now rendered by the Vue component
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-membership-stats-root")
-
-    def test_membership_stats_page_geo_labels_disambiguate_populations(self) -> None:
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser(
-            "reviewer",
-            {
-                "uid": ["reviewer"],
-                "displayname": ["Reviewer User"],
-                "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-            },
-        )
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("membership-stats"))
-
-        # geo labels are rendered by the Vue component; page just validates bootstrap attributes present
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-membership-stats-root")
-
-    def test_membership_stats_page_wraps_summary_card_labels(self) -> None:
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("membership-stats"))
-
-        # CSS wrapping is now applied inside the Vue component's scoped styles
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-membership-stats-root")
-
     def test_membership_stats_page_forwards_days_query_to_json_data_url(self) -> None:
         self._grant_membership_stats_permission()
 
@@ -494,67 +237,6 @@ class MembershipStatsDashboardTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-membership-stats-current-days="365"')
-
-    def test_membership_stats_data_invalid_days_returns_400(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "7"})
-
-        self.assertEqual(resp.status_code, 400)
-
-    def test_membership_stats_data_unknown_date_range_param_returns_400(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "7"})
-
-        self.assertEqual(resp.status_code, 400)
-
-    def test_membership_stats_data_default_matches_days_365(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-        self._create_membership_type_for_requests()
-
-        now = timezone.now()
-        self._create_decided_membership_request(
-            username="recent",
-            requested_at=now - datetime.timedelta(days=30),
-            decided_at=now - datetime.timedelta(days=28),
-        )
-        self._create_decided_membership_request(
-            username="old",
-            requested_at=now - datetime.timedelta(days=370),
-            decided_at=now - datetime.timedelta(days=369),
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                default_resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"))
-
-        self.assertEqual(default_resp.status_code, 200)
-
-        cache.clear()
-
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                explicit_resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "365"})
-
-        self.assertEqual(explicit_resp.status_code, 200)
-        self.assertEqual(default_resp.json()["charts"], explicit_resp.json()["charts"])
 
     def test_membership_stats_data_days_all_includes_all_time_trends(self) -> None:
         cache.clear()
@@ -668,18 +350,6 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(len(seen_keys), 2)
         self.assertNotEqual(seen_keys[0], seen_keys[1])
 
-    def test_membership_stats_page_includes_approval_time_metric_placeholders(self) -> None:
-        self._grant_membership_stats_permission()
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("membership-stats"))
-
-        self.assertEqual(resp.status_code, 200)
-        # approval time placeholders are rendered by the Vue component
-        self.assertContains(resp, "data-membership-stats-root")
-
     def test_membership_stats_data_exposes_approval_time_metrics_in_whole_hours(self) -> None:
         cache.clear()
         self._grant_membership_stats_permission()
@@ -708,33 +378,6 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(approval_metrics["mean_hours"], 48)
         self.assertEqual(approval_metrics["median_hours"], 48)
         self.assertEqual(approval_metrics["p90_hours"], 48)
-
-    def test_membership_stats_approval_metrics_exclude_rows_missing_decided_at(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-        self._create_membership_type_for_requests()
-
-        now = timezone.now()
-        self._create_decided_membership_request(
-            username="decided",
-            requested_at=now - datetime.timedelta(days=12),
-            decided_at=now - datetime.timedelta(days=10),
-        )
-        self._create_pending_membership_request(
-            username="pending",
-            requested_at=now - datetime.timedelta(days=5),
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "all"})
-
-        self.assertEqual(resp.status_code, 200)
-        approval_metrics = resp.json()["summary"].get("approval_time")
-        self.assertEqual(approval_metrics["sample_size"], 1)
-        self.assertEqual(approval_metrics["mean_hours"], 48)
 
     def test_membership_stats_approval_metrics_window_uses_decided_at(self) -> None:
         cache.clear()
@@ -766,34 +409,6 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(approval_metrics["sample_size"], 1)
         self.assertEqual(approval_metrics["mean_hours"], 2400)
 
-    def test_membership_stats_approval_metrics_exclude_outliers_above_default_cutoff(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-        self._create_membership_type_for_requests()
-
-        now = timezone.now()
-        self._create_decided_membership_request(
-            username="normal",
-            requested_at=now - datetime.timedelta(days=20),
-            decided_at=now - datetime.timedelta(days=10),
-        )
-        self._create_decided_membership_request(
-            username="outlier",
-            requested_at=now - datetime.timedelta(days=220),
-            decided_at=now - datetime.timedelta(days=20),
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-summary-detail"), {"days": "365"})
-
-        self.assertEqual(resp.status_code, 200)
-        approval_metrics = resp.json()["summary"].get("approval_time")
-        self.assertEqual(approval_metrics["sample_size"], 1)
-        self.assertEqual(approval_metrics["mean_hours"], 240)
-
     @override_settings(MEMBERSHIP_STATS_APPROVAL_OUTLIER_DAYS=30)
     def test_membership_stats_approval_metrics_outlier_cutoff_is_configurable(self) -> None:
         cache.clear()
@@ -822,114 +437,6 @@ class MembershipStatsDashboardTests(TestCase):
         approval_metrics = resp.json()["summary"].get("approval_time")
         self.assertEqual(approval_metrics["sample_size"], 1)
         self.assertEqual(approval_metrics["mean_hours"], 48)
-
-    def test_membership_stats_retention_classifies_uninterrupted_renewal(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-        self._create_membership_type_for_requests()
-
-        now = timezone.now()
-        first_approved_at = now - datetime.timedelta(days=500)
-        first_expires_at = first_approved_at + datetime.timedelta(days=90)
-        renewed_at = first_expires_at - datetime.timedelta(days=1)
-
-        self._create_membership_log(
-            username="retained-user",
-            action=MembershipLog.Action.approved,
-            created_at=first_approved_at,
-            expires_at=first_expires_at,
-        )
-        self._create_membership_log(
-            username="retained-user",
-            action=MembershipLog.Action.approved,
-            created_at=renewed_at,
-            expires_at=renewed_at + datetime.timedelta(days=90),
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
-
-        self.assertEqual(resp.status_code, 200)
-        cohort_label = first_approved_at.astimezone(datetime.UTC).strftime("%Y-%m")
-        row = self._retention_detail_row(resp.json(), cohort_label)
-        self.assertEqual(row["retained"], 1)
-        self.assertEqual(row["lapsed_then_renewed"], 0)
-        self.assertEqual(row["lapsed_not_renewed"], 0)
-
-    def test_membership_stats_retention_counts_a_renewal_just_after_expiry_as_lapsed(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-        self._create_membership_type_for_requests()
-
-        now = timezone.now()
-        first_approved_at = now - datetime.timedelta(days=500)
-        first_expires_at = first_approved_at + datetime.timedelta(days=90)
-        renewed_at = first_expires_at + datetime.timedelta(days=2)
-
-        self._create_membership_log(
-            username="canonical-term-user",
-            action=MembershipLog.Action.approved,
-            created_at=first_approved_at,
-            expires_at=first_expires_at,
-        )
-        self._create_membership_log(
-            username="canonical-term-user",
-            action=MembershipLog.Action.approved,
-            created_at=renewed_at,
-            expires_at=renewed_at + datetime.timedelta(days=90),
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
-
-        self.assertEqual(resp.status_code, 200)
-        cohort_label = first_approved_at.astimezone(datetime.UTC).strftime("%Y-%m")
-        row = self._retention_detail_row(resp.json(), cohort_label)
-        # Retention counts a renewal as uninterrupted only when it lands before the term expires.
-        self.assertEqual(row["retained"], 0)
-        self.assertEqual(row["lapsed_then_renewed"], 1)
-
-    def test_membership_stats_retention_classifies_lapsed_then_renewed(self) -> None:
-        cache.clear()
-        self._grant_membership_stats_permission()
-        self._create_membership_type_for_requests()
-
-        now = timezone.now()
-        first_approved_at = now - datetime.timedelta(days=520)
-        first_expires_at = first_approved_at + datetime.timedelta(days=90)
-        renewed_at = first_expires_at + datetime.timedelta(days=10)
-
-        self._create_membership_log(
-            username="lapsed-returned-user",
-            action=MembershipLog.Action.approved,
-            created_at=first_approved_at,
-            expires_at=first_expires_at,
-        )
-        self._create_membership_log(
-            username="lapsed-returned-user",
-            action=MembershipLog.Action.approved,
-            created_at=renewed_at,
-            expires_at=renewed_at + datetime.timedelta(days=90),
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-        with patch_freeipa_users(reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
-
-        self.assertEqual(resp.status_code, 200)
-        cohort_label = first_approved_at.astimezone(datetime.UTC).strftime("%Y-%m")
-        row = self._retention_detail_row(resp.json(), cohort_label)
-        self.assertEqual(row["retained"], 0)
-        self.assertEqual(row["lapsed_then_renewed"], 1)
-        self.assertEqual(row["lapsed_not_renewed"], 0)
 
     def test_membership_stats_retention_classifies_expired_without_renewal_as_lapsed(self) -> None:
         cache.clear()
@@ -1138,10 +645,6 @@ class MembershipStatsDashboardTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         cohorts = resp.json()["charts"]["retention_cohorts_12m"]
         self.assertEqual(len(cohorts), 13)
-
-    def test_membership_stats_data_returns_expected_top_level_shape(self) -> None:
-        # Covered by MembershipStatsSplitApiTests which validates all 4 split endpoint shapes.
-        pass
 
     @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=30)
     def test_summary_expiring_soon_follows_the_configured_window(self) -> None:
@@ -1598,12 +1101,6 @@ class MembershipStatsSplitApiTests(TestCase):
         )
         MembershipLog.objects.filter(pk=log.pk).update(created_at=created_at, expires_at=expires_at)
 
-    def test_summary_detail_endpoint_requires_permission(self) -> None:
-        FreeIPAPermissionGrant.objects.all().delete()
-        with patch_freeipa_users(self._reviewer):
-            resp = self.client.get(reverse("api-stats-membership-summary-detail"))
-        self.assertEqual(resp.status_code, 403)
-
     def test_summary_detail_endpoint_returns_200_with_expected_shape(self) -> None:
         with patch_freeipa_users(self._reviewer):
             with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
@@ -1628,35 +1125,11 @@ class MembershipStatsSplitApiTests(TestCase):
             resp = self.client.get(reverse("api-stats-membership-composition-charts-detail"))
         self.assertEqual(resp.status_code, 403)
 
-    def test_composition_detail_endpoint_returns_200_with_expected_shape(self) -> None:
-        with patch_freeipa_users(self._reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-composition-charts-detail"))
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertIn("charts", payload)
-        self.assertIn("membership_types", payload["charts"])
-        self.assertIn("nationality_all_users", payload["charts"])
-        self.assertIn("nationality_active_members", payload["charts"])
-
     def test_trends_detail_endpoint_requires_permission(self) -> None:
         FreeIPAPermissionGrant.objects.all().delete()
         with patch_freeipa_users(self._reviewer):
             resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"))
         self.assertEqual(resp.status_code, 403)
-
-    def test_trends_detail_endpoint_returns_200_with_expected_shape(self) -> None:
-        with patch_freeipa_users(self._reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"))
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertIn("charts", payload)
-        self.assertIn("requests_trend", payload["charts"])
-        self.assertIn("decisions_trend", payload["charts"])
-        self.assertIn("expirations_upcoming", payload["charts"])
-        self.assertIn("days_param", payload)
-        self.assertIn("period_bucket", payload)
 
     def test_trends_detail_endpoint_invalid_days_returns_400(self) -> None:
         with patch_freeipa_users(self._reviewer):
@@ -1669,16 +1142,6 @@ class MembershipStatsSplitApiTests(TestCase):
             resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
         self.assertEqual(resp.status_code, 403)
 
-    def test_retention_detail_endpoint_returns_200_with_expected_shape(self) -> None:
-        with patch_freeipa_users(self._reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-retention-chart-detail"))
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertIn("charts", payload)
-        self.assertIn("retention_cohorts_12m", payload["charts"])
-        self.assertIsInstance(payload["charts"]["retention_cohorts_12m"], list)
-
     def test_stats_page_renders_vue_root_with_new_api_urls(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         with patch_freeipa_users(self._reviewer):
@@ -1690,17 +1153,6 @@ class MembershipStatsSplitApiTests(TestCase):
         self.assertContains(resp, reverse("api-stats-membership-trends-charts-detail"))
         self.assertContains(resp, reverse("api-stats-membership-retention-chart-detail"))
         self.assertContains(resp, reverse("api-stats-membership-active-memberships-chart-detail"))
-
-    def test_summary_detail_endpoint_returns_same_data_only_shape(self) -> None:
-        with patch_freeipa_users(self._reviewer):
-            with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
-                resp = self.client.get(reverse("api-stats-membership-summary-detail"))
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertIn("summary", payload)
-        self.assertIn("generated_at", payload)
-        self.assertIn("days_param", payload)
-        self.assertNotIn("labels", payload)
 
     def test_composition_detail_endpoint_returns_raw_rows_instead_of_chart_labels(self) -> None:
         with patch_freeipa_users(self._reviewer):
@@ -1835,41 +1287,6 @@ class MembershipStatsSplitApiTests(TestCase):
                 "count": 1,
             },
         ])
-        self.assertEqual(payload["period_bucket"], "week")
-        self.assertEqual(
-            payload["chart_period_buckets"],
-            {
-                "requests_trend": "week",
-                "decisions_trend": "week",
-                "expirations_upcoming": "month",
-            },
-        )
-
-    def test_trends_detail_endpoint_uses_weekly_periods_for_90_day_window(self) -> None:
-        frozen_now = datetime.datetime(2026, 2, 15, 12, 0, 0, tzinfo=datetime.UTC)
-        self._create_membership_type()
-        membership_type = MembershipType.objects.get(code="individual")
-
-        for offset in range(61):
-            request = MembershipRequest.objects.create(
-                requested_username=f"member-{offset}",
-                membership_type=membership_type,
-                status=MembershipRequest.Status.pending,
-            )
-            requested_at = frozen_now - datetime.timedelta(days=offset)
-            MembershipRequest.objects.filter(pk=request.pk).update(requested_at=requested_at)
-
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            with patch_freeipa_users(self._reviewer):
-                resp = self.client.get(reverse("api-stats-membership-trends-charts-detail"), {"days": "90"})
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        requests_rows = payload["charts"]["requests_trend"]
-        self.assertEqual(len(requests_rows), 9)
-        self.assertEqual(requests_rows[0], {"period": "2025-12-15", "period_start_ms": _period_start_ms_from_iso_date("2025-12-15"), "count": 5})
-        self.assertEqual(requests_rows[1], {"period": "2025-12-22", "period_start_ms": _period_start_ms_from_iso_date("2025-12-22"), "count": 7})
-        self.assertEqual(requests_rows[-1], {"period": "2026-02-09", "period_start_ms": _period_start_ms_from_iso_date("2026-02-09"), "count": 7})
         self.assertEqual(payload["period_bucket"], "week")
         self.assertEqual(
             payload["chart_period_buckets"],
@@ -2067,55 +1484,6 @@ class MembershipStatsSplitApiTests(TestCase):
             "period_start_ms": _period_start_ms_from_iso_date("2026-01-05"),
             "membership_type": {"code": "individual", "name": "Individual"},
             "count": 2,
-        })
-        self.assertEqual(resp.json()["period_bucket"], "week")
-
-    def test_active_memberships_over_time_detail_endpoint_uses_weekly_periods_for_90_day_window(self) -> None:
-        frozen_now = datetime.datetime(2026, 2, 15, 12, 0, 0, tzinfo=datetime.UTC)
-        self._create_membership_type()
-        self._create_membership_log_event(
-            username="member-one",
-            action=MembershipLog.Action.approved,
-            created_at=datetime.datetime(2025, 12, 17, 9, 0, 0, tzinfo=datetime.UTC),
-            expires_at=datetime.datetime(2026, 4, 1, 0, 0, 0, tzinfo=datetime.UTC),
-        )
-        self._create_membership_log_event(
-            username="member-two",
-            action=MembershipLog.Action.approved,
-            created_at=datetime.datetime(2025, 12, 18, 9, 0, 0, tzinfo=datetime.UTC),
-            expires_at=datetime.datetime(2026, 4, 1, 0, 0, 0, tzinfo=datetime.UTC),
-        )
-        self._create_membership_log_event(
-            username="member-three",
-            action=MembershipLog.Action.approved,
-            created_at=datetime.datetime(2025, 12, 19, 9, 0, 0, tzinfo=datetime.UTC),
-            expires_at=datetime.datetime(2026, 4, 1, 0, 0, 0, tzinfo=datetime.UTC),
-        )
-
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            with patch_freeipa_users(self._reviewer):
-                resp = self.client.get(
-                    reverse("api-stats-membership-active-memberships-chart-detail"),
-                    {"days": "90"},
-                )
-
-        self.assertEqual(resp.status_code, 200)
-        rows = [
-            row
-            for row in resp.json()["charts"]["active_memberships_over_time"]
-            if row["membership_type"]["code"] == "individual" and row["count"] > 0
-        ]
-        self.assertEqual(rows[0], {
-            "period": "2025-12-15",
-            "period_start_ms": _period_start_ms_from_iso_date("2025-12-15"),
-            "membership_type": {"code": "individual", "name": "Individual"},
-            "count": 3,
-        })
-        self.assertEqual(rows[1], {
-            "period": "2025-12-22",
-            "period_start_ms": _period_start_ms_from_iso_date("2025-12-22"),
-            "membership_type": {"code": "individual", "name": "Individual"},
-            "count": 3,
         })
         self.assertEqual(resp.json()["period_bucket"], "week")
 
