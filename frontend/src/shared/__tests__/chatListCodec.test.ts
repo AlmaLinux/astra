@@ -20,6 +20,10 @@ describe("chat channels", () => {
     ["matrix://example.org/#room", { scheme: "matrix", value: "#room:example.org" }],
     ["~plain", { scheme: "mattermost", value: "~plain" }],
     ["#plain", { scheme: "irc", value: "#plain" }],
+    ["irc://irc.oftc.net/infra", { scheme: "irc", value: "#infra:irc.oftc.net" }],
+    ["irc:/#legacy", { scheme: "irc", value: "#legacy" }],
+    ["irc:/legacy", { scheme: "irc", value: "#legacy" }],
+    ["matrix://[half", null],
   ])("shows %s as an editable row", (stored, row) => {
     expect(parseChatLine("channel", stored, defaults)).toEqual(row);
   });
@@ -36,6 +40,10 @@ describe("chat channels", () => {
     [{ scheme: "matrix", value: "#room:example.org" }, "matrix://example.org/#room"],
     [{ scheme: "irc", value: "ircs://irc.oftc.net/#kept" }, "ircs://irc.oftc.net/#kept"],
     [{ scheme: "irc", value: "  " }, ""],
+    [{ scheme: "matrix", value: "#room:matrix.org" }, "matrix:/#room"],
+    // Incomplete input stays as typed, so the server's validation can say what is wrong with it.
+    [{ scheme: "irc", value: "#infra:" }, "irc://#infra:"],
+    [{ scheme: "mattermost", value: "~" }, ""],
   ] as const)("stores %o as %s", (row, stored) => {
     expect(storeChatLine("channel", row, defaults)).toBe(stored);
   });
@@ -54,6 +62,8 @@ describe("chat nicknames", () => {
     ["erin:irc.oftc.net", { scheme: "irc", value: "erin:irc.oftc.net" }],
     ["frank@irc.oftc.net", { scheme: "irc", value: "frank:irc.oftc.net" }],
     ["plain", { scheme: "mattermost", value: "@plain" }],
+    ["irc:legacy", { scheme: "irc", value: "legacy" }],
+    ["irc://", null],
   ])("shows %s as an editable row", (stored, row) => {
     expect(parseChatLine("nickname", stored, defaults)).toEqual(row);
   });
@@ -69,6 +79,7 @@ describe("chat nicknames", () => {
     [{ scheme: "matrix", value: "@carol" }, "matrix:/carol"],
     [{ scheme: "matrix", value: "@carol:example.org" }, "matrix://example.org/carol"],
     [{ scheme: "matrix", value: "carol:matrix.org" }, "matrix:/carol"],
+    [{ scheme: "matrix", value: "carol:example.org" }, "matrix://example.org/carol"],
     [{ scheme: "irc", value: "" }, ""],
   ] as const)("stores %o as %s", (row, stored) => {
     expect(storeChatLine("nickname", row, defaults)).toBe(stored);

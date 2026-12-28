@@ -27,6 +27,52 @@ describe("buildChatLink", () => {
     });
   }
 
+  // What people can have in their profile or a group can have in FreeIPA is shown as text, never
+  // made into a link, unless every part of it is a valid name.
+  it.each<[ChatKind, string]>([
+    ["nickname", "   "],
+    ["channel", "   "],
+    ["nickname", "irc://"],
+    ["channel", "matrix://[half"],
+    ["nickname", "matrix://[half/alice"],
+    ["nickname", "alice:bad_server!"],
+    ["nickname", "irc://9lives"],
+    ["nickname", "matrix://not!valid"],
+    ["nickname", "mattermost://_alice"],
+    ["nickname", "mattermost://chat.almalinux.org/bad!team/alice"],
+    ["channel", "#two,channels"],
+    ["channel", "#room:bad_server!"],
+    ["channel", "matrix://#no!pe"],
+    ["channel", "mattermost://channels/-dash"],
+    ["channel", "~dev:bad_server!:team"],
+    ["channel", "~dev:chat.almalinux.org:bad!team"],
+  ])("makes no link of the %s '%s'", (kind, raw) => {
+    expect(buildChatLink(raw, { kind, config: parityCases.config })).toBeNull();
+  });
+
+  const shortForms: Array<[ChatKind, string, { href: string; display: string }]> = [
+    ["nickname", "alice:irc.oftc.net", { href: "irc://irc.oftc.net/alice,isnick", display: "alice:irc.oftc.net" }],
+    ["nickname", "alice@irc.oftc.net", { href: "irc://irc.oftc.net/alice,isnick", display: "alice:irc.oftc.net" }],
+    ["nickname", "mattermost://bob:chat.almalinux.org", { href: "https://chat.almalinux.org/almalinux/messages/@bob", display: "@bob" }],
+    ["channel", "#infra:irc.oftc.net", { href: "ircs://irc.oftc.net/#infra", display: "#infra:irc.oftc.net" }],
+    ["channel", "~dev", { href: "https://chat.almalinux.org/almalinux/channels/dev", display: "~dev" }],
+    ["channel", "~dev:chat.almalinux.org", { href: "https://chat.almalinux.org/almalinux/channels/dev", display: "~dev" }],
+    ["channel", "~dev:chat.example.org:teamx", { href: "https://chat.example.org/teamx/channels/dev", display: "~dev:chat.example.org:teamx" }],
+    ["channel", "matrix://example.org/#room", {
+      href: "https://matrix.to/#/#room:example.org?web-instance[element.io]=app.element.io",
+      display: "#room:example.org",
+    }],
+  ];
+  it.each(shortForms)("links the %s %s", (kind, raw, expected) => {
+    expect(buildChatLink(raw, { kind, config: parityCases.config })).toMatchObject(expected);
+  });
+
+  it("links Matrix names without a query when no matrix.to arguments are set", () => {
+    const config = { ...parityCases.config, matrixToArgs: "" };
+
+    expect(buildChatLink("matrix://alice", { kind: "nickname", config })?.href).toBe("https://matrix.to/#/@alice:matrix.org");
+  });
+
   // The forms chatnicknames.py stores: without a server the authority is the nick (or channel).
   const storedForms: Array<[ChatKind, string, { href: string; display: string }]> = [
     ["nickname", "irc://nick", { href: "irc://irc.libera.chat/nick,isnick", display: "nick" }],
