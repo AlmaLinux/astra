@@ -43,6 +43,7 @@ from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     make_freeipa_user,
+    patch_election_groups,
     patch_freeipa_users,
     seed_row,
 )
@@ -2029,6 +2030,53 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("mallory@example.com", response.content.decode())
+
+
+class ElectionDetailApiEdgeTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+        ensure_core_categories()
+        now = timezone.now()
+        self.election = Election.objects.create(
+            name="Edge election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=2),
+            end_datetime=now - datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.draft,
+        )
+        seed_row(Candidate, election=self.election, freeipa_username="alice", nominated_by="nominator")
+
+    def _get(self, route: str, username: str, **user_attributes: object):
+        login_as_freeipa(self.client, username)
+        with patch_freeipa_users(make_freeipa_user(username), make_freeipa_user("alice")):
+            return self.client.get(reverse(route, args=[self.election.id]), HTTP_ACCEPT="application/json")
+
+    def test_a_voter_sees_the_turnout_of_a_tallied_election_but_not_the_ballots_per_day(self) -> None:
+        AuditLogEntry.objects.create(election=self.election, event_type="ballot_submitted", payload={})
+        seed_row(ExclusionGroup, election=self.election, name="Nobody", max_elected=1)
+        Election.objects.filter(pk=self.election.pk).update(status=Election.Status.tallied)
+
+        election = self._get("api-election-detail-page", "viewer").json()["election"]
+
+        self.assertFalse(election["show_turnout_chart"])
+        self.assertEqual(election["turnout_rows"], [])
+        self.assertIsNotNone(election["turnout_stats"])
+        # A group none of the candidates belongs to constrains nothing.
+        self.assertEqual(election["exclusion_groups"], [])
+
+    def test_voter_lists_report_a_group_that_cannot_be_read(self) -> None:
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+        Election.objects.filter(pk=self.election.pk).update(eligible_group_cn="gone-group")
+
+        for route in ("api-election-detail-eligible-voters", "api-election-detail-ineligible-voters"):
+            with self.subTest(route=route), patch_election_groups():
+                response = self._get(route, "admin")
+
+                self.assertEqual(response.status_code, 400)
+                self.assertFalse(response.json()["ok"])
+                self.assertTrue(response.json()["error"])
 
 
 class ElectionLifecycleApiRefusalTests(TestCase):

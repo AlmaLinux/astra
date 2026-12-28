@@ -541,6 +541,21 @@ class ElectionAuditLogPageTests(TestCase):
             ("tally_failed", {"error": "bust", "error_type": "ElectionError"}, False),
             ("election_hidden", {"actor": "admin", "previous_status": "closed"}, False),
             ("tally_round", {"round": 1, "iteration": 1, "quota": "2.5", "retained_totals": {}}, True),
+            (
+                "election_end_extended",
+                # Older entries also carry turnout counts.
+                {
+                    "previous_end_datetime": "2026-01-01T00:00:00+00:00",
+                    "new_end_datetime": "2026-01-02T00:00:00+00:00",
+                    "participating_voter_count": 3,
+                },
+                True,
+            ),
+            (
+                "election_auto_end_deferred_quorum",
+                {"scheduled_for": "2026-01-01T00:00:00+00:00", "quorum_percent": 20, "participating_voter_count": 3},
+                False,
+            ),
         ):
             AuditLogEntry.objects.create(election=election, event_type=event_type, payload=payload, is_public=is_public)
 
@@ -565,9 +580,17 @@ class ElectionAuditLogPageTests(TestCase):
             self.assertEqual(manager_view[event_type]["payload"]["error"], "boom" if "close" in event_type else "bust")
         self.assertEqual(manager_view["tally_round"]["payload"]["quota"], "2.5")
         self.assertIn("election_hidden", manager_view)
+        extension = {"previous_end_datetime": "2026-01-01T00:00:00+00:00", "new_end_datetime": "2026-01-02T00:00:00+00:00"}
+        self.assertEqual(manager_view["election_end_extended"]["payload"], extension)
+        self.assertEqual(
+            manager_view["election_auto_end_deferred_quorum"]["payload"],
+            {"scheduled_for": "2026-01-01T00:00:00+00:00", "quorum_percent": 20},
+        )
 
         public_view = self._timeline(election, manager=False)
+        self.assertEqual(public_view["election_end_extended"]["payload"], extension)
         for private in (
+            "election_auto_end_deferred_quorum",
             "election_credentials_delivered",
             "election_auto_start_failed",
             "election_close_failed",
@@ -577,6 +600,16 @@ class ElectionAuditLogPageTests(TestCase):
             self.assertNotIn(private, public_view)
         # Only the event name goes out for the failed attempt: its error type stays out of the public log.
         self.assertEqual(public_view["rekor_attestation_failed"]["payload"], {})
+
+    def test_audit_log_apis_of_an_election_still_voting_are_404(self) -> None:
+        election = self._closed_election(status=Election.Status.open)
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+
+        with patch_freeipa_users(make_freeipa_user("admin")):
+            for route in ("api-election-audit-log", "api-election-audit-summary"):
+                with self.subTest(route=route):
+                    self.assertEqual(self.client.get(reverse(route, args=[election.id])).status_code, 404)
 
     def test_audit_log_api_says_which_attested_entries_are_recorded_in_rekor(self) -> None:
         election = self._closed_election(status=Election.Status.closed)

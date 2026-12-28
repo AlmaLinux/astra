@@ -8,6 +8,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from core.elections_eligibility import COMMITTEE_GROUP_MISSING_MESSAGE
+from core.elections_services.start import start_scheduled_election
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.models import (
@@ -15,6 +17,7 @@ from core.models import (
     Candidate,
     Election,
     ExclusionGroup,
+    MailRun,
     Membership,
     MembershipType,
     Organization,
@@ -294,6 +297,38 @@ class ElectionStartLifecycleTests(TestCase):
         election.refresh_from_db()
         self.assertEqual(election.status, Election.Status.draft)
         self.assertFalse(VotingCredential.objects.filter(election=election).exists())
+
+    def test_start_leaves_nothing_behind_when_eligibility_cannot_be_checked(self) -> None:
+        election = self._draft_election()
+        seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        for username in ("voter1", "alice", "nominator"):
+            self._member(username)
+
+        # No committee group, so nobody can be checked for disqualification.
+        with patch_election_groups(), patch_freeipa_users(ADMIN_USER):
+            response = self._start(election)
+
+        self._assert_start_blocked(response, expected=COMMITTEE_GROUP_MISSING_MESSAGE)
+        election.refresh_from_db()
+        self.assertEqual(election.status, Election.Status.draft)
+        self.assertFalse(VotingCredential.objects.filter(election=election).exists())
+        self.assertFalse(AuditLogEntry.objects.filter(election=election).exists())
+        self.assertFalse(MailRun.objects.exists())
+
+    def test_a_scheduled_start_skips_an_election_that_is_not_due_or_not_opted_in(self) -> None:
+        # The job listed it as due; the manager changed it before the locked re-read.
+        for label, changes in (
+            ("opted out", {"auto_start_enabled": False, "start_datetime": self.now - datetime.timedelta(hours=1)}),
+            ("moved later", {"auto_start_enabled": True}),
+        ):
+            with self.subTest(label):
+                election = self._draft_election(**changes)
+
+                self.assertEqual(start_scheduled_election(election_id=election.id), {"status": "skipped"})
+
+                election.refresh_from_db()
+                self.assertEqual(election.status, Election.Status.draft)
+                self.assertFalse(AuditLogEntry.objects.filter(election=election).exists())
 
     def test_start_blocks_exclusion_group_allowing_more_winners_than_seats(self) -> None:
         election = self._draft_election(number_of_seats=2)

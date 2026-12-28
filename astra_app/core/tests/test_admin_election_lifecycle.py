@@ -372,21 +372,20 @@ class AdminStartedElectionGuardTests(TestCase):
                 Election.objects.filter(pk=election.pk).delete()
 
     def test_started_election_cannot_be_deleted_from_the_admin(self) -> None:
-        election, _candidate, _group = self._started(Election.Status.closed)
+        election, candidate, group = self._started(Election.Status.closed)
         with patch_freeipa_users(self.admin_user):
             response = self.client.post(
                 reverse("admin:core_election_delete", args=[election.id]), data={"post": "yes"}
             )
             self.assertEqual(response.status_code, 403)
 
-            changelist = self.client.get(reverse("admin:core_election_changelist"))
-            self.assertNotContains(changelist, 'value="delete_selected"')
-            bulk = self.client.post(
-                reverse("admin:core_election_changelist"),
-                data={"action": "delete_selected", "_selected_action": [str(election.id)], "post": "yes"},
-            )
-        self.assertEqual(bulk.status_code, 302)
-        self.assertTrue(Election.objects.filter(pk=election.pk).exists())
+            # A bulk delete would skip the per-object check, of the election and of what it counts.
+            for row in (election, candidate, group):
+                with self.subTest(model=type(row).__name__):
+                    url = reverse(f"admin:core_{row._meta.model_name}_changelist")
+                    self.assertNotContains(self.client.get(url), 'value="delete_selected"')
+                    self.client.post(url, data={"action": "delete_selected", "_selected_action": [str(row.pk)], "post": "yes"})
+                    self.assertTrue(type(row).objects.filter(pk=row.pk).exists())
 
     def test_draft_election_can_still_be_deleted_from_the_admin(self) -> None:
         election, _candidate, _group = self._started(Election.Status.draft)
