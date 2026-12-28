@@ -149,6 +149,88 @@ describe("OrganizationsPage", () => {
     expect(wrapper.get('a[href="/organization/1/edit/"]').text()).toBe("Edit details");
   });
 
+  // Both cards hold two pages, served the way the API echoes the requested state.
+  function stubTwoPagedCards() {
+    const fetchMock = vi.fn(async (input: string) => {
+      const params = new URL(input, "http://localhost").searchParams;
+      const paged = (kind: "sponsor" | "mirror") => {
+        const page = Number(params.get(`page_${kind}`) || 1);
+        return {
+          q: params.get(`q_${kind}`) || "",
+          items: [org(page, `${kind} on page ${page}`, [kind])],
+          pagination: { count: 48, page, num_pages: 2, page_size: 24 },
+        };
+      };
+      return new Response(
+        JSON.stringify({
+          can_manage_memberships: false,
+          my_organization: null,
+          sponsor_card: paged("sponsor"),
+          mirror_card: paged("mirror"),
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("turns each card's page on its own and keeps both in the address", async () => {
+    window.history.replaceState(null, "", "/organizations/");
+    stubTwoPagedCards();
+    const wrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+    const next = () => wrapper.findAll('a.page-link[aria-label="Next"]');
+
+    await next()[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("mirror on page 2");
+    expect(wrapper.text()).toContain("sponsor on page 1");
+    expect(window.location.search).toBe("?page_mirror=2");
+
+    await next()[0]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("sponsor on page 2");
+    expect(window.location.search).toBe("?page_sponsor=2&page_mirror=2");
+  });
+
+  it("returns the mirror card to its first page when searching it", async () => {
+    window.history.replaceState(null, "", "/organizations/?page_mirror=2");
+    stubTwoPagedCards();
+    const wrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("mirror on page 2");
+
+    const input = wrapper.get('input[name="q_mirror"]');
+    await input.setValue("acme");
+    input.element.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("mirror on page 1");
+    expect(window.location.search).toBe("?q_mirror=acme");
+  });
+
+  it("reads a bookmark made before the page had two cards as the sponsor card's", async () => {
+    window.history.replaceState(null, "", "/organizations/?q=acme&page=2");
+    const fetchMock = stubTwoPagedCards();
+
+    const wrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${bootstrap.apiUrl}?q_sponsor=acme&page_sponsor=2`);
+    expect(wrapper.get<HTMLInputElement>('input[name="q_sponsor"]').element.value).toBe("acme");
+  });
+
+  it("says that organizations cannot be loaded", async () => {
+    window.history.replaceState(null, "", "/organizations/");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Server Error</html>", { status: 500 })));
+
+    const wrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Unable to load organizations right now.");
+    expect(wrapper.text()).not.toContain("My organization");
+  });
+
   it("keeps mirror card visible while sponsor search is loading", async () => {
     let fetchCall = 0;
     const fetchMock = vi.fn(async (_url: string) => {
