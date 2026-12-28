@@ -14,11 +14,8 @@ def _override_post_office_log_admin():
     This is a temporary local workaround until https://github.com/ui/django-post_office/pull/503 is merged and released.
     """
 
-    try:
-        from post_office.admin import LogAdmin as PostOfficeLogAdmin
-        from post_office.models import Log
-    except ImportError:
-        return
+    from post_office.admin import LogAdmin as PostOfficeLogAdmin
+    from post_office.models import Log
 
     class ReadOnlyAddLogAdmin(ReadOnlyModelAdmin, PostOfficeLogAdmin):
         pass
@@ -36,11 +33,8 @@ def _override_post_office_template_admin() -> None:
     the election email checks; the stock admin would skip all of them.
     """
 
-    try:
-        from post_office.admin import EmailTemplateAdmin as PostOfficeEmailTemplateAdmin
-        from post_office.models import EmailTemplate
-    except ImportError:
-        return
+    from post_office.admin import EmailTemplateAdmin as PostOfficeEmailTemplateAdmin
+    from post_office.models import EmailTemplate
 
     class ReadOnlyEmailTemplateAdmin(ReadOnlyModelAdmin, PostOfficeEmailTemplateAdmin):
         pass
@@ -60,12 +54,9 @@ def _override_post_office_email_admin() -> None:
     admin page should not 500 if SMTP disconnects.
     """
 
-    try:
-        from post_office.admin import AttachmentInline
-        from post_office.admin import EmailAdmin as PostOfficeEmailAdmin
-        from post_office.models import STATUS, Email
-    except ImportError:
-        return
+    from post_office.admin import AttachmentInline
+    from post_office.admin import EmailAdmin as PostOfficeEmailAdmin
+    from post_office.models import STATUS, Email
 
     _ELECTION_EMAIL_REDACTED = "Hidden: election emails carry voting credentials and ballot receipts."
 
@@ -90,14 +81,7 @@ def _override_post_office_email_admin() -> None:
             if obj.recipient_delivery_status is not None:
                 summary = obj.get_recipient_delivery_status_display()
 
-            recipient_count = 0
-            for value in (obj.to, obj.cc, obj.bcc):
-                if isinstance(value, str):
-                    recipient_count += len([item for item in value.split(",") if item.strip()])
-                elif value:
-                    recipient_count += len(value)
-
-            if recipient_count > 1:
+            if len(obj.to) + len(obj.cc) + len(obj.bcc) > 1:
                 return format_html(
                     "{}<div class='help text-muted small'>{}</div>",
                     summary,
@@ -175,10 +159,7 @@ def _override_post_office_email_admin() -> None:
 
             general_name, general_options = fieldsets[0]
             general_fields = list(general_options.get("fields", ()))
-            if "recipient_delivery_summary" not in general_fields:
-                insert_at = 5 if "message_id" in general_fields else 4
-                insert_at = min(insert_at, len(general_fields))
-                general_fields.insert(insert_at, "recipient_delivery_summary")
+            general_fields.insert(5 if "message_id" in general_fields else 4, "recipient_delivery_summary")
 
             updated_fieldsets = [(general_name, {**general_options, "fields": general_fields})]
             updated_fieldsets.extend(fieldsets[1:])
@@ -199,10 +180,7 @@ def _override_django_ses_admin():
     minimal DB "shadow user" in /admin/ so auditing works normally.
     """
 
-    try:
-        from django_ses.models import BlacklistedEmail, SESStat
-    except ImportError:
-        return
+    from django_ses.models import BlacklistedEmail, SESStat
 
     class SESStatAdmin(ReadOnlyModelAdmin):
         list_display = ("date", "delivery_attempts", "bounces", "complaints", "rejects")
