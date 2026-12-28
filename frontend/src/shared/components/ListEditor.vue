@@ -90,7 +90,8 @@ function removeRow(row: Row): void {
   <div>
     <table class="table table-sm align-middle mb-2">
       <tbody>
-        <tr v-for="(row, index) in rows" :key="row.key">
+        <!-- Below `sm` a chat row wraps, so the name or channel gets the full width. -->
+        <tr v-for="(row, index) in rows" :key="row.key" :class="{ 'chat-row d-flex flex-wrap d-sm-table-row': chat }">
           <td v-if="chat" style="width: 160px;">
             <select v-model="row.scheme" class="form-select form-select-sm" aria-label="Chat protocol">
               <option value="mattermost">Mattermost</option>
@@ -98,7 +99,7 @@ function removeRow(row: Row): void {
               <option value="matrix">Matrix</option>
             </select>
           </td>
-          <td>
+          <td :class="{ 'col-12 col-sm-auto order-last': chat }">
             <textarea
               v-if="inputType === 'textarea'"
               :id="index === 0 ? inputId : undefined"
@@ -122,8 +123,8 @@ function removeRow(row: Row): void {
               :aria-label="label"
             >
           </td>
-          <td style="width: 44px;" class="text-center">
-            <button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Remove" title="Remove this entry" @click="removeRow(row)">&times;</button>
+          <td style="width: 44px;" class="text-center" :class="{ 'ms-auto': chat }">
+            <button type="button" class="btn btn-sm btn-outline-secondary" :aria-label="row.value.trim() ? `Remove ${row.value.trim()}` : 'Remove empty row'" title="Remove this entry" @click="removeRow(row)">&times;</button>
           </td>
         </tr>
       </tbody>

@@ -63,10 +63,21 @@ describe("ListEditor", () => {
     await wrapper.findAll("tbody select")[1].setValue("irc");
     expect(lastEmitted(wrapper)).toBe("mattermost://alice\nirc://bob");
 
-    await wrapper.findAll('button[aria-label="Remove"]')[0].trigger("click");
+    await wrapper.findAll('button[aria-label^="Remove"]')[0].trigger("click");
     expect(rowValues(wrapper)).toEqual(["bob"]);
     expect(lastEmitted(wrapper)).toBe("irc://bob");
     wrapper.unmount();
+  });
+
+  it("names each remove button after its entry", async () => {
+    const wrapper = mount(ListEditor, {
+      props: { modelValue: "https://a.example\nhttps://b.example", label: "Website", addLabel: "Add website" },
+    });
+    const names = () => wrapper.findAll("tbody button").map((button) => button.attributes("aria-label"));
+
+    expect(names()).toEqual(["Remove https://a.example", "Remove https://b.example"]);
+    await wrapper.findAll("tbody input")[1].setValue("  ");
+    expect(names()).toEqual(["Remove https://a.example", "Remove empty row"]);
   });
 
   it("splits plain lists on newlines and, when asked, commas", async () => {
