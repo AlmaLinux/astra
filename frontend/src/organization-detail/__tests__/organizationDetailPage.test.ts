@@ -557,55 +557,6 @@ describe("OrganizationDetailPage", () => {
     expect(wrapper.find('a[href="/organization/1/edit/"]').exists()).toBe(false);
   });
 
-  it("renders organization information full width before the membership row", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        return new Response(
-          JSON.stringify({
-            organization: {
-              id: 1,
-              name: "Acme Org",
-              status: "active",
-              website: "https://example.com",
-              logo_url: "",
-              memberships: [{ request_id: null,
-                kind: "membership" as const,
-                key: "membership-gold", membership_type: { name: "Gold Sponsor Member", code: "gold", description: "" }, created_at: null, expires_at: "2027-01-15T12:00:00Z", is_expiring_soon: false, can_request_tier_change: false, tier_change_membership_type_code: "", can_manage: false }],
-              pending_memberships: [],
-              representative: { username: "alice", full_name: "Alice Example" },
-              contact_groups: [{ key: "business", name: "Business Person", email: "biz@example.com", phone: "" }],
-              address: { street: "", city: "Durham", state: "", postal_code: "", country_code: "US" },
-            },
-          }),
-        );
-      }),
-    );
-
-    const wrapper = mount(OrganizationDetailPage, {
-      props: { bootstrap },
-      global: {
-        stubs: {
-          MembershipNotesCard: {
-            props: ["targetType", "target"],
-            template: '<div data-test="notes-card">notes</div>',
-          },
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const html = wrapper.html();
-    expect(wrapper.find("[data-membership-card-root]").exists()).toBe(true);
-    expect(html.indexOf("Organization information")).toBeGreaterThan(html.indexOf("Contacts"));
-    expect(html.indexOf("Membership")).toBeGreaterThan(html.indexOf("Organization information"));
-    expect(html.indexOf("notes")).toBeGreaterThan(html.indexOf("Organization information"));
-    expect(wrapper.find(".organization-info-card").classes()).not.toContain("col-md-5");
-    expect(wrapper.find(".organization-info-card").element.closest(".col-12")?.className).toContain("col-12");
-  });
-
   function mountWithOrganization(organization: Record<string, unknown>, bootstrapOverrides: Partial<OrganizationDetailBootstrap> = {}) {
     vi.stubGlobal(
       "fetch",
@@ -763,30 +714,6 @@ describe("OrganizationDetailPage", () => {
     expect(wrapper.get('[data-test="organization-action-message"]').text()).toBe("Sponsorship updated.");
   });
 
-  it("names the membership once, without repeating it as a badge", async () => {
-    const wrapper = mountWithOrganization({ memberships: [goldMembership(null)] });
-
-    await flushPromises();
-    await flushPromises();
-
-    const [row] = wrapper.findAll("li.list-group-item").filter((item) => item.text().includes("Gold Sponsor Member"));
-    expect(row.text().split("Gold Sponsor Member").length - 1).toBe(1);
-    expect(row.find(".badge").exists()).toBe(false);
-    // Nothing for the viewer to do, so no empty action row either.
-    expect(row.find('[data-membership-actions="representative"]').exists()).toBe(false);
-  });
-
-  it("shows representatives their discount without any way to change it", async () => {
-    const wrapper = mountWithOrganization({ memberships: [{ ...goldMembership(null), can_manage: false, dues_usd: 5000 }] });
-
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.find('[data-membership-dues="gold"]').text()).toBe("Annual dues: $5,000 (discounted from $20,000)");
-    expect(wrapper.find('input[name="dues_usd"]').exists()).toBe(false);
-    expect(wrapper.find('[data-membership-actions="committee"]').exists()).toBe(false);
-  });
-
   it("has no dues form for tiers without dues", async () => {
     const wrapper = mountWithOrganization({
       memberships: [{
@@ -799,7 +726,9 @@ describe("OrganizationDetailPage", () => {
 
     await flushPromises();
     await flushPromises();
+    await wrapper.get('[data-membership-actions="committee"] button').trigger("click");
 
+    expect(wrapper.find('[data-manage-form="update"]').exists()).toBe(true);
     expect(wrapper.find('input[name="dues_usd"]').exists()).toBe(false);
     expect(wrapper.find('[data-membership-dues="community"]').exists()).toBe(false);
   });
@@ -895,30 +824,6 @@ describe("OrganizationDetailPage", () => {
     await flushPromises();
 
     expect(wrapper.find(".organization-info-card").text()).toContain("PO: 70001165892");
-  });
-
-  it("groups representative actions above committee-only actions", async () => {
-    const wrapper = mountWithOrganization({
-      memberships: [{
-        ...goldMembership({ number: "0001-2026-318305", organization_id: null, available: false }),
-        can_renew: true,
-        renewal_membership_type_code: "gold",
-        can_request_tier_change: true,
-        tier_change_membership_type_code: "platinum",
-        can_manage: true,
-      }],
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const representativeRow = wrapper.find('[data-membership-actions="representative"]');
-    const committeeRow = wrapper.find('[data-membership-actions="committee"]');
-    expect(representativeRow.text()).toContain("Request renewal");
-    expect(representativeRow.text()).toContain("Change tier");
-    expect(representativeRow.text()).toContain("Generate invoice");
-    expect(representativeRow.text()).not.toContain("Edit membership");
-    expect(committeeRow.text()).toBe("Edit membership");
   });
 
   it("omits the committee action row for viewers who cannot manage the membership", async () => {

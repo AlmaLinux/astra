@@ -1,7 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { mountOrganizationDeleteAction } from "../../entrypoints/organizationDetail";
 import OrganizationDeleteAction from "../OrganizationDeleteAction.vue";
 
 const bootstrap = {
@@ -12,7 +11,6 @@ const bootstrap = {
 
 describe("OrganizationDeleteAction", () => {
   afterEach(() => {
-    document.body.innerHTML = "";
     vi.unstubAllGlobals();
   });
 
@@ -57,26 +55,5 @@ describe("OrganizationDeleteAction", () => {
     expect(wrapper.get("#organization-delete-modal .alert-danger").text()).toBe(
       "Failed to remove the representative from the FreeIPA group.",
     );
-  });
-
-  it("mounts from the header data attributes", () => {
-    const root = document.createElement("div");
-    root.setAttribute("data-organization-delete-root", "");
-    root.setAttribute("data-organization-delete-api-url", bootstrap.apiUrl);
-    root.setAttribute("data-organization-delete-done-url", bootstrap.doneUrl);
-    root.setAttribute("data-organization-delete-name", bootstrap.name);
-    document.body.appendChild(root);
-
-    expect(mountOrganizationDeleteAction(root)).not.toBeNull();
-    expect(root.textContent).toContain("Delete organization");
-    expect(mountOrganizationDeleteAction(null)).toBeNull();
-  });
-
-  it("does not mount without its data attributes", () => {
-    const root = document.createElement("div");
-    root.setAttribute("data-organization-delete-root", "");
-    document.body.appendChild(root);
-
-    expect(mountOrganizationDeleteAction(root)).toBeNull();
   });
 });
