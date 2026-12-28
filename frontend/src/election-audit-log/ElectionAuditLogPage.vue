@@ -222,9 +222,6 @@ async function load(pushState: boolean, includeSummary = false): Promise<void> {
 }
 
 function jumpToAnchor(anchor: string): void {
-  if (!anchor) {
-    return;
-  }
   window.history.pushState(null, "", `${routeUrl()}#${encodeURIComponent(anchor)}`);
   document.getElementById(anchor)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
@@ -479,16 +476,6 @@ onBeforeUnmount(() => {
 
                       <template v-else>
                         <p v-if="auditEventBody(item)" class="mb-2">{{ auditEventBody(item) }}</p>
-                        <p v-if="item.summary_text" class="mb-2">
-                          <template v-for="(line, lineIndex) in textLines(item.summary_text)" :key="`summary-${lineIndex}`">
-                            {{ line }}<br v-if="lineIndex < textLines(item.summary_text).length - 1">
-                          </template>
-                        </p>
-                        <p v-if="item.audit_text" class="mb-2">
-                          <template v-for="(line, lineIndex) in textLines(item.audit_text)" :key="`audit-${lineIndex}`">
-                            {{ line }}<br v-if="lineIndex < textLines(item.audit_text).length - 1">
-                          </template>
-                        </p>
                       </template>
 
                       <div v-if="item.round_rows && item.round_rows.length > 0" class="table-responsive">
@@ -523,11 +510,6 @@ onBeforeUnmount(() => {
                           {{ line }}<br v-if="lineIndex < textLines(item.audit_text).length - 1">
                         </template>
                       </div>
-                      <ul v-if="item.event_type !== 'tally_completed' && item.elected_users && item.elected_users.length > 0" class="ps-3">
-                        <li v-for="winner in item.elected_users" :key="winner.username">
-                          {{ winner.full_name }} (<a :href="userProfileUrl(winner.username)">{{ winner.username }}</a>)
-                        </li>
-                      </ul>
                       <p v-if="item.rekor" class="mb-0 mt-2 text-muted" data-rekor-status>
                         <template v-if="item.rekor.is_recorded">
                           Recorded in Rekor<template v-if="item.rekor.integrated_time"> on {{ formatUtcDate(item.rekor.integrated_time) }}</template><template v-if="item.rekor.log_index !== null && item.rekor.log_index !== undefined">, entry
