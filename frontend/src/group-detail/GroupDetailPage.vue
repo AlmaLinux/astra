@@ -41,6 +41,17 @@ type MemberGridGroupItem = {
 
 type MemberGridItem = MemberGridUserItem | MemberGridGroupItem;
 
+// The actions that ask for confirmation first.
+type GroupAction =
+  | "leave"
+  | "stop_sponsoring"
+  | "remove_member"
+  | "remove_member_group"
+  | "promote_member"
+  | "promote_member_group"
+  | "demote_sponsor"
+  | "demote_sponsor_group";
+
 const props = defineProps<{
   bootstrap: GroupDetailBootstrap;
 }>();
@@ -61,7 +72,7 @@ const leadersPage = ref(1);
 const addMemberUsername = ref("");
 const addMemberGroupName = ref("");
 const confirmModalOpen = ref(false);
-const pendingAction = ref<{ action: string; username: string; groupName: string }>({
+const pendingAction = ref<{ action: GroupAction | ""; username: string; groupName: string }>({
   action: "",
   username: "",
   groupName: "",
@@ -389,7 +400,7 @@ async function addMemberGroupAction(event: Event): Promise<void> {
   addMemberGroupName.value = "";
 }
 
-function openConfirmModal(action: string, username?: string, groupName?: string): void {
+function openConfirmModal(action: GroupAction, username?: string, groupName?: string): void {
   pendingAction.value = { action, username: username || "", groupName: groupName || "" };
   confirmModalOpen.value = true;
 }
@@ -401,9 +412,6 @@ function closeConfirmModal(): void {
 
 async function confirmAndAct(): Promise<void> {
   const action = pendingAction.value.action;
-  if (!action) {
-    return;
-  }
   const username = pendingAction.value.username;
   const groupName = pendingAction.value.groupName;
   closeConfirmModal();
@@ -442,13 +450,8 @@ function confirmModalTitle(): string {
   if (pendingAction.value.action === "promote_member_group") {
     return "Promote member group to Team Lead?";
   }
-  if (pendingAction.value.action === "demote_sponsor") {
-    return "Demote Team Lead?";
-  }
-  if (pendingAction.value.action === "demote_sponsor_group") {
-    return "Demote Team Lead?";
-  }
-  return "Confirm action";
+  // demote_sponsor and demote_sponsor_group
+  return "Demote Team Lead?";
 }
 
 function confirmModalBody(): string {
@@ -475,10 +478,8 @@ function confirmModalBody(): string {
   if (pendingAction.value.action === "demote_sponsor") {
     return `Remove Team Lead access for ${username}?`;
   }
-  if (pendingAction.value.action === "demote_sponsor_group") {
-    return `Remove Team Lead access for ${groupName}?`;
-  }
-  return "Are you sure you want to continue?";
+  // demote_sponsor_group
+  return `Remove Team Lead access for ${groupName}?`;
 }
 </script>
 
