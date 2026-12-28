@@ -807,11 +807,16 @@ class GroupActionFreeIPATests(TestCase):
                 self.assertIn(error, response.json()["error"])
         self.assertEqual(self.freeipa.writes, [])
 
-    def test_adding_a_member_changes_the_group_in_freeipa(self) -> None:
-        response = self._act("infra-team", action="add_member", username="dave")
+    def test_adding_and_removing_a_member_changes_the_group_in_freeipa(self) -> None:
+        for action, username, members in (
+            ("add_member", "dave", ["alice", "bob", "carol", "dave"]),
+            ("remove_member", "bob", ["alice", "carol", "dave"]),
+        ):
+            with self.subTest(action=action):
+                response = self._act("infra-team", action=action, username=username)
 
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertIn("dave", self.freeipa.groups["infra-team"]["member_user"])
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(self.freeipa.groups["infra-team"]["member_user"], members)
 
     def test_a_failed_change_is_reported_without_internal_details(self) -> None:
         for failure, status, error in (
