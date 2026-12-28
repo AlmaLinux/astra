@@ -22,6 +22,18 @@ test("elections-turnout-report-phone keeps each start date on one line", async (
   expect(lines).toBe(1);
 });
 
+// As a manager on a laptop, I see every turnout column without scrolling sideways.
+test("elections-turnout-report-desktop fits the whole table in its card", async ({ page }) => {
+  const manager = resetState.actors.manager;
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await loginViaForm(page, manager.username, manager.password);
+  await page.goto(resetState.routes.turnout_report);
+  await expect(page.locator("tbody tr").first()).toBeVisible();
+  const overflow = await page.locator(".table-responsive").evaluate((box) => box.scrollWidth - box.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
 // As a user, I can browse open and past elections.
 test("elections-list-viewer-shell shows the seeded open and past sections without manager-only draft rows", async ({ page }) => {
   const viewer = resetState.actors.viewer;
