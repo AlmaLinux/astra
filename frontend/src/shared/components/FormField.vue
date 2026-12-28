@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted, onUnmounted, onUpdated, useTemplateRef } from "vue";
 
 /**
  * One labelled form control: label with the required marker, the control (default slot), help
  * text (`helpText` or the `help` slot) and the field's errors. Server-described fields pass
  * `field`; an explicit `inputId`, `required` or `errors` wins over it. Other attributes (`id`,
  * `class`) land on the wrapper.
+ *
+ * A control in error gets `aria-invalid` and is described by the help text and the messages.
  */
 const props = withDefaults(
   defineProps<{
@@ -26,10 +28,60 @@ const props = withDefaults(
 const controlId = computed(() => props.inputId ?? props.field?.id);
 const isRequired = computed(() => props.required ?? props.field?.required ?? false);
 const fieldErrors = computed(() => props.errors ?? props.field?.errors ?? []);
+
+const root = useTemplateRef<HTMLElement>("root");
+
+// Set from the DOM: the controls are the page's, and the client-side checks mark them there directly.
+function describeControls(): void {
+  const wrapper = root.value;
+  const prefix = controlId.value;
+  if (!wrapper || !prefix) {
+    return;
+  }
+  const help = wrapper.querySelector<HTMLElement>(":scope > .form-text");
+  if (help) {
+    help.id = `${prefix}-help`;
+  }
+  const messages = [...wrapper.querySelectorAll<HTMLElement>(".invalid-feedback")];
+  messages.forEach((message, index) => {
+    message.id = `${prefix}-error-${index}`;
+  });
+  // `d-block` messages always show; the others only beside an invalid control.
+  const shown = messages.filter((message) => message.classList.contains("d-block"));
+  const own = (id: string): boolean => id === `${prefix}-help` || id.startsWith(`${prefix}-error-`);
+
+  for (const control of wrapper.querySelectorAll<HTMLElement>("input, select, textarea")) {
+    const marked = control.classList.contains("is-invalid");
+    const invalid = marked || (control.id === prefix && shown.length > 0);
+    const others = (control.getAttribute("aria-describedby") ?? "").split(" ").filter((id) => id && !own(id));
+    const described = invalid ? [help, ...(marked ? messages : shown)].flatMap((element) => element?.id ?? []) : [];
+    const ids = [...others, ...described].join(" ");
+    if (invalid) {
+      control.setAttribute("aria-invalid", "true");
+    } else {
+      control.removeAttribute("aria-invalid");
+    }
+    if (ids) {
+      control.setAttribute("aria-describedby", ids);
+    } else {
+      control.removeAttribute("aria-describedby");
+    }
+  }
+}
+
+let observer: MutationObserver | undefined;
+
+onMounted(() => {
+  observer = new MutationObserver(describeControls);
+  observer.observe(root.value!, { subtree: true, childList: true, attributeFilter: ["class"] });
+  describeControls();
+});
+onUpdated(describeControls);
+onUnmounted(() => observer?.disconnect());
 </script>
 
 <template>
-  <div :class="check ? 'form-check mb-3' : 'mb-3'">
+  <div ref="root" :class="check ? 'form-check mb-3' : 'mb-3'">
     <slot v-if="check" />
     <label :class="check ? 'form-check-label' : 'form-label'" :for="controlId">
       {{ label }}
