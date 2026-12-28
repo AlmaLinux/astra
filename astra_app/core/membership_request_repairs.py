@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -5,7 +6,11 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from core.membership_notes import add_note
-from core.membership_request_workflow import lock_membership_request
+from core.membership_request_workflow import (
+    lock_category_and_find_open_request,
+    lock_membership_request,
+    open_request_in_category,
+)
 from core.models import MembershipRequest
 
 
@@ -43,6 +48,19 @@ def _trim_trailing_rejection_reason(responses: Any) -> tuple[list[Any], bool]:
     return normalized_responses[:-1], True
 
 
+def _check_can_reset(
+    membership_request: MembershipRequest, *, find_open_request: Callable[..., MembershipRequest | None]
+) -> None:
+    if membership_request.status != MembershipRequest.Status.rejected:
+        raise ValidationError("Only rejected requests can be reset to pending")
+    # The rejected request itself is not open, so any hit is another request.
+    open_request = find_open_request(
+        target=membership_request.target_identity, category=membership_request.membership_type.category
+    )
+    if open_request is not None:
+        raise ValidationError(f"Cannot reset: an open request already exists in this category (ID {open_request.pk})")
+
+
 def reset_rejected_membership_request_to_pending(
     *,
     membership_request: MembershipRequest,
@@ -60,8 +78,7 @@ def reset_rejected_membership_request_to_pending(
 
     if not apply_changes:
         current_request = MembershipRequest.objects.get(pk=membership_request.pk)
-        if current_request.status != MembershipRequest.Status.rejected:
-            raise ValidationError("Only rejected requests can be reset to pending")
+        _check_can_reset(current_request, find_open_request=open_request_in_category)
 
         _responses, trimmed_rejection_reason = _trim_trailing_rejection_reason(current_request.responses)
         return MembershipRequestRepairResult(
@@ -75,8 +92,7 @@ def reset_rejected_membership_request_to_pending(
 
     with transaction.atomic():
         current_request = lock_membership_request(membership_request.pk)
-        if current_request.status != MembershipRequest.Status.rejected:
-            raise ValidationError("Only rejected requests can be reset to pending")
+        _check_can_reset(current_request, find_open_request=lock_category_and_find_open_request)
 
         responses, trimmed_rejection_reason = _trim_trailing_rejection_reason(current_request.responses)
         current_request.responses = responses

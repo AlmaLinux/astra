@@ -97,6 +97,34 @@ class ResetRejectedMembershipRequestTests(TestCase):
                 apply_changes=True,
             )
 
+    def test_a_request_is_not_reset_beside_another_open_one_in_its_category(self) -> None:
+        individual = self._membership_type()
+        # Not covered by the database constraint, which is per type.
+        associate = MembershipType.objects.create(
+            code="associate", name="Associate", category=individual.category, enabled=True, group_cn="associate"
+        )
+        rejected = MembershipRequest.objects.create(
+            requested_username="alice", membership_type=individual, status=MembershipRequest.Status.rejected
+        )
+        for open_type in (individual, associate):
+            newer = MembershipRequest.objects.create(
+                requested_username="alice", membership_type=open_type, status=MembershipRequest.Status.on_hold
+            )
+            for apply_changes in (False, True):
+                with (
+                    self.subTest(open_type=open_type.code, apply_changes=apply_changes),
+                    self.assertRaisesMessage(ValidationError, "an open request already exists in this category"),
+                ):
+                    reset_rejected_membership_request_to_pending(
+                        membership_request=rejected,
+                        actor_username="alex",
+                        note_content="Resetting due to email bug",
+                        apply_changes=apply_changes,
+                    )
+                rejected.refresh_from_db()
+                self.assertEqual(rejected.status, MembershipRequest.Status.rejected)
+            newer.delete()
+
 
 class MembershipRequestRepairCommandTests(TestCase):
     def _membership_type(self) -> MembershipType:
