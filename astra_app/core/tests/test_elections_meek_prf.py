@@ -411,6 +411,45 @@ class WorkedExampleTests(SimpleTestCase):
         self.assertEqual(record["total_surplus"], "0.000000000")
 
 
+class RoundingTests(SimpleTestCase):
+    # Two seats. A starts with 173 votes, 9 of which rank B next; B has 92 and C 96. A's surplus moves to B
+    # until B passes the quota, a third of the votes: in iteration 10 by 6.2e-8 of a vote.
+    CLOSE_CALL: dict[str, Any] = {
+        "ballots": [
+            {"weight": 9, "ranking": [1, 2]},
+            {"weight": 164, "ranking": [1]},
+            {"weight": 92, "ranking": [2]},
+            {"weight": 96, "ranking": [3]},
+        ],
+        "candidates": cands(1, 2, 3),
+        "seats": 2,
+    }
+    # All four votes are B's, so the quota only follows B's own votes down, to a third each iteration, until
+    # rounding up in the ninth decimal makes the surplus grow again: the round ends as "stable".
+    VANISHING_QUOTA: dict[str, Any] = {
+        "ballots": [{"weight": 4, "ranking": [2]}],
+        "candidates": cands(1, 2, 3),
+        "seats": 2,
+    }
+
+    def test_an_election_by_less_than_a_millionth_of_a_vote_is_recorded(self) -> None:
+        result = tally_meek(**self.CLOSE_CALL)
+
+        self.assertEqual(result["elected"], [1, 2])
+        (record,) = [r for r in result["rounds"] if r["narrow_decisions"]]
+        self.assertEqual(record["iteration"], 10)
+        self.assertEqual(record["narrow_decisions"], [{"kind": "election", "candidate_id": 2, "margin": "0.000000062"}])
+        self.assertIn("was elected 0.000000062 of a vote above the quota", record["audit_text"])
+
+    def test_a_surplus_that_stops_falling_ends_the_round(self) -> None:
+        result = tally_meek(**self.VANISHING_QUOTA)
+
+        last = result["rounds"][-1]
+        self.assertEqual((last["status"], last["total_surplus"]), ("stable", "0.000050826"))
+        self.assertEqual(last["eliminated"], 1)
+        self.assertEqual(result["elected"], [2, 3])
+
+
 class ExclusionGroupTests(SimpleTestCase):
     FOUR_SEAT_BALLOTS = [
         {"weight": 10, "ranking": [1, 2, 4]},
@@ -593,6 +632,9 @@ class PropertyTests(SimpleTestCase):
                 "exclusion_groups": [group("g", 1, 3, 4)],
             }
         )
+        elections += [RoundingTests.CLOSE_CALL, RoundingTests.VANISHING_QUOTA]
+        # Everyone fits: nothing is iterated.
+        elections.append({"ballots": bullets(c1=80, c2=20), "candidates": cands(1, 2), "seats": 3})
         flagged = 0
         for election in elections:
             result = tally_meek(**election)

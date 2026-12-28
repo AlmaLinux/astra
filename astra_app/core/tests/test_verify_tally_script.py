@@ -31,6 +31,7 @@ from core.models import (
     VotingCredential,
 )
 from core.tests.test_elections_meek_prf import cands, group, parse_blt, script_count, uuid_for, verify_tally_script
+from core.tests.test_verification_scripts import run_as_script
 from core.tests.utils_test_data import (
     FAR_FUTURE,
     deliver_mail_runs_inline,
@@ -193,12 +194,24 @@ class VerifyTallyScriptTests(TestCase):
 
         self.assertEqual(code, 2, output)
 
+        next(e for e in audit["audit_log"] if e["event_type"] == "tally_round")["payload"] = "1"
+
+        code, output = self._run(ballots, audit)
+
+        self.assertEqual(code, 2, output)
+        self.assertIn("neither a round nor an iteration number", output)
+
     def test_files_of_the_wrong_shape_are_invalid_input_not_a_traceback(self) -> None:
         # Exit 1 is reserved for "the recount disagrees"; a wrapper must not read a bad download as that.
         election = self._tallied([[self.alice], [self.carol]])
-        for what, damage in (
-            ("a ballot row that is not an object", lambda ballots, audit: ballots.update(ballots=[1])),
-            ("an election that is not an object", lambda ballots, audit: audit.update(election=[])),
+        for what, reason, damage in (
+            ("a ballot row that is not an object", "Cannot recount", lambda ballots, audit: ballots.update(ballots=[1])),
+            ("an election that is not an object", "Cannot recount", lambda ballots, audit: audit.update(election=[])),
+            (
+                "an election without a manifest",
+                "not a chain version 2 election",
+                lambda ballots, audit: audit["election"].pop("config_manifest"),
+            ),
         ):
             with self.subTest(what):
                 ballots, audit = self._published(election)
@@ -207,6 +220,64 @@ class VerifyTallyScriptTests(TestCase):
                 code, output = self._run(ballots, audit)
 
                 self.assertEqual(code, 2, output)
+                self.assertIn(reason, output)
+
+    def test_a_download_that_cannot_be_read_is_invalid_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for what, content, reason in (
+                ("absent", None, "cannot read"),
+                ("cut off", "{", "cannot read"),
+                ("a list", "[]", "must contain a JSON object"),
+            ):
+                with self.subTest(what):
+                    path = Path(tmp, what)
+                    if content is not None:
+                        path.write_text(content)
+
+                    code, output = run_as_script("verify-tally.py", ballots_file=str(path), audit_file=str(path))
+
+                    self.assertEqual(code, 2, output)
+                    self.assertIn(reason, output)
+
+    def test_a_published_record_that_is_incomplete_or_repeated_fails(self) -> None:
+        election = self._tallied([[self.alice], [self.carol]])
+
+        def completed(audit: dict[str, Any]) -> dict[str, Any]:
+            return next(e for e in audit["audit_log"] if e["event_type"] == "tally_completed")
+
+        def first_round(audit: dict[str, Any]) -> dict[str, Any]:
+            return next(e["payload"] for e in audit["audit_log"] if e["event_type"] == "tally_round")
+
+        for reason, damage in (
+            ("tally_round 1: quota: missing", lambda audit: first_round(audit).pop("quota")),
+            ("2 tally_completed events", lambda audit: audit["audit_log"].append(completed(audit))),
+            ("tally_completed: payload is not an object", lambda audit: completed(audit).update(payload=[])),
+            ("tally_completed: eliminated missing", lambda audit: completed(audit)["payload"].pop("eliminated")),
+        ):
+            with self.subTest(reason):
+                ballots, audit = self._published(election)
+                damage(audit)
+
+                code, output = self._run(ballots, audit)
+
+                self.assertEqual(code, 1, output)
+                self.assertIn(reason, output)
+                self.assertIn("FAILED: 1 check(s) failed", output)
+
+    def test_a_ballot_read_only_up_to_a_repeated_entry_is_named_and_the_script_runs_from_the_downloads(self) -> None:
+        election = self._tallied([[self.alice], [self.carol]])
+        ballots, audit = self._published(election)
+        # What follows the repeat is not read, so the recount still equals the published one.
+        ballots["ballots"][0]["ranking_candidate_ids"] *= 2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ballots_path, audit_path = Path(tmp, "public-ballots.json"), Path(tmp, "public-audit.json")
+            ballots_path.write_text(json.dumps(ballots))
+            audit_path.write_text(json.dumps(audit))
+            code, output = run_as_script("verify-tally.py", ballots_file=str(ballots_path), audit_file=str(audit_path))
+
+        self.assertEqual(code, 0, output)
+        self.assertIn("read up to their first invalid entry: [0]", output)
 
     def test_an_untallied_election_prints_the_recount_and_exits_4(self) -> None:
         election = self._start_and_vote([[self.alice], [self.carol]])
@@ -278,6 +349,13 @@ class VerifyTallyInputTests(SimpleTestCase):
             "a ballot without a weight": self._election(
                 ballots=[{"weight": None, "ranking": [1, 2]}, {"weight": 4, "ranking": [3, 2]}]
             ),
+            "a ranking that is not a list": self._election(
+                ballots=[{"weight": 3, "ranking": None}, {"weight": 4, "ranking": [3, 2]}]
+            ),
+            # Skipped, so two groups listing the same one do not overlap.
+            "group members outside the id range": self._election(
+                exclusion_groups=[group("g", 1, 1, 2, -1, 1_000_001), group("h", 1, 3, -1, 1_000_001)]
+            ),
         }
         for what, election in accepted.items():
             with self.subTest(what):
@@ -308,6 +386,31 @@ class VerifyTallyInputTests(SimpleTestCase):
                     tally_meek(**election)
                 with self.assertRaises(ValueError):
                     script_count(**election)
+
+    def test_a_manifest_the_rule_cannot_count_is_refused_and_says_why(self) -> None:
+        script = verify_tally_script()
+        alice = {"id": 1, "freeipa_username": "alice", "tiebreak_uuid": uuid_for(1)}
+        bob = {"id": 2, "freeipa_username": "bob", "tiebreak_uuid": uuid_for(2)}
+        manifest = {
+            "number_of_seats": 1,
+            "candidates": [alice, bob],
+            "exclusion_groups": [],
+            "tally_rule": {"max_iterations": 1000},
+        }
+        self.assertEqual(script.count(manifest, [])["result"]["quota"], "0.000000001")
+        for reason, change in (
+            ("number_of_seats must be a positive integer", {"number_of_seats": 0}),
+            ("number_of_seats must be a positive integer", {"number_of_seats": True}),
+            ("candidate ids must be unique integers", {"candidates": [alice, bob | {"id": 1}]}),
+            ("candidate ids must be unique integers", {"candidates": [alice, bob | {"id": "2"}]}),
+            ("tiebreak_uuid values", {"candidates": [alice, bob | {"tiebreak_uuid": uuid_for(1)}]}),
+            ("tiebreak_uuid values", {"candidates": [alice, bob | {"tiebreak_uuid": ""}]}),
+            ("max_iterations must be an integer", {"tally_rule": {"max_iterations": 0}}),
+            ("max_iterations must be an integer", {"tally_rule": {"max_iterations": 1001}}),
+            ("an exclusion group is not an object", {"exclusion_groups": ["alice and bob"]}),
+        ):
+            with self.subTest(reason=reason, change=change), self.assertRaisesRegex(ValueError, reason):
+                script.count(manifest | change, [])
 
     def test_the_blt_file_leaves_out_weightless_and_unreadable_ballots_and_counts_the_unreadable(self) -> None:
         manifest = {
