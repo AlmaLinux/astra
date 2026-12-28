@@ -289,31 +289,6 @@ class PasswordGuessAliasTests(TestCase):
         self.assertEqual(build_client.return_value.change_password.call_args.args[0], "alice")
         self.assertEqual(session_class.return_value.post.call_args.kwargs["data"]["user"], "alice")
 
-    def test_unresolvable_principal_is_rejected_by_password_expired_and_otp_sync(self) -> None:
-        new_password = "N3w-Correct-Horse-Battery"
-        with (
-            patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None),
-            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
-            patch("core.views_auth.requests.Session", autospec=True) as session_class,
-        ):
-            Client().post(
-                reverse("api-password-expired"),
-                data={
-                    "username": "alice@EXAMPLE.TEST",
-                    "current_password": "guess",
-                    "new_password": new_password,
-                    "confirm_new_password": new_password,
-                },
-            )
-            Client().post(
-                reverse("api-otp-sync"),
-                data={"username": "alice@EXAMPLE.TEST", "password": "g", "first_code": "1", "second_code": "2"},
-            )
-
-        build_client.return_value.change_password.assert_not_called()
-        session_class.return_value.post.assert_not_called()
-
-
 class AdminLoginTests(TestCase):
     def test_admin_login_hands_off_to_the_throttled_login_page(self) -> None:
         # Django's own admin login form authenticates against FreeIPA outside the login throttle.

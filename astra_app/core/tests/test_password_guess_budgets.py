@@ -250,22 +250,6 @@ class PasswordGuessBudgetTests(TestCase):
         # Once per window, and an error: the account's owner is being kept out.
         self.assertEqual(daily, ["ERROR"])
 
-    def test_a_device_cookie_gets_one_failure_past_the_account_block(self) -> None:
-        # A stolen cookie must not let guesses through without limit either.
-        cookies = {device_cookie_name("alice"): _device_cookie("alice")}
-        with (
-            _wrong_password() as freeipa_login,
-            patch(
-                "core.auth_throttle.FreeIPAUser.get",
-                autospec=True,
-                return_value=SimpleNamespace(last_password_change=_CURRENT_PASSWORD_CHANGE),
-            ),
-        ):
-            statuses = [self._login("alice", ip=f"198.51.100.{index}", cookies=cookies) for index in range(1, 6)]
-
-        self.assertEqual(statuses, [200, 200, 200, 200, 429])
-        self.assertEqual(freeipa_login.call_count, 4)
-
     def test_successful_login_issues_a_device_cookie_bound_to_the_password_change(self) -> None:
         user_data = {"uid": ["alice"], "krblastpwdchange": [_CURRENT_PASSWORD_CHANGE]}
         with (

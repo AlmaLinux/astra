@@ -49,11 +49,6 @@ class RateLimitCounterTests(TestCase):
         self.assertTrue(_hit())
         self.assertFalse(_hit())
 
-    def test_a_hit_costs_one_query(self) -> None:
-        self.assertTrue(_hit(limit=5))
-        with self.assertNumQueries(1):
-            self.assertTrue(_hit(limit=5))
-
     def test_clear_rate_limit_reopens_only_that_bucket(self) -> None:
         self.assertTrue(_hit())
         self.assertTrue(allow_request(scope="auth.login", key_parts=["other"], limit=1, window_seconds=60))

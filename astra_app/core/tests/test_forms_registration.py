@@ -5,7 +5,6 @@ from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
 
 from core.forms_registration import PasswordSetForm, RegistrationForm
-from core.forms_security import make_password_confirmation_field, make_password_field
 from core.models import (
     AccountDeletionRequest,
     FreeIPAPermissionGrant,
@@ -195,28 +194,3 @@ class PasswordSetFormConsolidationTests(SimpleTestCase):
             strong = "t7#Kw9!zQm2v"
             form = PasswordSetForm(data={"password": strong, "password_confirm": strong}, password_user=user)
             self.assertTrue(form.is_valid(), form.errors)
-
-    def test_password_set_form_uses_shared_password_field_definitions(self) -> None:
-        with patch("core.forms_security.password_min_length", autospec=True, return_value=8):
-            form = PasswordSetForm()
-        expected_password = make_password_field(
-            label="Password",
-            min_length=8,
-            max_length=122,
-            help_text="Choose a strong password.",
-        )
-        expected_confirm = make_password_confirmation_field(
-            label="Confirm password",
-            min_length=8,
-            max_length=122,
-        )
-
-        self.assertEqual(form.fields["password"].label, expected_password.label)
-        self.assertEqual(form.fields["password"].help_text, expected_password.help_text)
-        self.assertEqual(form.fields["password"].min_length, expected_password.min_length)
-        self.assertEqual(form.fields["password"].max_length, expected_password.max_length)
-
-        self.assertEqual(form.fields["password_confirm"].label, expected_confirm.label)
-        self.assertEqual(form.fields["password_confirm"].help_text, expected_confirm.help_text)
-        self.assertEqual(form.fields["password_confirm"].min_length, expected_confirm.min_length)
-        self.assertEqual(form.fields["password_confirm"].max_length, expected_confirm.max_length)

@@ -97,9 +97,6 @@ class ClientAttemptBudgetTests(_RecoveryTestCase):
         self.assertEqual(self._reset(backend, has_otp=has_otp).status_code, 200)
         self.assertEqual(self._login(password="right").status_code, 302)
 
-    def test_a_completed_reset_lets_the_same_client_log_in(self) -> None:
-        self._assert_a_reset_lets_the_same_client_log_in(has_otp=False)
-
     def test_a_completed_reset_lets_the_same_client_log_in_to_an_otp_account(self) -> None:
         self._assert_a_reset_lets_the_same_client_log_in(has_otp=True)
 

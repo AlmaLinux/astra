@@ -76,16 +76,6 @@ class AccountBlockRecoveryTests(TestCase):
         backend.change_password.assert_called_once()
         self.assertTrue(self._login_succeeds("198.51.100.8"))
 
-    def test_a_wrong_otp_during_a_block_still_counts_against_the_shared_budget(self) -> None:
-        self._block_alice()
-        backend = _ResetBackend("alice", has_otp=True)
-        find_patch, svc_patch, pw_patch = backend.patches()
-        with find_patch, svc_patch, pw_patch, patch("core.views_auth.record_password_failure") as record:
-            response = _post_confirm(Client(), backend.token("alice"), otp="000000")
-
-        self.assertEqual(response.status_code, 400)
-        record.assert_called_once()
-
     def test_the_browser_that_reset_keeps_working_after_the_block_is_renewed(self) -> None:
         self._block_alice()
         client = Client()

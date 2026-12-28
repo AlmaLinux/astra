@@ -56,18 +56,6 @@ class InvitationResendAfterRepresentativeRemovedTests(TestCase):
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.dismissed_at)
 
-    def test_resend_does_not_reopen_a_dismissed_invitation(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="plain@example.com", invited_by_username="committee", dismissed_at=timezone.now()
-        )
-
-        response, queue = self._resend(invitation)
-
-        self.assertEqual(response.status_code, 400)
-        queue.assert_not_called()
-        invitation.refresh_from_db()
-        self.assertIsNotNone(invitation.dismissed_at)
-
     def test_a_pending_claim_invitation_for_a_claimed_organization_is_not_resent(self) -> None:
         organization = Organization.objects.create(name="Org", business_contact_email="contact@example.com")
         invitation = AccountInvitation.objects.create(

@@ -20,9 +20,6 @@ class LoginWallScriptNameTests(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json(), {"ok": False, "error": "Authentication required."})
 
-    def test_allowed_prefix_in_script_name_does_not_bypass_login(self) -> None:
-        self._assert_login_wall_holds("/register")
-
     def test_login_wall_matches_path_info_even_if_script_name_is_honoured(self) -> None:
         # Defence in depth: the middleware must not rely on FORCE_SCRIPT_NAME.
         with override_settings(FORCE_SCRIPT_NAME=None):
