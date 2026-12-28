@@ -101,6 +101,12 @@ class AdminMembershipCRUDTests(TestCase):
             approved_at=datetime.datetime(2026, 1, 2, 0, 0, tzinfo=datetime.UTC),
             target_organization=organization,
         )
+        individual_type = self._create_membership_type(
+            code="individual-basic", name="Individual Basic", group_cn="", category_id="individual", sort_order=10
+        )
+        MembershipLog.create_for_approval(
+            actor_username="reviewer", membership_type=individual_type, target_username="bob"
+        )
 
         login_as_freeipa(self.client, "alice")
 
@@ -110,6 +116,114 @@ class AdminMembershipCRUDTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Reachable Org")
         self.assertContains(response, "Gold Sponsor")
+        self.assertContains(response, ">bob</a></th>")
+
+    def test_the_add_form_refuses_a_membership_that_does_not_fit_its_target(self) -> None:
+        from core.models import Membership
+
+        sponsorship = self._create_membership_type(
+            code="gold-sponsor", name="Gold Sponsor", group_cn="alma-gold", category_id="sponsorship", sort_order=5
+        )
+        individual = self._create_membership_type(
+            code="individual-basic", name="Basic", group_cn="alma-basic", category_id="individual", sort_order=10
+        )
+        organization = str(self._create_organization().pk)
+        fits_user = {"target_kind": "user", "target_username": "bob", "membership_type": individual.pk}
+        fits_organization = {
+            "target_kind": "organization",
+            "target_organization": organization,
+            "membership_type": sponsorship.pk,
+        }
+        cases = (
+            (fits_user | {"target_username": ""}, "target_username", "Select a user membership target."),
+            (
+                fits_user | {"target_organization": organization},
+                "target_organization",
+                "User memberships cannot also target an organization.",
+            ),
+            (
+                fits_organization | {"target_organization": ""},
+                "target_organization",
+                "Select an organization membership target.",
+            ),
+            (
+                fits_organization | {"target_username": "bob"},
+                "target_username",
+                "Organization memberships cannot also target a user.",
+            ),
+            (fits_user | {"target_kind": "team"}, "target_kind", "Select a valid membership target type."),
+            (fits_user | {"starts_on": "2027-01-02"}, "starts_on", "Start date cannot be later than expiration date."),
+            (
+                fits_user | {"membership_type": sponsorship.pk},
+                "membership_type",
+                "This membership type cannot be assigned to users.",
+            ),
+            (
+                fits_organization | {"membership_type": individual.pk},
+                "membership_type",
+                "This membership type cannot be assigned to organizations.",
+            ),
+        )
+        login_as_freeipa(self.client, "alice")
+
+        for data, field, error in cases:
+            with self.subTest(error=error), patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
+                response = self.client.post(
+                    reverse("admin:core_membership_add"),
+                    data={"starts_on": "2027-01-01", "expires_on": "2027-01-01"} | data,
+                )
+
+                self.assertIn(error, response.context["adminform"].form.errors[field])
+
+        self.assertFalse(Membership.objects.exists())
+
+    def test_the_add_and_change_pages_refuse_what_the_administrator_may_not_do(self) -> None:
+        from core.models import Membership
+
+        membership = self._sponsorship_to_delete()
+        membership_admin = admin.site._registry[Membership]
+        change_url = reverse("admin:core_membership_change", args=[membership.pk])
+        add_url = reverse("admin:core_membership_add")
+        missing_url = reverse("admin:core_membership_change", args=[membership.pk + 1000])
+        login_as_freeipa(self.client, "alice")
+
+        # (add, change, view) permissions, method, URL, expected status
+        cases = (
+            ((False, True, True), "get", add_url, 403),
+            ((True, False, True), "post", change_url, 403),
+            ((True, False, False), "get", change_url, 403),
+            ((True, True, True), "get", missing_url, 302),
+            ((True, True, True), "get", f"{change_url}?_to_field=dues_usd", 400),
+        )
+        for (add, change, view), method, url, status in cases:
+            with (
+                self.subTest(permissions=(add, change, view), method=method, url=url),
+                patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
+                patch.object(membership_admin, "has_add_permission", return_value=add),
+                patch.object(membership_admin, "has_change_permission", return_value=change),
+                patch.object(membership_admin, "has_view_permission", return_value=view),
+            ):
+                response = getattr(self.client, method)(url)
+
+                self.assertEqual(response.status_code, status)
+
+        with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
+            response = self.client.get(reverse("admin:core_membership_target_user_search"), {"q": "  "})
+        self.assertEqual(response.json(), {"results": []})
+
+    def test_a_type_keeps_its_group_when_freeipa_no_longer_offers_it(self) -> None:
+        membership_type = self._create_membership_type(
+            code="individual-basic", name="Basic", group_cn="alma-gone", category_id="individual", sort_order=10
+        )
+        login_as_freeipa(self.client, "alice")
+
+        with (
+            patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+        ):
+            response = self.client.get(reverse("admin:core_membershiptype_change", args=[membership_type.pk]))
+
+        self.assertContains(response, '<option value="alma-gone" selected>alma-gone</option>', html=True)
 
     def _sponsorship_to_delete(self):
         from core.models import Membership, MembershipLog
