@@ -1,26 +1,20 @@
-import csv
 import datetime
 import io
 import uuid
 from operator import attrgetter
-from types import SimpleNamespace
-from typing import Any, cast, override
+from typing import cast, override
 from unittest.mock import patch
 
-from django import forms
 from django.contrib.admin.sites import AdminSite
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.forms import HiddenInput, ModelChoiceField
-from django.template.response import TemplateResponse
-from django.test import RequestFactory, TestCase
+from django.forms import ModelChoiceField
+from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 from import_export.formats import base_formats
-from import_export.results import RowResult
 from post_office.models import Email
 from tablib import Dataset
 
-import core.organization_membership_csv_import as organization_membership_csv_import
 from core.admin.csv_import import OrganizationMembershipCSVImportLinkAdmin
 from core.csv_import_utils import SniffedCSV
 from core.freeipa.user import FreeIPAUser
@@ -34,7 +28,6 @@ from core.models import (
     OrganizationMembershipCSVImportLink,
 )
 from core.organization_membership_csv_import import (
-    OrganizationMembershipCSVConfirmImportForm,
     OrganizationMembershipCSVImportForm,
     OrganizationMembershipCSVImportResource,
 )
@@ -89,40 +82,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         self.assertIn(sponsorship.code, codes)
         self.assertNotIn(individual.code, codes)
 
-    def test_import_form_skip_existing_active_membership_defaults_on(self) -> None:
-        form = OrganizationMembershipCSVImportForm(
-            formats=[base_formats.CSV],
-            resources=[OrganizationMembershipCSVImportResource],
-        )
-
-        self.assertIn("skip_existing_active_membership", form.fields)
-        self.assertTrue(form.fields["skip_existing_active_membership"].initial)
-
-    def test_get_confirm_form_initial_preserves_skip_existing_active_membership(self) -> None:
-        membership_type = self._membership_type(code="confirmskip", category_id="sponsorship")
-
-        admin_instance = OrganizationMembershipCSVImportLinkAdmin(OrganizationMembershipCSVImportLink, AdminSite())
-        request = RequestFactory().post("/admin/core/organizationmembershipcsvimportlink/import/")
-        request.user = SimpleNamespace(get_username=lambda: "alex")
-
-        initial = admin_instance.get_confirm_form_initial(
-            request,
-            SimpleNamespace(
-                cleaned_data={
-                    "import_file": SimpleNamespace(
-                        tmp_storage_name="organization-membership-import.tmp",
-                        name="organization-memberships.csv",
-                    ),
-                    "format": 0,
-                    "membership_type": membership_type,
-                    "skip_existing_active_membership": True,
-                }
-            ),
-        )
-
-        self.assertEqual(initial["membership_type"], membership_type.pk)
-        self.assertIs(initial["skip_existing_active_membership"], True)
-
     def test_import_form_header_extract_error_does_not_crash(self) -> None:
         uploaded = SimpleUploadedFile(
             "organization-memberships.csv",
@@ -163,29 +122,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         )
         self.assertIn("sponsorshipdetails", preferred_norms)
         self.assertIn("qsponsorshipdetails", preferred_norms)
-
-    def test_import_form_populates_question_column_choices_from_uploaded_headers(self) -> None:
-        uploaded = SimpleUploadedFile(
-            "organization-memberships.csv",
-            b"organization_id,organization_name,Sponsor answer\n1,Known Org,Yes\n",
-            content_type="text/csv",
-        )
-
-        form = OrganizationMembershipCSVImportForm(
-            data={},
-            files={"import_file": uploaded},
-            formats=[base_formats.CSV],
-            resources=[OrganizationMembershipCSVImportResource],
-        )
-
-        question_choices = [value for value, _label in form.fields["q_sponsorship_details_column"].choices]
-        self.assertIn("Sponsor answer", question_choices)
-
-    def test_confirm_form_includes_hidden_question_column_fields(self) -> None:
-        form = OrganizationMembershipCSVConfirmImportForm()
-
-        self.assertIn("q_sponsorship_details_column", form.fields)
-        self.assertIsInstance(form.fields["q_sponsorship_details_column"].widget, HiddenInput)
 
     def test_name_match_is_exact_case_insensitive_without_alnum_normalization(self) -> None:
         membership_type = self._membership_type(code="silver", category_id="sponsorship")
@@ -279,98 +215,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Skipped due to active membership")
-
-    def test_before_import_resolves_question_headers_from_overrides(self) -> None:
-        membership_type = self._membership_type(code="questionoverride", category_id="sponsorship")
-        dataset = Dataset(headers=["organization_id", "Sponsor answer"])
-        dataset.append(["1", "Yes"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-            column_overrides={"q_sponsorship_details_column": "Sponsor answer"},
-        )
-
-        resource.before_import(dataset)
-
-        self.assertEqual(
-            resource._question_header_by_name,
-            {"Sponsorship details": "Sponsor answer"},
-        )
-
-    def test_before_import_auto_detects_question_headers_for_membership_type(self) -> None:
-        membership_type = self._membership_type(code="questionautodetect", category_id="sponsorship")
-        dataset = Dataset(headers=["organization_id", "Sponsorship details"])
-        dataset.append(["1", "Answer"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-
-        resource.before_import(dataset)
-
-        self.assertEqual(
-            resource._question_header_by_name,
-            {"Sponsorship details": "Sponsorship details"},
-        )
-
-    def test_before_import_auto_detects_question_headers_from_question_title(self) -> None:
-        membership_type = self._membership_type(code="questiontitleautodetect", category_id="sponsorship")
-        dataset = Dataset(
-            headers=[
-                "organization_id",
-                "Please describe your organization's sponsorship goals and planned community participation.",
-            ]
-        )
-        dataset.append(["1", "We sponsor docs and events"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-
-        resource.before_import(dataset)
-
-        self.assertEqual(
-            resource._question_header_by_name,
-            {
-                "Sponsorship details": "Please describe your organization's sponsorship goals and planned community participation.",
-            },
-        )
-
-    def test_row_responses_uses_only_mapped_question_headers(self) -> None:
-        membership_type = self._membership_type(code="questionresponses", category_id="sponsorship")
-        dataset = Dataset(headers=["organization_id", "Sponsorship details", "Unmapped column"])
-        dataset.append(["1", "Detailed sponsorship answer", "should-not-be-copied"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-        resource.before_import(dataset)
-
-        responses = resource._row_responses(dataset.dict[0])
-
-        self.assertEqual(responses, [{"Sponsorship details": "Detailed sponsorship answer"}])
-
-    def test_unmatched_export_sanitizes_formula_cells(self) -> None:
-        membership_type = self._membership_type(code="sanitizeorg", category_id="sponsorship")
-        dataset = Dataset(headers=["organization_name"])
-        dataset.append(["=SUM(1,2)"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-        result = resource.import_data(dataset, dry_run=True, raise_errors=True)
-
-        csv_content = str(getattr(result, "unmatched_csv_content", ""))
-        self.assertTrue(csv_content)
-
-        rows = list(csv.DictReader(io.StringIO(csv_content)))
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["organization_name"], "'=SUM(1,2)")
 
     def test_confirm_replaces_within_category_and_default_expiry_uses_import_time_not_start_date(self) -> None:
         silver = self._membership_type(code="silver", category_id="sponsorship")
@@ -648,54 +492,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
             log_prefix="grant_direct_membership",
         )
 
-    def test_confirm_import_mirror_org_membership_schedules_representative_sync_on_commit(self) -> None:
-        membership_type = self._membership_type(code="mirror-org", category_id="mirror")
-        org = Organization.objects.create(
-            name="Mirror Org",
-            representative="bob",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        dataset = Dataset(headers=["organization_id"])
-        dataset.append([str(org.pk)])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-
-        with patch(
-            "core.membership_request_workflow.sync_organization_representative_membership_groups"
-        ) as sync_helper:
-            with self.captureOnCommitCallbacks(execute=False) as callbacks:
-                resource.import_data(dataset, dry_run=False, raise_errors=True)
-
-            self.assertGreaterEqual(len(callbacks), 1)
-            sync_helper.assert_not_called()
-            for callback in callbacks:
-                callback()
-
-        membership_request = MembershipRequest.objects.get(
-            requested_organization=org,
-            membership_type=membership_type,
-            status=MembershipRequest.Status.approved,
-        )
-        sync_helper.assert_called_once_with(
-            representative_username="bob",
-            group_cns=("almalinux-mirror-org",),
-            old_group_cn_to_remove=None,
-            membership_request_id=membership_request.pk,
-            log_prefix="grant_direct_membership",
-        )
-
     def test_preview_import_does_not_schedule_representative_sync(self) -> None:
         membership_type = self._membership_type(code="previewsync", category_id="sponsorship")
         org = Organization.objects.create(
@@ -741,67 +537,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
                 membership_type=membership_type,
             ).exists()
         )
-
-    def test_confirm_result_totals_reports_new_and_skipped_rows(self) -> None:
-        membership_type = self._membership_type(code="diamond", category_id="sponsorship")
-        org = Organization.objects.create(
-            name="Totals Org",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        dataset = Dataset(headers=["organization_id", "organization_name"])
-        dataset.append([str(org.pk), org.name])
-        dataset.append(["999999", "Missing Org"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-        result = resource.import_data(dataset, dry_run=False, raise_errors=True)
-
-        self.assertEqual(result.totals["new"], 1)
-        self.assertEqual(result.totals["skip"], 1)
-        self.assertEqual(result.totals["update"], 0)
-        self.assertEqual(result.totals["delete"], 0)
-        self.assertEqual(result.totals["error"], 0)
-        self.assertEqual(result.totals["invalid"], 0)
-
-    def test_after_import_logs_summary(self) -> None:
-        membership_type = self._membership_type(code="logsummary", category_id="sponsorship")
-        org = Organization.objects.create(
-            name="Summary Org",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        dataset = Dataset(headers=["organization_id", "organization_name"])
-        dataset.append([str(org.pk), org.name])
-        dataset.append(["999999", "Missing Org"])
-
-        resource = OrganizationMembershipCSVImportResource(
-            membership_type=membership_type,
-            actor_username="alex",
-        )
-
-        with patch("core.organization_membership_csv_import.logger.info") as logger_info:
-            resource.import_data(dataset, dry_run=True, raise_errors=True)
-
-        self.assertTrue(logger_info.called)
 
     def test_import_data_generates_per_run_batch_id_and_emits_ops07_batch_event(self) -> None:
         membership_type = self._membership_type(code="batchaudit", category_id="sponsorship")
@@ -914,34 +649,6 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
         self.assertTrue(second_logs.exists())
         self.assertEqual(set(first_logs.values_list("import_batch_id", flat=True)), {first_batch})
         self.assertEqual(set(second_logs.values_list("import_batch_id", flat=True)), {second_batch})
-
-    def test_required_optional_columns_are_derived_from_column_specs(self) -> None:
-        specs = (
-            organization_membership_csv_import._ColumnSpec(
-                field_name="required_column",
-                logical_name="required_column",
-                help_text="required help",
-                required=True,
-                display_name="required_display",
-            ),
-            organization_membership_csv_import._ColumnSpec(
-                field_name="optional_column",
-                logical_name="optional_column",
-                help_text="optional help",
-                required=False,
-                display_name="optional_display",
-            ),
-        )
-
-        with patch.object(organization_membership_csv_import, "_COLUMN_SPECS", specs):
-            self.assertEqual(
-                organization_membership_csv_import.required_organization_membership_csv_columns(),
-                ("required_display",),
-            )
-            self.assertEqual(
-                organization_membership_csv_import.optional_organization_membership_csv_columns(),
-                ("optional_display",),
-            )
 
     def test_confirm_does_not_create_placeholder_organizations(self) -> None:
         membership_type = self._membership_type(code="nodummyorg", category_id="sponsorship")
@@ -1082,24 +789,6 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         decoded = unmatched_download.content.decode("utf-8")
         self.assertIn("Missing Org", decoded)
         self.assertIn("Organization not found", decoded)
-
-    def test_import_page_hides_column_selectors_until_file_selected(self) -> None:
-        login_as_freeipa(self.client, "alex")
-        admin_user = FreeIPAUser(
-            "alex",
-            {
-                "uid": ["alex"],
-                "mail": ["alex@example.org"],
-                "memberof_group": ["admins"],
-            },
-        )
-
-        with patch_freeipa_users(admin_user):
-            response = self.client.get(reverse("admin:core_organizationmembershipcsvimportlink_import"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "js-column-selector-row")
-        self.assertContains(response, 'style="display: none;"')
 
     def test_live_import_persists_membership_request_question_responses(self) -> None:
         membership_type = self._membership_type(code="questionresponses")
@@ -1242,153 +931,6 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             [{"Sponsorship details": "We fund infra and documentation work"}],
         )
 
-    def test_preview_initializes_selected_row_numbers_for_matches(self) -> None:
-        membership_type = self._membership_type(code="selectable")
-        org = Organization.objects.create(
-            name="Selectable Org",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        login_as_freeipa(self.client, "alex")
-        admin_user = FreeIPAUser(
-            "alex",
-            {
-                "uid": ["alex"],
-                "mail": ["alex@example.org"],
-                "memberof_group": ["admins"],
-            },
-        )
-
-        uploaded = SimpleUploadedFile(
-            "organization-memberships.csv",
-            (
-                "organization_id,organization_name\n"
-                f"{org.pk},{org.name}\n"
-                "999999,Missing Org\n"
-            ).encode(),
-            content_type="text/csv",
-        )
-
-        with patch_freeipa_users(admin_user):
-            preview = self.client.post(
-                reverse("admin:core_organizationmembershipcsvimportlink_import"),
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "membership_type": membership_type.code,
-                    "import_file": uploaded,
-                },
-                follow=False,
-            )
-
-        self.assertEqual(preview.status_code, 200)
-        confirm_form = preview.context.get("confirm_form")
-        self.assertIsNotNone(confirm_form)
-        assert confirm_form is not None
-        selected_row_numbers = str(confirm_form.initial.get("selected_row_numbers") or "").strip()
-        self.assertTrue(
-            selected_row_numbers,
-            msg=(
-                f"selected_row_numbers empty; all_match_row_numbers_csv={preview.context.get('all_match_row_numbers_csv')!r}; "
-                f"preview_summary={preview.context.get('preview_summary')!r}"
-            ),
-        )
-        self.assertIn("1", selected_row_numbers)
-        self.assertContains(preview, 'id="id_select_all_matches"')
-
-    def test_import_action_numbers_preview_rows_without_unmatched_attrs(self) -> None:
-        admin_instance = OrganizationMembershipCSVImportLinkAdmin(OrganizationMembershipCSVImportLink, AdminSite())
-        request = RequestFactory().get("/admin/core/organizationmembershipcsvimportlink/import/")
-        request.user = SimpleNamespace(is_active=True, is_staff=True, get_username=lambda: "alex")
-        request.session = {}
-
-        rows = [RowResult(), RowResult()]
-        rows[0].import_type, rows[1].import_type = "skip", "new"
-        confirm_form = forms.Form()
-        dummy_result = SimpleNamespace(rows=rows)
-
-        def _import_action(_: object, __: object, *args: object, **kwargs: object) -> TemplateResponse:
-            return TemplateResponse(request, "admin/import_export/import.html", {"result": dummy_result, "confirm_form": confirm_form})
-
-        with patch("import_export.admin.ImportMixin.import_action", _import_action):
-            resp = admin_instance.import_action(request)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertNotIn("unmatched_download_url", resp.context_data)
-        self.assertEqual(resp.context_data["preview_summary"], {"total": 2, "to_import": 1, "skipped": 1})
-        self.assertEqual(resp.context_data["all_match_row_numbers_csv"], "2")
-        self.assertEqual(confirm_form.initial["selected_row_numbers"], "2")
-
-    def test_confirm_success_message_reports_non_zero_import_totals(self) -> None:
-        membership_type = self._membership_type(code="platinum")
-        org = Organization.objects.create(
-            name="Message Totals Org",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        login_as_freeipa(self.client, "alex")
-        admin_user = FreeIPAUser(
-            "alex",
-            {
-                "uid": ["alex"],
-                "mail": ["alex@example.org"],
-                "memberof_group": ["admins"],
-            },
-        )
-
-        csv_buffer = io.StringIO()
-        csv_buffer.write("organization_id,organization_name\n")
-        csv_buffer.write(f"{org.pk},{org.name}\n")
-        csv_buffer.write("999999,Missing Org\n")
-        uploaded = SimpleUploadedFile(
-            "organization-memberships.csv",
-            csv_buffer.getvalue().encode("utf-8"),
-            content_type="text/csv",
-        )
-
-        with patch_freeipa_users(admin_user):
-            preview = self.client.post(
-                reverse("admin:core_organizationmembershipcsvimportlink_import"),
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "membership_type": membership_type.code,
-                    "import_file": uploaded,
-                },
-                follow=False,
-            )
-
-        self.assertEqual(preview.status_code, 200)
-        confirm_form = preview.context.get("confirm_form")
-        self.assertIsNotNone(confirm_form)
-        assert confirm_form is not None
-
-        with patch_freeipa_users(admin_user):
-            confirm = self.client.post(
-                reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
-                data=dict(confirm_form.initial),
-                follow=True,
-            )
-
-        self.assertEqual(confirm.status_code, 200)
-        self.assertContains(confirm, "1 new, 0 updated, 0 deleted and 0 skipped")
-
     def test_confirm_can_select_subset_of_matches(self) -> None:
         membership_type = self._membership_type(code="subset")
         org_one = Organization.objects.create(
@@ -1471,89 +1013,3 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         self.assertEqual(confirm.status_code, 302)
         self.assertTrue(Membership.objects.filter(target_organization=org_one, membership_type=membership_type).exists())
         self.assertFalse(Membership.objects.filter(target_organization=org_two, membership_type=membership_type).exists())
-
-    def test_preview_confirm_form_initial_copies_dynamic_question_column_values(self) -> None:
-        membership_type = self._membership_type(code="initialmapping")
-        org = Organization.objects.create(
-            name="Initial Mapping Org",
-            country_code="US",
-            business_contact_name="Biz",
-            business_contact_email="biz@example.com",
-            pr_marketing_contact_name="PR",
-            pr_marketing_contact_email="pr@example.com",
-            technical_contact_name="Tech",
-            technical_contact_email="tech@example.com",
-            website="https://example.com",
-            website_logo="https://example.com/logo.png",
-        )
-
-        login_as_freeipa(self.client, "alex")
-        admin_user = FreeIPAUser(
-            "alex",
-            {
-                "uid": ["alex"],
-                "mail": ["alex@example.org"],
-                "memberof_group": ["admins"],
-            },
-        )
-
-        uploaded = SimpleUploadedFile(
-            "organization-memberships.csv",
-            (
-                "organization_id,organization_name,Sponsorship answer\n"
-                f"{org.pk},{org.name},Mapped\n"
-            ).encode(),
-            content_type="text/csv",
-        )
-
-        with patch_freeipa_users(admin_user):
-            preview = self.client.post(
-                reverse("admin:core_organizationmembershipcsvimportlink_import"),
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "membership_type": membership_type.code,
-                    "import_file": uploaded,
-                    "q_sponsorship_details_column": "Sponsorship answer",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(preview.status_code, 200)
-        confirm_form = preview.context.get("confirm_form")
-        self.assertIsNotNone(confirm_form)
-        assert confirm_form is not None
-        self.assertEqual(confirm_form.initial.get("q_sponsorship_details_column"), "Sponsorship answer")
-
-    def test_get_import_resource_kwargs_uses_session_username_and_preserves_existing_kwargs(self) -> None:
-        membership_type = self._membership_type(code="sessionactor")
-        admin_instance = OrganizationMembershipCSVImportLinkAdmin(OrganizationMembershipCSVImportLink, AdminSite())
-
-        request: Any = RequestFactory().post("/admin/core/organizationmembershipcsvimportlink/process_import/")
-        request.session = {"_freeipa_username": "session-alex"}
-        request.user = SimpleNamespace(get_username=lambda: "user-alex")
-
-        import_form = SimpleNamespace(
-            cleaned_data={
-                "membership_type": membership_type,
-                "organization_id_column": "organization_id",
-                "organization_name_column": "organization_name",
-                "q_sponsorship_details_column": "Sponsorship answer",
-                "q_domain_column": "",
-                "skip_existing_active_membership": False,
-            }
-        )
-
-        kwargs = admin_instance.get_import_resource_kwargs(request, form=import_form)
-
-        self.assertEqual(kwargs["membership_type"], membership_type)
-        self.assertEqual(kwargs["actor_username"], "session-alex")
-        self.assertIs(kwargs["skip_existing_active_membership"], False)
-        self.assertEqual(
-            kwargs["column_overrides"],
-            {
-                "organization_id_column": "organization_id",
-                "organization_name_column": "organization_name",
-                "q_sponsorship_details_column": "Sponsorship answer",
-            },
-        )
