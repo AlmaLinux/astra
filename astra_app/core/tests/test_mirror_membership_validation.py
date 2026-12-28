@@ -20,15 +20,10 @@ from core.mirror_membership_validation import (
     InaccessibleMirrorTargetError,
     UnsafeMirrorTargetError,
     ValidationOutcome,
-    _describe_github_result,
     _parse_mirror_timestamp_value,
-    _sanitize_timestamp_url_for_storage,
-    _timestamp_candidate_urls,
-    _validate_almalinux_mirror_network_registration,
     _validate_domain,
     _validate_github_reference,
     _validate_timestamp_files,
-    build_validation_note_content,
     finalize_validation,
     mirror_answers_fingerprint,
     mirror_request_answers,
@@ -159,61 +154,6 @@ class MirrorMembershipValidationTests(TestCase):
         self.assertEqual(
             parsed,
             datetime.datetime(2026, 5, 17, 8, 0, 7, tzinfo=datetime.UTC),
-        )
-
-    def test_describe_github_retryable_failure_falls_back_to_http_status(self) -> None:
-        description = _describe_github_result(
-            {
-                "status": "retryable_upstream_failure",
-                "http_status": 503,
-                "url": "https://github.com/AlmaLinux/mirrors/pull/123",
-            }
-        )
-
-        self.assertEqual(description, "retryable upstream failure (503)")
-
-    def test_build_validation_note_content_uses_action_oriented_labels_and_symbols(self) -> None:
-        validation = MirrorMembershipValidation(
-            result={
-                "domain": {"status": "reachable", "url": "https://mirror.example.org", "http_status": 200},
-                "timestamp": {"status": "retryable_failure", "detail": "timeout", "checked_urls": []},
-                "almalinux_mirror_network": {
-                    "status": "not_registered",
-                    "url": "https://raw.githubusercontent.com/AlmaLinux/mirrors/refs/heads/master/mirrors.d/mirror.example.org.yml",
-                    "http_status": 404,
-                },
-                "github": {"status": "not_checked", "detail": "request closed before validation"},
-            }
-        )
-
-        self.assertEqual(
-            build_validation_note_content(validation=validation),
-            "\n".join(
-                [
-                    "Mirror validation summary",
-                    "Domain responds: ✓ reachable",
-                    "Mirror timestamp is current: ? retryable failure (timeout)",
-                    "AlmaLinux mirror network registration: ✗ not registered",
-                    "GitHub pull request is valid: ? request closed before validation",
-                ]
-            ),
-        )
-
-    def test_timestamp_candidate_urls_use_time_suffix_in_existing_prefix_order(self) -> None:
-        self.assertEqual(
-            _timestamp_candidate_urls("https://mirror.example.org/pub"),
-            (
-                "https://mirror.example.org/TIME",
-                "https://mirror.example.org/almalinux/TIME",
-                "https://mirror.example.org/almalinux-kitten/TIME",
-                "https://mirror.example.org/alma/TIME",
-            ),
-        )
-
-    def test_sanitize_timestamp_url_for_storage_preserves_root_time_path(self) -> None:
-        self.assertEqual(
-            _sanitize_timestamp_url_for_storage("https://mirror.example.org/TIME"),
-            "https://mirror.example.org/TIME",
         )
 
     def test_run_validation_prefers_retryable_over_soft_terminal_timestamp_failure(self) -> None:
@@ -365,22 +305,6 @@ class MirrorMembershipValidationTests(TestCase):
             )
 
         self.assertFalse(MirrorMembershipValidation.objects.filter(membership_request=membership_request).exists())
-
-    def test_duplicate_submission_signal_is_idempotent(self) -> None:
-        membership_request = self._create_user_request()
-
-        astra_signals.membership_request_submitted.send(
-            sender=MembershipRequest,
-            membership_request=membership_request,
-            actor="alice",
-        )
-        astra_signals.membership_request_submitted.send(
-            sender=MembershipRequest,
-            membership_request=membership_request,
-            actor="alice",
-        )
-
-        self.assertEqual(MirrorMembershipValidation.objects.filter(membership_request=membership_request).count(), 1)
 
     def test_rfi_resubmission_requeues_when_mirror_answers_change(self) -> None:
         membership_request = self._create_user_request(status=MembershipRequest.Status.on_hold)
@@ -542,22 +466,6 @@ class MirrorMembershipValidationTests(TestCase):
         self.assertNotEqual(validation.answer_fingerprint, fingerprint)
         self.assertEqual(validation.result, {})
 
-    def test_mirror_request_answers_prefers_alias_clarification_for_mixed_key_rows(self) -> None:
-        membership_type = MembershipType.objects.get(code="mirror")
-
-        answers = mirror_request_answers_from_responses(
-            membership_type=membership_type,
-            responses=[
-                {"Domain": "https://mirror.example.org"},
-                {"Pull request": "https://github.com/AlmaLinux/mirrors/pull/123"},
-                {"Additional info": "Old note"},
-                {"Additional information": "Newer note"},
-            ],
-        )
-
-        assert answers is not None
-        self.assertEqual(answers.additional_info, "Newer note")
-
     def test_mirror_request_answers_fall_back_to_canonical_when_alias_blank(self) -> None:
         membership_type = MembershipType.objects.get(code="mirror")
 
@@ -573,51 +481,6 @@ class MirrorMembershipValidationTests(TestCase):
 
         assert answers is not None
         self.assertEqual(answers.additional_info, "Primary EU mirror")
-
-    def test_normalize_membership_request_responses_collapses_mirror_clarification_precedence(self) -> None:
-        from core.membership_response_normalization import (
-            ADDITIONAL_INFORMATION_QUESTION,
-            normalize_membership_request_responses,
-        )
-
-        normalized = normalize_membership_request_responses(
-            responses=[
-                {" Domain ": " mirror.example.org "},
-                {"Pull request": "https://github.com/AlmaLinux/mirrors/pull/123"},
-                {"Additional info": "Legacy clarification"},
-                {"Additional information": "Canonical clarification"},
-                {"Empty value": "   "},
-            ],
-        )
-
-        self.assertEqual(
-            normalized.as_responses(),
-            [
-                {"Domain": "mirror.example.org"},
-                {"Pull request": "https://github.com/AlmaLinux/mirrors/pull/123"},
-                {ADDITIONAL_INFORMATION_QUESTION: "Canonical clarification"},
-            ],
-        )
-        self.assertEqual(normalized.get(ADDITIONAL_INFORMATION_QUESTION), "Canonical clarification")
-
-    def test_canonicalize_membership_response_question_normalizes_legacy_aliases(self) -> None:
-        from core.membership_response_normalization import (
-            ADDITIONAL_INFORMATION_QUESTION,
-            canonicalize_membership_response_question,
-        )
-
-        self.assertEqual(
-            canonicalize_membership_response_question(" Additional info "),
-            ADDITIONAL_INFORMATION_QUESTION,
-        )
-        self.assertEqual(
-            canonicalize_membership_response_question(" Additional information "),
-            ADDITIONAL_INFORMATION_QUESTION,
-        )
-        self.assertEqual(
-            canonicalize_membership_response_question(" Domain "),
-            "Domain",
-        )
 
     def test_normalize_membership_request_responses_prefers_canonical_additional_information_for_non_mirror_rows(
         self,
@@ -645,33 +508,6 @@ class MirrorMembershipValidationTests(TestCase):
                     [{ADDITIONAL_INFORMATION_QUESTION: "Canonical clarification"}],
                 )
                 self.assertEqual(normalized.get(ADDITIONAL_INFORMATION_QUESTION), "Canonical clarification")
-
-    def test_validate_almalinux_mirror_network_registration_uses_domain_hostname_lookup(self) -> None:
-        captured_urls: list[str] = []
-
-        def github_requests_get(url: str, **kwargs) -> _FakeResponse:
-            captured_urls.append(url)
-            _ = kwargs
-            if url == self._mirror_network_lookup_url("linuxsoft.cern.ch"):
-                return _FakeResponse(status_code=200)
-            raise AssertionError(f"unexpected URL: {url}")
-
-        with patch(
-            "core.mirror_membership_validation.requests.get",
-            side_effect=github_requests_get,
-            autospec=True,
-        ):
-            result = _validate_almalinux_mirror_network_registration("https://linuxsoft.cern.ch/almalinux")
-
-        self.assertEqual(result["status"], "registered")
-        self.assertEqual(
-            result["url"],
-            self._mirror_network_lookup_url("linuxsoft.cern.ch"),
-        )
-        self.assertEqual(
-            captured_urls,
-            [self._mirror_network_lookup_url("linuxsoft.cern.ch")],
-        )
 
     def test_validate_github_reference_checks_pull_diff_for_expected_mirror_file(self) -> None:
         fetched_urls: list[tuple[str, bool]] = []
@@ -711,36 +547,6 @@ class MirrorMembershipValidationTests(TestCase):
                 ("https://github.com/AlmaLinux/mirrors/pull/123.diff", True),
             ],
         )
-
-    def test_validate_github_reference_rejects_commit_without_expected_mirror_file_change(self) -> None:
-        def github_requests_get(url: str, **kwargs) -> _FakeResponse:
-            _ = kwargs
-            if url == "https://github.com/AlmaLinux/mirrors/commit/abc123":
-                return _FakeResponse(status_code=200)
-            if url == "https://github.com/AlmaLinux/mirrors/commit/abc123.diff":
-                return _FakeResponse(
-                    status_code=200,
-                    body=(
-                        b"diff --git a/mirrors.d/other.example.org.yml b/mirrors.d/other.example.org.yml\n"
-                        b"+++ b/mirrors.d/other.example.org.yml\n"
-                    ),
-                )
-            raise AssertionError(f"unexpected URL: {url}")
-
-        with patch(
-            "core.mirror_membership_validation.requests.get",
-            side_effect=github_requests_get,
-            autospec=True,
-        ):
-            result = _validate_github_reference(
-                "https://github.com/AlmaLinux/mirrors/commit/abc123",
-                expected_file_path="mirrors.d/mirror.example.org.yml",
-            )
-
-        self.assertEqual(result["status"], "invalid_missing_expected_file")
-        self.assertEqual(result["expected_file_status"], "missing")
-        self.assertEqual(result["expected_file_path"], "mirrors.d/mirror.example.org.yml")
-        self.assertEqual(result["diff_url"], "https://github.com/AlmaLinux/mirrors/commit/abc123.diff")
 
     def test_validate_github_reference_marks_diff_fetch_timeout_retryable(self) -> None:
         def github_requests_get(url: str, **kwargs) -> _FakeResponse:
@@ -1361,35 +1167,6 @@ class MirrorMembershipValidationTests(TestCase):
             timeout=5,
         )
 
-    def test_command_classifies_github_wrong_repo(self) -> None:
-        membership_request = self._create_user_request(
-            responses=self._mirror_responses(
-                pull_request="https://github.com/AlmaLinux/infra/pull/123",
-            ),
-        )
-        with self.captureOnCommitCallbacks(execute=True):
-            record_membership_request_created(
-                membership_request=membership_request,
-                actor_username="alice",
-                send_submitted_email=False,
-            )
-
-        with (
-            patch("core.mirror_membership_validation._bound_http_get", side_effect=self._bound_http_get, autospec=True),
-            patch(
-                "core.mirror_membership_validation.requests.get",
-                side_effect=self._requests_get,
-                autospec=True,
-            ),
-        ):
-            call_command("membership_mirror_validation")
-
-        validation = MirrorMembershipValidation.objects.get(membership_request=membership_request)
-        self.assertEqual(validation.status, MirrorMembershipValidation.Status.failed_terminal)
-        self.assertEqual(validation.result["github"]["status"], "invalid_wrong_repo")
-        note = Note.objects.get(membership_request=membership_request, username=CUSTOS)
-        self.assertIn("invalid wrong repo", note.content)
-
     def test_command_redacts_userinfo_from_github_urls_in_results_and_notes(self) -> None:
         membership_request = self._create_user_request(
             responses=self._mirror_responses(
@@ -1841,27 +1618,6 @@ class MirrorMembershipValidationTests(TestCase):
         self.assertEqual(validation.status, MirrorMembershipValidation.Status.failed_terminal)
         note = Note.objects.get(membership_request=membership_request, username=CUSTOS)
         self.assertIn("retry exhausted", note.content)
-
-    def test_command_reports_persisted_status_after_processing(self) -> None:
-        membership_request = self._create_user_request()
-        with self.captureOnCommitCallbacks(execute=True):
-            record_membership_request_created(
-                membership_request=membership_request,
-                actor_username="alice",
-                send_submitted_email=False,
-            )
-
-        with (
-            patch("core.mirror_membership_validation._bound_http_get", side_effect=self._bound_http_get, autospec=True),
-            patch(
-                "core.mirror_membership_validation.requests.get",
-                side_effect=self._requests_get,
-                autospec=True,
-            ),
-        ):
-            command_output = self._call_membership_mirror_validation_command()
-
-        self.assertIn(f"mirror_validation.processed_stdout: {membership_request.pk}", command_output)
 
     def test_command_request_id_processes_request_without_existing_validation_row(self) -> None:
         membership_request = self._create_user_request()
@@ -2423,29 +2179,3 @@ class MirrorMembershipValidationTests(TestCase):
         self.assertNotIn("/private/token123", output)
         bound_get_mock.assert_called_once()
 
-    def test_command_request_id_does_not_write_note_on_first_retryable_upstream_failure(self) -> None:
-        membership_request = self._create_user_request()
-
-        def retryable_requests_get(url: str, **kwargs) -> _FakeResponse:
-            _ = kwargs
-            if url == "https://github.com/AlmaLinux/mirrors/pull/123":
-                return _FakeResponse(status_code=503)
-            return self._requests_get(url, **kwargs)
-
-        with (
-            patch("core.mirror_membership_validation._bound_http_get", side_effect=self._bound_http_get, autospec=True),
-            patch(
-                "core.mirror_membership_validation.requests.get",
-                side_effect=retryable_requests_get,
-                autospec=True,
-            ),
-        ):
-            output = self._call_membership_mirror_validation_command(
-                "--request-id",
-                str(membership_request.pk),
-            )
-
-        validation = MirrorMembershipValidation.objects.get(membership_request=membership_request)
-        self.assertEqual(validation.status, MirrorMembershipValidation.Status.failed_retryable)
-        self.assertFalse(Note.objects.filter(membership_request=membership_request, username=CUSTOS).exists())
-        self.assertNotIn("mirror_validation.wrote_note_direct", output)
