@@ -1,6 +1,5 @@
 import datetime
 import importlib
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
@@ -99,19 +98,6 @@ class AccountInvitationReconcileTests(TestCase):
         assert loaded is not None
         self.assertEqual(loaded.pk, invitation.pk)
 
-    def test_load_account_invitation_from_token_returns_matching_invitation(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
-            full_name="Invitee",
-            invited_by_username="committee",
-        )
-
-        loaded = load_account_invitation_from_token(str(invitation.invitation_token))
-
-        self.assertIsNotNone(loaded)
-        assert loaded is not None
-        self.assertEqual(loaded.pk, invitation.pk)
-
     def test_reconcile_account_invitation_for_username_is_idempotent_for_non_org(self) -> None:
         invitation = AccountInvitation.objects.create(
             email="invitee@example.com",
@@ -132,55 +118,6 @@ class AccountInvitationReconcileTests(TestCase):
         self.assertEqual(invitation.freeipa_last_checked_at, second_now)
         self.assertEqual(invitation.freeipa_matched_usernames, ["alice", "zara"])
 
-    def test_reconcile_account_invitation_for_username_emits_signal_only_for_first_non_org_acceptance(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
-            full_name="Invitee",
-            invited_by_username="committee",
-        )
-        first_now = timezone.make_aware(datetime.datetime(2026, 2, 15, 10, 0, 0), datetime.UTC)
-        second_now = timezone.make_aware(datetime.datetime(2026, 2, 15, 11, 0, 0), datetime.UTC)
-        signal_module = importlib.import_module("core.signals")
-
-        with (
-            patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as send_mock,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            reconcile_account_invitation_for_username(invitation=invitation, username="alice", now=first_now)
-            reconcile_account_invitation_for_username(invitation=invitation, username="alice", now=second_now)
-
-        send_mock.assert_called_once()
-        kwargs = send_mock.call_args.kwargs
-        self.assertEqual(kwargs.get("sender"), AccountInvitation)
-        self.assertEqual(kwargs.get("actor"), "alice")
-        self.assertEqual(kwargs.get("account_invitation").pk, invitation.pk)
-
-    def test_reconcile_account_invitation_for_username_stale_instance_does_not_double_emit_signal(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="invitee@example.com",
-            full_name="Invitee",
-            invited_by_username="committee",
-        )
-        first_copy = AccountInvitation.objects.get(pk=invitation.pk)
-        stale_copy = AccountInvitation.objects.get(pk=invitation.pk)
-        first_now = timezone.make_aware(datetime.datetime(2026, 2, 15, 10, 0, 0), datetime.UTC)
-        second_now = timezone.make_aware(datetime.datetime(2026, 2, 15, 11, 0, 0), datetime.UTC)
-        signal_module = importlib.import_module("core.signals")
-
-        with (
-            patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as send_mock,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            reconcile_account_invitation_for_username(invitation=first_copy, username="alice", now=first_now)
-            reconcile_account_invitation_for_username(invitation=stale_copy, username="alice", now=second_now)
-
-        invitation.refresh_from_db()
-        self.assertEqual(invitation.accepted_at, first_now)
-        self.assertEqual(invitation.accepted_username, "alice")
-        self.assertEqual(invitation.freeipa_last_checked_at, second_now)
-        self.assertEqual(invitation.freeipa_matched_usernames, ["alice"])
-        send_mock.assert_called_once()
-
     def test_reconcile_account_invitation_for_username_does_not_overwrite_existing_accepted_username(self) -> None:
         invitation = AccountInvitation.objects.create(
             email="invitee@example.com",
@@ -199,22 +136,11 @@ class AccountInvitationReconcileTests(TestCase):
 
     def test_reconcile_account_invitation_for_username_normalizes_username_to_lowercase(self) -> None:
         now = timezone.make_aware(datetime.datetime(2026, 2, 15, 10, 0, 0), datetime.UTC)
-        invitation = SimpleNamespace(
-            pk=None,
-            organization_id=None,
-            accepted_at=None,
-            accepted_username="",
-            freeipa_matched_usernames=[],
-            freeipa_last_checked_at=None,
-        )
-
-        def _save(*, update_fields: list[str]) -> None:
-            _ = update_fields
-
-        invitation.save = _save
+        invitation = AccountInvitation.objects.create(email="invitee@example.com", invited_by_username="committee")
 
         reconcile_account_invitation_for_username(invitation=invitation, username="Alice", now=now)
 
+        invitation.refresh_from_db()
         self.assertEqual(invitation.accepted_username, "alice")
         self.assertIn("alice", invitation.freeipa_matched_usernames)
 

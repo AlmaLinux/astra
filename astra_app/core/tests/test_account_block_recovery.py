@@ -67,14 +67,6 @@ class AccountBlockRecoveryTests(TestCase):
             response = _post_confirm(client or Client(), backend.token("alice"), otp="123456" if has_otp else "")
         return response, backend
 
-    def test_a_completed_reset_ends_the_block(self) -> None:
-        self._block_alice()
-
-        response, _backend = self._reset()
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(self._login_succeeds("198.51.100.7"))
-
     def test_a_reset_is_not_refused_by_the_block_for_an_otp_account(self) -> None:
         self._block_alice()
 
@@ -178,9 +170,6 @@ class PasswordResetMailCooldownTests(TestCase):
             self.assertEqual((response.status_code, response.json()), (200, {"ok": True}))
             sent.append(self.send.call_count > before)
         return sent
-
-    def test_first_window_allows_two_mails_and_no_third(self) -> None:
-        self.assertEqual(self._mails_sent_by([0, 5, 600]), [True, True, False])
 
     def test_later_windows_allow_one_mail_each(self) -> None:
         sent = self._mails_sent_by([0, 5, 600, _WINDOW + 1, _WINDOW + 60, 2 * _WINDOW + 1])

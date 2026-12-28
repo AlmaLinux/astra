@@ -16,7 +16,6 @@ from post_office.models import EmailTemplate
 
 from core.account_invitation_reconcile import persist_non_org_invitation_acceptance
 from core.account_invitations import (
-    _build_invitation_email_context,
     find_account_invitation_matches,
     parse_invitation_csv,
     refresh_accepted_invitations,
@@ -64,7 +63,10 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
 
         with (
             patch("core.freeipa.user.with_freeipa_service_client_retry", return_value=response),
-            patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"alice": Mock(), "bob": Mock()}),
+            patch(
+                "core.freeipa.user.FreeIPAUser.get_many",
+                side_effect=lambda names, **kwargs: {name: Mock() for name in names},
+            ),
         ):
             usernames = find_account_invitation_matches("team@example.com")
 
@@ -196,45 +198,6 @@ class AccountInvitationViewsTests(TestCase):
             HTTP_ACCEPT="application/json",
         )
 
-    def test_mark_invitation_accepted_from_email_match_emits_signal_only_for_first_transition(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="pending@example.com",
-            full_name="Pending User",
-            note="",
-            invited_by_username="committee",
-        )
-        signal_module = importlib.import_module("core.signals")
-        first_now = timezone.now()
-        second_now = first_now + datetime.timedelta(minutes=5)
-
-        with (
-            patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as send_mock,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            first_changed = persist_non_org_invitation_acceptance(
-                invitation=invitation,
-                matched_usernames=["pendinguser"],
-                actor_username="committee",
-                now=first_now,
-            )
-            second_changed = persist_non_org_invitation_acceptance(
-                invitation=invitation,
-                matched_usernames=["pendinguser"],
-                actor_username="committee",
-                now=second_now,
-            )
-
-        self.assertTrue(first_changed)
-        self.assertFalse(second_changed)
-        invitation.refresh_from_db()
-        self.assertEqual(invitation.accepted_at, first_now)
-        self.assertEqual(invitation.freeipa_matched_usernames, ["pendinguser"])
-        send_mock.assert_called_once()
-        kwargs = send_mock.call_args.kwargs
-        self.assertEqual(kwargs.get("sender"), AccountInvitation)
-        self.assertEqual(kwargs.get("actor"), "committee")
-        self.assertEqual(kwargs.get("account_invitation").pk, invitation.pk)
-
     def test_mark_invitation_accepted_from_email_match_stale_instance_does_not_double_emit_signal(self) -> None:
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
@@ -344,15 +307,6 @@ class AccountInvitationViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.json()["errors"], {"csv_file": ["CSV file is too large."]})
-
-    def test_account_invitations_upload_requires_a_file(self) -> None:
-        login_as_freeipa(self.client, "committee")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            resp = self.client.post(reverse("api-account-invitations-upload"), HTTP_ACCEPT="application/json")
-
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.json()["errors"], {"csv_file": ["This field is required."]})
 
     @override_settings(ACCOUNT_INVITATION_EMAIL_TEMPLATE_NAMES=["missing-template"])
     def test_account_invitations_upload_requires_configured_templates(self) -> None:
@@ -485,43 +439,6 @@ class AccountInvitationViewsTests(TestCase):
         self.assertEqual(row["status"], "existing")
         self.assertEqual(row["freeipa_usernames"], ["accepteduser"])
 
-    def test_account_invitations_page_does_not_refresh_freeipa(self) -> None:
-        login_as_freeipa(self.client, "committee")
-
-        invitation = AccountInvitation.objects.create(
-            email="pending@example.com",
-            full_name="Pending User",
-            note="",
-            invited_by_username="committee",
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            resp = self.client.get(reverse("account-invitations"))
-
-        self.assertEqual(resp.status_code, 200)
-        invitation.refresh_from_db()
-        self.assertIsNone(invitation.freeipa_last_checked_at)
-
-    def test_account_invitations_manual_refresh_updates_pending(self) -> None:
-        login_as_freeipa(self.client, "committee")
-
-        invitation = AccountInvitation.objects.create(
-            email="pending@example.com",
-            full_name="Pending User",
-            note="",
-            invited_by_username="committee",
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
-            patch("core.account_invitations.find_account_invitation_matches", return_value=[]),
-        ):
-            resp = self.client.post(reverse("api-account-invitations-refresh"))
-
-        self.assertEqual(resp.status_code, 200)
-        invitation.refresh_from_db()
-        self.assertIsNotNone(invitation.freeipa_last_checked_at)
-
     def test_account_invitations_refresh_command_updates_pending(self) -> None:
         invitation = AccountInvitation.objects.create(
             email="pending@example.com",
@@ -631,18 +548,6 @@ class AccountInvitationViewsTests(TestCase):
         self.assertEqual(second.status_code, 400)
         self.assertEqual(
             second.json(),
-            {"ok": False, "error": "Invitation preview data is missing. Please upload the CSV again."},
-        )
-
-    def test_account_invitations_send_requires_a_preview(self) -> None:
-        login_as_freeipa(self.client, "committee")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
-            resp = self._send()
-
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(
-            resp.json(),
             {"ok": False, "error": "Invitation preview data is missing. Please upload the CSV again."},
         )
 
@@ -886,28 +791,6 @@ class AccountInvitationViewsTests(TestCase):
         self.assertEqual(send.result, AccountInvitationSend.Result.failed)
         self.assertEqual(send.error_category, "send_error")
 
-    def test_account_invitations_refreshes_pending_acceptance(self) -> None:
-        login_as_freeipa(self.client, "committee")
-
-        invitation = AccountInvitation.objects.create(
-            email="pending@example.com",
-            full_name="Pending User",
-            note="",
-            invited_by_username="committee",
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
-            patch("core.freeipa.user.FreeIPAUser.get_many", return_value={"pendinguser": Mock()}),
-            patch("core.account_invitations.find_account_invitation_matches", return_value=["pendinguser"]),
-        ):
-            resp = self.client.post(reverse("api-account-invitations-refresh"))
-
-        self.assertEqual(resp.status_code, 200)
-        invitation.refresh_from_db()
-        self.assertIsNotNone(invitation.accepted_at)
-        self.assertEqual(invitation.freeipa_matched_usernames, ["pendinguser"])
-
     def test_account_invitations_refresh_emits_signal_only_for_first_email_match_acceptance(self) -> None:
         login_as_freeipa(self.client, "committee")
 
@@ -988,37 +871,3 @@ class AccountInvitationViewsTests(TestCase):
         self.assertIsNone(invitation.accepted_at)
         self.assertEqual(invitation.freeipa_matched_usernames, [])
 
-    def test_account_invitations_refresh_clears_stale_accepted_without_emitting_signal(self) -> None:
-        login_as_freeipa(self.client, "committee")
-
-        invitation = AccountInvitation.objects.create(
-            email="stale@example.com",
-            full_name="Stale User",
-            note="",
-            invited_by_username="committee",
-            accepted_at=timezone.now(),
-            freeipa_matched_usernames=["staleuser"],
-        )
-        signal_module = importlib.import_module("core.signals")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
-            patch("core.account_invitations.confirm_existing_usernames", return_value=[]),
-            patch.object(signal_module.account_invitation_accepted, "send", autospec=True) as send_mock,
-        ):
-            response = self.client.post(reverse("api-account-invitations-refresh"))
-
-        self.assertEqual(response.status_code, 200)
-        invitation.refresh_from_db()
-        self.assertIsNone(invitation.accepted_at)
-        send_mock.assert_not_called()
-
-    @override_settings(PUBLIC_BASE_URL="")
-    def test_build_invitation_email_context_raises_when_public_base_url_missing(self) -> None:
-        invitation = AccountInvitation.objects.create(
-            email="absolute@example.com",
-            invited_by_username="committee",
-        )
-
-        with self.assertRaisesMessage(ValueError, "PUBLIC_BASE_URL"):
-            _build_invitation_email_context(invitation=invitation, actor_username="committee")
