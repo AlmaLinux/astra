@@ -18,6 +18,7 @@ class FakeFreeIPAClient:
     def __init__(self) -> None:
         self.users: dict[str, dict[str, object]] = {}
         self.groups: dict[str, dict[str, object]] = {}
+        self.agreements: dict[str, dict[str, object]] = {}
         # Writes FreeIPA was asked for, as (command, entry name, options).
         self.writes: list[tuple[str, str, dict[str, object]]] = []
         # What goes wrong, keyed by (command, name). The name is the member for member changes and the
@@ -120,16 +121,66 @@ class FakeFreeIPAClient:
             names_by_kind={"user": o_user or [], "group": o_group or []},
         )
 
-    def _request(self, method: str, args: list[str], params: dict[str, list[str]]):
-        if method not in {"group_add_member_manager", "group_remove_member_manager"}:
-            raise AssertionError(f"FakeFreeIPAClient does not know {method}")
-        return self._change_members(
-            method,
-            args[0],
-            add=method == "group_add_member_manager",
-            attr_prefix="membermanager",
-            names_by_kind=params,
-        )
+    def add_agreement(
+        self, cn: str, *, users: Iterable[str] = (), groups: Iterable[str] = (), enabled: bool = True
+    ) -> None:
+        self.agreements[cn] = {
+            "cn": [cn],
+            "description": [""],
+            "ipaenabledflag": ["TRUE" if enabled else "FALSE"],
+            "memberuser_user": list(users),
+            "member_group": list(groups),
+        }
+
+    def _request(self, method: str, args: list[str], params: dict[str, object]):
+        if method in {"group_add_member_manager", "group_remove_member_manager"}:
+            return self._change_members(
+                method,
+                args[0],
+                add=method == "group_add_member_manager",
+                attr_prefix="membermanager",
+                names_by_kind=params,
+            )
+        if method == "fasagreement_find":
+            self._check(method, "*")
+            return {"count": len(self.agreements), "result": [dict(row) for row in self.agreements.values()]}
+        if method.startswith("fasagreement_"):
+            return self._fasagreement(method, args[0], params)
+        raise AssertionError(f"FakeFreeIPAClient does not know {method}")
+
+    def _fasagreement(self, method: str, cn: str, params: dict[str, object]) -> dict[str, object]:
+        verb = method.removeprefix("fasagreement_")
+        if verb != "show":
+            self.writes.append((method, cn, params))
+        # Member changes fail by member name, as for groups.
+        member = params.get("user") or params.get("group")
+        reason = self._check(method, str(member or cn))
+        if verb == "add":
+            self.add_agreement(cn)
+            self.agreements[cn]["description"] = [params.get("description", "")]
+            return {"result": dict(self.agreements[cn])}
+        if cn not in self.agreements:
+            raise exceptions.NotFound(message=f"{cn}: User Agreement not found", code=4001)
+        row = self.agreements[cn]
+        if verb == "del":
+            if row["memberuser_user"] or row["member_group"]:
+                raise exceptions.Denied(message="Not allowed to delete User Agreement with linked groups", code=2100)
+            del self.agreements[cn]
+        elif verb == "mod":
+            row["description"] = [params["description"]]
+        elif verb in {"enable", "disable"}:
+            row["ipaenabledflag"] = ["TRUE" if verb == "enable" else "FALSE"]
+        elif member:
+            attr, bucket = ("memberuser_user", "memberuser") if "user" in params else ("member_group", "member")
+            kind = "user" if "user" in params else "group"
+            if reason is not None:
+                return {"result": dict(row), "completed": 0, "failed": {bucket: {kind: [[member, reason]]}}}
+            if verb.startswith("add_"):
+                row[attr].append(member)
+            else:
+                row[attr].remove(member)
+            return {"result": dict(row), "completed": 1, "failed": {bucket: {kind: []}}}
+        return {"result": dict(row)}
 
     def group_add(self, cn: str, **options: object) -> dict[str, object]:
         self.writes.append(("group_add", cn, options))

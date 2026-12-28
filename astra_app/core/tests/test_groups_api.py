@@ -5,20 +5,25 @@ from unittest.mock import MagicMock, patch
 from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
+from python_freeipa.exceptions import FreeIPAError
+from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from core.freeipa.agreement import FreeIPAFASAgreement
+from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key, _users_list_cache_key
 from core.models import FreeIPAPermissionGrant
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_VIEW_MEMBERSHIP
+from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
     grant_permission,
     login_as_freeipa,
     make_freeipa_user,
     patch_freeipa_users,
 )
+from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
 
 class GroupsApiTests(TestCase):
@@ -749,3 +754,116 @@ class GroupsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
         viewer.remove_from_group.assert_called_once_with("infra-team")
+
+
+class GroupActionFreeIPATests(TestCase):
+    """The group write APIs against a fake FreeIPA client, so the real wrappers run."""
+
+    def setUp(self) -> None:
+        context = fake_freeipa_client()
+        self.freeipa = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        for username in ("alice", "bob", "carol", "dave"):
+            self.freeipa.add_user(username)
+        self.freeipa.add_group(
+            "infra-team",
+            members=["alice", "bob", "carol"],
+            sponsors=["alice", "carol"],
+            member_groups=["child-team", "lead-team"],
+            sponsor_groups=["lead-team"],
+            objectclass=["fasgroup"],
+        )
+        for cn in ("child-team", "lead-team", "other-team"):
+            self.freeipa.add_group(cn, objectclass=["fasgroup"])
+        login_as_freeipa(self.client, "alice")
+
+    def _act(self, group: str, **payload: str):
+        return self.client.post(
+            reverse("api-group-action", args=[group]),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_refuses_changes_that_make_no_sense_and_sends_nothing(self) -> None:
+        for group, payload, status, error in (
+            ("other-team", {"action": "leave"}, 400, "You are not a member of this group."),
+            ("other-team", {"action": "stop_sponsoring"}, 403, "You are not a Team Lead of this group."),
+            ("infra-team", {"action": "frobnicate"}, 400, "Invalid action."),
+            ("infra-team", {"action": "add_member"}, 400, "Please provide a username."),
+            ("infra-team", {"action": "add_member_group"}, 400, "Please provide a group name."),
+            ("infra-team", {"action": "add_member", "username": "Alice"}, 400, "add yourself"),
+            ("infra-team", {"action": "promote_member", "username": "carol"}, 400, "already a Team Lead"),
+            ("infra-team", {"action": "promote_member", "username": "dave"}, 400, "must be a member"),
+            ("infra-team", {"action": "demote_sponsor", "username": "alice"}, 400, "Team membership box"),
+            ("infra-team", {"action": "demote_sponsor", "username": "bob"}, 400, "User is not a Team Lead"),
+            ("infra-team", {"action": "promote_member_group", "group_name": "lead-team"}, 400, "already a Team Lead"),
+            ("infra-team", {"action": "promote_member_group", "group_name": "other-team"}, 400, "must be a member"),
+            ("infra-team", {"action": "demote_sponsor_group", "group_name": "child-team"}, 400, "not a Team Lead"),
+        ):
+            with self.subTest(group=group, payload=payload):
+                response = self._act(group, **payload)
+
+                self.assertEqual(response.status_code, status, response.content)
+                self.assertIn(error, response.json()["error"])
+        self.assertEqual(self.freeipa.writes, [])
+
+    def test_adding_a_member_changes_the_group_in_freeipa(self) -> None:
+        response = self._act("infra-team", action="add_member", username="dave")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("dave", self.freeipa.groups["infra-team"]["member_user"])
+
+    def test_a_failed_change_is_reported_without_internal_details(self) -> None:
+        for failure, status, error in (
+            ("Insufficient access", 400, "Insufficient access"),
+            (RequestsConnectionError("http://ipa.internal refused"), 503, MSG_SERVICE_UNAVAILABLE),
+            (FreeIPAError("secret internal text", 500), 500, "Failed to add member due to an internal error."),
+        ):
+            with self.subTest(status=status):
+                self.freeipa.failures = {("group_add_member", "dave"): failure}
+
+                response = self._act("infra-team", action="add_member", username="dave")
+
+                self.assertEqual(response.status_code, status, response.content)
+                self.assertFalse(response.json()["ok"])
+                self.assertIn(error, response.json()["error"])
+                self.assertNotIn("internal text", response.content.decode())
+                self.assertNotIn("ipa.internal", response.content.decode())
+
+    def test_nothing_is_sent_while_the_circuit_breaker_is_open(self) -> None:
+        # The group and the viewer are cached, as they are when FreeIPA goes down under a page in use.
+        self.assertEqual(self.client.get(reverse("api-group-detail-info", args=["infra-team"])).status_code, 200)
+        freeipa_breaker.open()
+        self.addCleanup(freeipa_breaker.reset)
+
+        response = self._act("infra-team", action="remove_member", username="bob")
+
+        self.assertEqual(response.status_code, 503, response.content)
+        self.assertEqual(self.freeipa.writes, [])
+
+    def test_member_searches_answer_team_leads_only_and_never_list_everyone(self) -> None:
+        response = self.client.get(reverse("api-group-member-users-search"), {"q": " "})
+        self.assertEqual(response.json(), {"users": []})
+
+        self.freeipa.groups["infra-team"]["membermanager_user"] = ["carol"]
+        self.freeipa.groups["infra-team"]["membermanager_group"] = []
+        cache.clear()
+        response = self.client.get(reverse("api-group-member-groups-search"), {"q": "team"})
+
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("child-team", response.content.decode())
+
+    def test_a_blank_group_name_is_not_found_without_asking_freeipa(self) -> None:
+        self.freeipa.failures = {("group_find", "*"): AssertionError("FreeIPA was asked for a blank name")}
+
+        response = self.client.get(reverse("api-group-detail-info", args=[" "]))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_group_edit_refuses_an_empty_request(self) -> None:
+        response = self.client.put(
+            reverse("api-group-edit", args=["infra-team"]), data="{}", content_type="application/json"
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.freeipa.writes, [])
