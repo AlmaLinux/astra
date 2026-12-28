@@ -10,6 +10,8 @@ describe("safeExternalHref", () => {
     ["ftp://example.com/file"],
     ["//"],
     ["   "],
+    ["//[half"],
+    ["two words"],
   ])("refuses %s", (value) => {
     expect(safeExternalHref(value)).toBeNull();
   });

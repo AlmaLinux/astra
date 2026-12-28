@@ -27,6 +27,23 @@ describe("PaginationNav", () => {
     expect(wrapper.emitted("page-change")).toEqual([[8], [6]]);
   });
 
+  it("goes to the page whose number is clicked, staying put for the current one", async () => {
+    const wrapper = mount(PaginationNav, {
+      props: {
+        pagination: { count: 365, page: 7, num_pages: 13, page_size: 30 },
+        buildPageHref: (pageNumber: number) => `?page=${pageNumber}`,
+      },
+    });
+    const number = (label: string) => wrapper.findAll("a.page-link").find((link) => link.text() === label)!;
+
+    for (const label of ["1", "7", "9", "13"]) {
+      await number(label).trigger("click");
+    }
+
+    expect(number("13").attributes("href")).toBe("?page=13");
+    expect(wrapper.emitted("page-change")).toEqual([[1], [9], [13]]);
+  });
+
   it("caps the range at the count and disables the edges", async () => {
     const wrapper = mount(PaginationNav, {
       props: {

@@ -147,6 +147,47 @@ describe("attachSentryFeedbackTrigger", () => {
     expect(footerLink.getAttribute("href")).toBe("mailto:support@example.com");
   });
 
+  it.each([
+    ["the page has no root", false, true, true],
+    ["the page has no contact-support link", true, false, true],
+    ["Sentry offers no feedback form", true, true, false],
+  ])("binds nothing and leaves the link hidden when %s", (_name, hasRoot, hasLink, hasFeedback) => {
+    const attachTo = vi.fn();
+    vi.stubGlobal("Sentry", { getFeedback: () => (hasFeedback ? { attachTo } : undefined) });
+    if (hasLink) {
+      buildHiddenAnonymousFooterLink();
+    }
+
+    expect(attachSentryFeedbackTrigger(hasRoot ? buildRoot() : null, { allowScreenshot: true, surface: "x" })).toBe(false);
+
+    expect(attachTo).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-sentry-feedback-hidden='false']")).toBeNull();
+  });
+
+  it("binds a link once however many scripts ask", () => {
+    const attachTo = vi.fn();
+    vi.stubGlobal("Sentry", { getFeedback: () => ({ attachTo }) });
+    buildFooterLink();
+    const root = buildRoot();
+
+    expect(attachSentryFeedbackTrigger(root, { allowScreenshot: true, surface: "page" })).toBe(true);
+    expect(attachSentryFeedbackTrigger(root, { allowScreenshot: true, surface: "global-footer" })).toBe(true);
+
+    expect(attachTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds no email note to the dialog when the link is no mail address", () => {
+    const attachTo = vi.fn();
+    vi.stubGlobal("Sentry", { getFeedback: () => ({ attachTo }) });
+    buildHiddenAnonymousFooterLink();
+    attachSentryFeedbackTrigger(buildRoot(), { allowScreenshot: false, surface: "anonymous" });
+    const shadowRoot = buildFeedbackShadowForm();
+
+    attachTo.mock.calls[0][1].onFormOpen();
+
+    expect(shadowRoot.querySelector("[data-astra-support-fallback]")).toBeNull();
+  });
+
   it("reveals the hidden anonymous contact-support scaffold only after feedback binds", () => {
     const attachTo = vi.fn();
     (window as typeof window & { Sentry?: unknown }).Sentry = {

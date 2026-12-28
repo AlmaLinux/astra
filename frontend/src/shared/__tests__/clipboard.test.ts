@@ -33,9 +33,13 @@ describe("copyToClipboard", () => {
     expect(document.querySelector("textarea")).toBeNull();
   });
 
-  it("reports failure when neither way works", async () => {
-    Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
+  it.each([
+    ["says it did not copy", () => false],
+    ["throws", () => { throw new Error("blocked"); }],
+  ])("reports failure when the fallback %s", async (_name, execCommand) => {
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
 
     expect(await copyToClipboard("abc123")).toBe(false);
+    expect(document.querySelector("textarea")).toBeNull();
   });
 });

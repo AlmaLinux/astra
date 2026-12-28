@@ -18,6 +18,12 @@ describe("readCsrfToken", () => {
     expect(readCsrfToken()).toBe("plain-token");
   });
 
+  it("gives an empty token when the visitor has none yet", () => {
+    stubCookies("sessionid=abc");
+
+    expect(readCsrfToken()).toBe("");
+  });
+
   it("reads the __Host- cookie production uses, ignoring a plain one a sibling host could have set", () => {
     stubCookies("csrftoken=planted; __Host-csrftoken=real%20token");
 

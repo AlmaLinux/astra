@@ -820,6 +820,16 @@ describe("GroupDetailPage viewers and actions", () => {
     expect(card(wrapper, "bob")[0].text()).not.toContain("Unsigned");
   });
 
+  it("says which list could not be loaded and keeps the rest", async () => {
+    const working = stubGroupApi() as unknown as typeof fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input, init) =>
+      String(input).includes("/leaders") ? new Response("{}", { status: 500 }) : working(input, init)));
+    const wrapper = await mountPage();
+
+    expect(wrapper.text()).toContain("Unable to load team leads right now.");
+    expect(wrapper.text()).toContain("bob");
+  });
+
   it("searches members from the first page", async () => {
     window.history.replaceState({}, "", "/group/infra/?page=2");
     const fetchMock = stubGroupApi();

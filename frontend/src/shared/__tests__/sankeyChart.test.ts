@@ -40,10 +40,14 @@ type BuiltConfig = {
   options: { plugins: { tooltip: { callbacks: { label: (context: unknown) => string } } } };
 };
 
-function buildConfig(flows: { from: string; to: string; flow: number }[], elected: string[] = []): BuiltConfig {
+function buildConfig(
+  flows: { from: string; to: string; flow: number }[],
+  elected: string[] = [],
+  eliminated: string[] = [],
+): BuiltConfig {
   const canvas = makeCanvas();
   vi.spyOn(canvas, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
-  buildSankeyChart(canvas, flows, elected, []);
+  buildSankeyChart(canvas, flows, elected, eliminated);
   return chartFactory.mock.calls[0]?.[1] as BuiltConfig;
 }
 
@@ -90,6 +94,20 @@ describe("buildSankeyChart", () => {
         parsed: { _custom: { from: { key: "Round 1 · alice" }, to: { key: "Round 2 · No next choice" }, flow: 1 } },
       }),
     ).toBe("Round 1 · alice → Round 2 · No next choice: 1 vote");
+  });
+
+  it("marks who was eliminated and gives transferred fractions of a vote to four places", () => {
+    const flow = { from: "Round 1 · bob", to: "Round 2 · alice", flow: 4 / 3 };
+    const config = buildConfig([{ from: "Voters", to: flow.from, flow: 2 }, flow], [], ["Round 1 · bob"]);
+
+    expect(config.data.datasets[0].labels["Round 1 · bob"]).toBe("X bob");
+    expect(config.data.datasets[0].labels["Round 2 · alice"]).toBe("alice");
+    expect(
+      config.options.plugins.tooltip.callbacks.label({
+        element: {},
+        parsed: { _custom: { from: { key: flow.from }, to: { key: flow.to }, flow: flow.flow } },
+      }),
+    ).toBe("Round 1 · bob → Round 2 · alice: 1.3333 votes");
   });
 
   describe("theme", () => {

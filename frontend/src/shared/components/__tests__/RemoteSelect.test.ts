@@ -1,0 +1,46 @@
+import { mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import RemoteSelect from "../RemoteSelect.vue";
+
+type Select2Options = { ajax: { data: (params?: { term?: string }) => Record<string, string> } };
+type Select2Handler = (event: { params?: { data?: { id: string; text: string } } }) => void;
+
+/** Stands in for the jQuery select2 base.html loads: keeps what the component hands it. */
+function stubSelect2() {
+  const handlers = new Map<string, Select2Handler>();
+  const select2 = vi.fn();
+  const element = { select2, on: (event: string, handler: Select2Handler) => handlers.set(event, handler), trigger: vi.fn() };
+  vi.stubGlobal("jQuery", Object.assign(() => element, { fn: { select2: vi.fn() } }));
+  return { handlers, options: () => select2.mock.calls[0][0] as Select2Options };
+}
+
+const props = { name: "username", value: "", label: "", ajaxUrl: "/search/", toChoices: () => [] };
+
+describe("RemoteSelect", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("searches for what was typed, with the page's own parameters", () => {
+    const { options } = stubSelect2();
+    mount(RemoteSelect, { props: { ...props, extraParams: () => ({ organization: "7" }) } });
+
+    expect(options().ajax.data({ term: "al" })).toEqual({ q: "al", organization: "7" });
+    // Opening the list searches before anything is typed.
+    expect(options().ajax.data(undefined)).toEqual({ q: "", organization: "7" });
+  });
+
+  it("reports a pick and its removal, but not the value it already has", async () => {
+    const { handlers } = stubSelect2();
+    const wrapper = mount(RemoteSelect, { props });
+    const pick = () => handlers.get("select2:select")!({ params: { data: { id: "alice", text: "Alice" } } });
+
+    pick();
+    await wrapper.setProps({ value: "alice" });
+    pick();
+    handlers.get("select2:clear")!({});
+
+    expect(wrapper.emitted("change")).toEqual([[{ id: "alice", text: "Alice" }], [{ id: "", text: "" }]]);
+  });
+});

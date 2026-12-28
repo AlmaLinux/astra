@@ -57,6 +57,7 @@ describe("formatUtcDate", () => {
 describe("formatPreciseDateTime", () => {
   it("uses the shared date style in the viewer's timezone", () => {
     expect(formatPreciseDateTime("2026-03-06T23:30:00Z", "Europe/Paris")).toBe("Mar 7, 2026, 00:30 (Europe/Paris)");
+    expect(formatPreciseDateTime(null, "Europe/Paris")).toBe("");
   });
 });
 

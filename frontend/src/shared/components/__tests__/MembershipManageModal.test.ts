@@ -277,6 +277,47 @@ describe("MembershipManageModal", () => {
     expect(input.classes()).toContain("is-invalid");
   });
 
+  it("terminates nothing while the typed name is wrong", async () => {
+    const fetchMock = stubFetch(200, { ok: true });
+    const wrapper = mountModal();
+    const form = await openTermination(wrapper);
+
+    await form.get('input[name="confirm"]').setValue("Acme");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(form.get('input[name="confirm"]').classes()).toContain("is-invalid");
+  });
+
+  it("names an individual membership in the termination message", async () => {
+    stubFetch(200, { ok: true });
+    const wrapper = mount(MembershipManageModal, {
+      props: { ...baseProps, membershipType: { name: "Individual", annual_dues_usd: 0 }, targetName: "alice", targetNoun: "username" },
+    });
+    const form = await openTermination(wrapper);
+
+    await form.get('input[name="confirm"]').setValue("alice");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.emitted("done")).toEqual([["Membership terminated."]]);
+  });
+
+  it("posts once when the form is submitted again before the answer, and closes on Cancel", async () => {
+    const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mountModal();
+
+    await saveForm(wrapper).get('input[name="expires_on"]').setValue("2027-01-31");
+    await saveForm(wrapper).trigger("submit");
+    await saveForm(wrapper).trigger("submit");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await saveForm(wrapper).get('button[title="Close dialog without saving"]').trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
+
   it("collapses the termination section on cancel and shows a failed termination", async () => {
     const wrapper = mountModal();
 

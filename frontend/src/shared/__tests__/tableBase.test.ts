@@ -84,6 +84,44 @@ describe("TableBase", () => {
     expect(wrapper.get(".selected-meta").text()).toBe("0 selected");
   });
 
+  it("selects every row on screen at once, and sends nothing while a bulk action is running", async () => {
+    const wrapper = mount(TableBase, {
+      props: {
+        rows,
+        count: 2,
+        currentPage: 1,
+        pageSize: 30,
+        isLoading: false,
+        error: "",
+        getRowId: (row) => (row as { id: number }).id,
+        columns: [{ key: "name", label: "Name", align: "center" as const }],
+        checkboxClass: "shared-checkbox",
+        paginationAriaLabel: "Shared pagination",
+        buildPageHref: (pageNumber: number) => `?page=${pageNumber}`,
+        bulkActions: [{ value: "approve", label: "Approve" }],
+        bulkSubmitting: true,
+      },
+      slots: { "row-cells": "<td>{{ row.name }}</td>" },
+    });
+    const selectAll = wrapper.get<HTMLInputElement>('input[aria-label="Select all rows"]');
+    const selected = () => wrapper.findAll<HTMLInputElement>('input[name="selected"]').filter((box) => box.element.checked).length;
+
+    expect(wrapper.findAll("th")[1].classes()).toContain("text-center");
+    await selectAll.setValue(true);
+    expect(selected()).toBe(2);
+
+    await wrapper.find("select[name='bulk_action']").setValue("approve");
+    await wrapper.find("form").trigger("submit");
+    expect(wrapper.emitted("bulk-submit")).toBeUndefined();
+
+    await wrapper.setProps({ bulkSubmitting: false });
+    await wrapper.find("form").trigger("submit");
+    expect(wrapper.emitted("bulk-submit")).toEqual([[{ action: "approve", scope: undefined, selectedIds: ["11", "12"] }]]);
+
+    await selectAll.setValue(false);
+    expect(selected()).toBe(0);
+  });
+
   it("renders loading, error, and empty states inside tbody rows", async () => {
     const loadingWrapper = mount(TableBase, {
       props: {

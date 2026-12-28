@@ -98,6 +98,13 @@ describe("VueModal", () => {
       const middle = wrapper.get("#first-field").element as HTMLElement;
       middle.focus();
       expect(pressTab(middle).defaultPrevented).toBe(false);
+
+      // Every other key is left to the field, at the edges too.
+      last.focus();
+      const letter = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+      last.dispatchEvent(letter);
+      expect(letter.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(last);
       wrapper.unmount();
     });
 
