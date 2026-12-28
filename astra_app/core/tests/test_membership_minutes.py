@@ -265,6 +265,46 @@ class BuildMinutesDataTests(MembershipMinutesTestBase):
         self.assertEqual(data["summary"]["accepted"], 2)
 
 
+    def test_a_request_decided_before_the_window_is_not_brought_back_by_a_later_term_change(self) -> None:
+        decided = self._make_request(
+            username="nina", type_code="individual", requested_at=_dt(2026, 5, 1),
+            decided_at=_dt(2026, 5, 2), status=MembershipRequest.Status.approved,
+        )
+        self._log(membership_request=decided, action=MembershipLog.Action.requested, created_at=_dt(2026, 5, 1))
+        self._log(membership_request=decided, action=MembershipLog.Action.approved, created_at=_dt(2026, 5, 2))
+        self._log(membership_request=decided, action=MembershipLog.Action.expiry_changed, created_at=_dt(2026, 6, 5))
+
+        data = build_minutes_data(datetime.date(2026, 6, 1), datetime.date(2026, 6, 30))
+
+        self.assertEqual(set(data["summary"].values()), {0})
+
+
+class MembershipMinutesApiTests(MembershipMinutesTestBase):
+    def test_the_api_answers_a_valid_range_and_says_what_is_wrong_with_another(self) -> None:
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+        today = timezone.localdate()
+        url = reverse("api-membership-minutes")
+        cases = (
+            (("", "2026-01-01"), "Both start and end dates are required."),
+            (("January", "2026-01-31"), "Dates must be in YYYY-MM-DD format."),
+            (("2026-02-01", "2026-01-31"), "Start date must not be after end date."),
+        )
+
+        with patch_freeipa_users(FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": []})):
+            for (start, end), error in cases:
+                with self.subTest(error=error):
+                    response = self.client.get(url, {"start": start, "end": end})
+
+                    self.assertEqual((response.status_code, response.json()["error"]), (400, error))
+
+            response = self.client.get(url, {"start": today.isoformat(), "end": today.isoformat()})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["start"], today.isoformat())
+        self.assertEqual(set(response.json()["summary"].values()), {0})
+
+
 class PutOnHoldPersistsRfiReasonTests(MembershipMinutesTestBase):
     def test_on_hold_log_stores_rfi_message(self) -> None:
         req = self._make_request(
