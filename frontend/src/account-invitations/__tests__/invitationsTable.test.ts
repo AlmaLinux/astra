@@ -188,6 +188,97 @@ describe("InvitationsTable", () => {
     expect(wrapper.emitted("bulk-success")).toHaveLength(1);
   });
 
+  function mountTable(rows: AccountInvitationRow[], scope: "pending" | "accepted" = "pending") {
+    return mount(InvitationsTable, {
+      props: {
+        bootstrap,
+        rows,
+        count: rows.length,
+        currentPage: 1,
+        isLoading: false,
+        error: null,
+        scope,
+        buildPageHref: (page: number) => `?page=${page}`,
+      },
+    });
+  }
+
+  it("dismisses one invitation and reloads", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mountTable([row]);
+
+    await wrapper.get('button[title="Dismiss this invitation"]').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/account/invitations/10/dismiss");
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(wrapper.text()).toContain("Invitation dismissed");
+    expect(wrapper.emitted("bulk-success")).toHaveLength(1);
+  });
+
+  it.each([
+    ["a resend", async (wrapper: ReturnType<typeof mountTable>) => {
+      await wrapper.get('button[title="Resend invitation email"]').trigger("submit");
+    }],
+    ["a dismissal", async (wrapper: ReturnType<typeof mountTable>) => {
+      await wrapper.get('button[title="Dismiss this invitation"]').trigger("submit");
+    }],
+    ["a bulk action", async (wrapper: ReturnType<typeof mountTable>) => {
+      await wrapper.get('tbody input[type="checkbox"][value="10"]').setValue(true);
+      await wrapper.get('select[name="bulk_action"]').setValue("resend");
+      await wrapper.get("form#bulk-invitations-pending-form").trigger("submit");
+    }],
+  ])("shows why %s was refused, without claiming success", async (_name, act) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Too many attempts." }), { status: 429 })));
+    const wrapper = mountTable([row]);
+
+    await act(wrapper);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Too many attempts.");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(wrapper.emitted("bulk-success")).toBeUndefined();
+  });
+
+  it("links every account that matches an accepted invitation, and the one that used it", () => {
+    const wrapper = mountTable(
+      [{ ...acceptedRow, accepted_username: "amy", freeipa_matched_usernames: ["amy", "amy2"] }],
+      "accepted",
+    );
+
+    expect(wrapper.text()).toContain("Accepted (multiple matches)");
+    expect(wrapper.findAll("tbody a[href^='/user/']").map((link) => link.attributes("href"))).toEqual([
+      "/user/amy/",
+      "/user/amy2/",
+      "/user/amy/",
+    ]);
+  });
+
+  it("closes the resend dialog and reports what was queued once its record expires", async () => {
+    vi.useFakeTimers();
+    const running = {
+      state: "running" as const,
+      total: 2, processed: 1, emailed: 1, skipped: 0, failures: 0,
+      delivered: 0, pending_delivery: 0, delivery_failed: 0, message: "",
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(
+      url === bootstrap.bulkApiUrl ? { ok: true, mail_progress: running } : { mail_progress: null },
+    ))));
+    const wrapper = mountTable([row]);
+    await wrapper.get('tbody input[type="checkbox"][value="10"]').setValue(true);
+    await wrapper.get('select[name="bulk_action"]').setValue("resend");
+    await wrapper.get("form#bulk-invitations-pending-form").trigger("submit");
+    await flushPromises();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushPromises();
+
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Queued 1 invitation for resending");
+    vi.useRealTimers();
+  });
+
   it("shows an inline success message after a bulk action succeeds", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, dismissed: 1 }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);

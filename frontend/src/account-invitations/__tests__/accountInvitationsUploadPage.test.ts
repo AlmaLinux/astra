@@ -108,6 +108,29 @@ describe("AccountInvitationsUploadPage", () => {
     expect(input.classes()).toContain("is-invalid");
   });
 
+  it("says why an upload was refused when no field is to blame", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, error: "Permission denied." }, 403)));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+
+    await uploadCsv(wrapper);
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Permission denied.");
+    expect(wrapper.find("[data-test='upload-form']").exists()).toBe(true);
+  });
+
+  it("says that a file with only a header has no rows", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
+      ...previewPayload,
+      rows: [],
+      counts: { new: 0, resend: 0, existing: 0, invalid: 0, duplicate: 0 },
+    })));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+
+    await uploadCsv(wrapper);
+
+    expect(wrapper.text()).toContain("No rows parsed.");
+  });
+
   it("shows CSV validation errors on the file field", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, errors: { csv_file: ["CSV file must be UTF-8 encoded."] } }, 400)));
     const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
