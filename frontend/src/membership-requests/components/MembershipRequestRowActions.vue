@@ -56,7 +56,7 @@ function openAction(
       type="button"
       class="btn btn-sm btn-success"
       title="Approve this request"
-      aria-label="Approve"
+      :aria-label="`Approve request #${row.request_id}`"
       @click="openAction('approve', bootstrap.approveTemplate, true)"
     >Approve</button>
     <button
@@ -64,14 +64,14 @@ function openAction(
       type="button"
       class="btn btn-sm btn-success"
       title="Approve this on-hold request with committee override"
-      aria-label="Approve"
+      :aria-label="`Approve request #${row.request_id}`"
       @click="openAction('approve_on_hold', bootstrap.approveOnHoldTemplate)"
     >Approve</button>
     <button
       type="button"
       class="btn btn-sm btn-outline-danger"
       title="Reject this request"
-      aria-label="Reject"
+      :aria-label="`Reject request #${row.request_id}`"
       @click="openAction('reject', bootstrap.rejectTemplate, true)"
     >Reject</button>
     <button
@@ -79,7 +79,7 @@ function openAction(
       type="button"
       class="btn btn-sm btn-outline-primary"
       title="Request information and put on hold"
-      aria-label="Ask for info"
+      :aria-label="`Ask for info on request #${row.request_id}`"
       @click="openAction('rfi', bootstrap.requestInfoTemplate, true)"
     >Ask for info</button>
     <div class="dropdown">

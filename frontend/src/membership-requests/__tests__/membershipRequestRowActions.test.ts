@@ -134,11 +134,11 @@ describe("MembershipRequestRowActions", () => {
     expect(events[3]?.[0]).not.toHaveProperty("sendMailUrl");
 
     expect(approve.attributes("title")).toBe("Approve this request");
-    expect(approve.attributes("aria-label")).toBe("Approve");
+    expect(approve.attributes("aria-label")).toBe("Approve request #51");
     expect(reject.attributes("title")).toBe("Reject this request");
-    expect(reject.attributes("aria-label")).toBe("Reject");
+    expect(reject.attributes("aria-label")).toBe("Reject request #51");
     expect(rfi.attributes("title")).toBe("Request information and put on hold");
-    expect(rfi.attributes("aria-label")).toBe("Ask for info");
+    expect(rfi.attributes("aria-label")).toBe("Ask for info on request #51");
     expect(ignore.attributes("title")).toBe("Ignore this request");
 
     // The dialogs are Vue's: no button opens a Bootstrap modal.
@@ -169,7 +169,7 @@ describe("MembershipRequestRowActions", () => {
     });
 
     expect(approve.attributes("title")).toBe("Approve this on-hold request with committee override");
-    expect(approve.attributes("aria-label")).toBe("Approve");
+    expect(approve.attributes("aria-label")).toBe("Approve request #51");
   });
 
   it("hands the dues to the approve dialog only for members who may set them", async () => {

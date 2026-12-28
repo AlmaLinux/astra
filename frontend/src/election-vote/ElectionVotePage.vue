@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, useTemplateRef } from "vue";
 
 import { copyToClipboard } from "../shared/clipboard";
 import FormField from "../shared/components/FormField.vue";
@@ -40,6 +40,7 @@ const previousChainHash = ref("");
 const chainHash = ref("");
 const showVoteBreakdown = ref(false);
 const receiptInput = ref<HTMLInputElement | null>(null);
+const form = useTemplateRef<HTMLFormElement>("form");
 
 const availableCandidates = computed(() =>
   candidates.value.filter((candidate) => !ranking.value.some((rankedCandidate) => rankedCandidate.id === candidate.id)),
@@ -117,11 +118,21 @@ function setReceipt(payload: VoteSubmitSuccess): void {
   chainHash.value = payload.chain_hash;
 }
 
+type CandidateAction = "add" | "up" | "down" | "remove";
+
+/** Once the list has re-rendered, which drops the focus of a button that moved or went. */
+async function focusCandidate(candidateId: number, action: CandidateAction): Promise<void> {
+  await nextTick();
+  form.value?.querySelector<HTMLElement>(`[data-action="election-${action}"][data-candidate-id="${candidateId}"]`)?.focus();
+}
+
 function addCandidate(candidate: ElectionVoteCandidate): void {
   if (ranking.value.some((rankedCandidate) => rankedCandidate.id === candidate.id)) {
     return;
   }
   ranking.value = [...ranking.value, candidate];
+  // Added last, so "up" is its move; a lone candidate has only "remove".
+  void focusCandidate(candidate.id, ranking.value.length > 1 ? "up" : "remove");
 }
 
 function moveCandidate(index: number, direction: -1 | 1): void {
@@ -134,10 +145,18 @@ function moveCandidate(index: number, direction: -1 | 1): void {
   const [candidate] = nextRanking.splice(index, 1);
   nextRanking.splice(nextIndex, 0, candidate);
   ranking.value = nextRanking;
+  void focusCandidate(candidate.id, direction === -1 ? "up" : "down");
 }
 
 function removeCandidate(candidateId: number): void {
+  const index = ranking.value.findIndex((candidate) => candidate.id === candidateId);
   ranking.value = ranking.value.filter((candidate) => candidate.id !== candidateId);
+  const neighbour = ranking.value[index] ?? ranking.value[index - 1];
+  if (neighbour) {
+    void focusCandidate(neighbour.id, "remove");
+  } else {
+    void focusCandidate(candidateId, "add");
+  }
 }
 
 async function copyReceipt(): Promise<void> {
@@ -227,7 +246,7 @@ onMounted(async () => {
         Ballots are accepted until an election administrator concludes the election.
       </div>
 
-      <form id="election-vote-form" class="row" @submit.prevent="submitVote">
+      <form id="election-vote-form" ref="form" class="row" @submit.prevent="submitVote">
         <div class="col-lg-6">
           <div class="card">
             <div class="card-header">
@@ -243,17 +262,28 @@ onMounted(async () => {
                       <button
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
+                        data-action="election-up"
+                        :data-candidate-id="candidate.id"
                         :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} up`"
                         @click="moveCandidate(index, -1)"
                       >↑</button>
                       <button
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
+                        data-action="election-down"
+                        :data-candidate-id="candidate.id"
                         :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} down`"
                         @click="moveCandidate(index, 1)"
                       >↓</button>
                     </template>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" @click="removeCandidate(candidate.id)">Remove</button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-outline-secondary"
+                      data-action="election-remove"
+                      :data-candidate-id="candidate.id"
+                      :aria-label="`Remove ${userLabel(candidate.username, candidate.full_name)}`"
+                      @click="removeCandidate(candidate.id)"
+                    >Remove</button>
                   </div>
                 </div>
               </div>
@@ -267,6 +297,7 @@ onMounted(async () => {
                     data-action="election-add"
                     :data-candidate-id="candidate.id"
                     :data-candidate-label="userLabel(candidate.username, candidate.full_name)"
+                    :aria-label="`Add ${userLabel(candidate.username, candidate.full_name)} to ranking`"
                     @click="addCandidate(candidate)"
                   >
                     Add to ranking

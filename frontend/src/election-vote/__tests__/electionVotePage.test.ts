@@ -510,7 +510,10 @@ describe("ElectionVotePage", () => {
     });
   });
 
-  async function mountBallot(overrides: Record<string, unknown> = {}): Promise<VueWrapper> {
+  async function mountBallot(
+    overrides: Record<string, unknown> = {},
+    attachTo?: HTMLElement,
+  ): Promise<VueWrapper> {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
       election: {
         id: 1,
@@ -528,11 +531,71 @@ describe("ElectionVotePage", () => {
       ],
       ...overrides,
     }))));
-    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
+    const wrapper = mount(ElectionVotePage, { props: { bootstrap }, attachTo });
     await flushPromises();
     await flushPromises();
     return wrapper;
   }
+
+  /** The focused button's accessible name. */
+  const focusedName = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName;
+
+  async function press(wrapper: VueWrapper, name: string): Promise<void> {
+    const button = wrapper.get(`button[aria-label="${name}"]`);
+    (button.element as HTMLElement).focus();
+    await button.trigger("click");
+    await flushPromises();
+  }
+
+  async function mountThree(): Promise<VueWrapper> {
+    return mountBallot(
+      {
+        candidates: [
+          { id: 11, username: "alice", full_name: "alice" },
+          { id: 12, username: "bob", full_name: "bob" },
+          { id: 13, username: "carol", full_name: "carol" },
+        ],
+      },
+      document.body,
+    );
+  }
+
+  it("keeps focus with the candidate added or moved, for the first, a middle and the last one", async () => {
+    const wrapper = await mountThree();
+
+    // Nothing to move yet, so the only button left is Remove.
+    await press(wrapper, "Add alice to ranking");
+    expect(focusedName()).toBe("Remove alice");
+    await press(wrapper, "Add bob to ranking");
+    expect(focusedName()).toBe("Move bob up");
+    await press(wrapper, "Add carol to ranking");
+    expect(focusedName()).toBe("Move carol up");
+
+    await press(wrapper, "Move carol up");
+    expect(focusedName()).toBe("Move carol up");
+    await press(wrapper, "Move carol up");
+    expect(focusedName()).toBe("Move carol up");
+    await press(wrapper, "Move carol down");
+    expect(focusedName()).toBe("Move carol down");
+    await press(wrapper, "Move carol down");
+    expect(focusedName()).toBe("Move carol down");
+    wrapper.unmount();
+  });
+
+  it("moves focus to the next candidate after a removal, then the previous one, then Add to ranking", async () => {
+    const wrapper = await mountThree();
+    await press(wrapper, "Add alice to ranking");
+    await press(wrapper, "Add bob to ranking");
+    await press(wrapper, "Add carol to ranking");
+
+    await press(wrapper, "Remove alice");
+    expect(focusedName()).toBe("Remove bob");
+    await press(wrapper, "Remove carol");
+    expect(focusedName()).toBe("Remove bob");
+    await press(wrapper, "Remove bob");
+    expect(focusedName()).toBe("Add bob to ranking");
+    wrapper.unmount();
+  });
 
   it.each([
     ["voter@example.com", "It was emailed to voter@example.com. Keep it private."],
@@ -560,7 +623,7 @@ describe("ElectionVotePage", () => {
   it("lists a candidate either in the ranking or among those still to add", async () => {
     const wrapper = await mountBallot();
     const toAdd = () => wrapper.findAll('[data-action="election-add"]').map((button) => button.attributes("data-candidate-label"));
-    const arrows = () => wrapper.findAll("#election-ranking-list button[aria-label]").map((button) => button.attributes("aria-label"));
+    const arrows = () => wrapper.findAll('#election-ranking-list button[aria-label^="Move"]').map((button) => button.attributes("aria-label"));
 
     await wrapper.get('[data-action="election-add"][data-candidate-id="12"]').trigger("click");
     expect(toAdd()).toEqual(["alice"]);
