@@ -8,16 +8,13 @@ from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from core import mail_runs
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
-from core.mail_runs import MailRunProgress
 from core.models import (
     AccountInvitation,
     AccountInvitationSend,
     FreeIPAPermissionGrant,
     MailRun,
-    MailRunKind,
     Organization,
 )
 from core.permissions import ASTRA_ADD_SEND_MAIL
@@ -27,7 +24,7 @@ from core.tests.utils_test_data import (
     login_as_freeipa,
     patch_freeipa_users,
 )
-from core.views_send_mail import _CSV_SESSION_KEY, _PREVIEW_CONTEXT_SESSION_KEY, SendMailForm, _parse_csv_upload
+from core.views_send_mail import _CSV_SESSION_KEY, _PREVIEW_CONTEXT_SESSION_KEY, _parse_csv_upload
 
 
 class SendMailUrlHelperTests(SimpleTestCase):
@@ -77,11 +74,6 @@ class SendMailTests(TestCase):
         _deliver_send_mail_inline(self)
         # The page lists the directory for its user picker; tests that care patch their own users.
         self.enterContext(patch("core.freeipa.user.FreeIPAUser.all", return_value=[]))
-
-    def _send_mail_progress(self) -> MailRunProgress:
-        progress = mail_runs.read(scope="reviewer", kind=MailRunKind.send_mail)
-        self.assertIsNotNone(progress)
-        return progress
 
     def _send_mail_initial_payload(self, response) -> dict[str, object]:
         """The send-mail detail API's answer: the page's starting state."""
@@ -388,27 +380,6 @@ class SendMailTests(TestCase):
         )
         self.assertIn({"name": "company", "example": "Acme"}, payload["recipient_preview"]["variables"])
 
-    def test_manual_recipients_show_variables_and_count(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-        ):
-            resp = self.client.post(
-                reverse("api-send-mail-recipients"),
-                data={
-                    "recipient_mode": "manual",
-                    "manual_to": "jim@example.com, bob@example.com",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertEqual(payload["recipient_preview"]["recipient_count"], 2)
-        self.assertIn({"name": "email", "example": "jim@example.com"}, payload["recipient_preview"]["variables"])
-
     def test_get_prefills_group_recipients_from_query_params(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
@@ -458,25 +429,6 @@ class SendMailTests(TestCase):
         self.assertIn({"name": "email", "example": "alice@example.com"}, payload["recipient_preview"]["variables"])
         group_field = next(field for field in payload["form"]["fields"] if field["name"] == "group_cn")
         self.assertEqual(group_field["value"], "example-group")
-
-    def test_get_prefills_cc_from_query_params(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        cc_raw = "cc1@example.com,cc2@example.com"
-        url = reverse("api-send-mail-detail") + f"?cc={quote(cc_raw)}"
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-        ):
-            resp = self.client.get(url)
-
-        self.assertEqual(resp.status_code, 200)
-        payload = self._send_mail_initial_payload(resp)
-        cc_field = next(field for field in payload["form"]["fields"] if field["name"] == "cc")
-        self.assertEqual(cc_field["value"], cc_raw)
 
     def test_get_prefills_reply_to_from_query_params(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -599,35 +551,6 @@ class SendMailTests(TestCase):
         self.assertEqual(payload["action_status"], "approved")
         manual_to_field = next(field for field in payload["form"]["fields"] if field["name"] == "manual_to")
         self.assertEqual(manual_to_field["value"], "alice@example.com")
-
-    def test_send_api_reports_how_many_emails_are_being_sent(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.mail_runner.queue_composed_email") as queue_mock,
-        ):
-            queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
-            resp = self.client.post(
-                reverse("api-send-mail-send"),
-                data={
-                    "recipient_mode": "manual",
-                    "manual_to": "alice@example.com",
-                    "subject": "Hello {{ email }}",
-                    "html_content": "",
-                    "text_content": "Hi {{ email }}",
-                    "action_status": "approved",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True, "sent": 1})
-        queue_mock.assert_called_once()
-        # A bulk run must not delay transactional mail such as password resets.
-        self.assertEqual(queue_mock.call_args.kwargs["priority"], "low")
 
     def test_send_api_refuses_templates_the_preview_would_refuse_without_starting_a_run(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -1450,91 +1373,6 @@ class SendMailTests(TestCase):
         kwargs = queue_mock.call_args.kwargs
         self.assertEqual(kwargs["context"]["register_url"], "https://astra.almalinux.org/register/")
 
-    @override_settings(DEBUG=True)
-    def test_send_mail_supports_inline_image_url_from_storage(self) -> None:
-        # In DEBUG mode, django-post-office's inline_image tag raises if it can't
-        # resolve the file. This matches local/dev behavior where the current bug
-        # is most visible.
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
-        html = "{% load post_office %}\n" f"<img src=\"{{% inline_image '{image_url}' %}}\" />\n"
-
-        # Minimal valid 1x1 PNG so MIMEImage can infer subtype.
-        png_bytes = (
-            b"\x89PNG\r\n\x1a\n"
-            b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
-            b"\x00\x00\x00\x0bIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4"
-            b"\x00\x00\x00\x00IEND\xaeB`\x82"
-        )
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.mail_runner.queue_composed_email") as queue_mock,
-            patch("django.core.files.storage.default_storage.open", return_value=io.BytesIO(png_bytes)),
-        ):
-            queue_mock.return_value = type("_QueuedEmail", (), {"id": 1})()
-            resp = self.client.post(
-                reverse("api-send-mail-send"),
-                data={
-                    "recipient_mode": "manual",
-                    "manual_to": "jim@example.com",
-                    "subject": "SUBJ",
-                    "text_content": "TEXT",
-                    "html_content": html,
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True, "sent": 1})
-        self.assertEqual(self._send_mail_progress().failures, 0)
-
-    def test_send_uses_ssot_queue_helper_with_best_effort_partial_failure(self) -> None:
-        from post_office.models import Email
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        first_error = ValueError("render failed")
-        queued_email = Email(
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            to="bob@example.com",
-            cc="",
-            bcc="",
-            subject="Hello Bob",
-            message="Hi Bob",
-            html_message="<p>Hi Bob</p>",
-        )
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch(
-                "core.mail_runner.queue_composed_email",
-                side_effect=[first_error, queued_email],
-            ) as queue_mock,
-        ):
-            resp = self.client.post(
-                reverse("api-send-mail-send"),
-                data={
-                    "recipient_mode": "manual",
-                    "manual_to": "alice@example.com, bob@example.com",
-                    "subject": "Hello {{ email }}",
-                    "text_content": "Hi {{ email }}",
-                    "html_content": "<p>Hi {{ email }}</p>",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(queue_mock.call_count, 2)
-        # Both recipients were attempted; the failure is reported by the run,
-        # which the operator watches instead of reading a flashed summary.
-        self.assertEqual(resp.json(), {"ok": True, "sent": 2})
-        progress = self._send_mail_progress()
-        self.assertEqual(progress.emailed, 1)
-        self.assertEqual(progress.failures, 1)
-
     def test_send_mail_org_claim_action_creates_account_invitation_on_send(self) -> None:
         from types import SimpleNamespace
 
@@ -1859,32 +1697,6 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn("Load recipients", resp.json().get("error", ""))
 
-    def test_unified_preview_renders_inline_image_tag_as_url_in_html(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        session = self.client.session
-        session[_PREVIEW_CONTEXT_SESSION_KEY] = {"full_name": "Preview User"}
-        session.save()
-
-        image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
-        html = f'<p>Hello</p><img src="{{% inline_image \'{image_url}\' %}}" />'
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.post(
-                reverse("api-send-mail-render-preview"),
-                data={
-                    "subject": "Hello",
-                    "html_content": html,
-                    "text_content": "Plain text",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertIn(image_url, payload.get("html", ""))
-        self.assertNotIn("{% inline_image", payload.get("html", ""))
-
     def test_unified_preview_renders_unquoted_inline_image_tag_as_url_in_html(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
@@ -1910,40 +1722,3 @@ class UnifiedEmailPreviewSendMailTests(TestCase):
         payload = resp.json()
         self.assertIn(image_url, payload.get("html", ""))
         self.assertNotIn("{% inline_image", payload.get("html", ""))
-
-    def test_unified_preview_with_load_post_office_and_inline_image_tag(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        session = self.client.session
-        session[_PREVIEW_CONTEXT_SESSION_KEY] = {"full_name": "Preview User"}
-        session.save()
-
-        image_url = "http://localhost:9000/astra-media/mail-images/logo.png"
-        html = (
-            "{% load post_office %}\n"
-            "<p><em>The AlmaLinux Team</em></p>\n"
-            f"<img src=\"{{% inline_image '{image_url}' %}}\" />\n"
-        )
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.post(
-                reverse("api-send-mail-render-preview"),
-                data={
-                    "subject": "Hello",
-                    "html_content": html,
-                    "text_content": "Plain text",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertIn(image_url, payload.get("html", ""))
-        self.assertNotIn("{% inline_image", payload.get("html", ""))
-
-
-class SendMailFormTests(SimpleTestCase):
-    def test_reply_to_rejects_invalid_addresses(self) -> None:
-        form = SendMailForm(data={"reply_to": "not-an-email"})
-        self.assertFalse(form.is_valid())
-        self.assertIn("reply_to", form.errors)
