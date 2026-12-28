@@ -1027,14 +1027,34 @@ class AdminAccountDeletionRefusalTests(TestCase):
 
         self._assert_untouched()
 
-    def test_an_account_without_an_address_is_not_deleted_unannounced(self) -> None:
-        self.client.raise_request_exception = False
-        target = FreeIPAUser("bob", {"uid": ["bob"]})
+    def test_an_account_that_cannot_be_told_is_not_deleted_and_the_others_still_are(self) -> None:
+        carol_request = AccountDeletionRequest.objects.create(
+            username="carol",
+            status=AccountDeletionRequest.Status.pending_review,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+            manual_review_required=False,
+        )
+        carol = FreeIPAUser("carol", {"uid": ["carol"], "mail": ["carol@example.com"]})
+        # No address, and one that is valid in FreeIPA but that post_office refuses.
+        for mail in ([], ["bob@intranet"]):
+            with self.subTest(mail=mail):
+                AccountDeletionRequest.objects.filter(pk=carol_request.pk).update(
+                    status=AccountDeletionRequest.Status.pending_review
+                )
+                self.delete_mock.reset_mock()
+                target = FreeIPAUser("bob", {"uid": ["bob"], "mail": mail})
 
-        with patch_freeipa_users(self.admin_user, target):
-            self._post(ids=[str(self.deletion_request.pk)])
+                with patch_freeipa_users(self.admin_user, target, carol):
+                    response = self._post(ids=[str(self.deletion_request.pk), str(carol_request.pk)])
 
-        self._assert_untouched()
+                self.assertContains(response, "Nothing was deleted: the approval email to bob could not be queued.")
+                self.deletion_request.refresh_from_db()
+                self.assertEqual(self.deletion_request.status, AccountDeletionRequest.Status.pending_review)
+                self.assertFalse(
+                    LogEntry.objects.filter(object_id=str(self.deletion_request.pk)).exists(), "an approval was logged"
+                )
+                self.assertContains(response, "Approved and executed 1 request(s).")
+                self.delete_mock.assert_called_once()
 
     def test_a_request_that_vanished_after_confirmation_is_skipped(self) -> None:
         target = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"]})

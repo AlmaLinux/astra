@@ -333,27 +333,40 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                     context__account_deletion_request_id=deletion_request.pk,
                 ).exists()
                 if not approval_notification_already_queued:
-                    recipient_context = user_email_context(username=deletion_request.username, respect_privacy=False)
-                    recipient_email = recipient_context["email"]
-                    if not recipient_email:
-                        raise RuntimeError(
-                            "Account deletion approval email could not be queued because no email address "
-                            f"is available for {deletion_request.username}."
-                        )
+                    try:
+                        recipient_context = user_email_context(username=deletion_request.username, respect_privacy=False)
+                        recipient_email = recipient_context["email"]
+                        if not recipient_email:
+                            raise ValueError("The account has no email address.")
 
-                    requested_at_utc = deletion_request.created_at.astimezone(datetime.UTC).strftime(
-                        "%Y-%m-%d %H:%M UTC"
-                    )
-                    queue_templated_email(
-                        recipients=[recipient_email],
-                        sender=settings.DEFAULT_FROM_EMAIL,
-                        template_name=settings.ACCOUNT_DELETION_APPROVED_EMAIL_TEMPLATE_NAME,
-                        context={
-                            **recipient_context,
-                            "account_deletion_request_id": deletion_request.pk,
-                            "requested_at_utc": requested_at_utc,
-                        },
-                    )
+                        requested_at_utc = deletion_request.created_at.astimezone(datetime.UTC).strftime(
+                            "%Y-%m-%d %H:%M UTC"
+                        )
+                        queue_templated_email(
+                            recipients=[recipient_email],
+                            sender=settings.DEFAULT_FROM_EMAIL,
+                            template_name=settings.ACCOUNT_DELETION_APPROVED_EMAIL_TEMPLATE_NAME,
+                            context={
+                                **recipient_context,
+                                "account_deletion_request_id": deletion_request.pk,
+                                "requested_at_utc": requested_at_utc,
+                            },
+                        )
+                    except Exception as exc:
+                        # Nobody's account goes without telling them, so the approval is undone as well.
+                        transaction.set_rollback(True)
+                        logger.exception(
+                            "Account deletion approval email failed request_id=%s",
+                            deletion_request.pk,
+                            extra=exception_log_fields(exc),
+                        )
+                        self.message_user(
+                            request,
+                            f"Nothing was deleted: the approval email to {deletion_request.username} "
+                            f"could not be queued. {exc}",
+                            level=messages.ERROR,
+                        )
+                        continue
 
                 # Keep the row locked across execution so concurrent confirm posts cannot
                 # run the same destructive request twice before the final status lands.
