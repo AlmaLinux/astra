@@ -420,6 +420,9 @@ class MirrorMembershipValidationTests(TestCase):
         for domain in (
             "https://bob:hunter2@mirror.example.org:99999/path",
             "https://bob:hunter2@[2606:4700::1]:8080",
+            # No host left to keep, or not a web address at all.
+            "https://bob:hunter2@",
+            "ftp://bob:hunter2@mirror.example.org/x",
         ):
             with self.subTest(domain=domain):
                 result = self._validate_over_the_network(domain=domain)

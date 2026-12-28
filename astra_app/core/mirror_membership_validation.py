@@ -983,8 +983,10 @@ def _sanitize_http_url_for_storage(url: str, *, keep_path: bool = True) -> str:
     if not normalized:
         return ""
     split = urlsplit(normalized)
+    # Kept as typed, so the committee sees what is wrong with it, but never with a username and password.
+    as_typed = split._replace(netloc=split.netloc.rpartition("@")[2]).geturl() if "@" in split.netloc else normalized
     if split.scheme not in _ALLOWED_SCHEMES or not split.netloc:
-        return normalized
+        return as_typed
 
     path = split.path.rstrip("/") if keep_path else ""
     try:
@@ -992,7 +994,7 @@ def _sanitize_http_url_for_storage(url: str, *, keep_path: bool = True) -> str:
     except MalformedMirrorAnswerError:
         hostname = split.hostname
         if hostname is None:
-            return normalized
+            return as_typed
 
         # With a hostname, only an unreadable port gets here, so there is no port to keep.
         authority = f"[{hostname}]" if ":" in hostname else hostname
