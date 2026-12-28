@@ -23,32 +23,6 @@ _MATTERMOST_CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$", re.IGNORECASE)
 _SERVER_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*(:[0-9]+)?$", re.IGNORECASE)
 
 
-def _get_default_server(scheme: ChatScheme) -> str | None:
-    networks = settings.CHAT_NETWORKS
-    if not isinstance(networks, dict):
-        return None
-
-    network = networks.get(str(scheme))
-    if not isinstance(network, dict):
-        return None
-
-    default_server = network.get("default_server")
-    return default_server if isinstance(default_server, str) and default_server else None
-
-
-def _get_default_team() -> str | None:
-    networks = settings.CHAT_NETWORKS
-    if not isinstance(networks, dict):
-        return None
-
-    network = networks.get(str(ChatScheme.mattermost))
-    if not isinstance(network, dict):
-        return None
-
-    default_team = network.get("default_team")
-    return default_team if isinstance(default_team, str) and default_team else None
-
-
 def _validate_channel_name(*, scheme: ChatScheme, channel: str) -> None:
     if scheme == ChatScheme.mattermost:
         if not _MATTERMOST_CHANNEL_RE.match(channel):
@@ -63,13 +37,9 @@ def _validate_channel_name(*, scheme: ChatScheme, channel: str) -> None:
             raise ValueError("This does not look like a valid IRC channel name.")
         return
 
-    if scheme == ChatScheme.matrix:
-        localpart = channel.lstrip("#")
-        if not localpart or not _MATRIX_LOCALPART_RE.match(localpart):
-            raise ValueError("This does not look like a valid Matrix room alias.")
-        return
-
-    raise ValueError(f"Unsupported chat protocol: '{scheme}'")
+    # Matrix
+    if not _MATRIX_LOCALPART_RE.match(channel.lstrip("#")):
+        raise ValueError("This does not look like a valid Matrix room alias.")
 
 
 def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
@@ -77,9 +47,7 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
 
     normalized: list[str] = []
     for item in items:
-        compact = str(item).strip().replace(" ", "")
-        if not compact:
-            continue
+        compact = item.replace(" ", "")
         if len(compact) > max_item_len:
             raise ValueError(f"Each value must be at most {max_item_len} characters")
 
@@ -88,8 +56,8 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
 
         if scheme_raw in {"irc", "ircs", "matrix", "mattermost"}:
             scheme = ChatScheme.irc if scheme_raw == "ircs" else ChatScheme(scheme_raw)
-            default_server = _get_default_server(scheme) or ""
-            default_team = _get_default_team() or ""
+            default_server = settings.CHAT_NETWORKS[scheme]["default_server"]
+            default_team = settings.CHAT_NETWORKS[ChatScheme.mattermost]["default_team"]
 
             server = normalize_str(parsed.netloc)
             team = ""
@@ -158,8 +126,8 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
 
         # Plain heuristics:
         if compact.startswith("~"):
-            default_server = _get_default_server(ChatScheme.mattermost) or ""
-            default_team = _get_default_team() or ""
+            default_server = settings.CHAT_NETWORKS[ChatScheme.mattermost]["default_server"]
+            default_team = settings.CHAT_NETWORKS[ChatScheme.mattermost]["default_team"]
 
             cleaned = compact.lstrip("~").strip()
             parts = [p for p in cleaned.split(":") if p]
@@ -198,7 +166,7 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
             continue
 
         if compact.startswith("#"):
-            default_server = _get_default_server(ChatScheme.irc) or ""
+            default_server = settings.CHAT_NETWORKS[ChatScheme.irc]["default_server"]
             channel = compact
             server = ""
             if ":" in compact:
@@ -221,14 +189,12 @@ def normalize_chat_channels_text(value: str, *, max_item_len: int = 64) -> str:
     return "\n".join(normalized)
 
 
-def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64, allow_irc_channels: bool = False) -> str:
+def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64) -> str:
     items = split_list_field(value)
 
     normalized: list[str] = []
     for item in items:
-        compact = str(item).strip().replace(" ", "")
-        if not compact:
-            continue
+        compact = item.replace(" ", "")
         if len(compact) > max_item_len:
             raise ValueError(f"Each value must be at most {max_item_len} characters")
 
@@ -296,9 +262,7 @@ def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64, allow_i
                     nick, server = value2, ""
 
         if scheme == ChatScheme.irc:
-            if not _IRC_NICK_RE.match(nick) and not (allow_irc_channels and _IRC_CHANNEL_RE.match(nick)):
-                if allow_irc_channels:
-                    raise ValueError("This does not look like a valid IRC nickname or channel.")
+            if not _IRC_NICK_RE.match(nick):
                 raise ValueError("This does not look like a valid IRC nickname.")
             if server and not _SERVER_RE.match(server):
                 raise ValueError("This does not look like a valid IRC server name.")
@@ -307,9 +271,9 @@ def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64, allow_i
                 raise ValueError("This does not look like a valid Matrix username.")
             if server and not _SERVER_RE.match(server):
                 raise ValueError("This does not look like a valid Matrix server name.")
-        elif scheme == ChatScheme.mattermost:
-            default_server = _get_default_server(ChatScheme.mattermost) or ""
-            default_team = _get_default_team() or ""
+        else:
+            default_server = settings.CHAT_NETWORKS[ChatScheme.mattermost]["default_server"]
+            default_team = settings.CHAT_NETWORKS[ChatScheme.mattermost]["default_team"]
 
             if not _MATTERMOST_USERNAME_RE.match(nick):
                 raise ValueError("This does not look like a valid Mattermost username.")
@@ -328,8 +292,6 @@ def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64, allow_i
                         )
                 if not _MATTERMOST_TEAM_RE.match(team):
                     raise ValueError("This does not look like a valid Mattermost team name.")
-        else:
-            raise ValueError(f"Unsupported chat protocol: '{scheme}'")
 
         # Normalize to stored form:
         # - irc/matrix: scheme://nick (no server) or scheme://server/nick
