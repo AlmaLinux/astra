@@ -134,9 +134,11 @@ class SocialsFormValidationTests(SimpleTestCase):
         self.assertIn("team", " ".join(form.errors["fasIRCNick"]).lower())
 
     def test_website_url_requires_http_or_https(self):
-        form = SocialsForm(data={"fasWebsiteUrl": "ftp://example.org"})
-        self.assertFalse(form.is_valid())
-        self.assertIn("fasWebsiteUrl", form.errors)
+        for url in ("ftp://example.org", "https:///path-without-host", f"https://example.org/{'a' * 240}"):
+            with self.subTest(url=url[:40]):
+                form = SocialsForm(data={"fasWebsiteUrl": url})
+                self.assertFalse(form.is_valid())
+                self.assertIn("fasWebsiteUrl", form.errors)
 
     def test_website_url_accepts_multiple_lines_and_commas(self):
         form = SocialsForm(data={"fasWebsiteUrl": "https://example.org, https://example.com\nhttps://example.net"})
