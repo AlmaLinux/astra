@@ -13,22 +13,12 @@ export type OrganizationsResetState = {
       password: string;
       organization_aliases: Record<string, number>;
     };
-    claim_rejection_actor: {
-      username: string;
-      password: string;
-      organization_aliases: Record<string, number>;
-    };
     no_org_actor: {
       username: string;
       password: string;
       organization_aliases: Record<string, number>;
     };
     renewal_representative: {
-      username: string;
-      password: string;
-      organization_aliases: Record<string, number>;
-    };
-    inkind_representative: {
       username: string;
       password: string;
       organization_aliases: Record<string, number>;

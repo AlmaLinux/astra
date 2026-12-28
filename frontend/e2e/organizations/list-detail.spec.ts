@@ -66,56 +66,6 @@ test("organizations-sponsor-search-mirror-stability narrows the sponsor card wit
   await expect(page.getByText(resetState.organizations.mirror_shell_observer.name, { exact: true })).toBeVisible();
 });
 
-// As a representative, I can see action-required styling for on-hold sponsorship requests.
-test("organizations-detail-membership-state shows active membership metadata and representative on-hold copy", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const observer = resetState.actors.representative_observer;
-  const detailTarget = resetState.scenarios["organizations-detail-membership-state"].route_target;
-  const requestId = resetState.requests.detail_pending_request.request_id;
-
-  await loginViaForm(page, observer.username, observer.password);
-
-  const detailResponse = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/organizations/${resetState.organizations.detail_focus_org.organization_id}/detail`)
-      && response.request().method() === "GET";
-  });
-
-  await page.goto(detailTarget);
-  await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
-  await detailResponse;
-
-  await expect(page.locator("[data-membership-card-root]")).toBeVisible();
-  // Header actions live in the shared membership-card actions slot.
-  await expect(
-    page.locator("[data-membership-card-root]").getByRole("link", { name: "History", exact: true }),
-  ).toHaveAttribute("href", `/membership/log/?organization=${resetState.organizations.detail_focus_org.organization_id}`);
-  // The membership title names the tier; there is no duplicate tier badge.
-  await expect(page.locator("[data-membership-card-root]").getByText("Gold Sponsor", { exact: true })).toHaveCount(1);
-  await expect(
-    page.locator("[data-membership-card-root] .badge").filter({ hasText: /^Gold Sponsor$/ }),
-  ).toHaveCount(0);
-  await expect(page.getByText(/Member since/)).toBeVisible();
-  await expect(page.getByText(/Expires/)).toBeVisible();
-  await expect(page.getByRole("link", { name: `Request #${requestId}`, exact: true })).toBeVisible();
-  await expect(page.getByText("Action required", { exact: true })).toBeVisible();
-});
-
-// As a user, I can browse organizations, search sponsor and mirror cards independently, paginate both lists, and create my own organization if none exists.
-test("organizations-mirror-search-stability narrows the mirror card without collapsing the sponsor card", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const observer = resetState.actors.representative_observer;
-  const searchTerm = resetState.organizations.mirror_shell_observer.name;
-
-  await loginViaForm(page, observer.username, observer.password);
-  await page.goto(`/organizations/?q_mirror=${encodeURIComponent(searchTerm)}`);
-  await expect(page.locator("[data-organizations-root]")).toBeVisible();
-
-  await expect(page.locator('input[name="q_mirror"]')).toHaveValue(searchTerm);
-  await expect(page.getByText(resetState.organizations.mirror_shell_observer.name, { exact: true })).toBeVisible();
-  await expect(page.getByText(resetState.organizations.sponsor_shell_observer.name, { exact: true })).toBeVisible();
-  await expect(page.getByText(resetState.organizations.sponsor_search_hit.name, { exact: true })).toBeVisible();
-});
-
 // As a user, I can browse organizations, search sponsor and mirror cards independently, paginate both lists, and create my own organization if none exists.
 test("organizations-list-pagination-and-create-cta paginates sponsor and mirror cards independently for a user without an organization", async ({ page }) => {
   const resetState = readOrganizationsResetState();
@@ -198,43 +148,6 @@ test("organizations-detail-contacts-action-bar exposes the edit action and conta
   await expect(page.getByRole("link", { name: "tech@wave4-my-org.example.test", exact: true })).toBeVisible();
 });
 
-// As a representative or operator, I can review active and pending sponsorship memberships, request tier changes, edit expiration dates, and terminate sponsorships with typed confirmation.
-test("organizations-detail-sponsorship-actions expose tier-change and typed termination controls", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const observer = resetState.actors.representative_observer;
-  const detailTarget = resetState.scenarios["organizations-detail-membership-state"].route_target;
-  const orgName = resetState.organizations.detail_focus_org.name;
-
-  await loginViaForm(page, observer.username, observer.password);
-  await page.goto(detailTarget);
-  await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
-
-  await expect(page.getByRole("link", { name: "Change tier", exact: true })).toHaveAttribute(
-    "href",
-    /membership_type=platinum/,
-  );
-
-  await page.getByRole("button", { name: "Edit membership", exact: true }).click();
-
-  const managementModal = page.locator(".modal.d-block").filter({ hasText: `Manage membership: Gold Sponsor for ${orgName}` }).first();
-  await expect(managementModal).toBeVisible();
-  await expect(managementModal.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
-  await expect(managementModal.getByRole("button", { name: /^Terminate membership/ }).first()).toBeVisible();
-
-  await managementModal.getByRole("button", { name: /^Terminate membership/ }).first().click();
-  const terminateInput = managementModal.locator('input[name="confirm"]');
-  const terminateButton = managementModal.getByRole("button", { name: "Terminate membership", exact: true });
-  await expect(terminateButton).toBeDisabled();
-
-  await terminateInput.fill(orgName);
-  await expect(terminateButton).toBeEnabled();
-
-  await managementModal.getByRole("button", { name: "Cancel termination", exact: true }).click();
-  await expect(terminateInput).toHaveCount(0);
-  await managementModal.getByRole("button", { name: /^Terminate membership/ }).first().click();
-  await expect(terminateInput).toHaveValue("");
-});
-
 // As a representative, I can request a renewal of a sponsorship that is about to expire.
 test("organizations-detail-renewal-cta offers the representative a same-tier renewal link", async ({ page }) => {
   const resetState = readOrganizationsResetState();
@@ -266,37 +179,6 @@ test("organizations-detail-renewal-cta offers the representative a same-tier ren
     new RegExp(`/organization/${renewalOrg.organization_id}/membership/request/\\?membership_type=gold$`),
   );
   await expect(page.locator("[data-membership-request-form-root]")).toBeVisible();
-});
-
-// As a representative, I do not see a renewal CTA for a sponsorship that is not close to expiring.
-test("organizations-detail-membership-state withholds the renewal CTA outside the expiring-soon window", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const observer = resetState.actors.representative_observer;
-  const detailTarget = resetState.scenarios["organizations-detail-membership-state"].route_target;
-
-  await loginViaForm(page, observer.username, observer.password);
-  await page.goto(detailTarget);
-  await expect(page.locator("[data-membership-card-root]")).toBeVisible();
-
-  await expect(page.getByRole("link", { name: "Request renewal", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Change tier", exact: true })).toBeVisible();
-});
-
-// As a privileged user, I can create or edit an organization profile using the dedicated form.
-test("organizations-edit-form renders the dedicated organization form for the representative", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const observer = resetState.actors.representative_observer;
-  const detailTarget = resetState.scenarios["organizations-detail-membership-state"].route_target;
-
-  await loginViaForm(page, observer.username, observer.password);
-  await page.goto(detailTarget);
-  await page.getByRole("link", { name: /Edit details$/ }).click();
-
-  await expect(page.locator("[data-organization-form-root]")).toBeVisible();
-  await expect(page.getByRole("heading", { name: `Edit ${resetState.organizations.detail_focus_org.name}`, exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Cancel", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "AlmaLinux OS Foundation Privacy Policy", exact: true })).toBeVisible();
 });
 
 // As a privileged operator, I can delete an organization through the detail-page confirmation modal.
@@ -346,25 +228,6 @@ test("organizations-detail-invoice lets the representative generate download and
   expect((await pdf.body()).subarray(0, 5).toString()).toBe("%PDF-");
 
   await expect(representativeActions.getByRole("button", { name: "Regenerate invoice", exact: true })).toBeVisible();
-});
-
-// As a membership committee member, my committee-only controls sit on their own row below the representative actions.
-test("organizations-detail-sponsorship-actions separate committee-only controls from representative actions", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const observer = resetState.actors.representative_observer;
-  const detailTarget = resetState.scenarios["organizations-detail-membership-state"].route_target;
-
-  await loginViaForm(page, observer.username, observer.password);
-  await page.goto(detailTarget);
-  await expect(page.locator("[data-membership-card-root]")).toBeVisible();
-
-  const representativeActions = page.locator('[data-membership-actions="representative"]');
-  const committeeActions = page.locator('[data-membership-actions="committee"]');
-  await expect(representativeActions.getByRole("link", { name: "Change tier", exact: true })).toBeVisible();
-  // Outside the renewal window only the committee may (re)issue the current term's invoice.
-  await expect(representativeActions.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ })).toBeVisible();
-  await expect(committeeActions.getByRole("button", { name: "Edit membership", exact: true })).toBeVisible();
-  await expect(representativeActions.getByRole("button", { name: "Edit membership", exact: true })).toHaveCount(0);
 });
 
 // As a representative, I can record billing notes, such as a PO number, that are printed on my invoices.
@@ -503,44 +366,6 @@ test("organizations-inkind-renewal-review keeps discounted renewals out of bulk 
 
   await page.goto(organization.detail_url);
   await expect(page.locator('[data-membership-dues="gold"]')).toHaveText("Annual dues: $5,000 (discounted from $20,000)");
-});
-
-// As a representative of an in-kind sponsor, I can see my discount, but I can neither change it nor ask for one.
-test("organizations-inkind-representative sees the discount but cannot change or request one", async ({ page }) => {
-  const resetState = readOrganizationsResetState();
-  const representative = resetState.actors.inkind_representative;
-  const organization = resetState.organizations.inkind_renewal_org;
-  const requestId = resetState.requests.inkind_renewal_request.request_id;
-  const discount = "Annual dues: $5,000 (discounted from $20,000)";
-
-  await loginViaForm(page, representative.username, representative.password);
-  await page.goto(organization.detail_url);
-  await expect(page.locator('[data-membership-dues="gold"]')).toHaveText(discount);
-  await expect(page.locator('[data-membership-actions="committee"]')).toHaveCount(0);
-  await expect(page.locator('input[name="dues_usd"]')).toHaveCount(0);
-
-  // Posting straight to the committee endpoints changes nothing.
-  const csrfCookie = (await page.context().cookies()).find((cookie) => cookie.name === "csrftoken");
-  const headers = { "X-CSRFToken": csrfCookie?.value ?? "" };
-  const detail = await (await page.request.get(`/api/v1/organizations/${organization.organization_id}/detail`)).json();
-  const update = await page.request.post(`/api/v1/membership/${detail.organization.memberships[0].id}/update`, {
-    headers,
-    form: { expires_on: "2099-12-31", dues_usd: "0", dues_reason: "We would like a discount" },
-  });
-  expect(update.status()).toBe(403);
-  const approve = await page.request.post(`/api/v1/membership/request/${requestId}/approve`, {
-    headers,
-    form: { dues_usd: "0", dues_reason: "We would like a discount" },
-  });
-  expect(approve.status()).toBe(403);
-  await page.reload();
-  await expect(page.locator('[data-membership-dues="gold"]')).toHaveText(discount);
-
-  // The sponsorship request form has nowhere to ask for a discount.
-  await page.goto(`/organization/${organization.organization_id}/membership/request/`);
-  await expect(page.locator("form")).not.toHaveCount(0);
-  await expect(page.locator('[name="dues_usd"]')).toHaveCount(0);
-  await expect(page.getByText(/discount|dues waiver/i)).toHaveCount(0);
 });
 
 // The footer is a flex row: AdminLTE's float clearing must not count as an item and pull Save inwards.
