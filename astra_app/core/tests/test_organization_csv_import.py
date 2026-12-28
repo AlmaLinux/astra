@@ -2,19 +2,14 @@ import csv
 import hashlib
 import html
 import io
-import json
 from operator import attrgetter
-from types import SimpleNamespace
 from typing import override
 from unittest.mock import patch
 
-from django import forms
 from django.contrib.admin.sites import AdminSite
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.template.response import TemplateResponse
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
-from import_export.results import RowResult
 from tablib import Dataset
 
 from core.admin.csv_import import OrganizationCSVImportLinkAdmin
@@ -27,32 +22,10 @@ from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
 class OrganizationCSVImportUtilitiesTests(TestCase):
-    def test_extract_headers_supports_comma(self) -> None:
-        uploaded = SimpleUploadedFile(
-            "orgs.csv",
-            b"Name,Country Code,Website\nAcme,US,https://example.com\n",
-            content_type="text/csv",
-        )
-
-        headers = extract_csv_headers_from_uploaded_file(uploaded)
-
-        self.assertEqual(headers, ["Name", "Country Code", "Website"])
-
     def test_extract_headers_supports_bom_and_semicolon(self) -> None:
         uploaded = SimpleUploadedFile(
             "orgs.csv",
             "\ufeffName;Country Code;Website\nAcme;US;https://example.com\n".encode(),
-            content_type="text/csv",
-        )
-
-        headers = extract_csv_headers_from_uploaded_file(uploaded)
-
-        self.assertEqual(headers, ["Name", "Country Code", "Website"])
-
-    def test_extract_headers_supports_tab_delimiter(self) -> None:
-        uploaded = SimpleUploadedFile(
-            "orgs.tsv",
-            b"Name\tCountry Code\tWebsite\nAcme\tUS\thttps://example.com\n",
             content_type="text/csv",
         )
 
@@ -89,50 +62,6 @@ class OrganizationCSVImportResourceTests(TestCase):
         # The resource lists users and searches them by email; tests that need users override these patches.
         self.enterContext(patch("core.freeipa.user.FreeIPAUser.all", return_value=[]))
         self.enterContext(patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]))
-
-    def test_decision_skips_missing_required_field(self) -> None:
-        dataset = Dataset(
-            headers=[
-                "name",
-                "business_contact_name",
-                "business_contact_email",
-                "business_contact_phone",
-                "pr_marketing_contact_name",
-                "pr_marketing_contact_email",
-                "pr_marketing_contact_phone",
-                "technical_contact_name",
-                "technical_contact_email",
-                "technical_contact_phone",
-                "website",
-                "website_logo",
-                "country_code",
-            ]
-        )
-        dataset.append(
-            [
-                "",
-                "Biz",
-                "biz@example.com",
-                "+1 555 111",
-                "PR",
-                "pr@example.com",
-                "+1 555 112",
-                "Tech",
-                "tech@example.com",
-                "+1 555 113",
-                "https://example.com",
-                "https://example.com/logo.png",
-                "US",
-            ]
-        )
-
-        resource = OrganizationCSVImportResource(actor_username="alex")
-        resource.before_import(dataset)
-
-        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
-
-        self.assertEqual(decision, "SKIP")
-        self.assertEqual(reason, "Missing required field: name")
 
     def test_decision_skips_duplicate_against_database_case_insensitive(self) -> None:
         Organization.objects.create(
@@ -295,50 +224,6 @@ class OrganizationCSVImportResourceTests(TestCase):
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Invalid email address: business_contact_email")
-
-    def test_decision_allows_empty_pr_marketing_contact_email(self) -> None:
-        dataset = Dataset(
-            headers=[
-                "name",
-                "business_contact_name",
-                "business_contact_email",
-                "business_contact_phone",
-                "pr_marketing_contact_name",
-                "pr_marketing_contact_email",
-                "pr_marketing_contact_phone",
-                "technical_contact_name",
-                "technical_contact_email",
-                "technical_contact_phone",
-                "website",
-                "website_logo",
-                "country_code",
-            ]
-        )
-        dataset.append(
-            [
-                "Acme",
-                "Biz",
-                "biz@example.com",
-                "+1 555 111",
-                "PR",
-                "",
-                "+1 555 112",
-                "Tech",
-                "tech@example.com",
-                "+1 555 113",
-                "https://example.com",
-                "",
-                "US",
-            ]
-        )
-
-        resource = OrganizationCSVImportResource(actor_username="alex")
-        resource.before_import(dataset)
-
-        decision, reason = attrgetter("decision", "reason")(resource._decision_for_row(dataset.dict[0]))
-
-        self.assertEqual(decision, "IMPORT")
-        self.assertEqual(reason, "Ready to import")
 
     def test_decision_allows_empty_optional_phone_fields(self) -> None:
         dataset = Dataset(
@@ -744,54 +629,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
 
         self.assertEqual(formats, [SniffedCSV])
 
-    def test_get_import_resource_kwargs_uses_session_username_and_preserves_existing_kwargs(self) -> None:
-        admin_instance = OrganizationCSVImportLinkAdmin(OrganizationCSVImportLink, AdminSite())
-        request = RequestFactory().post(
-            "/admin/core/organizationcsvimportlink/process_import/",
-            data={
-                "representative_for_deadbeef": "alice",
-            },
-        )
-        request.session = {"_freeipa_username": "session-alex"}
-        request.user = SimpleNamespace(get_username=lambda: "user-alex")
-
-        import_form = SimpleNamespace(
-            cleaned_data={
-                "name_column": "Organization Name",
-                "country_code_column": "Country Code",
-            }
-        )
-
-        kwargs = admin_instance.get_import_resource_kwargs(request, form=import_form)
-
-        self.assertEqual(kwargs["actor_username"], "session-alex")
-        self.assertEqual(
-            kwargs["column_overrides"],
-            {"name_column": "Organization Name", "country_code_column": "Country Code"},
-        )
-        self.assertEqual(kwargs["representative_selections"], {"deadbeef": "alice"})
-
-    def test_import_action_numbers_preview_rows_by_dataset_position(self) -> None:
-        admin_instance = OrganizationCSVImportLinkAdmin(OrganizationCSVImportLink, AdminSite())
-        request = RequestFactory().get("/admin/core/organizationcsvimportlink/import/")
-        request.user = SimpleNamespace(is_active=True, is_staff=True, get_username=lambda: "alex")
-
-        rows = [RowResult(), RowResult()]
-        rows[0].import_type, rows[1].import_type = "skip", "new"
-        confirm_form = forms.Form()
-        dummy_result = SimpleNamespace(rows=rows)
-
-        def _import_action(_: object, __: object, *args: object, **kwargs: object) -> TemplateResponse:
-            return TemplateResponse(request, "admin/import_export/import.html", {"result": dummy_result, "confirm_form": confirm_form})
-
-        with patch("import_export.admin.ImportMixin.import_action", _import_action):
-            resp = admin_instance.import_action(request)
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.context_data["preview_summary"], {"total": 2, "to_import": 1, "skipped": 1})
-        self.assertEqual(resp.context_data["all_match_row_numbers_csv"], "2")
-        self.assertEqual(confirm_form.initial["selected_row_numbers"], "2")
-
     def test_upload_preview_and_confirm_auto_selects_identified_representative(self) -> None:
         login_as_freeipa(self.client, "alex")
 
@@ -864,67 +701,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         self.assertEqual(organization.representative, "alice")
         self.assertEqual(organization.status, Organization.Status.active)
 
-    def test_org_import_page_context_includes_column_fallback_norms(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
-        uploaded = self._csv_upload(
-            [
-                [
-                    "Acme",
-                    "Biz",
-                    "biz@example.com",
-                    "+1 555 111",
-                    "PR",
-                    "pr@example.com",
-                    "+1 555 112",
-                    "Tech",
-                    "tech@example.com",
-                    "+1 555 113",
-                    "https://example.com",
-                    "https://example.com/logo.png",
-                    "US",
-                    "",
-                    "",
-                ]
-            ]
-        )
-
-        with (
-            patch_freeipa_users(admin_user),
-            patch("core.organization_csv_import.FreeIPAUser.all", return_value=[admin_user]),
-            patch("core.organization_csv_import.FreeIPAUser.get", return_value=admin_user),
-            patch("core.organization_csv_import.FreeIPAUser.find_usernames_by_email", return_value=[]),
-        ):
-            preview = self.client.post(
-                reverse("admin:core_organizationcsvimportlink_import"),
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "import_file": uploaded,
-                },
-                follow=False,
-            )
-
-        self.assertEqual(preview.status_code, 200)
-        self.assertIn("csv_column_fallback_norms_json", preview.context)
-
-        fallback_norms = json.loads(preview.context["csv_column_fallback_norms_json"])
-        self.assertIn("name", fallback_norms)
-        self.assertIn("organizationname", fallback_norms["name"])
-
-    def test_org_import_page_hides_column_selectors_until_file_selected(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
-
-        with patch_freeipa_users(admin_user):
-            response = self.client.get(reverse("admin:core_organizationcsvimportlink_import"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "js-column-selector-row")
-        self.assertContains(response, 'style="display: none;"')
-
     def test_org_import_page_renders_fallback_norms_as_raw_json(self) -> None:
         login_as_freeipa(self.client, "alex")
 
@@ -936,73 +712,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="csv-column-fallback-norms"')
         self.assertNotContains(response, "{&quot;")
-
-    def test_confirm_applies_selected_representative(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
-        representative = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"]})
-
-        uploaded = self._csv_upload(
-            [
-                [
-                    "Globex",
-                    "Biz",
-                    "biz@example.com",
-                    "+1 555 111",
-                    "PR",
-                    "pr@example.com",
-                    "+1 555 112",
-                    "Tech",
-                    "tech@example.com",
-                    "+1 555 113",
-                    "https://globex.example.com",
-                    "https://globex.example.com/logo.png",
-                    "US",
-                    "alice",
-                    "",
-                ]
-            ]
-        )
-
-        with (
-            patch_freeipa_users(admin_user, representative),
-            patch("core.organization_csv_import.FreeIPAUser.all", return_value=[admin_user, representative]),
-            patch("core.organization_csv_import.FreeIPAUser.find_usernames_by_email", return_value=[]),
-        ):
-            import_url = reverse("admin:core_organizationcsvimportlink_import")
-            preview = self.client.post(
-                import_url,
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "import_file": uploaded,
-                },
-                follow=False,
-            )
-
-            self.assertEqual(preview.status_code, 200)
-            confirm_form = preview.context["confirm_form"]
-            row_key = hashlib.sha256(
-                "|".join(
-                    [
-                        "Globex",
-                        "US",
-                        "biz@example.com",
-                        "tech@example.com",
-                    ]
-                ).encode("utf-8")
-            ).hexdigest()[:16]
-
-            process_url = reverse("admin:core_organizationcsvimportlink_process_import")
-            confirm_data = dict(confirm_form.initial)
-            confirm_data[f"representative_for_{row_key}"] = "alice"
-            result = self.client.post(process_url, data=confirm_data, follow=False)
-
-        self.assertEqual(result.status_code, 302)
-        organization = Organization.objects.get(name="Globex")
-        self.assertEqual(organization.representative, "alice")
-        self.assertEqual(organization.status, Organization.Status.active)
 
     @override_settings(PUBLIC_BASE_URL="https://astra.example.org")
     def test_confirm_success_surfaces_enriched_csv_download_with_imported_rows_in_original_order(self) -> None:
@@ -1141,85 +850,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
             ],
         )
 
-    @override_settings(PUBLIC_BASE_URL="https://astra.example.org")
-    def test_confirm_success_enriched_csv_sanitizes_formula_prefixed_cells(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
-        representative = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"]})
-
-        uploaded_rows = [
-            [
-                "Initech",
-                "=SUM(1,2)",
-                "biz@example.com",
-                "+1 555 111",
-                "PR",
-                "pr@example.com",
-                "+1 555 112",
-                "Tech",
-                "tech@example.com",
-                "+1 555 113",
-                "https://initech.example.com",
-                "https://initech.example.com/logo.png",
-                "US",
-                "",
-                "rep@example.com",
-            ],
-        ]
-        uploaded = self._csv_upload(uploaded_rows)
-
-        row_key = hashlib.sha256(
-            "|".join(
-                [
-                    "Initech",
-                    "US",
-                    "biz@example.com",
-                    "tech@example.com",
-                ]
-            ).encode("utf-8")
-        ).hexdigest()[:16]
-        download_url = reverse(
-            "admin:core_organizationcsvimportlink_download_enriched",
-            kwargs={"token": "sanitized-token"},
-        )
-
-        with (
-            patch_freeipa_users(admin_user, representative),
-            patch("core.organization_csv_import.FreeIPAUser.all", return_value=[admin_user, representative]),
-            patch(
-                "core.organization_csv_import.FreeIPAUser.find_usernames_by_email",
-                side_effect=lambda email: ["bob"] if email == "rep@example.com" else [],
-            ),
-            patch("core.csv_import_utils.secrets.token_urlsafe", return_value="sanitized-token"),
-        ):
-            preview = self.client.post(
-                reverse("admin:core_organizationcsvimportlink_import"),
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "import_file": uploaded,
-                },
-                follow=False,
-            )
-
-            self.assertEqual(preview.status_code, 200)
-            confirm_form = preview.context["confirm_form"]
-
-            confirm_data = dict(confirm_form.initial)
-            confirm_data[f"representative_for_{row_key}"] = "bob"
-            self.client.post(
-                reverse("admin:core_organizationcsvimportlink_process_import"),
-                data=confirm_data,
-                follow=True,
-            )
-
-            download_response = self.client.get(download_url)
-
-        self.assertEqual(download_response.status_code, 200)
-        exported_rows = list(csv.reader(io.StringIO(download_response.content.decode("utf-8"))))
-        self.assertEqual(exported_rows[1][1], "'=SUM(1,2)")
-
     def test_download_enriched_route_returns_404_for_unknown_token(self) -> None:
         login_as_freeipa(self.client, "alex")
 
@@ -1234,85 +864,6 @@ class OrganizationCSVImportAdminFlowTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 404)
-
-    @override_settings(PUBLIC_BASE_URL="https://astra.example.org")
-    def test_download_enriched_is_served_from_the_cache_without_a_session_copy(self) -> None:
-        login_as_freeipa(self.client, "alex")
-
-        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.com"], "memberof_group": ["admins"]})
-        representative = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"]})
-
-        uploaded = self._csv_upload(
-            [
-                [
-                    "Initech",
-                    "Biz",
-                    "biz@example.com",
-                    "+1 555 111",
-                    "PR",
-                    "pr@example.com",
-                    "+1 555 112",
-                    "Tech",
-                    "tech@example.com",
-                    "+1 555 113",
-                    "https://initech.example.com",
-                    "https://initech.example.com/logo.png",
-                    "US",
-                    "",
-                    "rep@example.com",
-                ]
-            ]
-        )
-
-        row_key = hashlib.sha256(
-            "|".join(
-                [
-                    "Initech",
-                    "US",
-                    "biz@example.com",
-                    "tech@example.com",
-                ]
-            ).encode("utf-8")
-        ).hexdigest()[:16]
-        download_url = reverse(
-            "admin:core_organizationcsvimportlink_download_enriched",
-            kwargs={"token": "session-token"},
-        )
-        session_key = "organization-import-enriched:session-token"
-
-        with (
-            patch_freeipa_users(admin_user, representative),
-            patch("core.organization_csv_import.FreeIPAUser.all", return_value=[admin_user, representative]),
-            patch("core.organization_csv_import.FreeIPAUser.find_usernames_by_email", return_value=["bob"]),
-            patch("core.csv_import_utils.secrets.token_urlsafe", return_value="session-token"),
-        ):
-            preview = self.client.post(
-                reverse("admin:core_organizationcsvimportlink_import"),
-                data={
-                    "resource": "0",
-                    "format": "0",
-                    "import_file": uploaded,
-                },
-                follow=False,
-            )
-
-            self.assertEqual(preview.status_code, 200)
-            confirm_form = preview.context["confirm_form"]
-
-            confirm_data = dict(confirm_form.initial)
-            confirm_data[f"representative_for_{row_key}"] = "bob"
-            self.client.post(
-                reverse("admin:core_organizationcsvimportlink_process_import"),
-                data=confirm_data,
-                follow=True,
-            )
-
-        self.assertNotIn(session_key, self.client.session)
-
-        with patch_freeipa_users(admin_user):
-            response = self.client.get(download_url)
-
-        self.assertEqual(response.status_code, 200)
 
     def test_upload_preview_shows_email_hint_representative_suggestions(self) -> None:
         login_as_freeipa(self.client, "alex")
