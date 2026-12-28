@@ -135,6 +135,53 @@ describe("ElectionConcludeAction", () => {
     expect(wrapper.emitted("concluded")).toHaveLength(1);
   });
 
+  it("closes without tallying when told to", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, tally_error: null, election: { id: 1, status: "closed" } })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
+
+    await wrapper.get("button.btn-danger").trigger("click");
+    await wrapper.get("#conclude-confirm").setValue("Board election");
+    await wrapper.get("#conclude-skip-tally").setValue(true);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body)).skip_tally).toBe(true);
+  });
+
+  // Pressing Enter submits the form whatever the button says.
+  it("sends nothing for a wrong name or when cancelled, and only once for a repeated submit", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, tally_error: null })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
+
+    await wrapper.get("button.btn-danger").trigger("click");
+    await wrapper.get("#conclude-confirm").setValue("Board");
+    await wrapper.get("form").trigger("submit.prevent");
+    await wrapper.get(".modal-footer button.btn-outline-secondary").trigger("click");
+    expect(wrapper.find("#conclude-election-modal").exists()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await wrapper.get("button.btn-danger").trigger("click");
+    await wrapper.get("#conclude-confirm").setValue("Board election");
+    await wrapper.get("form").trigger("submit.prevent");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the automatic end cannot be changed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Only open elections can be changed." }), { status: 400 })));
+    const wrapper = mount(ElectionConcludeAction, { props });
+
+    await wrapper.get('[aria-label="Enable automatic end at the scheduled end time"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Only open elections can be changed.");
+    expect(wrapper.emitted("update:autoEndEnabled")).toBeUndefined();
+  });
+
   it("reports the automatic end flag the server answers with", async () => {
     vi.stubGlobal(
       "fetch",

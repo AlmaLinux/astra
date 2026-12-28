@@ -314,6 +314,107 @@ describe("ElectionCredentialResendControls", () => {
     expect(wrapper.get(".alert-warning").text()).toContain("Failed to queue 1 email.");
   });
 
+  async function openBulkSend(sendAnswer: () => Response, overrides: Partial<ElectionCredentialResendBootstrap> = {}) {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("credential-email-template")) {
+        return new Response(JSON.stringify(templatePayload));
+      }
+      if (url.includes("render-preview")) {
+        return new Response(JSON.stringify({ subject: "", html: "", text: "" }));
+      }
+      return sendAnswer();
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: { ...bootstrap, ...overrides } } });
+    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+    const sends = () => fetchMock.mock.calls.filter(([url]) => url === bootstrap.sendMailCredentialsApiUrl);
+    return { wrapper, sends };
+  }
+
+  it("keeps the dialog and says why when the server refuses the send", async () => {
+    const { wrapper } = await openBulkSend(() => new Response(JSON.stringify({ ok: false, error: "A delivery is already running." }), { status: 409 }));
+
+    await wrapper.get("[data-testid='send-credentials-confirm']").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".modal .alert-danger").text()).toBe("A delivery is already running.");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(wrapper.get("[data-testid='send-credentials-confirm']").attributes("disabled")).toBeUndefined();
+  });
+
+  it("sends once however often the button is pressed", async () => {
+    const { wrapper, sends } = await openBulkSend(() => new Response(JSON.stringify({ ok: true, message: "Queued." })));
+    const button = wrapper.get("[data-testid='send-credentials-confirm']").element as HTMLButtonElement;
+
+    // Twice before Vue has disabled the button.
+    button.click();
+    button.click();
+    await flushPromises();
+
+    expect(sends()).toHaveLength(1);
+  });
+
+  it("words a closed election's run as emails, not reminders", async () => {
+    const { wrapper } = await openBulkSend(() => new Response(JSON.stringify({
+      ok: true,
+      message: "Sending",
+      mail_progress: { state: "done", total: 1, processed: 1, emailed: 1, skipped: 0, failures: 0, delivered: 0, pending_delivery: 0, delivery_failed: 0 },
+    })), { electionStatus: "closed", pendingVoterCount: null });
+    expect(wrapper.get(".modal-title").text()).toBe("Send email to all 2 eligible voters");
+
+    await wrapper.get("[data-testid='send-credentials-confirm']").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".modal-title").text()).toBe("Emails queued");
+    await wrapper.get("[data-mail-progress-continue]").trigger("click");
+
+    expect(wrapper.get(".alert-success").text()).toBe("Queued email for 1 recipient.");
+  });
+
+  it("closes the progress dialog once the server no longer tracks the run", async () => {
+    vi.useFakeTimers();
+    const running = { state: "running", total: 2, processed: 1, emailed: 1, skipped: 0, failures: 0, delivered: 0, pending_delivery: 0, delivery_failed: 0 };
+    let polls = false;
+    const { wrapper } = await openBulkSend(() => {
+      const answer = new Response(JSON.stringify({ ok: true, message: "Sending", mail_progress: polls ? null : running }));
+      polls = true;
+      return answer;
+    });
+    await wrapper.get("[data-testid='send-credentials-confirm']").trigger("click");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(true);
+
+    // The progress URL is answered by the same stub: a null record.
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Queued voting credential email for 1 recipient.");
+    vi.useRealTimers();
+  });
+
+  it("enables the single send for a voter picked through select2", async () => {
+    let change: () => void = () => {};
+    let picked = "";
+    const jquery = Object.assign(
+      () => ({ select2: () => {}, val: () => picked, on: (_events: string, handler: () => void) => { change = handler; } }),
+      { fn: { select2: () => {} } },
+    );
+    vi.stubGlobal("jQuery", jquery);
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+    await flushPromises();
+    const button = () => wrapper.get("[data-testid='send-reminder-single']");
+
+    picked = "bob";
+    change();
+    await nextTick();
+    expect(button().attributes("disabled")).toBeUndefined();
+
+    picked = "";
+    change();
+    await nextTick();
+    expect(button().attributes("disabled")).toBeDefined();
+  });
+
   it("hides the pending voter reminder once voting has ended", () => {
     const closedBootstrap: ElectionCredentialResendBootstrap = {
       ...bootstrap,

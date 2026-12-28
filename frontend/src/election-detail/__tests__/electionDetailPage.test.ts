@@ -566,6 +566,59 @@ describe("ElectionDetailSummaryPage", () => {
     expect(document.querySelectorAll('a[href^="javascript:"]')).toHaveLength(0);
   });
 
+  it.each([
+    ["the election", bootstrap.infoApiUrl],
+    ["the candidates", bootstrap.candidatesApiUrl],
+  ])("says so when %s cannot be loaded", async (_what, failing) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === failing) {
+        return new Response("", { status: 500 });
+      }
+      return new Response(JSON.stringify(url === bootstrap.infoApiUrl ? { election: openElection() } : emptyCandidatesResponse));
+    }));
+
+    const wrapper = mount(ElectionDetailSummaryPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load election details right now.");
+    expect(wrapper.find("[data-election-detail-status-card]").exists()).toBe(false);
+  });
+
+  it.each([
+    ["draft", "automatic start", "auto_start_enabled", manage.autoStartApiUrl],
+    ["open", "automatic end", "auto_end_enabled", manage.autoEndApiUrl],
+  ])("shows the new %s election's %s setting without reloading", async (status, label, field, apiUrl) => {
+    const fetchMock = stubManagerFetch(
+      [openElection({ status, auto_start_enabled: false, auto_end_enabled: false })],
+      { [apiUrl]: { ok: true, election: { id: 1, [field]: true } } },
+    );
+    await mountManagerPage();
+    const toggle = () => document.querySelector<HTMLButtonElement>(`[data-election-detail-actions] button[aria-label*="${label}"]`)!;
+
+    toggle().click();
+    await flushPromises();
+    await flushPromises();
+
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(infoCallCount(fetchMock)).toBe(1);
+  });
+
+  it.each([
+    [["alice"], "alice belong"],
+    [["alice", "bob", "carol"], "alice, bob, and carol belong"],
+  ])("names the candidates of an exclusion group: %j", async (usernames, sentence) => {
+    stubManagerFetch([openElection({
+      exclusion_groups: [{ name: "Acme", max_elected: 2, candidates: usernames.map((username) => ({ username, full_name: username })) }],
+    })], {});
+
+    await mountManagerPage();
+
+    const messages = [...document.querySelectorAll("[data-election-candidates-card] p")].map((line) => line.textContent);
+    expect(messages).toEqual([`${sentence} to the Acme exclusion group: only 2 candidates of the group can be elected.`]);
+  });
+
   it("reloads the election after an extension, without reloading the page", async () => {
     const infoResponses = [
       openElection({ auto_end_enabled: false, auto_start_enabled: false }),

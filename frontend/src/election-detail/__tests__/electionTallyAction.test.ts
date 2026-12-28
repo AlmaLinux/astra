@@ -75,6 +75,18 @@ describe("ElectionTallyAction", () => {
     expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).confirm_without_quorum).toBe(true);
   });
 
+  it("tallies nothing when the dialog is cancelled", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionTallyAction, { props });
+
+    await wrapper.get("button.btn-primary").trigger("click");
+    await wrapper.get(".modal-footer button.btn-outline-secondary").trigger("click");
+
+    expect(wrapper.find("#tally-election-modal").exists()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("renders generic errors when the tally request fails", async () => {
     vi.stubGlobal(
       "fetch",

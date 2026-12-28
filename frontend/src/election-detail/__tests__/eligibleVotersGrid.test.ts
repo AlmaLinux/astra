@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import EligibleVotersGrid from "../EligibleVotersGrid.vue";
@@ -33,6 +33,92 @@ const emptyPagination = {
 describe("EligibleVotersGrid", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  /** Answers both lists with `numPages` pages; every ineligible voter has `details`. */
+  function stubLists(details: Record<string, unknown> = {}, numPages = 1) {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "https://example.test");
+      const pagination = { count: 1, page: Number(url.searchParams.get("page") || 1), num_pages: numPages, page_size: 24 };
+      const items = [{ username: "bob", full_name: "Bob Example", avatar_url: "" }];
+      return new Response(JSON.stringify(url.pathname.endsWith("/eligible-voters")
+        ? { eligible_voters: { items, usernames: ["bob"], pending_voter_count: null, pagination } }
+        : { ineligible_voters: { items, details_by_username: { bob: details }, pagination } }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  async function openCard(wrapper: VueWrapper, index: number): Promise<void> {
+    await wrapper.findAll('button[title="Expand or collapse this section"]')[index]!.trigger("click");
+    await flushPromises();
+  }
+
+  it.each([
+    [0, "Unable to load eligible voters right now."],
+    [1, "Unable to load ineligible voters right now."],
+  ])("says so when the list of card %i cannot be loaded", async (card, message) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "no" }), { status: 500 })));
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+
+    await openCard(wrapper, card);
+
+    expect(wrapper.text()).toContain(message);
+  });
+
+  it.each([
+    ["eligible", 0],
+    ["ineligible", 1],
+  ])("searches and pages the %s voters, keeping both in the page's URL", async (list, card) => {
+    window.history.replaceState(null, "", "/elections/1/");
+    const fetchMock = stubLists({}, 3);
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    await openCard(wrapper, card);
+    // Collapsing and expanding again does not fetch again.
+    await openCard(wrapper, card);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get(`input[name="${list}_q"]`).setValue("  bo ");
+    await wrapper.findAll("form")[card]!.trigger("submit");
+    await flushPromises();
+    expect(String(fetchMock.mock.calls[1]![0])).toBe(`/api/v1/elections/1/${list}-voters?q=bo`);
+    expect(window.location.search).toBe(`?${list}_q=bo`);
+
+    const next = wrapper.findAll("a").find((link) => link.attributes("href")?.includes(`${list}_page=2`))!;
+    await next.trigger("click");
+    await flushPromises();
+    expect(String(fetchMock.mock.calls[2]![0])).toBe(`/api/v1/elections/1/${list}-voters?q=bo&page=2`);
+    expect(window.location.search).toBe(`?${list}_q=bo&${list}_page=2`);
+    window.history.replaceState(null, "", "/");
+  });
+
+  it.each([
+    ["no_membership", "No qualifying membership or sponsorship found.", "Unknown", "", "Unknown"],
+    ["expired", "Membership or sponsorship was not active at the reference date.", "2025-01-02", 400, "Jan 2, 2025"],
+  ])("explains why a voter is ineligible: %s", async (reason, text, termStart, daysAtStart, shownStart) => {
+    stubLists({ reason, term_start_date: termStart, election_start_date: "2026-02-10", days_at_start: daysAtStart, days_short: "" });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    await openCard(wrapper, 1);
+
+    await wrapper.get('a[href="/user/bob/"]').trigger("click");
+
+    expect(wrapper.get(".js-ineligible-reason").text()).toBe(text);
+    expect(wrapper.get(".js-ineligible-term-start").text()).toBe(shownStart);
+    expect(wrapper.get(".js-ineligible-days-at-start").text()).toBe(String(daysAtStart));
+    expect(wrapper.get(".js-ineligible-days-short").text()).toBe("");
+    await wrapper.get('button[title="Close voter details"]').trigger("click");
+    expect(wrapper.find("#ineligible-voter-modal").exists()).toBe(false);
+  });
+
+  it("reloads the ineligible voters it has shown once the election's status changes", async () => {
+    const fetchMock = stubLists();
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    await openCard(wrapper, 1);
+
+    await wrapper.setProps({ electionStatus: "open" });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(Array(2).fill("/api/v1/elections/1/ineligible-voters"));
   });
 
   it("loads filtered eligible voters only after the eligible voters card is opened", async () => {

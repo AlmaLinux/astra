@@ -209,6 +209,66 @@ describe("ElectionStartAutomation", () => {
     expect(wrapper.get(".alert-warning").text()).toBe("Credential delivery stopped before it finished.");
   });
 
+  it.each([
+    ["refuses", { ok: false, error: "no" }, 500],
+    ["has no preview", { ok: false }, 200],
+  ])("offers no start when the server %s", async (_case, body, status) => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(body, status)));
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+
+    await wrapper.get("button.btn-success").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to prepare the election start.");
+    expect(wrapper.find("#start-election-modal").exists()).toBe(false);
+    expect(wrapper.get("button.btn-success").attributes("disabled")).toBeUndefined();
+  });
+
+  it("says so when the automatic start cannot be changed, and keeps the setting", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, error: "Only draft elections can be changed." }, 400)));
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: true } });
+
+    await wrapper.get('[aria-label="Cancel automatic start"]').trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Only draft elections can be changed.");
+    expect(wrapper.emitted("update:autoStartEnabled")).toBeUndefined();
+    expect(wrapper.get('[aria-label="Cancel automatic start"]').attributes("disabled")).toBeUndefined();
+  });
+
+  it("cannot be cancelled while the start is being sent", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url === bootstrap.startPreviewApiUrl
+      ? Promise.resolve(jsonResponse({ ok: true, start_preview: preview() }))
+      : new Promise<Response>(() => {}))));
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false }, attachTo: document.body });
+    await confirmStart(wrapper);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await flushPromises();
+
+    expect(wrapper.find("#start-election-modal").exists()).toBe(true);
+    expect(wrapper.get(".modal-footer button.btn-outline-secondary").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("reports the start once the server no longer tracks the delivery", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === bootstrap.startPreviewApiUrl) {
+        return jsonResponse({ ok: true, start_preview: preview() });
+      }
+      return jsonResponse({ ok: true, mail_progress: url === bootstrap.startApiUrl ? progress() : null });
+    }));
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    await confirmStart(wrapper);
+    expect(wrapper.emitted("started")).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(wrapper.emitted("started")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
   it("shows the automatic start flag it is given and reports the server's answer to a toggle", async () => {
     stubFetch({ ok: true, election: { id: 1, status: "draft", auto_start_enabled: false, auto_end_enabled: false } });
 

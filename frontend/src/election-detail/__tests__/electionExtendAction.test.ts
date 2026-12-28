@@ -62,6 +62,18 @@ describe("ElectionExtendAction", () => {
     expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 12:00 (Europe/Paris)");
   });
 
+  it("forgets a typed end date when the dialog is cancelled", async () => {
+    const wrapper = mount(ElectionExtendAction, { props });
+    await wrapper.get("button.btn-warning").trigger("click");
+    await wrapper.get("#extend-end-datetime").setValue("2026-05-01T10:00");
+
+    await wrapper.get(".modal-footer button.btn-outline-secondary").trigger("click");
+    expect(wrapper.find("#extend-election-modal").exists()).toBe(false);
+    await wrapper.get("button.btn-warning").trigger("click");
+
+    expect(wrapper.get<HTMLInputElement>("#extend-end-datetime").element.value).toBe("2026-04-10T10:00");
+  });
+
   it("closes the modal and reports the extension instead of reloading the page", async () => {
     vi.stubGlobal(
       "fetch",
