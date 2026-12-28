@@ -165,18 +165,12 @@ def build_sankey_flows(
             continue
         round_label = round_labels[round_idx]
         for cid in sorted(elected_ids):
-            label = _candidate_label(cid, candidate_username_by_id)
-            if not label:
-                continue
-            elected_nodes.append(_node_id(round_label, label))
+            elected_nodes.append(_node_id(round_label, _candidate_label(cid, candidate_username_by_id)))
 
     for round_idx, cid in enumerate(eliminated_by_round):
         if cid is None:
             continue
-        label = _candidate_label(cid, candidate_username_by_id)
-        if not label:
-            continue
         round_label = round_labels[round_idx]
-        eliminated_nodes.append(_node_id(round_label, label))
+        eliminated_nodes.append(_node_id(round_label, _candidate_label(cid, candidate_username_by_id)))
 
     return sankey_flows, elected_nodes, eliminated_nodes
