@@ -5,6 +5,23 @@ import { loginViaForm } from "../support/auth";
 
 const resetState = readElectionsResetState();
 
+// As a manager on a phone, I can read the turnout table's dates.
+test("elections-turnout-report-phone keeps each start date on one line", async ({ page }) => {
+  const manager = resetState.actors.manager;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, manager.username, manager.password);
+  await page.goto(resetState.routes.turnout_report);
+  const date = page.locator("tbody tr").first().locator("td").nth(1);
+  await expect(date).toBeVisible();
+  const lines = await date.evaluate((cell) => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
+  });
+  expect(lines).toBe(1);
+});
+
 // As a user, I can browse open and past elections.
 test("elections-list-viewer-shell shows the seeded open and past sections without manager-only draft rows", async ({ page }) => {
   const viewer = resetState.actors.viewer;

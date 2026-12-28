@@ -113,6 +113,32 @@ describe("ElectionsTurnoutReportPage", () => {
     });
   });
 
+  it("shortens the axis labels on a phone-wide chart and names the election in the tooltip", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({} as CanvasRenderingContext2D);
+    const row = {
+      election: { id: 1, name: "Board election", status: "tallied", start_datetime: "2026-04-01T10:00:00+00:00" },
+      eligible_count: 1, eligible_weight: 1, participating_count: 1, participating_weight: 1,
+      turnout_count_pct: 100, turnout_weight_pct: 100, candidates_count: 2, seats: 1, contest_ratio: 2, credentials_issued: true,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ rows: [row] }))));
+
+    mount(ElectionsTurnoutReportPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    const config = (chartMock.mock.calls[0] as unknown as [unknown, {
+      options: {
+        scales: { x: { ticks: { callback: (this: unknown, value: number) => string } } };
+        plugins: { tooltip: { callbacks: { title: (items: { dataIndex: number }[]) => string[] } } };
+      };
+    }])[1];
+    const tick = (width: number) =>
+      config.options.scales.x.ticks.callback.call({ chart: { width }, getLabelForValue: () => "Apr 1, 2026: Board election" }, 0);
+    expect(tick(320)).toBe("Apr 1, 2026");
+    expect(tick(900)).toBe("Apr 1, 2026: Board election");
+    expect(config.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }])).toEqual(["Board election", "Apr 1, 2026"]);
+  });
+
   it("renders the empty state and skips chart construction when no elections are available", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(

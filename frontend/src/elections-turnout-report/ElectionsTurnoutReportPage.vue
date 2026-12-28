@@ -87,6 +87,15 @@ function renderChart(): void {
       responsive: true,
       maintainAspectRatio: false,
       scales: {
+        x: {
+          ticks: {
+            // A phone-wide chart has room for the date only; the tooltip names the election.
+            callback(value: number | string) {
+              const index = Number(value);
+              return this.chart.width < 576 ? startDateText(rows.value[index]) : this.getLabelForValue(index);
+            },
+          },
+        },
         y: {
           beginAtZero: true,
           max: 100,
@@ -100,6 +109,10 @@ function renderChart(): void {
       plugins: {
         tooltip: {
           callbacks: {
+            title(items) {
+              const row = rows.value[items[0].dataIndex];
+              return [row.election.name, startDateText(row)];
+            },
             label(context) {
               return `${context.dataset.label}: ${context.parsed.y}%`;
             },
@@ -153,7 +166,7 @@ onBeforeUnmount(() => {
                   <thead>
                     <tr>
                       <th>Election</th>
-                      <th>Start date</th>
+                      <th class="text-nowrap">Start date</th>
                       <th>Status</th>
                       <th class="text-end">Eligible voters</th>
                       <th class="text-end">Eligible weight</th>
@@ -168,7 +181,7 @@ onBeforeUnmount(() => {
                   <tbody>
                     <tr v-for="row in rows" :key="row.election.id">
                       <td><a :href="electionDetailUrl(row.election.id)">{{ row.election.name }}</a></td>
-                      <td>{{ startDateText(row) }}</td>
+                      <td class="text-nowrap">{{ startDateText(row) }}</td>
                       <td>{{ row.election.status }}</td>
                       <td class="text-end">{{ row.eligible_count }}</td>
                       <td class="text-end">{{ row.eligible_weight }}</td>
