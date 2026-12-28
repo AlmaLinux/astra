@@ -13,8 +13,6 @@ from django.conf import settings
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.cache import caches
-from django.db import connection
-from django.db.migrations.executor import MigrationExecutor
 from django.http import HttpRequest
 from django.test import Client, SimpleTestCase, override_settings
 from post_office.models import Email, EmailTemplate
@@ -214,16 +212,6 @@ def camel_case_key_paths(payload: object, path: str = "$") -> list[str]:
     if isinstance(payload, list):
         return [found for item in payload for found in camel_case_key_paths(item, f"{path}[]")]
     return []
-
-
-def migrate_to_latest() -> None:
-    """Restore the full schema after a test pinned the database to an older migration.
-
-    Register with `addCleanup` in migration tests: the test database is shared, so
-    leaving it mid-history breaks later tests that use newer columns.
-    """
-    executor = MigrationExecutor(connection)
-    executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 @contextmanager
