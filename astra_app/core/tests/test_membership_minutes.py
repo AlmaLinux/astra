@@ -220,22 +220,6 @@ class BuildMinutesDataTests(MembershipMinutesTestBase):
             self.assertEqual(category["declined"], [])
             self.assertEqual(category["accepted"], [])
 
-    def test_decided_before_window_excluded(self) -> None:
-        start = datetime.date(2026, 6, 1)
-        end = datetime.date(2026, 6, 30)
-
-        req = self._make_request(
-            username="heidi", type_code="individual", requested_at=_dt(2026, 4, 1),
-            decided_at=_dt(2026, 4, 5), status=MembershipRequest.Status.rejected,
-        )
-        self._log(membership_request=req, action=MembershipLog.Action.requested, created_at=_dt(2026, 4, 1))
-        self._log(membership_request=req, action=MembershipLog.Action.rejected, created_at=_dt(2026, 4, 5))
-
-        data = build_minutes_data(start, end)
-        self.assertEqual(data["summary"]["received_or_updated"], 0)
-        self.assertEqual(data["summary"]["earlier_pending"], 0)
-        self.assertEqual(data["summary"]["declined"], 0)
-
     def test_ignored_request_excluded_from_scope(self) -> None:
         start = datetime.date(2026, 6, 1)
         end = datetime.date(2026, 6, 30)

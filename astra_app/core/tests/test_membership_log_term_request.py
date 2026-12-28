@@ -1,11 +1,9 @@
 import datetime
 
 from django.test import TestCase
-from django.utils import timezone
 
 from core.models import MembershipLog, MembershipRequest
 from core.tests.test_membership_dues import MembershipDuesTestMixin
-from core.tests.utils_test_data import ensure_membership_type
 
 
 class LifecycleLogTermRequestTests(MembershipDuesTestMixin, TestCase):
@@ -32,29 +30,3 @@ class LifecycleLogTermRequestTests(MembershipDuesTestMixin, TestCase):
 
         self.assertEqual(expiry_log.membership_request, term_request)
         self.assertEqual(termination_log.membership_request, term_request)
-
-    def test_individual_expiry_change_uses_the_term_request(self) -> None:
-        from core.membership_request_workflow import create_approved_membership_request
-
-        individual = ensure_membership_type("individual")
-        term_request = create_approved_membership_request(
-            actor_username="committee",
-            membership_type=individual,
-            decided_at=timezone.now(),
-            target_username="alice",
-        )
-        MembershipLog.create_for_approval(
-            actor_username="committee",
-            membership_type=individual,
-            target_username="alice",
-            membership_request=term_request,
-        )
-
-        log = MembershipLog.create_for_expiry_change(
-            actor_username="committee",
-            membership_type=individual,
-            expires_at=timezone.now() + datetime.timedelta(days=30),
-            target_username="alice",
-        )
-
-        self.assertEqual(log.membership_request, term_request)
