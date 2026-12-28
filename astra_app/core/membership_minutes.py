@@ -61,22 +61,18 @@ def _window_bounds(
 def _effective_status(
     logs: list[MembershipLog],
     *,
-    as_of: datetime.datetime,
-    inclusive: bool,
+    before: datetime.datetime | None = None,
 ) -> tuple[str | None, str]:
-    """Replay ordered logs and return the request's decision status at ``as_of``.
+    """Replay ordered logs and return the request's decision status before ``before``.
 
-    ``logs`` must be ordered by ``created_at`` ascending. Returns the latest
-    decision status reached by ``as_of`` (``None`` if the request did not exist
-    yet) along with the reason attached to the log that produced it.
+    ``logs`` must be ordered by ``created_at`` ascending; without ``before`` they are
+    all replayed. Returns the latest decision status reached (``None`` if the request
+    did not exist yet) along with the reason attached to the log that produced it.
     """
     status: str | None = None
     reason = ""
     for log in logs:
-        if inclusive:
-            if log.created_at > as_of:
-                break
-        elif log.created_at >= as_of:
+        if before is not None and log.created_at >= before:
             break
         mapped = _STATUS_BY_ACTION.get(log.action)
         if mapped is None:
@@ -146,7 +142,7 @@ def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> di
                 log.action in _INTAKE_ACTIONS and window_start <= log.created_at <= window_end
                 for log in request_logs
             )
-            status_before, _ = _effective_status(request_logs, as_of=window_start, inclusive=False)
+            status_before, _ = _effective_status(request_logs, before=window_start)
 
             if had_intake:
                 group = "received_or_updated"
@@ -157,7 +153,8 @@ def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> di
                 # expiry/representative log): not part of these minutes.
                 continue
 
-            status_end, reason_end = _effective_status(request_logs, as_of=window_end, inclusive=True)
+            # The logs end with the window, so all of them count.
+            status_end, reason_end = _effective_status(request_logs)
             if status_end is None or status_end in _EXCLUDED_STATUSES:
                 continue
 
