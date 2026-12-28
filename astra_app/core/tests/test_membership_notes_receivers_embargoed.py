@@ -210,7 +210,8 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
         )
 
         for case, request, organization_id in cases:
-            with self.subTest(case=case), patch_freeipa_users():
+            # A receiver that fails is only logged, so silence is part of what is checked.
+            with self.subTest(case=case), patch_freeipa_users(), self.assertNoLogs(level="ERROR"):
                 astra_signals.organization_membership_request_submitted.send(
                     sender=MembershipRequest,
                     membership_request=request,
