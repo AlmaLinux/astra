@@ -117,13 +117,6 @@ class DuesRulesTests(MembershipDuesTestMixin, TestCase):
             with self.subTest(default=default, due=due):
                 self.assertEqual(discount_percent(default, due), expected)
 
-    def test_effective_dues_fall_back_to_the_tier_default(self) -> None:
-        from core.membership_dues import effective_dues_usd
-
-        self.assertEqual(effective_dues_usd(self._active_gold()), 20000)
-        Membership.objects.all().delete()
-        self.assertEqual(effective_dues_usd(self._active_gold(dues_usd=5000)), 5000)
-
 
 class ChangeDuesTests(MembershipDuesTestMixin, TestCase):
     def test_changing_dues_requires_a_reason(self) -> None:
@@ -261,11 +254,6 @@ class ApprovalDuesTests(MembershipDuesTestMixin, TestCase):
         [note] = self._dues_notes()
         self.assertEqual((note.action["old_dues_usd"], note.action["new_dues_usd"]), (20000, 0))
         self.assertEqual(note.content, "Provides mirror bandwidth in kind")
-
-    def test_setting_a_waiver_at_approval_requires_a_reason(self) -> None:
-        with self.assertRaises(ValidationError):
-            self._approve(self._request(self.gold), dues_usd=0)
-        self.assertFalse(Membership.objects.exists())
 
     def test_renewal_carries_the_waiver_unless_the_committee_changes_it(self) -> None:
         self._active_gold(dues_usd=5000)

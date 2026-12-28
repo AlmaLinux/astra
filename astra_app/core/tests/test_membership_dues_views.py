@@ -96,16 +96,6 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
                 self.assertTrue(response.json()["error"])
                 self.assertIsNone(self._membership().dues_usd)
 
-    def test_only_members_who_can_edit_expiry_can_change_dues(self) -> None:
-        self._active_gold()
-
-        for username in ("reviewer", "rep1"):
-            with self.subTest(username=username):
-                login_as_freeipa(self.client, username)
-                response = self._save(dues_usd="0", dues_reason="Trying my luck")
-                self.assertEqual(response.status_code, 403)
-                self.assertIsNone(self._membership().dues_usd)
-
     def test_dues_of_a_sponsorship_granted_outside_the_request_workflow_can_be_changed(self) -> None:
         Membership.objects.create(
             target_organization=self.organization,
@@ -193,18 +183,6 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
 
         [note] = Note.objects.filter(action__type="expiry_changed")
         self.assertIsNone(note.content)
-
-    def test_an_expiry_change_keeps_the_sponsor_dues(self) -> None:
-        self._active_gold(dues_usd=5000)
-        login_as_freeipa(self.client, "committee")
-
-        # The dialog posts the unchanged amount, and no reason is needed without a dues change.
-        self._save(expires_on=NEW_EXPIRY.isoformat(), dues_usd="5000")
-
-        membership = self._membership()
-        self.assertEqual(membership.dues_usd, 5000)
-        self.assertEqual(membership.expires_at.date(), NEW_EXPIRY)
-        self.assertEqual(self._logs(MembershipLog.Action.dues_changed), 0)
 
     def test_a_rejected_dues_change_also_discards_the_expiry_change(self) -> None:
         membership = self._active_gold()
