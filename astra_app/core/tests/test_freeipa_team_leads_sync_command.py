@@ -2,9 +2,12 @@ import io
 from unittest.mock import call, patch
 
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
+from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from core.freeipa.group import FreeIPAGroup
+from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import patch_freeipa_groups
 
 
@@ -103,6 +106,74 @@ class FreeIPATeamLeadsSyncCommandTests(TestCase):
         self.assertIn("Removing 1 sponsor user(s): legacy-sponsor-user", stdout.getvalue())
         self.assertIn("Removing 1 sponsor group(s): legacy-manager-group", stdout.getvalue())
         self.assertIn("Adding 2 user(s): james, jimbo", stdout.getvalue())
+
+    @override_settings(
+        MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN="custom_source",
+        MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN="custom_destination",
+    )
+    def test_command_fails_and_changes_nothing_when_freeipa_cannot_name_the_team_leads(self) -> None:
+        for case, failures, member_groups, message in (
+            ("down", {("group_find", "*"): RequestsConnectionError("unreachable")}, ["sig1"], "unreachable"),
+            ("no source group", {}, None, "group not found: custom_source"),
+            # A team that can't be read must not have its leads removed.
+            ("child group missing", {}, ["sig1", "sig-gone"], "group not found: sig-gone"),
+        ):
+            with self.subTest(case=case), fake_freeipa_client() as freeipa:
+                freeipa.add_group("sig1", sponsors=["jimbo"])
+                freeipa.add_group("custom_destination", members=["james"])
+                if member_groups is not None:
+                    freeipa.add_group("custom_source", member_groups=member_groups)
+                freeipa.failures = failures
+
+                with self.assertRaisesMessage(CommandError, message):
+                    call_command("freeipa_team_leads_sync", stdout=io.StringIO())
+
+                self.assertEqual(freeipa.writes, [])
+
+    @override_settings(
+        MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN="custom_source",
+        MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN="custom_destination",
+    )
+    def test_command_reports_a_change_freeipa_refuses_halfway_as_a_failure(self) -> None:
+        stdout = io.StringIO()
+        with fake_freeipa_client() as freeipa:
+            for username in ("james", "jimbo", "old"):
+                freeipa.add_user(username)
+            freeipa.add_group("custom_source", member_groups=["sig1"])
+            freeipa.add_group("sig1", sponsors=["james", "jimbo"])
+            freeipa.add_group("custom_destination", members=["old"])
+            freeipa.failures = {("group_add_member", "jimbo"): "Insufficient access"}
+
+            with self.assertRaisesMessage(CommandError, "Insufficient access"):
+                call_command("freeipa_team_leads_sync", stdout=stdout)
+
+            self.assertEqual(freeipa.groups["custom_destination"]["member_user"], ["james"])
+            self.assertNotIn("Synchronized", stdout.getvalue())
+
+            # The next run finishes the job, and the one after finds nothing to do.
+            freeipa.failures = {}
+            call_command("freeipa_team_leads_sync", stdout=stdout)
+            self.assertEqual(freeipa.groups["custom_destination"]["member_user"], ["james", "jimbo"])
+            freeipa.writes.clear()
+            stdout = io.StringIO()
+
+            call_command("freeipa_team_leads_sync", stdout=stdout)
+
+        self.assertEqual(freeipa.writes, [])
+        self.assertIn("No changes required.", stdout.getvalue())
+
+    @override_settings(
+        MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN="custom_source",
+        MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN="custom_destination",
+    )
+    def test_command_fails_when_the_destination_group_cannot_be_read_back(self) -> None:
+        with fake_freeipa_client() as freeipa:
+            freeipa.add_group("custom_source")
+            # FreeIPA accepts the new group, but the lookup that follows does not find it yet.
+            freeipa.group_add = lambda cn, **_options: {"result": {}}
+
+            with self.assertRaisesMessage(CommandError, "Failed to create FreeIPA group: custom_destination"):
+                call_command("freeipa_team_leads_sync", stdout=io.StringIO())
 
     @override_settings(
         MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN="custom_source",
