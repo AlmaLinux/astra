@@ -2042,7 +2042,7 @@ class ElectionLifecycleApiRefusalTests(TestCase):
         grant_permission("admin", ASTRA_ADD_ELECTION)
         self.enterContext(
             patch_freeipa_users(
-                make_freeipa_user("admin"),
+                make_freeipa_user("admin", email="admin@example.com"),
                 make_freeipa_user("alice", email="alice@example.com"),
                 make_freeipa_user("nomail"),
             )
@@ -2101,7 +2101,7 @@ class ElectionLifecycleApiRefusalTests(TestCase):
                 self._assert_refused("api-election-send-mail-credentials", election, data, error)
 
     def test_after_the_close_one_voter_is_emailed_without_a_credential(self) -> None:
-        election = self._election(Election.Status.closed, voters=("alice", "nomail"))
+        election = self._election(Election.Status.closed, voters=("admin", "alice"))
         VotingCredential.objects.filter(election=election).update(freeipa_username=None)
 
         response = self._post("api-election-send-mail-credentials", election, {"username": "alice"})
