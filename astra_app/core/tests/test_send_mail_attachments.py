@@ -164,6 +164,25 @@ class SendMailAttachmentTests(TestCase):
         self.assertFalse(Email.objects.filter(subject="Hello").exists())
         self.assertEqual(response.json(), {"ok": False, "error": "agenda.pdf is no longer available. Please attach it again."})
 
+        # A link reopening the page says the same and keeps the file that is still there.
+        page = self.client.get(
+            reverse("api-send-mail-detail"), {"attachment": [agenda["token"], notes["token"]]}
+        ).json()
+        self.assertEqual(
+            page["load_errors"],
+            [{"code": "attachments", "value": "agenda.pdf is no longer available. Please attach it again."}],
+        )
+        self.assertEqual([attachment["name"] for attachment in page["attachments"]], ["notes.txt"])
+
+    def test_a_claim_invitation_is_not_sent_with_attachments_it_would_drop(self) -> None:
+        [agenda] = self._upload(SimpleUploadedFile("agenda.pdf", b"one")).json()["attachments"]
+
+        response = self._send(invitation_action="org_claim", invitation_org_id="1", attachment=[agenda["token"]])
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"ok": False, "error": "Organization claim invitations can't include attachments."})
+        self.assertFalse(Email.objects.exists())
+
     def test_tampered_attachment_references_are_rejected(self) -> None:
         response = self._send(attachment=["not-a-valid-token"])
 

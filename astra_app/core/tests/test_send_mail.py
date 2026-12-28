@@ -16,9 +16,11 @@ from core.models import (
     AccountInvitationSend,
     FreeIPAPermissionGrant,
     MailRun,
+    MailRunKind,
     Organization,
 )
 from core.permissions import ASTRA_ADD_SEND_MAIL
+from core.public_urls import PublicBaseUrlConfigurationError
 from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
     deliver_mail_runs_inline,
@@ -376,6 +378,137 @@ class SendMailTests(TestCase):
         self.assertEqual(no_csv.json(), {"ok": False, "error": "Upload a CSV."})
         self.assertEqual(no_manual.json(), {"ok": False, "error": "Add one or more recipient email addresses."})
         self.assertNotIn(_PREVIEW_CONTEXT_SESSION_KEY, self.client.session)
+
+    def _post_as_reviewer(self, route: str, data: dict[str, object]):
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        with patch_freeipa_users(reviewer), patch("core.freeipa.group.FreeIPAGroup.get", return_value=None):
+            return self.client.post(reverse(route), data=data)
+
+    def _upload_csv(self, content: bytes, **extra: str):
+        csv_file = io.BytesIO(content)
+        csv_file.name = "recipients.csv"
+        return self._post_as_reviewer("api-send-mail-recipients", {"recipient_mode": "csv", "csv_file": csv_file, **extra})
+
+    def test_a_recipient_choice_that_names_nobody_loads_and_sends_nothing(self) -> None:
+        for data, reason in (
+            ({"recipient_mode": "group"}, "Select a group."),
+            ({"recipient_mode": "users"}, "Select one or more users."),
+        ):
+            for route in ("api-send-mail-recipients", "api-send-mail-send"):
+                with self.subTest(reason=reason, route=route):
+                    response = self._post_as_reviewer(route, {**data, "subject": "S", "text_content": "T"})
+
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json(), {"ok": False, "error": reason})
+        self.assertFalse(MailRun.objects.exists())
+
+    def test_a_link_to_a_group_that_is_gone_says_so(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        with (
+            patch_freeipa_users(reviewer),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=None),
+        ):
+            payload = self.client.get(reverse("api-send-mail-detail") + "?type=group&to=gone").json()
+
+        self.assertEqual(payload["load_errors"], [{"code": "recipients", "value": "Group not found."}])
+        self.assertEqual(payload["recipient_preview"]["recipient_count"], 0)
+
+    def test_unusable_csv_uploads_are_refused_with_the_reason_and_not_kept(self) -> None:
+        for content, reason in (
+            (b"\n", "CSV is empty."),
+            (b",,\nalice@example.com,b,c\n", "CSV header row is missing."),
+            (b"Name,Mail address\nAlice,alice@example.com\n", "CSV must contain an Email column."),
+        ):
+            with self.subTest(reason=reason):
+                response = self._upload_csv(content)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"ok": False, "error": reason})
+                self.assertNotIn(_CSV_SESSION_KEY, self.client.session)
+
+    def test_csv_headers_become_distinct_variables_and_rows_without_an_email_are_left_out(self) -> None:
+        response = self._upload_csv(
+            b"Email,Name,name,2nd line,###\n"
+            b"alice@example.com,Alice,Al,x,y,cell without a header\n"
+            b" ,Nobody,,,\n"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["recipient_preview"]["recipient_count"], 1)
+        self.assertEqual(
+            self.client.session[_CSV_SESSION_KEY]["recipients"],
+            [{"email": "alice@example.com", "name": "Alice", "name_2": "Al", "field_2nd_line": "x", "field": "y"}],
+        )
+
+    def test_a_csv_that_is_not_utf8_still_loads_its_recipients(self) -> None:
+        response = self._upload_csv("Email,Name\njose@example.com,Jos\u00e9\n".encode("latin-1"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.client.session[_CSV_SESSION_KEY]["recipients"],
+            [{"email": "jose@example.com", "name": "Jos\ufffd"}],
+        )
+
+    def test_a_csv_column_wins_over_a_link_variable_of_the_same_name(self) -> None:
+        response = self._upload_csv(
+            b"Email,Company\nalice@example.com,From the CSV\n",
+            extra_context_json=json.dumps({"company": "From the link", "Project Name": "Atomic", "blank": " "}),
+        )
+
+        context = response.json()["recipient_preview"]["first_context"]
+        self.assertEqual(context["company"], "From the CSV")
+        self.assertEqual(context["project_name"], "Atomic")
+        self.assertNotIn("blank", context)
+
+    def test_link_variables_that_read_alike_are_all_kept(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+
+        with patch_freeipa_users(reviewer), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]):
+            payload = self.client.get(
+                reverse("api-send-mail-detail") + "?type=manual&to=a@example.com&team-name=one&team_name=two&blank="
+            ).json()
+
+        context = payload["recipient_preview"]["first_context"]
+        self.assertEqual((context["team_name"], context["team_name_2"]), ("one", "two"))
+        self.assertNotIn("blank", context)
+
+    def test_a_template_the_preview_refuses_still_opens_without_a_preview(self) -> None:
+        from post_office.models import EmailTemplate
+
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        template = EmailTemplate.objects.create(name="oversized", subject='{{ 1|stringformat:"2000000000d" }}', content="T")
+
+        with patch_freeipa_users(reviewer), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]):
+            # A link may name the template by id.
+            response = self.client.get(reverse("api-send-mail-detail") + f"?type=manual&to=a@example.com&template={template.pk}")
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["compose"]["selected_template_id"], template.pk)
+        self.assertEqual(payload["compose"]["preview"], {"subject": "", "html": "", "text": ""})
+        self.assertEqual(payload["load_errors"], [])
+
+    def test_a_second_send_is_refused_while_the_first_is_still_going_out(self) -> None:
+        from post_office.models import Email
+
+        MailRun.objects.create(kind=MailRunKind.send_mail, scope="reviewer", actor="reviewer")
+
+        double_click = self._post_manual_send(["b@example.com"])
+        # Two submits at once both pass that check; the database lets only one run start.
+        with patch("core.mail_runs.read", return_value=None):
+            race = self._post_manual_send(["b@example.com"])
+
+        for response in (double_click, race):
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json(), {"ok": False, "error": "Your previous send is still in progress."})
+        self.assertEqual(MailRun.objects.count(), 1)
+        self.assertFalse(Email.objects.filter(subject="Audit me").exists())
 
     def test_csv_recipients_show_header_variables(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -880,27 +1013,28 @@ class SendMailTests(TestCase):
             "manual_to": "jim@example.com",
             "subject": "Hello {{ email }}",
             "text_content": "Text body for {{ email }}",
-            "reply_to": "not-an-email",
         }
 
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
-            patch("core.mail_runner.queue_composed_email") as queue_mock,
+        for field, value, reason in (
+            ("cc", "a@example.com, nope", "Invalid CC address list: "),
+            ("bcc", "nope", "Invalid BCC address list: "),
+            ("reply_to", "not-an-email", "Invalid Reply-To address list: "),
+            ("extra_context_json", "{", "Invalid extra context: "),
+            ("extra_context_json", '["a"]', "Invalid extra context: expected JSON object"),
         ):
-            responses = [
-                self.client.post(reverse("api-send-mail-recipients"), data=data),
-                self.client.post(reverse("api-send-mail-send"), data=data),
-            ]
+            with (
+                self.subTest(field=field, value=value),
+                patch_freeipa_users(reviewer),
+                patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+                patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            ):
+                for route in ("api-send-mail-recipients", "api-send-mail-send"):
+                    resp = self.client.post(reverse(route), data={**data, field: value})
 
-        for resp in responses:
-            self.assertEqual(resp.status_code, 400)
-            self.assertEqual(
-                resp.json(),
-                {"ok": False, "errors": {"reply_to": ["Invalid Reply-To address list: ['Enter a valid email address.']"]}},
-            )
-        queue_mock.assert_not_called()
+                    self.assertEqual(resp.status_code, 400)
+                    self.assertEqual(list(resp.json()["errors"]), [field])
+                    self.assertIn(reason, resp.json()["errors"][field][0])
+        self.assertFalse(MailRun.objects.exists())
 
     def test_csv_mode_hides_org_claim_template_choice(self) -> None:
         from post_office.models import EmailTemplate
@@ -1484,7 +1618,15 @@ class SendMailTests(TestCase):
         self.assertEqual(forwarded.get("bcc"), ["bcc1@example.com"])
         self.assertEqual(forwarded.get("reply_to"), ["reply@example.com"])
 
-    def _post_org_claim(self, organization: Organization, username: str, groups: list[str]):
+    def _post_org_claim(
+        self,
+        organization: Organization,
+        username: str,
+        groups: list[str],
+        *,
+        queue_error: Exception | None = None,
+        **data: str,
+    ):
         from types import SimpleNamespace
 
         login_as_freeipa(self.client, username)
@@ -1492,7 +1634,11 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(user),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.account_invitations.queue_templated_email", return_value=SimpleNamespace(id=1)) as queue_mock,
+            patch(
+                "core.account_invitations.queue_templated_email",
+                return_value=SimpleNamespace(id=1),
+                side_effect=queue_error,
+            ) as queue_mock,
         ):
             response = self.client.post(
                 reverse("api-send-mail-send"),
@@ -1504,9 +1650,38 @@ class SendMailTests(TestCase):
                     "html_content": "<p>Claim</p>",
                     "invitation_action": "org_claim",
                     "invitation_org_id": str(organization.pk),
+                    **data,
                 },
             )
         return response, queue_mock
+
+    def test_a_claim_invitation_that_cannot_be_sent_says_why(self) -> None:
+        organization = Organization.objects.create(name="Unclaimed Org", business_contact_email="c@example.com")
+        committee = [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]
+
+        for data, reason in (
+            ({"manual_to": "a@example.com, b@example.com"}, "require exactly one recipient email"),
+            ({"invitation_org_id": "abc"}, "missing organization context"),
+            ({"invitation_org_id": str(organization.pk + 1000)}, "Selected organization was not found."),
+        ):
+            with self.subTest(reason=reason):
+                response, queue_mock = self._post_org_claim(organization, "reviewer", committee, **data)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(reason, response.json()["error"])
+                queue_mock.assert_not_called()
+                self.assertFalse(AccountInvitation.objects.exists())
+
+        for error, reason in (
+            (PublicBaseUrlConfigurationError("unset"), "PUBLIC_BASE_URL must be configured"),
+            (RuntimeError("database gone"), "Failed to queue the organization claim invitation email."),
+        ):
+            with self.subTest(reason=reason):
+                response, _queue_mock = self._post_org_claim(organization, "reviewer", committee, queue_error=error)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(reason, response.json()["error"])
+                self.assertEqual(AccountInvitationSend.objects.last().result, AccountInvitationSend.Result.failed)
 
     def test_send_mail_org_claim_action_requires_membership_access(self) -> None:
         grant_permission(

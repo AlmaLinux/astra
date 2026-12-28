@@ -8,7 +8,7 @@ from django.urls import reverse
 from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, Note
+from core.models import FreeIPAPermissionGrant, MembershipRequest, Note, Organization
 from core.permissions import ASTRA_ADD_SEND_MAIL
 from core.tests.utils_test_data import (
     deliver_mail_runs_inline,
@@ -40,6 +40,8 @@ class SendMailMembershipContactedNoteTests(TestCase):
         extra_users: list[FreeIPAUser],
         membership_request: MembershipRequest,
         sender: FreeIPAUser | None = None,
+        manual_to: str = "",
+        action_status: str = "",
     ) -> None:
         # The default sender is a committee member, whose seeded grants include membership notes.
         sender = sender or FreeIPAUser(
@@ -53,8 +55,12 @@ class SendMailMembershipContactedNoteTests(TestCase):
             resp = self.client.post(
                 reverse("api-send-mail-send"),
                 data={
-                    "recipient_mode": "users",
-                    "user_usernames": [to],
+                    **(
+                        {"recipient_mode": "manual", "manual_to": manual_to}
+                        if manual_to
+                        else {"recipient_mode": "users", "user_usernames": [to]}
+                    ),
+                    "action_status": action_status,
                     "subject": "Hello",
                     "html_content": "<p>Hi</p>",
                     "text_content": "Hi",
@@ -96,6 +102,31 @@ class SendMailMembershipContactedNoteTests(TestCase):
         )
 
         self.assertFalse(Note.objects.filter(membership_request=req).exists())
+
+    def test_the_note_says_which_decision_the_email_followed(self) -> None:
+        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+
+        for action_status, kind in (
+            ("approved", "approved"),
+            ("accepted", "approved"),
+            ("rejected", "rejected"),
+            ("rfi", "rfi"),
+            ("on_hold", "rfi"),
+        ):
+            with self.subTest(action_status=action_status):
+                self._send(to="alice", extra_users=[self._user("alice")], membership_request=req, action_status=action_status)
+
+                self.assertEqual(Note.objects.filter(membership_request=req).latest("pk").action["kind"], kind)
+
+    def test_only_the_email_to_an_organizations_contact_is_noted(self) -> None:
+        organization = Organization.objects.create(name="Org", business_contact_email="Contact@Example.com")
+        req = MembershipRequest.objects.create(requested_organization=organization, membership_type_id="individual")
+
+        self._send(to="", manual_to="other@example.com", extra_users=[], membership_request=req)
+        self.assertFalse(Note.objects.filter(membership_request=req).exists())
+
+        self._send(to="", manual_to="contact@example.com", extra_users=[], membership_request=req)
+        self.assertEqual(Note.objects.get(membership_request=req).action["type"], "contacted")
 
     def test_send_to_someone_other_than_the_requester_adds_no_note(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
