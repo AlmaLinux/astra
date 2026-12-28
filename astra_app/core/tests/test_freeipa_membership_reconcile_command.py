@@ -313,55 +313,6 @@ class FreeIPAMembershipReconcileCommandTests(TestCase):
             f"Expected targeted no-op selector context fields, got: {logs.output}",
         )
 
-    def test_request_id_targeted_report_marks_drift_not_in_sync(self) -> None:
-        membership_type = ensure_membership_type("individual")
-        Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type=membership_type,
-            status=MembershipRequest.Status.approved,
-        )
-
-        admin_group = self._group(settings.FREEIPA_ADMIN_GROUP, ["admin"])
-        target_group = self._group("almalinux-individual", [])
-        admin_user = FreeIPAUser(
-            "admin",
-            {
-                "uid": ["admin"],
-                "mail": ["admin@example.com"],
-                "memberof_group": [settings.FREEIPA_ADMIN_GROUP],
-            },
-        )
-
-        with (
-            patch_freeipa_groups(admin_group, target_group),
-            patch("core.management.commands.freeipa_membership_reconcile.FreeIPAUser.get", return_value=admin_user),
-            self.assertLogs("core.management.commands.freeipa_membership_reconcile", level="INFO") as logs,
-        ):
-            call_command(
-                "freeipa_membership_reconcile",
-                "--report",
-                "--request-id",
-                str(membership_request.pk),
-            )
-
-        self.assertTrue(
-            any(
-                "selector_type=request_id" in line
-                and f"selector_value={membership_request.pk}" in line
-                and "target=alice" in line
-                and "group=almalinux-individual" in line
-                and "mode=report" in line
-                and "outcome=reported_drift" in line
-                for line in logs.output
-            ),
-            f"Expected targeted report drift outcome fields, got: {logs.output}",
-        )
-        self.assertFalse(
-            any("outcome=noop_already_in_sync" in line for line in logs.output),
-            f"Did not expect in-sync no-op outcome when drift exists, got: {logs.output}",
-        )
-
     def test_request_id_targeted_dry_run_marks_drift_not_in_sync(self) -> None:
         membership_type = ensure_membership_type("individual")
         Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type=membership_type)

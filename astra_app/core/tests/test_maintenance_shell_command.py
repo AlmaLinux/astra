@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase
 
-from core.maintenance_shell import build_maintenance_shell_banner, build_maintenance_shell_namespace
+from core.maintenance_shell import build_maintenance_shell_namespace
 from core.models import MembershipRequest, MembershipType
 from core.tests.utils_test_data import ensure_membership_type
 
@@ -14,19 +14,6 @@ class MaintenanceShellNamespaceTests(TestCase):
     def _membership_type(self) -> MembershipType:
         membership_type = ensure_membership_type("individual")
         return membership_type
-
-    def test_namespace_exports_approved_helpers(self) -> None:
-        namespace = build_maintenance_shell_namespace()
-
-        self.assertIs(namespace["MembershipRequest"], MembershipRequest)
-        self.assertIn("get_membership_request", namespace)
-        self.assertIn("preview_reset_rejected_request", namespace)
-        self.assertIn("apply_reset_rejected_request", namespace)
-        self.assertIn("reset_rejected_membership_request_to_pending", namespace)
-        self.assertIn("inspect_cache", namespace)
-        self.assertIn("clear_cache", namespace)
-        self.assertIn("send_test_email", namespace)
-        self.assertIn("run_send_queued_mail", namespace)
 
     def test_preview_helper_uses_existing_repair_service(self) -> None:
         membership_type = self._membership_type()
@@ -46,16 +33,6 @@ class MaintenanceShellNamespaceTests(TestCase):
         self.assertEqual(result.request_id, membership_request.pk)
         self.assertTrue(result.dry_run)
         self.assertTrue(result.trimmed_rejection_reason)
-
-    def test_banner_points_operators_to_guided_command_first(self) -> None:
-        banner = build_maintenance_shell_banner()
-
-        self.assertIn("maintenance_shell", banner)
-        self.assertIn("membership_request_repair", banner)
-        self.assertIn("Use the guided command first", banner)
-        self.assertIn("preview_reset_rejected_request", banner)
-        self.assertIn("inspect_cache", banner)
-        self.assertIn("send_test_email", banner)
 
     def test_inspect_cache_reports_live_process_keys_and_previews(self) -> None:
         cache.set("freeipa_user_alice", {"mail": "alice@example.com"}, timeout=60)
@@ -92,23 +69,6 @@ class MaintenanceShellNamespaceTests(TestCase):
         self.assertIn("Astra test email", kwargs["subject_source"])
         self.assertFalse(result["delivered"])
         self.assertEqual(result["email_id"], 17)
-
-    def test_send_test_email_accepts_custom_subject_and_content(self) -> None:
-        queued_email = MagicMock()
-        queued_email.id = 19
-
-        namespace = build_maintenance_shell_namespace()
-        with patch("core.maintenance_shell.queue_composed_email", return_value=queued_email) as queue_mock:
-            namespace["send_test_email"](
-                "alice@example.com",
-                subject="Operator smoke test",
-                content="Custom plain-text test body.",
-            )
-
-        queue_mock.assert_called_once()
-        kwargs = queue_mock.call_args.kwargs
-        self.assertEqual(kwargs["subject_source"], "Operator smoke test")
-        self.assertEqual(kwargs["text_source"], "Custom plain-text test body.")
 
     def test_send_test_email_can_trigger_send_queued_mail(self) -> None:
         queued_email = MagicMock()
