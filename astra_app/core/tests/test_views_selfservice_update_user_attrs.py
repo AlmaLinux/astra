@@ -97,6 +97,45 @@ class UpdateUserAttrsTests(TestCase):
         self.assertFalse(applied)
         self.assertEqual(client.user_mod.call_count, 1)
 
+    def test_a_rejection_that_dropping_attributes_cannot_fix_is_an_error(self) -> None:
+        setattrs = [f"attr{number}=x" for number in range(6)]
+        for case, rejected, calls in (
+            ("an attribute that was not sent", ["mailAlternate"], 1),
+            ("one attribute after another", [f"attr{number}" for number in range(6)], 5),
+        ):
+            with self.subTest(case=case):
+                client = Mock()
+                client.user_mod.side_effect = [Exception(f"attribute '{attr}' not allowed") for attr in rejected]
+
+                with (
+                    patch("core.ipa_user_attrs.FreeIPAUser.get_client", return_value=client, autospec=True),
+                    self.assertRaisesMessage(Exception, "not allowed"),
+                ):
+                    ipa_user_attrs._update_user_attrs("alice", setattrs=setattrs)
+
+                self.assertEqual(client.user_mod.call_count, calls)
+
+    def test_multivalued_changes_accept_a_current_value_that_is_no_list(self) -> None:
+        for current, new, added, removed in (
+            ("alice:irc", ["alice:irc"], [], []),
+            (None, ["alice:irc"], ["fasIRCNick=alice:irc"], []),
+            ("old", [], [], ["fasIRCNick=old"]),
+        ):
+            with self.subTest(current=current, new=new):
+                addattrs: list[str] = []
+                delattrs: list[str] = []
+
+                ipa_user_attrs._add_change_list_setattr(
+                    addattrs=addattrs,
+                    setattrs=[],
+                    delattrs=delattrs,
+                    attr="fasIRCNick",
+                    current_values=current,
+                    new_values=new,
+                )
+
+                self.assertEqual((addattrs, delattrs), (added, removed))
+
     def test_internal_error_clear_with_other_updates_falls_back_to_setattr(self):
         client = Mock()
         # First call triggers internal error (FreeIPA bug when clearing via delattr), second call succeeds.
