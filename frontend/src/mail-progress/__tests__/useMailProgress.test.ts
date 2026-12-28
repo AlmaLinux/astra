@@ -166,4 +166,27 @@ describe("useMailProgress", () => {
 
     expect(onExpired).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["the run's latest counts", () => ok({ ...running, state: "done", pending_delivery: 1 })],
+    ["that the record expired", () => ok(null)],
+    ["an error", () => failure(500, "Server error")],
+  ])("stays closed when an answer that was on its way at reset brings %s", async (_answer, answer) => {
+    let respond: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const onExpired = vi.fn();
+    const { track, reset, progress } = useMailProgress("/api/v1/mail-progress", onExpired);
+
+    track({ ...running, state: "done", pending_delivery: 1 });
+    await advance(5000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    reset();
+    respond(answer());
+    await advance(60_000);
+
+    expect(progress.value).toBeNull();
+    expect(onExpired).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

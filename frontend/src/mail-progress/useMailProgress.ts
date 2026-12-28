@@ -46,6 +46,8 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   const failed = computed(() => progress.value !== null && (progress.value.state === "failed" || progress.value.state === "stalled"));
 
   let consecutiveFailures = 0;
+  // Changes whenever another run is followed, or none is any more.
+  let followId = 0;
 
   function schedulePoll(): void {
     const current = progress.value;
@@ -68,9 +70,19 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
     }
   }
 
+  // Also makes an answer still on its way count for nothing, or it would bring the run back.
+  function stopFollowing(): void {
+    window.clearTimeout(pollTimer);
+    followId += 1;
+  }
+
   async function poll(): Promise<void> {
+    const id = followId;
     try {
       const payload = await getJson<MailProgressResponse>(progressApiUrl);
+      if (id !== followId) {
+        return;
+      }
       consecutiveFailures = 0;
       if (payload.mail_progress == null) {
         // The progress record expired; the run is no longer observable.
@@ -79,6 +91,9 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
       }
       progress.value = payload.mail_progress;
     } catch (error) {
+      if (id !== followId) {
+        return;
+      }
       // Access answers never recover by waiting (the session expired, the permission was revoked,
       // the run is gone).
       if (error instanceof HttpError && [401, 403, 404].includes(error.status)) {
@@ -95,15 +110,17 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   }
 
   function track(initial: MailProgress): void {
+    stopFollowing();
     progress.value = initial;
     consecutiveFailures = 0;
     schedulePoll();
   }
 
   async function adopt(): Promise<void> {
+    const id = followId;
     try {
       const payload = await getJson<MailProgressResponse>(progressApiUrl);
-      if (payload.mail_progress != null) {
+      if (id === followId && payload.mail_progress != null) {
         track(payload.mail_progress);
       }
     } catch {
@@ -112,13 +129,11 @@ export function useMailProgress(progressApiUrl: string, onExpired: () => void): 
   }
 
   function reset(): void {
-    window.clearTimeout(pollTimer);
+    stopFollowing();
     progress.value = null;
   }
 
-  onBeforeUnmount(() => {
-    window.clearTimeout(pollTimer);
-  });
+  onBeforeUnmount(stopFollowing);
 
   return { progress, percent, finished, failed, track, adopt, reset };
 }
