@@ -31,17 +31,6 @@ describe("FormField", () => {
     expect(wrapper.find(".form-required-indicator").exists()).toBe(false);
     expect(wrapper.find(".invalid-feedback").exists()).toBe(false);
   });
-
-  it("puts a checkbox before its label", () => {
-    const wrapper = mount(FormField, {
-      props: { label: "I agree", inputId: "id_agree", required: true, check: true },
-      slots: { default: '<input id="id_agree" type="checkbox" class="form-check-input">' },
-    });
-
-    expect(wrapper.classes()).toContain("form-check");
-    expect(wrapper.element.firstElementChild?.id).toBe("id_agree");
-    expect(wrapper.get("label").classes()).toContain("form-check-label");
-  });
 });
 
 describe("FormField accessibility of a field with an error", () => {

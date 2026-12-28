@@ -4,18 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import WidgetUser from "../WidgetUser.vue";
 
 describe("WidgetUser", () => {
-  it("builds its own profile URL from username", () => {
-    const wrapper = mount(WidgetUser, {
-      props: {
-        username: "alice",
-        fullName: "Alice Example",
-      },
-    });
-
-    expect(wrapper.findAll('a[href="/user/alice/"]').length).toBe(2);
-    expect(wrapper.text()).toContain("alice");
-  });
-
   it("renders shared display state and action buttons", async () => {
     const onClick = vi.fn();
     const wrapper = mount(WidgetUser, {

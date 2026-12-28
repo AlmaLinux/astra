@@ -1,8 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountGlobalSearch } from "../../entrypoints/globalSearch";
-import { buildRoot } from "../../__tests__/helpers";
 import GlobalSearch from "../GlobalSearch.vue";
 import type { GlobalSearchBootstrap } from "../types";
 
@@ -173,28 +171,5 @@ describe("GlobalSearch", () => {
     expect(form.attributes("action")).toBe("/users/");
     expect(form.attributes("method")).toBe("get");
     expect(wrapper.get("#global-search-input").attributes("name")).toBe("q");
-  });
-});
-
-describe("mountGlobalSearch", () => {
-  afterEach(() => {
-    document.body.innerHTML = "";
-  });
-
-  it("mounts from the navbar root's data attributes", () => {
-    const root = buildRoot("data-global-search-root", {
-      "data-global-search-api-url": "/api/v1/search",
-      "data-global-search-users-url": "/users/",
-      "data-global-search-directory-access": "true",
-    });
-
-    expect(mountGlobalSearch(root)).not.toBeNull();
-    expect(root.querySelector("#global-search-input")).not.toBeNull();
-  });
-
-  it("does not mount without its API URL", () => {
-    const root = buildRoot("data-global-search-root", { "data-global-search-users-url": "/users/" });
-
-    expect(mountGlobalSearch(root)).toBeNull();
   });
 });

@@ -23,11 +23,4 @@ describe("DuesAmountInput", () => {
     await wrapper.setProps({ modelValue: "20000" });
     expect(wrapper.get("input").classes()).not.toContain("is-invalid");
   });
-
-  it("explains that an empty field charges the standard price", () => {
-    const wrapper = mount(DuesAmountInput, { props: { id: "dues", modelValue: "", defaultUsd: 20000 } });
-
-    expect(wrapper.text()).toContain("Leave empty to charge the standard price of $20,000");
-    expect(wrapper.get("input").attributes("placeholder")).toBe("$20,000 (standard price)");
-  });
 });

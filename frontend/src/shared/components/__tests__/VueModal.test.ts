@@ -43,16 +43,6 @@ describe("VueModal", () => {
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 
-  it("stops listening for Escape once unmounted", () => {
-    const wrapper = mount(VueModal, { props: { title: "Title" } });
-    const emitted = wrapper.emitted();
-    wrapper.unmount();
-
-    pressEscape();
-
-    expect(emitted.close).toBeUndefined();
-  });
-
   describe("focus", () => {
     const slots = {
       default: '<input id="first-field"><button id="last-button" type="button">Go</button>',

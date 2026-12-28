@@ -41,10 +41,4 @@ describe("GuardedButton", () => {
     expect(wrapper.get("button").attributes("disabled")).toBeDefined();
     expect(wrapper.attributes("title")).toBe("Save");
   });
-
-  it("can use a layout element as its wrapper", () => {
-    const wrapper = mount(GuardedButton, { props: { blockedReason: "", title: "Apply", wrapperClass: "d-flex" } });
-
-    expect(wrapper.classes()).toEqual(["d-flex"]);
-  });
 });

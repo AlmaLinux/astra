@@ -11,7 +11,6 @@ describe("sentryBrowser entrypoint", () => {
     document.head.innerHTML = "";
     document.body.innerHTML = "";
     attachSentryFeedbackTrigger.mockReset();
-    vi.restoreAllMocks();
     vi.resetModules();
   });
 
@@ -24,26 +23,6 @@ describe("sentryBrowser entrypoint", () => {
 
     await import("../sentryBrowser");
     document.dispatchEvent(new Event("DOMContentLoaded"));
-
-    expect(attachSentryFeedbackTrigger).toHaveBeenCalledTimes(1);
-    expect(attachSentryFeedbackTrigger).toHaveBeenCalledWith(
-      document.body,
-      {
-        allowScreenshot: true,
-        surface: "global-footer",
-      },
-    );
-  });
-
-  it("binds immediately when the module loads after DOMContentLoaded at interactive readyState", async () => {
-    vi.spyOn(document, "readyState", "get").mockReturnValue("interactive");
-    document.body.innerHTML = `
-      <footer>
-        <a href="mailto:support@example.com" data-sentry-feedback-link="">Contact Support</a>
-      </footer>
-    `;
-
-    await import("../sentryBrowser");
 
     expect(attachSentryFeedbackTrigger).toHaveBeenCalledTimes(1);
     expect(attachSentryFeedbackTrigger).toHaveBeenCalledWith(

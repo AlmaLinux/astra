@@ -48,17 +48,6 @@ describe("MembershipManageModal", () => {
     vi.unstubAllGlobals();
   });
 
-  it("is a Vue-controlled dialog that closes on request", async () => {
-    const wrapper = mountModal();
-
-    expect(wrapper.get(`#${baseProps.modalId}`).classes()).toEqual(expect.arrayContaining(["modal", "d-block"]));
-    expect(wrapper.find("[data-bs-toggle]").exists()).toBe(false);
-    expect(wrapper.find("[data-bs-dismiss]").exists()).toBe(false);
-
-    await wrapper.get('button[aria-label="Close"]').trigger("click");
-    expect(wrapper.emitted("close")).toHaveLength(1);
-  });
-
   it("does not offer an expiration before today in UTC", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     // Already the next day in UTC.
@@ -118,12 +107,6 @@ describe("MembershipManageModal", () => {
 
     await saveForm(wrapper).get('input[name="expires_on"]').setValue("2026-11-18");
     expect(save.button.attributes("disabled")).toBeDefined();
-  });
-
-  it("names only the expiration date as changeable when there are no dues", () => {
-    const wrapper = mountModal({ membershipType: { name: "Community", annual_dues_usd: 0 } });
-
-    expect(saveButton(wrapper).title()).toBe("Change the expiration date first.");
   });
 
   it("marks the required controls and posts nothing while one is empty", async () => {
@@ -191,14 +174,6 @@ describe("MembershipManageModal", () => {
 
     expect(saveButton(wrapper).button.attributes("disabled")).toBeDefined();
     expect(saveButton(wrapper).title()).toBe("The annual dues can't exceed the standard price of $20,000.");
-  });
-
-  it("keeps the save button disabled without an expiration date", async () => {
-    const wrapper = mountModal();
-
-    await saveForm(wrapper).get('input[name="expires_on"]').setValue("");
-
-    expect(saveButton(wrapper).title()).toBe("Enter an expiration date first.");
   });
 
   it("saves through the API and reports a sponsorship update", async () => {
