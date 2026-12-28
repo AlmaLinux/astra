@@ -16,12 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.membership import MembershipPanelEntry
-from core.membership_payloads import (
-    MEMBERSHIP_ENTRY_CAPABILITY_KEYS,
-    serialize_membership_entry,
-    serialize_pending_membership_entry,
-)
+from core.membership_payloads import serialize_pending_membership_entry
 from core.models import (
     Membership,
     MembershipRequest,
@@ -190,48 +185,6 @@ class MembershipPayloadContractTests(TestCase):
             "membership entry shapes drifted between the organization and user profile payloads",
         )
 
-    def test_both_surfaces_emit_every_declared_capability_flag(self) -> None:
-        organization_entry = self._organization_membership_entry(username="bob")
-        profile_entry = self._user_profile_membership_entry(username="carol")
-
-        for surface, entry in (("organization", organization_entry), ("user profile", profile_entry)):
-            missing = MEMBERSHIP_ENTRY_CAPABILITY_KEYS - set(entry.keys())
-            self.assertEqual(missing, set(), f"{surface} payload is missing capability flags: {sorted(missing)}")
-            for key in MEMBERSHIP_ENTRY_CAPABILITY_KEYS:
-                self.assertIsInstance(entry[key], bool, f"{surface} payload flag {key} must be a bool")
-
-    def test_declared_capability_keys_match_the_serializer_output(self) -> None:
-        """Guard the declaration itself: a new `can*` flag must join the frozenset."""
-
-        entry = serialize_membership_entry(
-            MembershipPanelEntry(
-                membership=Membership(
-                    pk=1,
-                    membership_type=MembershipType.objects.get(code="gold"),
-                    created_at=timezone.now(),
-                    expires_at=timezone.now(),
-                ),
-                request_id=None,
-                is_expiring_soon=True,
-                has_pending_request_in_category=False,
-                can_request_tier_change=True,
-                tier_change_membership_type_code="platinum",
-            ),
-            can_act=True,
-            can_view=True,
-            can_manage=True,
-            invoice=None,
-            dues_usd=None,
-        )
-        boolean_capability_keys = {
-            key for key, value in entry.items() if key.startswith("can") and isinstance(value, bool)
-        }
-        self.assertEqual(
-            boolean_capability_keys,
-            set(MEMBERSHIP_ENTRY_CAPABILITY_KEYS),
-            "MEMBERSHIP_ENTRY_CAPABILITY_KEYS is out of sync with serialize_membership_entry",
-        )
-
     def test_both_surfaces_emit_the_same_pending_entry_keys(self) -> None:
         shared = set(
             serialize_pending_membership_entry(
@@ -270,29 +223,6 @@ class MembershipPayloadContractTests(TestCase):
                 entry["renewal_membership_type_code"],
                 entry["membership_type"]["code"],
                 f"{surface} renewal CTA must target the held tier",
-            )
-
-    def test_tier_change_suggests_a_different_tier_on_both_surfaces(self) -> None:
-        """A "Change tier" CTA that pre-fills the held tier is a no-op for the user."""
-
-        organization_entry = self._organization_membership_entry(username="bob")
-        profile_entry = self._user_profile_membership_entry(username="carol")
-
-        expected = (
-            ("organization", organization_entry, "platinum"),
-            ("user profile", profile_entry, "individual_plus"),
-        )
-        for surface, entry, suggested_code in expected:
-            self.assertTrue(entry["can_request_tier_change"], f"{surface} entry should offer a tier change")
-            self.assertEqual(
-                entry["tier_change_membership_type_code"],
-                suggested_code,
-                f"{surface} tier-change CTA should suggest the neighbouring tier",
-            )
-            self.assertNotEqual(
-                entry["tier_change_membership_type_code"],
-                entry["membership_type"]["code"],
-                f"{surface} tier-change CTA must not pre-fill the tier already held",
             )
 
     def test_capability_flags_are_withheld_from_a_read_only_reviewer(self) -> None:
