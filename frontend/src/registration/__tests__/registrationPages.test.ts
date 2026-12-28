@@ -241,6 +241,41 @@ describe("registration pages", () => {
     expect(assign).toHaveBeenCalledWith("/login/");
   });
 
+  it("activates nothing while a password is missing, and stays on the page when the server refuses", async () => {
+    const fetchMock = stubApi(
+      { body: { username: "alice", form: apiForm(field("password", "password"), field("password_confirm", "password")) } },
+      { body: { ok: false, errors: { password: ["Choose a stronger password."] } }, status: 400 },
+    );
+    const { assign } = stubLocation("?token=abc");
+    const wrapper = mount(RegistrationActivatePage, { props: { bootstrap: activateBootstrap } });
+    await flushPromises();
+
+    await wrapper.get("#id_password").setValue("pw");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get("#id_password_confirm").setValue("pw");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Choose a stronger password.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["register", RegistrationPage, registerBootstrap],
+    ["confirm", RegistrationConfirmPage, confirmBootstrap],
+  ])("says why the %s page could not be loaded", async (_name, page, bootstrap) => {
+    stubApi({ body: { ok: false, error: "Not available." }, status: 500 });
+    stubLocation();
+    const wrapper = mount(page, { props: { bootstrap } as never });
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Not available.");
+    expect(wrapper.find("form, button").exists()).toBe(false);
+  });
+
   it("explains a refused activation link and offers to start over", async () => {
     stubApi({ body: { ok: false, error: "This token is no longer valid, please register again." }, status: 400 });
     stubLocation("?token=old");

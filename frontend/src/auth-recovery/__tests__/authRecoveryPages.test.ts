@@ -290,6 +290,66 @@ describe("auth recovery pages", () => {
     expect(assign).toHaveBeenCalledWith("/login/");
   });
 
+  const expiredBootstrap = { ...formBootstrap, apiUrl: "/api/v1/auth/password-expired" };
+
+  it("changes no expired password while a value is missing, and stays on the page when refused", async () => {
+    const fetchMock = stubApi(
+      { body: { form: apiForm(field("username", "text", "alice"), field("new_password", "password")) } },
+      { body: { ok: false, errors: { __all__: ["The current password is wrong."] } }, status: 400 },
+    );
+    const assign = stubLocation();
+    const wrapper = mount(PasswordExpiredPage, { props: { bootstrap: expiredBootstrap } });
+    await flushPromises();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get("#id_new_password").setValue("new-secret");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("The current password is wrong.");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("says why the password expired form could not be loaded", async () => {
+    stubApi({ body: { ok: false, error: "Not available." }, status: 500 });
+    const wrapper = mount(PasswordExpiredPage, { props: { bootstrap: expiredBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Not available.");
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("keeps the link for a retry when a failure brings no new one", async () => {
+    const fetchMock = stubApi(
+      { body: { username: "alice", has_otp: false, form: apiForm(field("password", "password"), { ...field("otp", "text"), required: false }) } },
+      { body: {}, status: 500 },
+      { body: { ok: true } },
+    );
+    const assign = stubLocation("?token=first-token");
+    const wrapper = mount(PasswordResetConfirmPage, { props: { bootstrap: confirmBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Only required if your account has two-factor authentication enabled.");
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get("#id_password").setValue("pw");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(assign).not.toHaveBeenCalled();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/v1/auth/password-reset/confirm?token=first-token");
+    expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
   it("explains a refused link and offers a new one", async () => {
     stubApi({ body: { ok: false, error: "This password reset link has expired. Please request a new one." }, status: 400 });
     stubLocation("?token=old");

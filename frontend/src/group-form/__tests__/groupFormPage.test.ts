@@ -186,6 +186,42 @@ describe("GroupFormPage", () => {
     expect(assign).toHaveBeenCalledExactlyOnceWith("/group/infra/");
   });
 
+  it("says the save failed beside the field errors, and drops both once a retry goes through", async () => {
+    const group = { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ group })))
+      // form_errors_response sends field errors only.
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, errors: { fas_url: ["Enter a valid URL."] } }), { status: 400 }))
+      .mockReturnValueOnce(new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(GroupFormPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Unable to save group info right now.");
+    expect(wrapper.text()).toContain("Enter a valid URL.");
+    expect(wrapper.get('input[name="fas_url"]').classes()).toContain("is-invalid");
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).not.toContain("Unable to save group info right now.");
+    expect(wrapper.text()).not.toContain("Enter a valid URL.");
+    expect(wrapper.get("button[type=submit]").attributes("disabled")).toBeDefined();
+  });
+
+  it("shows that the editor could not be loaded instead of an empty form", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Only sponsors can edit group info." }), { status: 403 })));
+    const wrapper = mount(GroupFormPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Unable to load group editor right now.");
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
   it("labels each control and does not post while a URL is malformed", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(

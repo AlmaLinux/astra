@@ -150,6 +150,12 @@ describe("GlobalSearch", () => {
     expect(menu().classes()).not.toContain("show");
 
     await type(wrapper, "alice");
+    // Neither a click in the box itself nor any other key closes it.
+    await wrapper.get("#global-search-menu h6").trigger("click");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    await flushPromises();
+    expect(menu().classes()).toContain("show");
+
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await flushPromises();
     expect(menu().classes()).not.toContain("show");
@@ -162,6 +168,28 @@ describe("GlobalSearch", () => {
     await flushPromises();
     expect(menu().classes()).not.toContain("show");
     wrapper.unmount();
+  });
+
+  it("drops an answer for a term the box no longer holds, and does not search an empty box on focus", async () => {
+    const answers: Array<(response: Response) => void> = [];
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
+
+    await type(wrapper, "first");
+    // Typed on, but not yet paused long enough for the next search.
+    await wrapper.get("#global-search-input").setValue("firstly");
+    answers[0](new Response(JSON.stringify(results)));
+    await flushPromises();
+
+    expect(wrapper.get("#global-search-menu").text()).not.toContain("alice");
+
+    await wrapper.get("#global-search-input").setValue("  ");
+    await wrapper.get("#global-search-input").trigger("focus");
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.get("#global-search-menu").classes()).not.toContain("show");
   });
 
   it("submits the box to the users page for a full search", () => {
