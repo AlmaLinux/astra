@@ -57,10 +57,6 @@ class MattermostWebhookEndpointAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        if "priority" in self.fields:
-            # Replace raw JSON editing with structured controls below.
-            self.fields.pop("priority")
-
         self.fields["condition"].help_text = (
             "Only send when this if expression is true, using the template variables below "
             '(for example: membership_type_category == "sponsorship" and days <= 7). '

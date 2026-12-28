@@ -1193,12 +1193,7 @@ def _apply_endpoint_overrides(
             payload["attachments"] = rendered_attachments
 
     if isinstance(endpoint.props, dict):
-        current_props = payload.get("props")
-        merged_props: dict[str, object] = {}
-        if isinstance(current_props, dict):
-            merged_props.update(current_props)
-        merged_props.update(endpoint.props)
-        payload["props"] = merged_props
+        payload["props"] = endpoint.props
 
     if endpoint.priority is not None:
         payload["priority"] = endpoint.priority
@@ -1223,14 +1218,14 @@ def _build_payload(endpoint: MattermostWebhookEndpoint, event_key: str, kwargs: 
 
     if event_key in _MEMBERSHIP_REQUEST_DETAIL_EVENTS:
         detail_link = _event_link(event_key, context)
-        attachments = payload.get("attachments")
-        if not isinstance(attachments, list) or not attachments:
+        # A list of objects, from the default payload or the rendered override.
+        attachments = payload["attachments"]
+        if not attachments:
             payload["attachments"] = [{"title": _event_title(event_key), "title_link": detail_link, "fields": []}]
             return payload
 
         for attachment in attachments:
-            if isinstance(attachment, dict):
-                attachment["title_link"] = detail_link
+            attachment["title_link"] = detail_link
 
     return payload
 
