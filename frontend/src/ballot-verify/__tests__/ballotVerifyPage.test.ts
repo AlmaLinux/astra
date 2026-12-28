@@ -132,6 +132,31 @@ describe("BallotVerifyPage", () => {
     expect(wrapper.find('a[href="/elections/1/audit/"]').exists()).toBe(true);
   });
 
+  it.each([
+    ["closed", "will not be included in the upcoming tally"],
+    ["tallied", "was not included in the final tally"],
+  ])("says that a replaced ballot does not count once the election is %s", async (status, sentence) => {
+    stubApi({ ...foundBallot, election_status: status, is_superseded: true });
+
+    const wrapper = await verify("a".repeat(64));
+
+    expect(wrapper.text()).toContain(sentence);
+    expect(wrapper.text()).toContain("Ballot status: Superseded (replaced by a later submission)");
+    expect(wrapper.text()).not.toContain("Final ballot submission");
+  });
+
+  it("says that a malformed receipt code is not one, rather than that no ballot has it", async () => {
+    stubApi({
+      ...foundBallot, is_valid_receipt: false, found: false, election: null,
+      election_status: "", submitted_date: "", is_superseded: false,
+    });
+
+    const wrapper = await verify("abc");
+
+    expect(wrapper.get(".alert-danger").text()).toContain("Invalid ballot receipt code.");
+    expect(wrapper.text()).not.toContain("No ballot with this receipt code was found.");
+  });
+
   it("renders the tightened missing-receipt warning", async () => {
     stubApi({ ...foundBallot, found: false, election: null, election_status: "", submitted_date: "" });
 

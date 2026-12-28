@@ -128,8 +128,18 @@ describe("ElectionsTurnoutReportPage", () => {
 
     const config = (chartMock.mock.calls[0] as unknown as [unknown, {
       options: {
-        scales: { x: { ticks: { callback: (this: unknown, value: number) => string } } };
-        plugins: { tooltip: { callbacks: { title: (items: { dataIndex: number }[]) => string[] } } };
+        scales: {
+          x: { ticks: { callback: (this: unknown, value: number) => string } };
+          y: { ticks: { callback: (value: number) => string } };
+        };
+        plugins: {
+          tooltip: {
+            callbacks: {
+              title: (items: { dataIndex: number }[]) => string[];
+              label: (context: { dataset: { label: string }; parsed: { y: number } }) => string;
+            };
+          };
+        };
       };
     }])[1];
     const tick = (width: number) =>
@@ -137,6 +147,37 @@ describe("ElectionsTurnoutReportPage", () => {
     expect(tick(320)).toBe("Apr 1, 2026");
     expect(tick(900)).toBe("Apr 1, 2026: Board election");
     expect(config.options.plugins.tooltip.callbacks.title([{ dataIndex: 0 }])).toEqual(["Board election", "Apr 1, 2026"]);
+    expect(config.options.plugins.tooltip.callbacks.label({ dataset: { label: "Turnout % (count)" }, parsed: { y: 100 } }))
+      .toBe("Turnout % (count): 100%");
+    expect(config.options.scales.y.ticks.callback(40)).toBe("40%");
+  });
+
+  it("says the report could not be loaded rather than showing an empty one", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "no" }), { status: 500 })));
+
+    const wrapper = mount(ElectionsTurnoutReportPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load the turnout report right now.");
+    expect(wrapper.find("table").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("No non-draft elections");
+  });
+
+  it("keeps the table when the browser cannot draw the chart", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const row = {
+      election: { id: 1, name: "Board election", status: "tallied", start_datetime: "2026-04-01T10:00:00+00:00" },
+      eligible_count: 1, eligible_weight: 1, participating_count: 1, participating_weight: 1,
+      turnout_count_pct: 100, turnout_weight_pct: 100, candidates_count: 2, seats: 1, contest_ratio: 2, credentials_issued: true,
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ rows: [row] }))));
+
+    const wrapper = mount(ElectionsTurnoutReportPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.find("table").text()).toContain("Board election");
+    expect(wrapper.find(".alert-danger").exists()).toBe(false);
+    expect(chartMock).not.toHaveBeenCalled();
   });
 
   it("renders the empty state and skips chart construction when no elections are available", async () => {
