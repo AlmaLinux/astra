@@ -161,6 +161,7 @@ class SocialsFormValidationTests(SimpleTestCase):
             ("alice@irc.oftc.net", "irc://irc.oftc.net/alice"),
             ("irc:#alice", "irc://alice"),
             ("@alice:example.org", "matrix://example.org/alice"),
+            ("matrix://example.org/#alice", "matrix://example.org/alice"),
             ("@alice:chat.example.org:infra", "mattermost://chat.example.org/infra/alice"),
             ("@alice:chat.example.org:8065:infra", "mattermost://chat.example.org:8065/infra/alice"),
             ("mattermost://chat.almalinux.org/alice", "mattermost://chat.almalinux.org/almalinux/alice"),

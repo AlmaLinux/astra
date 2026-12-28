@@ -139,17 +139,14 @@ function parseChannel(raw: string, defaults: ChatDefaults): ChatRow | null {
     return { scheme, value: withServer(channel, server, defaultServer) };
   }
 
-  if (rest.startsWith("/")) {
-    // Legacy single-slash forms: irc:/#chan, matrix:/#chan, mattermost:/channels/chan.
-    const value = rest.slice(1);
-    if (scheme === "mattermost") {
-      const parts = value.split("/").filter(Boolean);
-      return { scheme, value: `~${parts.length >= 2 && parts[0] === "channels" ? parts[1] : ""}` };
-    }
-    return { scheme, value: value && !value.startsWith("#") ? `#${value}` : value };
+  // Legacy forms with one slash or none: irc:/#chan, irc:#chan, matrix:/#chan, mattermost:/channels/chan.
+  // The value never keeps the prefix: buildChannelLink reads it again as a short form.
+  const value = rest.replace(/^\//, "");
+  if (scheme === "mattermost") {
+    const parts = value.split("/").filter(Boolean);
+    return { scheme, value: `~${parts.length >= 2 && parts[0] === "channels" ? parts[1] : ""}` };
   }
-
-  return { scheme, value: raw };
+  return { scheme, value: value && !value.startsWith("#") ? `#${value}` : value };
 }
 
 /** The editor row for one stored line; null for blank lines and unparseable URLs. */

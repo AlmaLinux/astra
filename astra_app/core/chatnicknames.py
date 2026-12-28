@@ -227,6 +227,9 @@ def normalize_chat_nicknames_text(value: str, *, max_item_len: int = 64) -> str:
             else:
                 if path:
                     nick = path
+                elif parsed.fragment:
+                    # scheme://server/#nick, as for a channel
+                    nick = parsed.fragment
                 else:
                     # Default stored form: scheme://<nick>
                     nick = netloc

@@ -34,6 +34,7 @@ describe("buildChatLink", () => {
     ["channel", "   "],
     ["nickname", "irc://"],
     ["channel", "matrix://[half"],
+    ["channel", "matrix:"],
     ["nickname", "matrix://[half/alice"],
     ["nickname", "alice:bad_server!"],
     ["nickname", "irc://9lives"],
@@ -54,6 +55,9 @@ describe("buildChatLink", () => {
     ["nickname", "alice:irc.oftc.net", { href: "irc://irc.oftc.net/alice,isnick", display: "alice:irc.oftc.net" }],
     ["nickname", "alice@irc.oftc.net", { href: "irc://irc.oftc.net/alice,isnick", display: "alice:irc.oftc.net" }],
     ["nickname", "mattermost://bob:chat.almalinux.org", { href: "https://chat.almalinux.org/almalinux/messages/@bob", display: "@bob" }],
+    // Without slashes only someone writing to FreeIPA directly can have stored them.
+    ["channel", "irc:#infra", { href: "ircs://irc.libera.chat/#infra", display: "#infra" }],
+    ["channel", "irc:infra", { href: "ircs://irc.libera.chat/#infra", display: "#infra" }],
     ["channel", "#infra:irc.oftc.net", { href: "ircs://irc.oftc.net/#infra", display: "#infra:irc.oftc.net" }],
     ["channel", "~dev", { href: "https://chat.almalinux.org/almalinux/channels/dev", display: "~dev" }],
     ["channel", "~dev:chat.almalinux.org", { href: "https://chat.almalinux.org/almalinux/channels/dev", display: "~dev" }],

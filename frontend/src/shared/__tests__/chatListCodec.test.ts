@@ -23,6 +23,10 @@ describe("chat channels", () => {
     ["irc://irc.oftc.net/infra", { scheme: "irc", value: "#infra:irc.oftc.net" }],
     ["irc:/#legacy", { scheme: "irc", value: "#legacy" }],
     ["irc:/legacy", { scheme: "irc", value: "#legacy" }],
+    ["irc:#direct", { scheme: "irc", value: "#direct" }],
+    ["irc:direct", { scheme: "irc", value: "#direct" }],
+    ["matrix:", { scheme: "matrix", value: "" }],
+    ["mattermost:channels/direct", { scheme: "mattermost", value: "~direct" }],
     ["matrix://[half", null],
   ])("shows %s as an editable row", (stored, row) => {
     expect(parseChatLine("channel", stored, defaults)).toEqual(row);
