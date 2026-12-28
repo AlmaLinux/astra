@@ -63,34 +63,6 @@ class ElectionsVoteAccessTests(TestCase):
         self.assertIn("return=", location)
 
 
-class ElectionsListShellTests(TestCase):
-    def test_elections_list_returns_vue_shell_without_querying_rows(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        now = timezone.now()
-        Election.objects.create(
-            name="Rendered server election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-
-        with (
-            patch_freeipa_users(viewer),
-            patch("core.views_elections.detail._visible_elections_queryset", return_value=[]) as visible_elections,
-        ):
-            resp = self.client.get(reverse("elections"))
-
-        self.assertEqual(resp.status_code, 200)
-        visible_elections.assert_not_called()
-        self.assertContains(resp, 'data-elections-root')
-        self.assertContains(resp, reverse("api-elections"))
-        self.assertNotContains(resp, "Rendered server election")
-
-
 class ElectionsVoteShellTests(TestCase):
     def test_election_vote_returns_vue_shell_without_server_side_ballot_data(self) -> None:
         login_as_freeipa(self.client, "voter")

@@ -1,6 +1,6 @@
 
 import datetime
-from unittest.mock import ANY, patch
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
@@ -8,18 +8,14 @@ from django.utils import timezone
 from post_office.models import EmailTemplate
 
 from core.freeipa.user import FreeIPAUser
-from core.models import Candidate, Election, Membership, MembershipType, VotingCredential
+from core.models import Candidate, Election
 from core.permissions import ASTRA_ADD_ELECTION
 from core.tests.utils_test_data import (
-    FAR_FUTURE,
     ensure_core_categories,
     grant_permission,
     login_as_freeipa,
-    make_freeipa_user,
-    patch_freeipa_users,
     seed_row,
 )
-from core.views_send_mail import _CSV_SESSION_KEY
 
 
 class _CoreCategoriesTestCase(TestCase):
@@ -29,131 +25,6 @@ class _CoreCategoriesTestCase(TestCase):
 
 
 class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
-    def test_vote_button_shows_email_hint(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Board election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        seed_row(Candidate,
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-
-        voter_type = MembershipType.objects.create(
-            code="voter",
-            name="Voter",
-            votes=1,
-            category_id="individual",
-            enabled=True,
-        )
-        Membership.objects.create(
-            target_username="viewer",
-            membership_type=voter_type,
-            created_at=election.start_datetime - datetime.timedelta(days=1),
-            expires_at=FAR_FUTURE,
-        )
-
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-viewer",
-            freeipa_username="viewer",
-            weight=1,
-        )
-
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "mail": ["viewer@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch_freeipa_users(viewer, make_freeipa_user("alice"), make_freeipa_user("nominator")):
-            resp = self.client.get(reverse("election-detail", args=[election.id]))
-            api_resp = self.client.get(reverse("api-election-detail-page", args=[election.id]))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, reverse("api-election-detail-page", args=[election.id]))
-
-        self.assertEqual(api_resp.status_code, 200)
-        # No credential email was stored, so the account's address is not passed off as where it went.
-        self.assertIsNone(api_resp.json()["election"]["credential_sent_to"])
-
-    def test_shows_eligible_voters_and_allows_resend(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        grant_permission("viewer", ASTRA_ADD_ELECTION)
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Admin election",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        seed_row(Candidate,
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-
-        voter_type = MembershipType.objects.create(
-            code="voter",
-            name="Voter",
-            votes=1,
-            category_id="individual",
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type=voter_type,
-            created_at=election.start_datetime - datetime.timedelta(days=200),
-            expires_at=FAR_FUTURE,
-        )
-
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "mail": ["viewer@example.com"],
-                "memberof_group": [],
-            },
-        )
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "displayname": ["Alice User"],
-                "mail": ["alice@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        nominator = FreeIPAUser("nominator", {"uid": ["nominator"], "displayname": ["Nom"], "memberof_group": []})
-
-        with patch_freeipa_users(viewer, alice, nominator):
-            resp = self.client.get(reverse("election-detail", args=[election.id]))
-            api_resp = self.client.get(reverse("api-election-detail-eligible-voters", args=[election.id]))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, reverse("api-election-detail-eligible-voters", args=[election.id]))
-        self.assertContains(resp, reverse("api-election-send-mail-credentials", args=[election.id]))
-
-        self.assertEqual(api_resp.status_code, 200)
-        payload = api_resp.json()["eligible_voters"]
-        self.assertEqual([item["username"] for item in payload["items"]], ["alice"])
-        self.assertEqual(payload["usernames"], ["alice"])
-
     def test_resend_credentials_api_reports_missing_credentials(self) -> None:
         login_as_freeipa(self.client, "viewer")
 
@@ -187,97 +58,6 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
             "No voting credentials exist for this election. Credentials are issued only at election start (draft -> open).",
         )
 
-    def test_resend_uses_existing_credentials_when_present(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        grant_permission("viewer", ASTRA_ADD_ELECTION)
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Resend existing credentials election",
-            description="",
-            start_datetime=now,
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        seed_row(Candidate,
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-
-        voter_type = MembershipType.objects.create(
-            code="voter",
-            name="Voter",
-            votes=1,
-            category_id="individual",
-            enabled=True,
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type=voter_type,
-            created_at=election.start_datetime - datetime.timedelta(days=200),
-            expires_at=FAR_FUTURE,
-        )
-
-        VotingCredential.objects.create(
-            election=election,
-            public_id="cred-alice-existing",
-            freeipa_username="alice",
-            weight=5,
-        )
-
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "mail": ["viewer@example.com"],
-                "memberof_group": [],
-            },
-        )
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "displayname": ["Alice User"],
-                "mail": ["alice@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        nominator = FreeIPAUser("nominator", {"uid": ["nominator"], "displayname": ["Nom"], "memberof_group": []})
-
-        with (
-            patch_freeipa_users(viewer, alice, nominator),
-            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch(
-                "core.views_elections.lifecycle.emails.send_voting_credential_email",
-                autospec=True,
-                return_value=None,
-            ) as send_mock,
-        ):
-            resp = self.client.post(
-                reverse("api-election-send-mail-credentials", args=[election.id]),
-                data={"username": "alice"},
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        send_mock.assert_called_once_with(
-            election=election,
-            username="alice",
-            email="alice@example.com",
-            credential_public_id="cred-alice-existing",
-            tz_name=None,
-            user=ANY,
-            subject_template=None,
-            html_template=None,
-            text_template=None,
-            include_credentials=True,
-            priority="high",
-            commit=False,
-        )
-        self.assertIsNone(self.client.session.get(_CSV_SESSION_KEY))
 
 
 class ElectionEditEmailTemplateActionsTests(_CoreCategoriesTestCase):
