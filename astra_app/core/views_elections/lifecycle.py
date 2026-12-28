@@ -50,8 +50,6 @@ class ElectionCredentialResendResult:
     status_code: int
     message: str
     recipient_count: int = 0
-    # Set on partial success: some emails queued, some failed.
-    error_message: str | None = None
     # True when delivery was handed to a background run the caller should poll.
     in_progress: bool = False
 
@@ -502,9 +500,6 @@ def election_send_mail_credentials_api(request: HttpRequest, election_id: int) -
             election_id=election.id,
             kind=MailRunKind.election_reminder,
         )
-    if result.error_message:
-        # Partial success: some emails queued, some failed.
-        payload["error"] = result.error_message
     return JsonResponse(payload)
 
 
