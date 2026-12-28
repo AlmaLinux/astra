@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.models import (
+    AuditLogEntry,
     Ballot,
     Candidate,
     Election,
@@ -18,7 +19,15 @@ from core.models import (
     MembershipTypeCategory,
     VotingCredential,
 )
-from core.tests.utils_test_data import FAR_FUTURE, login_as_freeipa, seed_row
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_membership_type,
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+    seed_row,
+)
 
 
 class ElectionBallotValidationTests(TestCase):
@@ -239,6 +248,78 @@ class ElectionBallotValidationTests(TestCase):
                 self.assertFalse(resp.json()["ok"])
                 self.assertTrue(resp.json()["error"])
         self.assertEqual(Ballot.objects.filter(election=election).count(), 0)
+
+    def test_vote_submit_reads_a_ranking_string_and_refuses_one_that_ranks_nobody(self) -> None:
+        now = timezone.now()
+        election = Election.objects.create(
+            name="Ranking string test",
+            description="",
+            start_datetime=now - datetime.timedelta(days=1),
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            quorum=0,
+            status=Election.Status.open,
+        )
+        alice = seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+        bob = seed_row(Candidate, election=election, freeipa_username="bob", nominated_by="nominator")
+        VotingCredential.objects.create(election=election, public_id="cred-1", freeipa_username="voter1", weight=1)
+        VotingCredential.objects.create(election=election, public_id="cred-0", freeipa_username="voter0", weight=0)
+        ensure_core_categories()
+        for username in ("voter0", "voter1"):
+            Membership.objects.create(
+                target_username=username,
+                membership_type=ensure_membership_type("individual", votes=1),
+                expires_at=FAR_FUTURE,
+            )
+
+        def submit(username: str, ranking: object):
+            login_as_freeipa(self.client, username)
+            with (
+                patch_freeipa_users(make_freeipa_user(username)),
+                patch("core.views_utils.has_signed_coc", return_value=True),
+            ):
+                return self.client.post(
+                    reverse("api-election-vote-submit", args=[election.id]),
+                    data={"credential_public_id": f"cred-{username[-1]}", "ranking": ranking},
+                    content_type="application/json",
+                )
+
+        for username, ranking, status, error in (
+            ("voter1", " , ", 400, "ranking is required"),
+            ("voter1", 7, 400, "ranking must be a list"),
+            # A credential without votes is no right to vote.
+            ("voter0", [alice.id], 403, "Not eligible to vote in this election."),
+        ):
+            with self.subTest(username=username, ranking=ranking):
+                response = submit(username, ranking)
+
+                self.assertEqual((response.status_code, response.json()["error"]), (status, error))
+                self.assertFalse(Ballot.objects.filter(election=election).exists())
+                self.assertFalse(AuditLogEntry.objects.filter(election=election).exists())
+
+        self.assertEqual(submit("voter1", f" {bob.id}, {alice.id} ").status_code, 200)
+        self.assertEqual(Ballot.objects.get(election=election).ranking, [bob.id, alice.id])
+
+    def test_the_ballot_of_an_election_that_is_not_open_is_not_served(self) -> None:
+        now = timezone.now()
+        login_as_freeipa(self.client, "voter1")
+        for status, page_status in ((Election.Status.draft, 404), (Election.Status.closed, 410)):
+            election = Election.objects.create(
+                name=f"{status} ballot",
+                description="",
+                start_datetime=now - datetime.timedelta(days=1),
+                end_datetime=now + datetime.timedelta(days=1),
+                number_of_seats=1,
+                status=status,
+            )
+            seed_row(Candidate, election=election, freeipa_username="alice", nominated_by="nominator")
+
+            with self.subTest(status=status), patch_freeipa_users(make_freeipa_user("voter1")):
+                page = self.client.get(reverse("election-vote", args=[election.id]))
+                api = self.client.get(reverse("api-election-vote", args=[election.id]))
+
+                self.assertEqual((page.status_code, api.status_code), (page_status, 404))
+                self.assertNotIn(b"alice", api.content)
 
     def test_vote_submit_requires_signed_coc(self) -> None:
 
