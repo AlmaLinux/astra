@@ -62,5 +62,4 @@ def apply_selected_row_numbers_initial(confirm_form: forms.Form, selected_row_nu
         return
 
     confirm_form.initial["selected_row_numbers"] = selected_row_numbers
-    if "selected_row_numbers" in confirm_form.fields:
-        confirm_form.fields["selected_row_numbers"].initial = selected_row_numbers
+    confirm_form.fields["selected_row_numbers"].initial = selected_row_numbers
