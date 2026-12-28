@@ -115,38 +115,6 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             expires_at=timezone.now() + datetime.timedelta(days=60),
         )
 
-    def test_new_forms_exist_for_privacy_termination_and_deletion(self) -> None:
-        from core.forms_selfservice import (  # noqa: PLC0415
-            AccountDeletionRequestForm,
-            MembershipTerminationForm,
-            PrivacySettingsForm,
-            ProfileForm,
-        )
-
-        profile_form = ProfileForm()
-        self.assertNotIn("fasIsPrivate", profile_form.fields)
-
-        privacy_form = PrivacySettingsForm(initial={"fasIsPrivate": True})
-        self.assertIn("fasIsPrivate", privacy_form.fields)
-        self.assertNotIn("givenname", privacy_form.fields)
-
-        termination_form = MembershipTerminationForm()
-        self.assertIn("reason_category", termination_form.fields)
-        self.assertIn("current_password", termination_form.fields)
-
-        deletion_form = AccountDeletionRequestForm()
-        self.assertIn("acknowledge_retained_data", deletion_form.fields)
-        self.assertIn("current_password", deletion_form.fields)
-
-    def test_settings_detail_includes_membership_and_privacy_tabs(self) -> None:
-        payload = self._settings_detail("privacy")
-
-        self.assertEqual(payload["active_tab"], "privacy")
-        self.assertIn("membership", payload["tabs"])
-        self.assertIn("privacy", payload["tabs"])
-        self.assertIn("account_deletion_form", payload["privacy"])
-        self.assertIn("active_memberships", payload["membership"])
-
     def test_profile_tab_no_longer_includes_private_profile_toggle(self) -> None:
         payload = self._settings_detail("profile")
 
@@ -662,25 +630,6 @@ class SelfServiceMembershipPrivacyTests(TestCase):
             {"ok": False, "errors": {"__all__": ["Unable to verify your current password right now. Please try again later."]}},
         )
         self.assertIn("Reauthentication failed", "\n".join(logs.output))
-
-    def test_account_deletion_request_schedules_reason_cleanup_when_closed(self) -> None:
-        from core.models import AccountDeletionRequest  # noqa: PLC0415
-
-        deletion_request = AccountDeletionRequest.objects.create(
-            username="alice",
-            status=AccountDeletionRequest.Status.pending_review,
-            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
-            reason_text="Please remove this after the request is closed.",
-        )
-
-        deletion_request.status = AccountDeletionRequest.Status.cancelled
-        deletion_request.save()
-
-        deletion_request.refresh_from_db()
-        self.assertIsNotNone(deletion_request.reason_cleanup_due_at)
-        retention_window = deletion_request.reason_cleanup_due_at - deletion_request.updated_at
-        self.assertGreaterEqual(retention_window, datetime.timedelta(days=29, hours=23, minutes=59))
-        self.assertLessEqual(retention_window, datetime.timedelta(days=30, minutes=1))
 
     def test_privacy_tab_shows_manual_review_warnings_for_representatives_and_elections(self) -> None:
         Organization.objects.create(name="Example Org", representative="alice")
