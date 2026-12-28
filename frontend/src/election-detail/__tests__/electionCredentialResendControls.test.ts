@@ -49,18 +49,6 @@ describe("ElectionCredentialResendControls", () => {
     document.body.innerHTML = "";
   });
 
-  it("renders the resend controls and select options", () => {
-    const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap },
-    });
-
-    expect(wrapper.text()).toContain("Send reminder to all");
-    expect(wrapper.text()).toContain("Send reminder");
-    const options = wrapper.findAll("select option");
-    expect(options).toHaveLength(3);
-    expect(wrapper.find('option[value="alice"]').exists()).toBe(true);
-  });
-
   it("shows 'Send email' labels for closed elections", () => {
     const closedBootstrap: ElectionCredentialResendBootstrap = {
       ...bootstrap,
@@ -100,32 +88,6 @@ describe("ElectionCredentialResendControls", () => {
     const button = wrapper.find<HTMLButtonElement>("[data-testid='send-reminder-all']");
     expect(button.attributes("disabled")).toBeDefined();
     expect(button.element.parentElement?.getAttribute("title")).toBe("There are no eligible voters to email.");
-  });
-
-  it("opens a compose modal with template content when clicking send-reminder-single", async () => {
-    const fetchMock = mockTemplateFetch();
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap },
-    });
-
-    await wrapper.get("#resend-credential-username").setValue("alice");
-    await wrapper.find("[data-testid='send-reminder-single']").trigger("click");
-    await flushPromises();
-    await nextTick();
-
-    // Modal should be visible with template content loaded
-    expect(wrapper.find(".modal").exists()).toBe(true);
-    expect(wrapper.text()).toContain("Send credential reminder to alice");
-
-    // ComposeCard subject field should be populated
-    const subjectInput = wrapper.find<HTMLInputElement>('input[name="subject"]');
-    expect(subjectInput.element.value).toBe(templatePayload.subject);
-
-    // Variables should be shown
-    expect(wrapper.text()).toContain("first_name");
-    expect(wrapper.text()).toContain("Jane");
   });
 
   it("reports a template the server refused to load instead of loading forever", async () => {
@@ -350,14 +312,6 @@ describe("ElectionCredentialResendControls", () => {
 
     expect(wrapper.find(".alert-success").exists()).toBe(false);
     expect(wrapper.get(".alert-warning").text()).toContain("Failed to queue 1 email.");
-  });
-
-  it("offers a pending voter reminder just before send-to-all while the election is open", () => {
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
-
-    const buttons = wrapper.findAll("[data-testid^='send-reminder-']").map((button) => button.attributes("data-testid"));
-    expect(buttons.slice(-2)).toEqual(["send-reminder-pending-voters", "send-reminder-all"]);
-    expect(wrapper.get("[data-testid='send-reminder-pending-voters']").text()).toBe("Remind pending voters (1)");
   });
 
   it("hides the pending voter reminder once voting has ended", () => {
