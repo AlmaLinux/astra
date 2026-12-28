@@ -192,6 +192,29 @@ describe("MembershipRequestsPage", () => {
     expect(wrapper.get('[data-test="membership-requests-action-warning"]').text()).toBe("No recipient is available for a custom email.");
   });
 
+  it("turns the on-hold queue's page and keeps it in the address", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const page = Number(url.searchParams.get("page"));
+      return new Response(JSON.stringify({ pagination: { count: 20, page, num_pages: 2, page_size: 10 }, data: [] }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestsPage, { props: { bootstrap } });
+    await flushPromises();
+    fetchMock.mockClear();
+
+    const onHold = wrapper.get('[data-requests-section="on_hold"]');
+    await onHold.findAll("a, button").find((link) => link.text() === "2")!.trigger("click");
+    await flushPromises();
+
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url.startsWith(bootstrap.onHoldApiUrl)).toBe(true);
+    expect(new URL(url, "http://localhost").searchParams.get("page")).toBe("2");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(new URLSearchParams(window.location.search).get("on_hold_page")).toBe("2");
+    window.history.replaceState(null, "", "/");
+  });
+
   it("refetches the pending table when the queue filter changes", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { noteActionLabel, noteBubbleBackground } from "../noteActions";
+import { noteActionIcon, noteActionLabel, noteBubbleBackground } from "../noteActions";
 
 describe("noteActionLabel", () => {
   it.each([
@@ -27,6 +27,15 @@ describe("noteActionLabel", () => {
     [{ type: "something_new" }, "something_new"],
   ])("words %o as %s", (action, expected) => {
     expect(noteActionLabel(action)).toBe(expected);
+  });
+});
+
+describe("noteActionIcon", () => {
+  it.each([
+    [{ type: "vote", value: "approve" }, "fa-thumbs-up"],
+    [{ type: "vote", value: "disapprove" }, "fa-thumbs-down"],
+  ])("tells %o apart by its thumb", (action, icon) => {
+    expect(noteActionIcon(action)).toBe(icon);
   });
 });
 

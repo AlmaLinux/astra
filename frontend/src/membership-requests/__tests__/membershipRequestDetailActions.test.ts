@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 import MembershipRequestDetailActions from "../components/MembershipRequestDetailActions.vue";
@@ -39,6 +39,40 @@ describe("MembershipRequestDetailActions", () => {
     const events = wrapper.emitted("action-success") || [];
     expect(events).toHaveLength(1);
     expect(events[0]?.[0]).toMatchObject({ actionKind: "approve", requestStatus: "pending" });
+  });
+
+  it.each([
+    ["pending", "Approve this request", "Approve Sponsor request", true, "/api/v1/membership/request/42/approve"],
+    ["on_hold", "Approve this on-hold request with committee override", "Approve Sponsor request", false, "/api/v1/membership/request/42/approve-on-hold"],
+  ])("sends the approval of a %s request to its own endpoint, with dues only when pending", async (requestStatus, title, dialog, hasDues, url) => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipRequestDetailActions, {
+      props: {
+        requestId: 42,
+        requestStatus,
+        membershipTypeName: "Sponsor",
+        requestTarget: "Acme",
+        approveUrl: "/api/v1/membership/request/42/approve",
+        approveOnHoldUrl: "/api/v1/membership/request/42/approve-on-hold",
+        rejectUrl: "/api/v1/membership/request/42/reject",
+        rfiUrl: "/api/v1/membership/request/42/rfi",
+        ignoreUrl: "/api/v1/membership/request/42/ignore",
+        showOnHoldApprove: true,
+        dues: { default_usd: 20000, current_usd: null },
+      },
+    });
+
+    await wrapper.get(`button[title="${title}"]`).trigger("click");
+    expect(wrapper.get(".modal-title").text()).toBe(dialog);
+    expect(wrapper.find("#membership-request-action-dues").exists()).toBe(hasDues);
+    if (!hasDues) {
+      await wrapper.get("#membership-request-action-text").setValue("Sponsor confirmed");
+    }
+    await wrapper.findAll(".modal-footer button").at(-1)!.trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(url);
   });
 
   it("renders on-hold approve button only when override is enabled", () => {
