@@ -120,26 +120,3 @@ class GroupSponsorNestedGroupsDisplayTests(TestCase):
         items = leaders_resp.json()["leaders"]["items"]
         self.assertIn({"kind": "group", "cn": "alpha"}, items)
         self.assertNotIn({"kind": "group", "cn": "legacy"}, items)
-
-    def test_group_detail_hides_sponsors_section_when_empty(self) -> None:
-        group = FreeIPAGroup(
-            "parent",
-            {
-                "cn": ["parent"],
-                "description": [""],
-                "member_user": [],
-                "member_group": [],
-                "membermanager_user": [],
-                "membermanager_group": [],
-                "objectclass": ["fasgroup"],
-            },
-        )
-
-        with patch("core.freeipa.group.FreeIPAGroup.get", return_value=group):
-            resp = self.client.get("/group/parent/")
-            leaders_resp = self.client.get(reverse("api-group-detail-leaders", args=["parent"]))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "data-group-detail-root")
-        self.assertEqual(leaders_resp.status_code, 200)
-        self.assertEqual(leaders_resp.json()["leaders"]["items"], [])

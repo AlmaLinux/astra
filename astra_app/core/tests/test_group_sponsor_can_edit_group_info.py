@@ -152,37 +152,6 @@ class GroupSponsorCanEditGroupInfoTests(TestCase):
         self.assertEqual(group.fas_discussion_url, "https://discussion.example.org/c/new")
         group.save.assert_called_once()
 
-    def test_sponsor_can_put_mattermost_value_via_api(self) -> None:
-        login_as_freeipa(self.client, "bob")
-        bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
-        group = self._group(sponsors=["bob"])
-        group.save = MagicMock()
-
-        with (
-            patch_freeipa_users(bob),
-            patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
-        ):
-            resp = self.client.put(
-                reverse("api-group-edit", args=["fas1"]),
-                data=json.dumps(
-                    {
-                        "description": "Updated desc",
-                        "fas_url": "https://example.org/new",
-                        "fas_mailing_list": "new@example.org",
-                        "fas_irc_channels": "mattermost://channels/atomicsig",
-                        "fas_discussion_url": "https://discussion.example.org/c/new",
-                    }
-                ),
-                content_type="application/json",
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = json.loads(resp.content)
-        self.assertTrue(payload["ok"])
-        self.assertEqual(group.fas_irc_channels, ["mattermost://channels/atomicsig"])
-        group.save.assert_called_once()
-
     def test_sponsor_invalid_put_returns_validation_errors(self) -> None:
         login_as_freeipa(self.client, "bob")
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})

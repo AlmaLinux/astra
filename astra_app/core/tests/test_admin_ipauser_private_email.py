@@ -12,7 +12,6 @@ from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
-
 _ADMIN_ROW = {"uid": ["admin"], "memberof_group": ["admins"]}
 _PRIVATE_ROW = {
     "uid": ["sej7278"],

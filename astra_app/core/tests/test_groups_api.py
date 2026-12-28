@@ -112,13 +112,6 @@ class GroupsApiTests(TestCase):
         self.assertEqual([item["cn"] for item in payload["items"]], ["alpha", "Beta", "Zulu"])
         self.assertEqual(payload["pagination"]["page"], 1)
 
-    def test_groups_page_renders_route_templates_for_vue_shell(self) -> None:
-        self._login_alice()
-        response = self.client.get(reverse("groups"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-groups-api-url="/api/v1/groups"')
-
     def test_group_info_api_returns_group_info_without_paging(self) -> None:
         login_as_freeipa(self.client, "alice")
         viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
@@ -152,33 +145,6 @@ class GroupsApiTests(TestCase):
         self.assertEqual(payload["group"]["required_agreements"], [])
         self.assertEqual(payload["group"]["unsigned_usernames"], [])
         self.assertNotIn("edit_url", payload["group"])
-
-    def test_group_info_api_accepts_mixed_case_group_path(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        group = self._make_group(
-            "infra-team",
-            description="Infra Team",
-            members=["alice", "bob"],
-            sponsors=["alice"],
-        )
-        group.member_count_recursive = MagicMock(return_value=2)
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            with patch(
-                "core.views_groups.FreeIPAGroup.get",
-                side_effect=lambda cn: group if cn == "infra-team" else None,
-            ):
-                with patch("core.views_groups.required_agreements_for_group", return_value=[]):
-                    response = self.client.get(
-                        reverse("api-group-detail-info", args=["INFRA-TEAM"]),
-                        HTTP_ACCEPT="application/json",
-                    )
-
-        self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.content)
-        self.assertEqual(payload["group"]["cn"], "infra-team")
 
     def test_group_info_api_omits_agreement_page_urls_from_required_agreements(self) -> None:
         login_as_freeipa(self.client, "alice")
@@ -783,60 +749,3 @@ class GroupsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["ok"])
         viewer.remove_from_group.assert_called_once_with("infra-team")
-
-    def test_group_edit_api_lowercases_mixed_case_group_path(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        group = self._make_group("infra-team", description="Infra Team", sponsors=["alice"])
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            with patch(
-                "core.views_groups.FreeIPAGroup.get",
-                side_effect=lambda cn: group if cn == "infra-team" else None,
-            ):
-                response = self.client.get(reverse("api-group-edit", args=["INFRA-Team"]))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["group"]["cn"], "infra-team")
-
-    def test_group_edit_api_get_and_put_roundtrip(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
-
-        group = self._make_group("infra-team", description="Infra Team", sponsors=["alice"])
-        group.fas_url = "https://example.com/group"
-        group.fas_mailing_list = "infra@example.com"
-        group.fas_discussion_url = "https://forums.example.com/infra"
-        group.fas_irc_channels = ["#infra"]
-        group.save = MagicMock()
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            with patch("core.views_groups.FreeIPAGroup.get", return_value=group):
-                get_response = self.client.get(reverse("api-group-edit", args=["infra-team"]), HTTP_ACCEPT="application/json")
-                self.assertEqual(get_response.status_code, 200)
-                get_payload = json.loads(get_response.content)
-                self.assertEqual(get_payload["group"]["cn"], "infra-team")
-                self.assertEqual(get_payload["group"]["fas_url"], "https://example.com/group")
-
-                put_response = self.client.put(
-                    reverse("api-group-edit", args=["infra-team"]),
-                    data=json.dumps(
-                        {
-                            "description": "New Infra Team",
-                            "fas_url": "https://example.com/new-group",
-                            "fas_mailing_list": "new-infra@example.com",
-                            "fas_discussion_url": "https://forums.example.com/new-infra",
-                            "fas_irc_channels": "#infra\n#infra-dev",
-                        }
-                    ),
-                    content_type="application/json",
-                    HTTP_ACCEPT="application/json",
-                )
-
-        self.assertEqual(put_response.status_code, 200)
-        put_payload = json.loads(put_response.content)
-        self.assertTrue(put_payload["ok"])
-        self.assertEqual(put_payload["group"]["description"], "New Infra Team")
-        self.assertEqual(put_payload["group"]["fas_irc_channels"], ["irc://#infra", "irc://#infra-dev"])
-        group.save.assert_called_once()

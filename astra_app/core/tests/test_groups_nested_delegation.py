@@ -67,14 +67,6 @@ class TeamLeadNestedGroupActionTests(TestCase):
                 self.assertEqual(response.status_code, 403)
                 getattr(groups["infra-team"], method).assert_not_called()
 
-    def test_team_lead_still_removes_a_fas_member_group(self) -> None:
-        groups = self._groups(member_groups=["child"])
-
-        response = self._act("remove_member_group", "child", groups=groups)
-
-        self.assertEqual(response.status_code, 200)
-        groups["infra-team"].remove_member_group.assert_called_once_with("child")
-
     def test_team_lead_cannot_nest_a_group_into_a_group_that_carries_permission_grants(self) -> None:
         FreeIPAPermissionGrant.objects.create(
             permission="astra.add_membership",

@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.test import TestCase
 
 from core.freeipa.agreement import FreeIPAFASAgreement
+from core.freeipa.exceptions import FreeIPAOperationFailed
 
 
 @dataclass(slots=True)
@@ -65,6 +66,13 @@ class FreeIPAFASAgreementAddUserPersistsTests(TestCase):
         # report success when the change was ignored server-side.
         methods = [m for (m, _args, _params) in client.calls]
         assert "fasagreement_show" in methods
+
+        with (
+            patch.object(FreeIPAFASAgreement, "get_client", return_value=client),
+            patch.object(FreeIPAFASAgreement, "get", return_value=agreement),
+            self.assertRaisesMessage(FreeIPAOperationFailed, "did not persist"),
+        ):
+            agreement.add_user("bob")
 
     def test_add_and_remove_group_calls_freeipa_with_scalar_group_and_verifies_persistence(self) -> None:
         client = _DummyClient(calls=[], agreement_users=set(), agreement_groups=set())
