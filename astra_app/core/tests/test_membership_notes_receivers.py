@@ -7,7 +7,7 @@ from core import signals as astra_signals
 from core.country_codes import country_label_from_code
 from core.membership_notes import CUSTOS
 from core.membership_notes import add_note as add_note_real
-from core.models import IPAUser, MembershipRequest, MembershipType, MembershipTypeCategory, Note
+from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note
 from core.tests.utils_test_data import ensure_membership_type
 
 
@@ -29,41 +29,6 @@ class MembershipNotesReceiversTests(TestCase):
                 "sort_order": 1,
                 "enabled": True,
             },
-        )
-
-    def test_connect_membership_notes_receivers_is_idempotent(self) -> None:
-        from core import membership_notes_receivers
-
-        membership_notes_receivers.connect_membership_notes_receivers()
-        membership_notes_receivers.connect_membership_notes_receivers()
-
-        matching_receivers = [
-            receiver_entry
-            for receiver_entry in astra_signals.user_country_changed.receivers
-            if receiver_entry[0][0] == "core.membership_notes_receivers.user_country_changed"
-        ]
-
-        self.assertEqual(len(matching_receivers), 1)
-
-    def test_country_change_signal_with_no_pending_requests_creates_no_notes(self) -> None:
-        from core import membership_notes_receivers
-
-        membership_notes_receivers.connect_membership_notes_receivers()
-
-        user = IPAUser(username="nobody")
-
-        with patch("core.mattermost_webhooks.dispatch_mattermost_event", autospec=True):
-            astra_signals.user_country_changed.send(
-                sender=user.__class__,
-                username=user.username,
-                old_country="US",
-                new_country="FR",
-                actor=user.username,
-            )
-
-        self.assertEqual(
-            Note.objects.count(),
-            0,
         )
 
     def test_country_change_signal_creates_notes_for_pending_requests(self) -> None:

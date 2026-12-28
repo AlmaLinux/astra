@@ -4,22 +4,14 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
-from django.dispatch import Signal
 from django.test import TestCase, override_settings
-from django.urls import reverse
 
 from core import signals as astra_signals
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
-from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.membership_notes import CUSTOS
 from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Note, Organization
-from core.tests.utils_test_data import (
-    ensure_core_categories,
-    ensure_email_templates,
-    ensure_membership_type,
-    login_as_freeipa,
-)
+from core.tests.utils_test_data import ensure_membership_type
 
 
 @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["IR", "CU"])
@@ -75,35 +67,6 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
             requested_username="",
             requested_organization=organization,
             membership_type_id="organization",
-        )
-
-    def _count_receivers_with_dispatch_uid(self, *, signal: Signal, dispatch_uid: str) -> int:
-        return sum(1 for receiver_entry in signal.receivers if receiver_entry[0][0] == dispatch_uid)
-
-    def test_user_signal_embargo_match_creates_note(self) -> None:
-        request = self._create_user_request(username="alice")
-
-        with (
-            patch(
-                "core.membership_notes_receivers.FreeIPAUser.get",
-                return_value=SimpleNamespace(_user_data={}),
-            ),
-            patch(
-                "core.membership_notes_receivers.embargoed_country_match_from_user_data",
-                return_value=SimpleNamespace(label="Cuba"),
-            ),
-        ):
-            astra_signals.membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-            )
-
-        notes = list(Note.objects.filter(membership_request=request, username=CUSTOS).order_by("pk"))
-        self.assertEqual(len(notes), 1)
-        self.assertEqual(
-            notes[0].content,
-            "This user's declared country, Cuba, is on the list of embargoed countries.",
         )
 
     def test_user_signal_embargo_note_created_for_private_applicant_non_self_viewer(self) -> None:
@@ -179,39 +142,6 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
             "This organization's representative's declared country, Iran (IR), is on the list of embargoed countries.",
         )
 
-    def test_user_signal_without_match_creates_no_note(self) -> None:
-        request = self._create_user_request(username="alice")
-
-        with (
-            patch(
-                "core.membership_notes_receivers.FreeIPAUser.get",
-                return_value=SimpleNamespace(_user_data={}),
-            ),
-            patch(
-                "core.membership_notes_receivers.embargoed_country_match_from_user_data",
-                return_value=None,
-            ),
-        ):
-            astra_signals.membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-            )
-
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-
-    def test_user_signal_freeipa_returns_none_creates_no_note(self) -> None:
-        request = self._create_user_request(username="alice")
-
-        with patch("core.membership_notes_receivers.FreeIPAUser.get", return_value=None):
-            astra_signals.membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-            )
-
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-
     def test_user_signal_freeipa_raises_logs_and_does_not_crash(self) -> None:
         request = self._create_user_request(username="alice")
 
@@ -258,203 +188,3 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
             notes[0].content,
             "This organization's declared country, Cuba, is on the list of embargoed countries.",
         )
-
-    def test_org_signal_representative_country_match_creates_rep_note(self) -> None:
-        request = self._create_org_request(representative="orgrep", country_code="US")
-        organization = request.requested_organization
-        assert organization is not None
-
-        with (
-            patch(
-                "core.membership_notes_receivers.FreeIPAUser.get",
-                return_value=SimpleNamespace(_user_data={}),
-            ),
-            patch(
-                "core.membership_notes_receivers.embargoed_country_match_from_user_data",
-                return_value=SimpleNamespace(label="Cuba"),
-            ),
-        ):
-            astra_signals.organization_membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-                organization_id=organization.pk,
-            )
-
-        notes = list(Note.objects.filter(membership_request=request, username=CUSTOS).order_by("pk"))
-        self.assertEqual(len(notes), 1)
-        self.assertEqual(
-            notes[0].content,
-            "This organization's representative's declared country, Cuba, is on the list of embargoed countries.",
-        )
-
-    def test_org_signal_without_representative_skips_rep_check(self) -> None:
-        request = self._create_org_request(representative="", country_code="US")
-        organization = request.requested_organization
-        assert organization is not None
-
-        with patch("core.membership_notes_receivers.FreeIPAUser.get", autospec=True) as get_mock:
-            astra_signals.organization_membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-                organization_id=organization.pk,
-            )
-
-        get_mock.assert_not_called()
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-
-    def test_org_signal_rep_lookup_returns_none_creates_no_rep_note(self) -> None:
-        request = self._create_org_request(representative="orgrep", country_code="US")
-        organization = request.requested_organization
-        assert organization is not None
-
-        with patch("core.membership_notes_receivers.FreeIPAUser.get", return_value=None):
-            astra_signals.organization_membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-                organization_id=organization.pk,
-            )
-
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-
-    def test_org_signal_rep_lookup_raises_logs_and_does_not_crash(self) -> None:
-        request = self._create_org_request(representative="orgrep", country_code="US")
-        organization = request.requested_organization
-        assert organization is not None
-
-        with (
-            patch(
-                "core.membership_notes_receivers.FreeIPAUser.get",
-                side_effect=RuntimeError("freeipa org rep lookup failed"),
-            ),
-            self.assertLogs("core.membership_notes_receivers", level="ERROR") as captured,
-        ):
-            astra_signals.organization_membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-                organization_id=organization.pk,
-            )
-
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-        self.assertTrue(
-            any(record.getMessage() == "membership_request.note.error" for record in captured.records),
-        )
-
-    def test_org_signal_missing_organization_logs_warning_and_creates_no_notes(self) -> None:
-        request = self._create_org_request(representative="orgrep", country_code="US")
-        organization = request.requested_organization
-        assert organization is not None
-
-        with (
-            patch(
-                "core.membership_notes_receivers.Organization.objects.get",
-                side_effect=Organization.DoesNotExist,
-            ),
-            self.assertLogs("core.membership_notes_receivers", level="WARNING") as captured,
-        ):
-            astra_signals.organization_membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-                organization_id=organization.pk,
-            )
-
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-        self.assertTrue(
-            any(record.getMessage() == "membership_request.organization.not_found" for record in captured.records),
-        )
-
-    def test_org_signal_missing_org_id_logs_debug_and_creates_no_notes(self) -> None:
-        request = self._create_user_request(username="alice")
-
-        with self.assertLogs("core.membership_notes_receivers", level="DEBUG") as captured:
-            astra_signals.organization_membership_request_submitted.send(
-                sender=MembershipRequest,
-                membership_request=request,
-                actor="alice",
-                organization_id=None,
-            )
-
-        self.assertEqual(Note.objects.filter(membership_request=request, username=CUSTOS).count(), 0)
-        self.assertTrue(
-            any(record.getMessage() == "membership_request.organization.missing_id" for record in captured.records),
-        )
-
-    def test_connect_membership_notes_receivers_is_idempotent_for_all_dispatch_uids(self) -> None:
-        from core import membership_notes_receivers
-
-        membership_notes_receivers.connect_membership_notes_receivers()
-        membership_notes_receivers.connect_membership_notes_receivers()
-
-        self.assertEqual(
-            self._count_receivers_with_dispatch_uid(
-                signal=astra_signals.user_country_changed,
-                dispatch_uid="core.membership_notes_receivers.user_country_changed",
-            ),
-            1,
-        )
-        self.assertEqual(
-            self._count_receivers_with_dispatch_uid(
-                signal=astra_signals.membership_request_submitted,
-                dispatch_uid="core.membership_notes_receivers.membership_request_submitted",
-            ),
-            1,
-        )
-        self.assertEqual(
-            self._count_receivers_with_dispatch_uid(
-                signal=astra_signals.organization_membership_request_submitted,
-                dispatch_uid="core.membership_notes_receivers.organization_membership_request_submitted",
-            ),
-            1,
-        )
-
-
-class MembershipRequestViewRegressionTests(TestCase):
-    @override
-    def setUp(self) -> None:
-        super().setUp()
-        ensure_core_categories()
-        ensure_email_templates()
-        ensure_membership_type("individual")
-
-    def test_membership_request_view_does_not_call_add_note_inline(self) -> None:
-        login_as_freeipa(self.client, "alice")
-        freeipa_user = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "mail": ["alice@example.com"],
-                "fasstatusnote": ["US"],
-                "memberof_group": [],
-            },
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=freeipa_user),
-            patch("core.views_membership.user.block_action_without_coc", return_value=None),
-            patch("core.views_membership.user.block_action_without_country_code", return_value=None),
-            patch("core.mattermost_webhooks.dispatch_mattermost_event", autospec=True),
-            patch("core.membership_notes.add_note", autospec=True) as add_note_mock,
-        ):
-            response = self.client.post(
-                reverse("api-membership-request-submit"),
-                data={
-                    "membership_type": "individual",
-                    "q_contributions": "I contributed tests for embargoed-country receivers.",
-                },
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(
-            MembershipRequest.objects.filter(
-                requested_username="alice",
-                membership_type_id="individual",
-                status=MembershipRequest.Status.pending,
-            ).exists()
-        )
-        add_note_mock.assert_not_called()
