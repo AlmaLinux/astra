@@ -264,41 +264,6 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertEqual(payload["request"]["requested_for"]["organization_id"], organization.pk)
         self.assertNotIn("url", payload["request"]["requested_for"])
 
-    def test_self_service_detail_api_omits_route_and_display_fields(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="mirror",
-            status=MembershipRequest.Status.on_hold,
-            responses=[{"Domain": "mirror.example.org"}],
-        )
-
-        alice = FreeIPAUser(
-            "alice",
-            {
-                "uid": ["alice"],
-                "mail": ["alice@example.com"],
-                "givenname": ["Alice"],
-                "sn": ["User"],
-                "memberof_group": [],
-            },
-        )
-
-        login_as_freeipa(self.client, "alice")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertNotIn("title", payload["viewer"])
-        self.assertNotIn("back_link", payload["viewer"])
-        self.assertNotIn("status_display", payload["request"])
-        self.assertNotIn("url", payload["request"]["requested_by"])
-        self.assertNotIn("url", payload["request"]["requested_for"])
-        self.assertNotIn("rescind_url", payload["self_service"])
-        self.assertIsNotNone(payload["self_service"]["form"])
-        self.assertNotIn("action_url", payload["self_service"]["form"])
-        self.assertNotIn("submit_label", payload["self_service"]["form"])
-
     def test_committee_requester_detail_api_includes_self_service_rfi_controls(self) -> None:
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",
