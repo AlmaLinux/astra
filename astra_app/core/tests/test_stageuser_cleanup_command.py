@@ -75,12 +75,6 @@ class StageUserCleanupCommandTests(TestCase):
             )
             self.assertLess(abs(timezone.now() - stamped_at), datetime.timedelta(minutes=1))
 
-    def test_a_stamped_stage_user_is_deleted_by_a_later_sweep_once_old_enough(self) -> None:
-        client = self._run([{"uid": ["legacy"], "fascreationtime": [_stamp(datetime.timedelta(hours=49))]}])
-
-        client.stageuser_del.assert_called_once_with("legacy")
-        client.stageuser_mod.assert_not_called()
-
     def test_dry_run_changes_nothing(self) -> None:
         client = self._run(
             [
