@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useTemplateRef } from "vue";
 
 import { useFormValidation } from "../composables/useFormValidation";
 import { formatDateInputValue } from "../dateFormatting";
@@ -35,7 +35,7 @@ const emit = defineEmits<{
   done: [message: string];
 }>();
 
-const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(checkTerminationName);
 
 const isSponsorship = computed(() => props.duesUsd !== undefined);
 const showDues = computed(() => isSponsorship.value && props.membershipType.annual_dues_usd > 0);
@@ -86,6 +86,12 @@ const saveBlocker = computed(() => {
 });
 
 const terminationMatches = computed(() => typedConfirmationMatches(terminationConfirm.value, props.targetName));
+const terminationInput = useTemplateRef<HTMLInputElement>("terminationInput");
+
+/** A wrong name is invalid like an empty one, so the field shows its message once it is left. */
+function checkTerminationName(): void {
+  terminationInput.value?.setCustomValidity(terminationMatches.value ? "" : "Does not match.");
+}
 
 function closeTermination(): void {
   terminationOpen.value = false;
@@ -247,14 +253,11 @@ function terminate(event: Event): void {
                   <FormField label="Type the name to confirm" :input-id="`${modalId}-terminate-confirm-input`" required :errors="fieldErrors.confirm">
                     <input
                       :id="`${modalId}-terminate-confirm-input`"
+                      ref="terminationInput"
                       v-model="terminationConfirm"
                       name="confirm"
                       type="text"
                       class="form-control"
-                      :class="{
-                        'is-valid': Boolean(terminationConfirm) && terminationMatches,
-                        'is-invalid': Boolean(terminationConfirm) && !terminationMatches,
-                      }"
                       :placeholder="targetName"
                       autocomplete="off"
                       required

@@ -284,6 +284,24 @@ describe("MembershipManageModal", () => {
     expect(wrapper.emitted("done")).toEqual([["Sponsorship terminated."]]);
   });
 
+  it("says a wrong name does not match once the field is left, and follows the typing after that", async () => {
+    const wrapper = mountModal();
+    const form = await openTermination(wrapper);
+    const input = form.get('input[name="confirm"]');
+
+    await input.setValue("Acme Or");
+    expect(input.classes()).not.toContain("is-invalid");
+    await input.trigger("focusout");
+    expect(input.classes()).toContain("is-invalid");
+    expect(input.element.parentElement!.querySelector(".invalid-feedback")!.textContent).toContain("Does not match");
+
+    await input.setValue("acme org");
+    expect(input.classes()).not.toContain("is-invalid");
+    expect(input.classes()).not.toContain("is-valid");
+    await input.setValue("acme");
+    expect(input.classes()).toContain("is-invalid");
+  });
+
   it("collapses the termination section on cancel and shows a failed termination", async () => {
     const wrapper = mountModal();
 
