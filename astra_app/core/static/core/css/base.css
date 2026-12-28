@@ -499,6 +499,17 @@ label:not(.form-check-label) {
   display: block;
 }
 
+/* A wrapped chat row draws its rule under the whole entry, not under each wrapped cell. */
+@media (max-width: 575.98px) {
+  .table .chat-row {
+    border-bottom: var(--bs-border-width) solid var(--bs-table-border-color);
+  }
+
+  .table .chat-row > td {
+    border-bottom-width: 0;
+  }
+}
+
 /* Bootstrap 4 used native checkboxes; Bootstrap 5's default border is too faint to see on white. */
 .form-check-input {
   border-color: var(--bs-gray-600);

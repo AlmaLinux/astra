@@ -318,6 +318,10 @@ test("settings-socials on a phone puts the chat nickname on its own line", async
 
   expect(input.y).toBeGreaterThanOrEqual(protocol.y + protocol.height);
   expect(input.width).toBeGreaterThan(table.width - 20);
+  // One rule under the whole entry: none cuts through it between the protocol and the nickname.
+  for (const cell of await page.getByRole("row").filter({ has: nickname }).getByRole("cell").all()) {
+    await expect(cell).toHaveCSS("border-bottom-width", "0px");
+  }
 });
 
 // As a user, I can save privacy settings and request account deletion.
