@@ -69,6 +69,21 @@ class FreeIPAClientTests(SimpleTestCase):
                 self.assertEqual(attributes["freeipa.rpc_option_keys"], option_keys)
                 self.assertIn("freeipa.rpc_arg_count", attributes)
 
+    def test_response_hook_records_nothing_from_a_body_that_is_no_rpc_call(self) -> None:
+        # The login request is a form that carries the password.
+        for case, body in (
+            ("login form", b"user=alice&password=S3cret-pass"),
+            ("not text", b"\xff\xfe"),
+            ("no object", b'["S3cret-pass"]'),
+            ("no method", b'{"password": "S3cret-pass"}'),
+            ("blank method", b'{"method": " ", "params": ["S3cret-pass"]}'),
+        ):
+            with self.subTest(case=case):
+                span = self._annotated_span(body, content_length="10")
+
+                self.assertEqual(span.name, "POST https://ipa.example/ipa/session/json")
+                self.assertNotIn("S3cret-pass", json.dumps(span.get_attributes()))
+
     def test_response_hook_falls_back_to_buffered_response_size_when_content_length_is_invalid(self) -> None:
         content = b'{"result": [{"uid": ["alice"]}]}'
         span = self._annotated_span(

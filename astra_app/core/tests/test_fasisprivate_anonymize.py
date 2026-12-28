@@ -36,6 +36,18 @@ class FASIsPrivateAnonymizeTests(TestCase):
         self.assertEqual(bob.full_name, "bob")
         self.assertNotIn("fasPronoun", bob._user_data)
 
+    def test_an_anonymous_request_does_not_see_as_the_previous_viewer(self) -> None:
+        self.addCleanup(clear_current_viewer_username)
+        data: dict[str, object] = {"uid": ["bob"], "givenname": ["Bob"], "sn": ["User"], "fasIsPrivate": ["TRUE"]}
+        for nobody in (None, "  "):
+            with self.subTest(viewer=nobody):
+                # Worker threads are reused: bob's own request came first.
+                set_current_viewer_username("bob")
+
+                set_current_viewer_username(nobody)
+
+                self.assertEqual(FreeIPAUser("bob", dict(data)).full_name, "bob")
+
     def test_private_user_cache_is_not_poisoned_by_other_viewer(self) -> None:
         cache_key = "freeipa_user_bob"
         full_data: dict[str, object] = {
