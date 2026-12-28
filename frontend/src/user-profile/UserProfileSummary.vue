@@ -27,11 +27,7 @@ const SOCIAL_PLATFORM_COPY: Record<string, { label: string; title: string; icon:
 };
 
 function hostForUrl(url: string): string {
-  const value = String(url || "").trim();
-  if (!value) {
-    return "";
-  }
-
+  const value = url.trim();
   try {
     return new URL(value).hostname.toLowerCase().replace(/\.$/, "");
   } catch {
@@ -44,12 +40,9 @@ function hostForUrl(url: string): string {
 }
 
 function socialDisplayText(platform: string, url: string): string {
-  const value = String(url || "").trim();
+  const value = url.trim();
   const host = hostForUrl(value);
   const fallback = host || value;
-  if (!value) {
-    return fallback;
-  }
 
   let parsed: URL | null = null;
   try {

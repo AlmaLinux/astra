@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { formatFixedCurrentTime } from "../shared/dateFormatting";
@@ -8,7 +8,7 @@ import UserProfileGroupsPanel from "./UserProfileGroupsPanel.vue";
 import UserProfileMembershipPanel from "./UserProfileMembershipPanel.vue";
 import UserProfileSummary from "./UserProfileSummary.vue";
 import { fillUrlTemplate, membershipRequestDetailUrl } from "../shared/urlTemplates";
-import type { UserProfileActionItem, UserProfileBootstrap, UserProfileResponse, UserProfileSummaryBootstrap } from "./types";
+import type { UserProfileActionItem, UserProfileBootstrap, UserProfileResponse } from "./types";
 
 const props = defineProps<{
   bootstrap: UserProfileBootstrap;
@@ -20,13 +20,6 @@ const currentTimeLabel = ref("");
 const recommendedDismissed = ref(false);
 const actionMessage = ref("");
 let clockIntervalId: number | null = null;
-
-const summary = computed<UserProfileSummaryBootstrap | null>(() => {
-  if (!payload.value) {
-    return null;
-  }
-  return payload.value.summary;
-});
 
 const ACTION_COPY: Record<string, { label: string; urlLabel: string }> = {
   "coc-not-signed-alert": { label: "Sign the Community Code of Conduct", urlLabel: "Review & sign" },
@@ -64,34 +57,22 @@ function startClock(): void {
 }
 
 // Dismissal is remembered per profile in this browser.
-const recommendedDismissKey = computed(() => {
-  const username = payload.value?.summary.username || "";
-  return username ? `astra:profile-recommended-dismissed:${username}` : "";
-});
+function recommendedDismissKey(username: string): string {
+  return `astra:profile-recommended-dismissed:${username}`;
+}
 
-function loadRecommendedDismissalState(): void {
-  const dismissKey = recommendedDismissKey.value;
-  if (!dismissKey) {
-    recommendedDismissed.value = false;
-    return;
-  }
-
+function loadRecommendedDismissalState(username: string): void {
   try {
-    recommendedDismissed.value = window.localStorage?.getItem(dismissKey) === "1";
+    recommendedDismissed.value = window.localStorage?.getItem(recommendedDismissKey(username)) === "1";
   } catch {
     recommendedDismissed.value = false;
   }
 }
 
-function dismissRecommended(): void {
-  const dismissKey = recommendedDismissKey.value;
+function dismissRecommended(username: string): void {
   recommendedDismissed.value = true;
-  if (!dismissKey) {
-    return;
-  }
-
   try {
-    window.localStorage?.setItem(dismissKey, "1");
+    window.localStorage?.setItem(recommendedDismissKey(username), "1");
   } catch {
     // Storage can be unavailable in private browsing; the visible dismissal still works for this render.
   }
@@ -103,7 +84,7 @@ async function load(): Promise<void> {
     (data) => {
       payload.value = data;
       startClock();
-      loadRecommendedDismissalState();
+      loadRecommendedDismissalState(data.summary.username);
     },
     "Unable to load profile right now.",
   );
@@ -163,7 +144,7 @@ onBeforeUnmount(() => {
   <div data-user-profile-page-vue-root>
     <div v-if="error" class="text-muted mb-3">{{ error }}</div>
     <div v-else-if="isLoading && !payload" class="text-muted mb-3">Loading profile...</div>
-    <template v-else-if="payload && summary">
+    <template v-else-if="payload">
       <div v-if="actionMessage" class="alert alert-success mb-3" role="status" data-test="user-profile-action-message">{{ actionMessage }}</div>
       <div
         v-if="payload.account_setup.required_actions.length"
@@ -187,7 +168,7 @@ onBeforeUnmount(() => {
         class="alert alert-info alert-dismissible fade show mb-3"
         role="alert"
       >
-        <button type="button" class="btn-close" aria-label="Close" data-bs-dismiss="alert" @click="dismissRecommended"></button>
+        <button type="button" class="btn-close" aria-label="Close" data-bs-dismiss="alert" @click="dismissRecommended(payload.summary.username)"></button>
         <div class="fw-bold mb-1">Recommended</div>
         <ul class="mb-0 ps-3">
           <li v-for="action in payload.account_setup.recommended_actions" :key="actionKey(action)">
@@ -200,7 +181,7 @@ onBeforeUnmount(() => {
       <div class="row">
         <div class="col-md-4">
           <UserProfileSummary
-            :bootstrap="summary"
+            :bootstrap="payload.summary"
             :chat-config="bootstrap.chatConfig"
             :current-time-label="currentTimeLabel"
             :settings-profile-url="bootstrap.settingsProfileUrl"
@@ -209,7 +190,7 @@ onBeforeUnmount(() => {
         <div class="col-md-8">
           <UserProfileMembershipPanel
             :membership="payload.membership"
-            :timezone-name="summary.timezone_name"
+            :timezone-name="payload.summary.timezone_name"
             :membership-history-url-template="bootstrap.membershipHistoryUrlTemplate"
             :membership-request-url="bootstrap.membershipRequestUrl"
             :membership-management="bootstrap.membershipManagement"
