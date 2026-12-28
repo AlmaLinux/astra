@@ -1190,6 +1190,75 @@ class PasswordResetLinkLifetimeTests(TestCase):
 
 
 @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
+class PasswordResetConfirmRefusalTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+
+    def test_links_that_do_not_match_an_account_are_refused_without_touching_freeipa(self) -> None:
+        backend = _ResetBackend("alice", "gone")
+        current = backend.token("alice")
+        links = {
+            "no token": ("", "No token"),
+            "tampered": (f"{current}x", "invalid"),
+            "names no account": (make_password_reset_token({"e": "alice@example.com", "lpc": "0"}), "invalid"),
+            "account no longer found": (backend.token("gone"), "invalid"),
+            "address changed since": (
+                make_password_reset_token({"u": "alice", "e": "old@example.com", "lpc": "0"}),
+                "no longer valid",
+            ),
+        }
+        _find_patch, svc_patch, pw_patch = backend.patches()
+
+        def find_user(username: str) -> SimpleNamespace | None:
+            return None if username == "gone" else backend.find_user(username)
+
+        with patch("core.views_auth.find_user_for_password_reset", autospec=True, side_effect=find_user):
+            with svc_patch, pw_patch:
+                for label, (token, message) in links.items():
+                    url = reverse("api-password-reset-confirm") + f"?token={quote(token)}"
+                    for response in (Client().get(url), _post_confirm(Client(), token)):
+                        with self.subTest(link=label, method=response.request["REQUEST_METHOD"]):
+                            self.assertEqual(response.status_code, 400)
+                            self.assertIn(message, response.json()["error"])
+
+        backend.user_mod.assert_not_called()
+        backend.change_password.assert_not_called()
+
+    def test_account_with_otp_cannot_reset_without_a_code_and_keeps_its_password(self) -> None:
+        backend = _ResetBackend("alice", has_otp=True)
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch:
+            response = _post_confirm(Client(), backend.token("alice"))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("otp", response.json()["errors"])
+        backend.user_mod.assert_not_called()
+
+    def test_reset_succeeds_when_the_follow_up_email_and_cookie_lookup_fail(self) -> None:
+        backend = _ResetBackend("alice")
+        backend.change_password.side_effect = [True]
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with (
+            find_patch as find_user,
+            svc_patch,
+            pw_patch,
+            patch("core.views_auth.send_password_reset_success_email", side_effect=RuntimeError("mail down")),
+        ):
+            # The account is found for the link, then FreeIPA stops answering once the password is set.
+            def fail_after_change(username: str) -> SimpleNamespace:
+                if backend.change_password.called:
+                    raise exceptions.FreeIPAError()
+                return backend.find_user(username)
+
+            find_user.side_effect = fail_after_change
+            response = _post_confirm(Client(), backend.token("alice"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"ok": True})
+
+
+@override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
 class PasswordResetConfirmFailureRecoveryTests(TestCase):
     def _retry_after(self, error: Exception, *, invitation: AccountInvitation | None = None) -> None:
         backend = _ResetBackend("alice")

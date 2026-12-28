@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+import requests
 from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.test import TestCase
@@ -89,6 +90,29 @@ class PasswordExpiredViewTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("Password change rejected by policy", str(response.json()["errors"]))
+
+    def test_refusals_and_outages_report_failure_and_announce_no_change(self) -> None:
+        failures = {
+            "not authorised": (exceptions.Unauthorized("no"), "check your username"),
+            "still expired": (exceptions.PasswordExpired("expired"), "Password is expired"),
+            "FreeIPA down": (requests.exceptions.ConnectionError("down"), "temporarily unavailable"),
+        }
+        session = self.client.session
+        session["_freeipa_pwexp_username"] = "alice"
+        session.save()
+        for label, (error, message) in failures.items():
+            with self.subTest(failure=label):
+                with (
+                    patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
+                    patch("core.views_auth.send_account_security_notice", autospec=True) as notice,
+                ):
+                    mocked_build.return_value.change_password.side_effect = error
+                    response = self._post()
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(message, " ".join(response.json()["errors"]["__all__"]))
+                notice.assert_not_called()
+                self.assertEqual(self.client.session.get("_freeipa_pwexp_username"), "alice")
 
     def test_invalid_current_password_marks_field_error(self) -> None:
         with patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build:
