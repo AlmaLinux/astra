@@ -107,18 +107,8 @@ function onComposerKeydown(event: KeyboardEvent): void {
 
 const voteText = computed(() => summary.value?.current_user_vote ?? "");
 const canSubmitMessage = computed(() => message.value.trim().length > 0);
-const approvalBadgeClass = computed(() => {
-  if (!canVote.value) {
-    return "text-bg-success";
-  }
-  return voteText.value === "approve" ? "text-bg-warning" : "text-bg-success";
-});
-const disapprovalBadgeClass = computed(() => {
-  if (!canVote.value) {
-    return "text-bg-danger";
-  }
-  return voteText.value === "disapprove" ? "text-bg-warning" : "text-bg-danger";
-});
+const approvalBadgeClass = computed(() => (voteText.value === "approve" ? "text-bg-warning" : "text-bg-success"));
+const disapprovalBadgeClass = computed(() => (voteText.value === "disapprove" ? "text-bg-warning" : "text-bg-danger"));
 const collapseIconClass = computed(() => (isOpen.value ? "fa-minus" : "fa-plus"));
 const footerError = computed(() => postError.value || error.value);
 const noteCountLabel = computed(() => {

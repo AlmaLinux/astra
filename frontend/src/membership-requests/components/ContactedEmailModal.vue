@@ -48,20 +48,20 @@ function logStatusLabel(status: number): string {
   <VueModal :id="modalId" title="Email details" size="lg" @close="emit('close')">
     <dl class="row mb-0">
       <dt class="col-sm-3">To</dt>
-      <dd class="col-sm-9">{{ (contactedEmail.to || []).join(', ') }}</dd>
+      <dd class="col-sm-9">{{ contactedEmail.to.join(', ') }}</dd>
       <dt class="col-sm-3">Subject</dt>
-      <dd class="col-sm-9">{{ contactedEmail.subject || '' }}</dd>
+      <dd class="col-sm-9">{{ contactedEmail.subject }}</dd>
       <template v-if="contactedEmail.from_email">
         <dt class="col-sm-3">From</dt>
         <dd class="col-sm-9">{{ contactedEmail.from_email }}</dd>
       </template>
-      <template v-if="(contactedEmail.cc || []).length">
+      <template v-if="contactedEmail.cc.length">
         <dt class="col-sm-3">CC</dt>
-        <dd class="col-sm-9">{{ (contactedEmail.cc || []).join(', ') }}</dd>
+        <dd class="col-sm-9">{{ contactedEmail.cc.join(', ') }}</dd>
       </template>
-      <template v-if="(contactedEmail.bcc || []).length">
+      <template v-if="contactedEmail.bcc.length">
         <dt class="col-sm-3">BCC</dt>
-        <dd class="col-sm-9">{{ (contactedEmail.bcc || []).join(', ') }}</dd>
+        <dd class="col-sm-9">{{ contactedEmail.bcc.join(', ') }}</dd>
       </template>
       <template v-if="contactedEmail.reply_to">
         <dt class="col-sm-3">Reply-To</dt>
@@ -95,7 +95,7 @@ function logStatusLabel(status: number): string {
     ></iframe>
     <div v-else class="border rounded p-2 bg-body-tertiary text-body-secondary small">No HTML content.</div>
     <h6 class="text-muted mt-3">Plain text</h6>
-    <pre class="border rounded p-2 bg-body-tertiary text-body mb-0" style="max-height: 260px; overflow: auto; white-space: pre-wrap;">{{ contactedEmail.text || '' }}</pre>
+    <pre class="border rounded p-2 bg-body-tertiary text-body mb-0" style="max-height: 260px; overflow: auto; white-space: pre-wrap;">{{ contactedEmail.text }}</pre>
     <hr>
     <h6 class="text-muted">Delivery logs</h6>
     <table v-if="contactedEmail.logs.length" class="table table-sm">
