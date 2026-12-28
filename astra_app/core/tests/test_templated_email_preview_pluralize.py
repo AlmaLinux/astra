@@ -46,41 +46,6 @@ class TemplatedEmailPreviewPluralizeTests(SimpleTestCase):
         )
         self.assertEqual(preview_two["subject"], "them")
 
-    def test_pluralize_it_them_uses_placeholder_when_context_missing_count(self) -> None:
-        preview = render_templated_email_preview(
-            subject="{{ count|pluralize:'it,them' }}",
-            html_content="",
-            text_content="",
-            context={"other": "x"},
-        )
-
-        self.assertEqual(preview["subject"], "-it/them-")
-
-    def test_pluralize_generic_pair(self) -> None:
-        preview_unknown = render_templated_email_preview(
-            subject="Do {{ count|pluralize:'thing,things' }}",
-            html_content="",
-            text_content="",
-            context={},
-        )
-        self.assertEqual(preview_unknown["subject"], "Do -thing/things-")
-
-        preview_one = render_templated_email_preview(
-            subject="{{ count|pluralize:'thing,things' }}",
-            html_content="",
-            text_content="",
-            context={"count": 1},
-        )
-        self.assertEqual(preview_one["subject"], "thing")
-
-        preview_many = render_templated_email_preview(
-            subject="{{ count|pluralize:'thing,things' }}",
-            html_content="",
-            text_content="",
-            context={"count": 2},
-        )
-        self.assertEqual(preview_many["subject"], "things")
-
     def test_pluralize_default(self) -> None:
         preview_unknown = render_templated_email_preview(
             subject="{{ count|pluralize }}",

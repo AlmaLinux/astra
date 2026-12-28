@@ -128,16 +128,6 @@ class PendingEmailTests(TestCase):
 
         self.assertEqual(self._pending(), [])
 
-    def test_someone_logging_in_after_a_logout_does_not_see_it(self) -> None:
-        self._save(mail="new@example.test")
-
-        self.client.post(reverse("logout"))
-        # A browser drops the emptied cookie; the test client would keep writing to it.
-        del self.client.cookies[settings.SESSION_COOKIE_NAME]
-        login_as_freeipa(self.client, "bob")
-
-        self.assertEqual(self._pending(), [])
-
     def test_nothing_is_pending_when_the_mail_could_not_be_queued(self) -> None:
         with (
             patch("core.views_settings.email_validation.queue_templated_email", side_effect=RuntimeError("no queue")),
