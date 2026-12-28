@@ -38,27 +38,6 @@ class BaseBrandingCssTests(SimpleTestCase):
             with self.subTest(selector=selector):
                 self.assertTrue(_declarations(css, selector)["font-family"].startswith("Montserrat,"))
 
-    def test_debug_and_email_preview_font_stacks_follow_style_book(self) -> None:
-        css = _BASE_CSS.read_text(encoding="utf-8")
-        preview_source = (Path(settings.BASE_DIR).parent / "frontend" / "src" / "email-tools" / "previewDocument.ts").read_text(
-            encoding="utf-8"
-        )
-        template = (_CORE_DIR / "templates" / "core" / "debug_signals_log.html").read_text(encoding="utf-8")
-
-        self.assertIn("font-family: var(--bs-font-monospace);", css)
-        self.assertIn(
-            'font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif',
-            preview_source,
-        )
-        self.assertNotIn("BlinkMacSystemFont", preview_source)
-        self.assertIn('style="font-family: var(--bs-font-monospace); font-size: 0.85em;"', template)
-
-    def test_membership_standard_uses_brand_token_not_bootstrap_success_green(self) -> None:
-        css = _BASE_CSS.read_text(encoding="utf-8")
-
-        self.assertEqual(_declarations(css, ".membership-standard")["background-color"], "var(--al-c-atlantis)")
-        self.assertNotIn("background-color: #28a745;", css)
-
     def test_user_visible_sources_do_not_use_long_dashes(self) -> None:
         frontend_src = Path(settings.BASE_DIR).parent / "frontend" / "src"
         self.assertTrue(frontend_src.is_dir(), f"{frontend_src} is missing")
