@@ -64,6 +64,31 @@ class TestSettingsProductionRequirements(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DATABASE_URL or DATABASE_HOST must be set in production", result.stderr)
 
+    def test_unsafe_or_incomplete_configuration_stops_the_start(self) -> None:
+        cases: dict[str, tuple[dict[str, str], str]] = {
+            "placeholder secret key": ({"SECRET_KEY": ""}, "SECRET_KEY"),
+            "short secret key": ({"SECRET_KEY": "too-short"}, "too weak"),
+            "no allowed hosts": ({"ALLOWED_HOSTS": ""}, "ALLOWED_HOSTS must be set"),
+            "no service password": ({"FREEIPA_SERVICE_PASSWORD": ""}, "FREEIPA_SERVICE_PASSWORD must be set"),
+            "unusable FreeIPA host": ({"FREEIPA_HOST": "https://ipa.example.org/x"}, "FREEIPA_HOST is invalid"),
+            "missing CA bundle": ({"FREEIPA_CA_BUNDLE": "/nonexistent/ca.pem"}, "FREEIPA_CA_BUNDLE is not a file"),
+            # A typo must not silently turn certificate checking off.
+            "mistyped boolean": ({"FREEIPA_VERIFY_SSL": "ture"}, "must be a boolean"),
+            "no media bucket": ({"AWS_STORAGE_BUCKET_NAME": ""}, "AWS_STORAGE_BUCKET_NAME must be set"),
+            "database user missing": ({"DATABASE_USER": ""}, "DATABASE_NAME and DATABASE_USER must be set"),
+            "wrong database scheme": ({"DATABASE_URL": "mysql://u:p@db/astra"}, "Unsupported DATABASE_URL scheme"),
+            "fake FreeIPA outside E2E": (
+                {"DEBUG": "1", "ASTRA_E2E_FAKE_FREEIPA_ENABLED": "1"},
+                "requires ASTRA_E2E_MODE",
+            ),
+        }
+        for label, (overrides, message) in cases.items():
+            with self.subTest(label):
+                result = _run_settings("print('unexpected')", **overrides)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+
     def test_database_host_path_verifies_the_server_certificate_outside_debug(self) -> None:
         result = _run_settings(_PRINT_TLS_OPTIONS)
 
