@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from requests.exceptions import ConnectionError as RequestsConnectionError
 
 from core.freeipa.client import clear_current_viewer_username, set_current_viewer_username
 from core.freeipa.user import FreeIPAUser
@@ -18,6 +19,7 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_ADD_SEND_MAIL
+from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
     deliver_mail_runs_inline,
     grant_permission,
@@ -294,6 +296,33 @@ class SendMailTests(TestCase):
         )
         # Template previews render against the first recipient from now on.
         self.assertEqual(self.client.session[_PREVIEW_CONTEXT_SESSION_KEY]["full_name"], "Alice User")
+
+    def test_a_group_whose_members_cannot_all_be_read_is_not_sent_to(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        data = {
+            "recipient_mode": "group",
+            "group_cn": "everyone",
+            "subject": "Hello",
+            "text_content": "Hi {{ full_name }}",
+            "html_content": "<p>Hi {{ full_name }}</p>",
+        }
+
+        with fake_freeipa_client() as freeipa:
+            freeipa.add_user("reviewer")
+            freeipa.add_user("alice", mail=["alice@example.com"])
+            freeipa.add_group(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, members=["reviewer"])
+            freeipa.add_group("everyone", members=["alice"], member_groups=["regions"])
+            freeipa.add_group("regions", member_groups=["europe"])
+            freeipa.failures = {("group_find", "europe"): RequestsConnectionError("down")}
+            responses = [
+                self.client.post(reverse(route), data=data, headers={"Accept": "application/json"})
+                for route in ("api-send-mail-recipients", "api-send-mail-send")
+            ]
+
+        for response in responses:
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("Please try again later.", response.json()["error"])
+        self.assertFalse(MailRun.objects.exists())
 
     def test_recipient_posts_validate_names_without_listing_the_directory(self) -> None:
         login_as_freeipa(self.client, "reviewer")

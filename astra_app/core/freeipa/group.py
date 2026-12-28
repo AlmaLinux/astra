@@ -544,6 +544,11 @@ class FreeIPAGroup(_FreeIPAClientMixin):
             self._change_membership(add=False, sponsor=False, kind="group", name=group_cn)
 
     def member_usernames_recursive(self, *, fas_only: bool = False) -> set[str]:
+        """Everyone in this group and the groups below it.
+
+        Raises when FreeIPA can't tell all of them, as callers act on the full list (they mail it, or
+        refuse a member). A nested group that no longer exists has no members.
+        """
         if not fas_only:
             cached = self._recursive_member_usernames_cache
             if cached is not None:
@@ -571,16 +576,7 @@ class FreeIPAGroup(_FreeIPAClientMixin):
                 continue
             if fas_only and not child.fas_group:
                 continue
-            try:
-                users |= child._member_usernames_recursive(visited=visited, fas_only=fas_only)
-            except Exception:
-                logger.exception(
-                    "Failed to expand nested group members parent=%s child=%s",
-                    self.cn,
-                    child_cn,
-                    extra=current_exception_log_fields(),
-                )
-                continue
+            users |= child._member_usernames_recursive(visited=visited, fas_only=fas_only)
         return users
 
     def member_count_recursive(self, *, fas_only: bool = False) -> int:

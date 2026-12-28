@@ -97,18 +97,23 @@ class GroupWrapperTests(_FakeClientTestCase):
 
         self.assertEqual(self.freeipa.writes, [])
 
-    def test_recursive_members_cope_with_loops_missing_groups_and_failures(self) -> None:
+    def test_recursive_members_cope_with_loops_and_missing_groups_but_not_with_failures(self) -> None:
         self.freeipa.add_group("top", members=["alice"], member_groups=["a", "b", "gone"], objectclass=["fasgroup"])
         self.freeipa.add_group("a", members=["bob"], member_groups=["top"], objectclass=["fasgroup"])
         self.freeipa.add_group("b", members=["carol"], member_groups=["deep"])
+        self.freeipa.add_group("deep", members=["dave"])
 
-        with self.subTest("loop, missing child and a failing branch"):
+        with self.subTest("a branch that can't be read"):
             self.freeipa.failures = {("group_find", "deep"): RequestsConnectionError("down")}
-            with self.assertLogs("core.backends", level="ERROR"):
-                self.assertLessEqual({"alice", "bob"}, FreeIPAGroup.get("top").member_usernames_recursive())
+            group = FreeIPAGroup.get("top")
+            with self.assertRaises(RequestsConnectionError):
+                group.member_usernames_recursive()
+
+        with self.subTest("loop and missing child, once FreeIPA answers again"):
+            self.freeipa.failures = {}
+            self.assertEqual(group.member_usernames_recursive(), {"alice", "bob", "carol", "dave"})
 
         with self.subTest("only FAS groups count"):
-            self.freeipa.failures = {}
             self.assertEqual(FreeIPAGroup.get("top").member_usernames_recursive(fas_only=True), {"alice", "bob"})
             self.assertEqual(FreeIPAGroup.get("b").member_usernames_recursive(fas_only=True), set())
 
