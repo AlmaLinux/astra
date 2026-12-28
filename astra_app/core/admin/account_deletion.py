@@ -187,7 +187,7 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
         new_status: str,
         allowed_source_statuses: tuple[str, ...],
         success_label: str,
-        signal_event_key: str | None = None,
+        signal_event_key: str,
     ) -> None:
         updated = 0
         skipped = 0
@@ -211,12 +211,11 @@ class AccountDeletionRequestAdmin(admin.ModelAdmin):
                 deletion_request,
                 [{"changed": {"fields": ["status"], "name": f"{previous_label} -> {success_label}"}}],
             )
-            if signal_event_key is not None:
-                schedule_account_deletion_signal(
-                    event_key=signal_event_key,
-                    account_deletion_request_id=deletion_request.pk,
-                    actor=actor,
-                )
+            schedule_account_deletion_signal(
+                event_key=signal_event_key,
+                account_deletion_request_id=deletion_request.pk,
+                actor=actor,
+            )
             updated += 1
 
         if updated:
