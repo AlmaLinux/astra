@@ -88,11 +88,9 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
 
   function showTab(tab: string): void {
     activeTab.value = tab;
-    if (window.history?.replaceState) {
-      const url = new URL(window.location.href);
-      url.searchParams.set("tab", tab);
-      window.history.replaceState({}, "", url.toString());
-    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    window.history.replaceState({}, "", url.toString());
   }
 
   function activateTab(tab: string): void {
