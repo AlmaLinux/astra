@@ -209,9 +209,7 @@ class Command(BaseCommand):
             .order_by("pk")
         )
         for membership_request in missing_requests:
-            validation = schedule_mirror_membership_validation(membership_request=membership_request)
-            if validation is None:
-                continue
+            schedule_mirror_membership_validation(membership_request=membership_request)
             logger.info(
                 f"ensured mirror validation row exists for request {membership_request.pk}",
                 extra={

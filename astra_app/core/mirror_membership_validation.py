@@ -301,19 +301,6 @@ def claim_validation_for_request(
 
 
 def run_validation(*, membership_request: MembershipRequest) -> ValidationOutcome:
-    if membership_request.status in _CLOSED_MEMBERSHIP_REQUEST_STATUSES:
-        result = {
-            "domain": {"status": "not_checked", "detail": "request closed before validation"},
-            "timestamp": {"status": "not_checked", "detail": "request closed before validation"},
-            "almalinux_mirror_network": {"status": "not_checked", "detail": "request closed before validation"},
-            "github": {"status": "not_checked", "detail": "request closed before validation"},
-        }
-        return ValidationOutcome(
-            overall_status=MirrorMembershipValidation.Status.skipped,
-            result=result,
-            should_retry=False,
-        )
-
     answers = mirror_request_answers(membership_request)
     if answers is None:
         result = {
@@ -976,12 +963,9 @@ def _resolve_mirror_addresses(url: str) -> tuple[str, ...]:
 
 def _timestamp_candidate_urls(url: str) -> tuple[str, ...]:
     split = urlsplit(url)
-    candidates: list[str] = []
-    for prefix in ("",) + _TIMESTAMP_PATH_PREFIXES:
-        candidate = _replace_path(split, _timestamp_candidate_path(prefix))
-        if candidate not in candidates:
-            candidates.append(candidate)
-    return tuple(candidates)
+    return tuple(
+        _replace_path(split, _timestamp_candidate_path(prefix)) for prefix in ("",) + _TIMESTAMP_PATH_PREFIXES
+    )
 
 
 def _timestamp_candidate_path(prefix: str) -> str:
@@ -1010,14 +994,8 @@ def _sanitize_http_url_for_storage(url: str, *, keep_path: bool = True) -> str:
         if hostname is None:
             return normalized
 
+        # With a hostname, only an unreadable port gets here, so there is no port to keep.
         authority = f"[{hostname}]" if ":" in hostname else hostname
-        try:
-            port = split.port
-        except ValueError:
-            port = None
-
-        if port is not None:
-            authority = f"{authority}:{port}"
         return urlunsplit((split.scheme, authority, path, "", ""))
 
 
@@ -1117,9 +1095,7 @@ def _describe_github_result(result: dict[str, object]) -> str:
             return f"commit URL is valid; touches {expected_file_path}"
         return "commit URL is valid"
     if status == "invalid_missing_expected_file":
-        if expected_file_path:
-            return f"does not touch {expected_file_path}"
-        return "does not touch expected mirror file"
+        return f"does not touch {expected_file_path}"
     if status == "retryable_upstream_failure":
         retry_detail = result.get("detail") or result.get("http_status") or "unknown"
         return f"retryable upstream failure ({retry_detail})"
@@ -1144,23 +1120,17 @@ def _describe_almalinux_mirror_network_result(result: dict[str, object]) -> str:
 
 
 def _retry_backoff_for_attempt(attempt_count: int) -> datetime.timedelta:
-    if attempt_count <= 0:
-        return _RETRY_BACKOFF_SCHEDULE[0]
-    if attempt_count >= len(_RETRY_BACKOFF_SCHEDULE):
-        return _RETRY_BACKOFF_SCHEDULE[-1]
-    return _RETRY_BACKOFF_SCHEDULE[attempt_count - 1]
+    return _RETRY_BACKOFF_SCHEDULE[min(attempt_count, len(_RETRY_BACKOFF_SCHEDULE)) - 1]
 
 
-def _request_error_category(exc: Exception) -> str:
+def _request_error_category(exc: requests.exceptions.RequestException) -> str:
     if isinstance(exc, requests.exceptions.Timeout):
         return "timeout"
     if isinstance(exc, requests.exceptions.ConnectionError):
         return "connection_error"
     if isinstance(exc, requests.exceptions.TooManyRedirects):
         return "redirect_blocked"
-    if isinstance(exc, requests.exceptions.RequestException):
-        return "request_error"
-    return type(exc).__name__.lower()
+    return "request_error"
 
 
 def _build_debug_line(
