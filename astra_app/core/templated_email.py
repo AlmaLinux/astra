@@ -799,6 +799,8 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
     """
 
     validate_email_subject(subject)
+    if _INLINE_IMAGE_TAG_PATTERN.search(subject):
+        raise ValueError("The subject cannot use {% inline_image %}; images are HTML only.")
     if _EXTENDS_TAG_PATTERN.search(text_content):
         raise ValueError("The plain-text version cannot use {% extends %}; the email layout is HTML only.")
     if _INLINE_IMAGE_TAG_PATTERN.search(text_content):

@@ -96,6 +96,8 @@ class TemplatedEmailInlineImagesTests(TestCase):
         # Images are HTML only; the author is told at save time.
         with self.assertRaisesRegex(ValueError, "The plain-text version cannot use"):
             validate_email_template_sources(name="t", subject="S", html_content="", text_content=tag)
+        with self.assertRaisesRegex(ValueError, "The subject cannot use"):
+            validate_email_template_sources(name="t", subject=f"S {tag}", html_content="", text_content="T")
 
     @override_settings(AWS_STORAGE_BUCKET_NAME="astra-media")
     def test_queue_templated_email_drops_missing_inline_image_in_storage(self) -> None:
