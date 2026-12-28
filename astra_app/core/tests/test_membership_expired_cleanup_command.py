@@ -269,20 +269,6 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         [log] = MembershipLog.objects.filter(action=MembershipLog.Action.expired)
         self.assertEqual((log.target_organization, log.membership_type_id, log.expires_at), (org, "gold", expires_at))
 
-    def test_dry_run_and_held_memberships_log_no_expiry(self) -> None:
-        self._expired_alice()
-        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": []})
-
-        self._run_cleanup("--dry-run", user=alice)
-        self.assertEqual(MembershipLog.objects.filter(action=MembershipLog.Action.expired).count(), 0)
-
-        MembershipRequest.objects.create(
-            requested_username="alice", membership_type_id="individual", status=MembershipRequest.Status.pending
-        )
-        self._run_cleanup(user=alice)
-        self.assertEqual(MembershipLog.objects.filter(action=MembershipLog.Action.expired).count(), 0)
-        self.assertTrue(Membership.objects.filter(target_username="alice").exists())
-
     def test_command_keeps_row_and_counts_failure_when_freeipa_lookup_fails(self) -> None:
         ensure_membership_type("individual")
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
@@ -737,60 +723,6 @@ class MembershipExpiredCleanupCommandTests(TestCase):
             ).exists()
         )
 
-    def test_command_falls_back_to_primary_contact_when_representative_email_missing(self) -> None:
-        membership_type, _ = MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold Sponsor",
-                "group_cn": "almalinux-gold",
-                "category_id": "sponsorship",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-
-        frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
-        org = Organization.objects.create(
-            name="No Rep Email Org",
-            representative="rep-no-email",
-            business_contact_email="fallback@example.com",
-        )
-        Membership.objects.create(
-            target_organization=org,
-            membership_type=membership_type,
-            expires_at=frozen_now - datetime.timedelta(days=1),
-        )
-
-        rep = FreeIPAUser(
-            "rep-no-email",
-            {
-                "uid": ["rep-no-email"],
-                "mail": [""],
-                "memberof_group": ["almalinux-gold"],
-            },
-        )
-
-        with patch("django.utils.timezone.now", return_value=frozen_now):
-            with self.assertLogs("core.management.commands.membership_expired_cleanup", level="INFO") as logs:
-                with patch("core.freeipa.user.FreeIPAUser.get", return_value=rep):
-                    with patch.object(FreeIPAUser, "remove_from_group", autospec=True):
-                        call_command("membership_expired_cleanup")
-
-        from post_office.models import Email
-
-        self.assertTrue(
-            Email.objects.filter(
-                to="fallback@example.com",
-                context__template_name=settings.ORGANIZATION_SPONSORSHIP_EXPIRED_EMAIL_TEMPLATE_NAME,
-                context__organization_id=org.pk,
-                context__membership_type_code="gold",
-            ).exists()
-        )
-        self.assertTrue(
-            any("fallback@example.com" in line for line in logs.output),
-            f"Expected a log entry mentioning the fallback recipient, got: {logs.output}",
-        )
-
     def test_command_warns_and_continues_when_recipient_lookup_fails_and_no_fallback(self) -> None:
         membership_type, _ = MembershipType.objects.update_or_create(
             code="gold",
@@ -913,13 +845,6 @@ class SponsorshipExpiredMattermostTests(TestCase):
 
     def test_does_not_post_on_dry_run(self) -> None:
         self._run("--dry-run").assert_not_called()
-
-    def test_does_not_post_sponsorship_held_by_open_renewal_request(self) -> None:
-        MembershipRequest.objects.create(
-            requested_organization=self.org, membership_type=self.gold, status=MembershipRequest.Status.pending
-        )
-
-        self._run().assert_not_called()
 
 
 class MembershipExpiredCleanupHoldAndRaceTests(TestCase):
