@@ -1,4 +1,3 @@
-
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -6,6 +5,7 @@ from django.urls import reverse
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
+from core.models import FreeIPAPermissionGrant
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
 
 
@@ -40,3 +40,39 @@ class AdminPermissionGrantFormMediaTests(TestCase):
         self.assertContains(resp, "core/js/admin_permission_grants_principal_dropdown.js")
         self.assertContains(resp, 'id="id_principal_type"')
         self.assertContains(resp, 'id="id_principal_name"')
+
+    def test_a_permission_can_be_granted_to_a_group(self) -> None:
+        freeipa_admin = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, "alice")
+
+        with patch_freeipa_users(freeipa_admin), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[FreeIPAGroup("group-a")]):
+            response = self.client.post(
+                reverse("admin:core_freeipapermissiongrant_add"),
+                data={"permission": "core.add_election", "principal_type": "group", "principal_name": "group-a"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(
+            FreeIPAPermissionGrant.objects.filter(
+                permission="core.add_election", principal_type="group", principal_name="group-a",
+            ).exists()
+        )
+
+    def test_the_change_form_keeps_a_principal_freeipa_no_longer_has(self) -> None:
+        freeipa_admin = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, "alice")
+
+        for principal_type in ("user", "group"):
+            grant = FreeIPAPermissionGrant.objects.create(
+                permission="core.add_election", principal_type=principal_type, principal_name="gone",
+            )
+            with (
+                self.subTest(principal_type),
+                patch_freeipa_users(freeipa_admin),
+                patch("core.freeipa.group.FreeIPAGroup.all", return_value=[FreeIPAGroup("group-a")]),
+                patch("core.freeipa.user.FreeIPAUser.all", return_value=[freeipa_admin]),
+            ):
+                response = self.client.get(reverse("admin:core_freeipapermissiongrant_change", args=[grant.pk]))
+
+                # Without the option, saving the page would have to move the grant to someone else.
+                self.assertContains(response, '<option value="gone" selected>gone</option>', html=True)

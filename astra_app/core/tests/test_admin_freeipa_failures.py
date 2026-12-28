@@ -11,6 +11,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages import get_messages
 from django.core.cache import cache
+from django.db import DatabaseError
 from django.test import TestCase
 from django.urls import reverse
 from post_office.models import Email
@@ -100,6 +101,37 @@ class AdminUserDeletionTests(_AdminTestCase):
         self.assertEqual(sorted(self.freeipa.users), ["alice", "bob"])
         self.assertIn("Successfully deleted 1 user", self._messages(response))
         self.assertIn("Failed to delete 1 object(s): bob: server said no", self._messages(response))
+
+
+    def test_a_deletion_that_cannot_be_written_to_the_admin_log_is_still_reported_as_done(self) -> None:
+        with patch(
+            "django.contrib.admin.ModelAdmin.log_deletions", side_effect=DatabaseError("log table gone"),
+        ) as log_deletions:
+            response = self.client.post(
+                reverse("admin:core_ipauser_changelist"),
+                {"action": "delete_selected", "_selected_action": ["bob"], "post": "yes"},
+            )
+
+        log_deletions.assert_called_once()
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("bob", self.freeipa.users)
+        self.assertIn("Successfully deleted 1 user", self._messages(response))
+
+    def test_old_auth_urls_lead_to_the_freeipa_lists(self) -> None:
+        for path, changelist in (
+            ("/admin/auth/user/", "admin:core_ipauser_changelist"),
+            ("/admin/auth/group/", "admin:core_ipagroup_changelist"),
+        ):
+            with self.subTest(path):
+                response = self.client.get(path)
+
+                self.assertRedirects(response, reverse(changelist), fetch_redirect_response=False)
+
+    def test_the_change_page_of_a_group_freeipa_does_not_have_says_so(self) -> None:
+        response = self.client.get(reverse("admin:core_ipagroup_change", args=["no-such-group"]))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("Perhaps it was deleted", self._messages(response))
 
 
 class AdminDisableOTPTokensTests(_AdminTestCase):
@@ -559,6 +591,14 @@ class AdminUserSaveTests(_AdminTestCase):
         self.assertIn(
             ["fasTimezone=Europe/Madrid"], [options.get("o_setattr") for _cmd, _name, options in self.freeipa.writes]
         )
+
+    def test_the_change_page_lists_attributes_freeipa_sends_as_single_values(self) -> None:
+        self.freeipa.users["bob"]["nsaccountlock"] = False
+
+        response = self.client.get(reverse("admin:core_ipauser_change", args=["bob"]))
+
+        self.assertIn(("nsaccountlock", "False"), response.context["freeipa_attribute_rows"])
+        self.assertIn(("sn", "Jones"), response.context["freeipa_attribute_rows"])
 
     def test_the_change_page_of_a_user_freeipa_cannot_read_goes_back_to_the_list(self) -> None:
         self.freeipa.failures = {("user_show", "bob"): exceptions.FreeIPAError("lookup broke", 500)}
