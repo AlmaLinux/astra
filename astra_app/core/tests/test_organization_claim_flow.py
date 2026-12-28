@@ -11,6 +11,8 @@ from core.freeipa.user import FreeIPAUser
 from core.membership import FreeIPARepresentativeSyncJournal
 from core.models import AccountInvitation, Membership, MembershipType, Organization
 from core.organization_claim import make_organization_claim_token
+from core.tests.fake_freeipa_client import fake_freeipa_client
+from core.tokens import make_organization_claim_token as make_signed_claim_payload
 from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
@@ -82,6 +84,83 @@ class OrganizationClaimFlowTests(TestCase):
         self.assertEqual(get_response.status_code, 405)
         organization.refresh_from_db()
         self.assertEqual(organization.status, Organization.Status.unclaimed)
+
+    def test_claim_links_without_a_matching_organization_or_secret_are_invalid(self) -> None:
+        deleted = Organization.objects.create(name="Deleted Org")
+        deleted_link = make_organization_claim_token(deleted)
+        deleted.delete()
+        cases = {
+            "organization deleted": deleted_link,
+            "no organization id": make_signed_claim_payload({"claim_secret": "secret"}),
+        }
+        Organization.objects.create(name="Untouched Org")
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+
+        for label, token in cases.items():
+            with (
+                self.subTest(label),
+                patch("core.views_organizations.block_action_without_coc", return_value=None),
+                patch_freeipa_users(alice),
+            ):
+                page = self.client.get(reverse("organization-claim", args=[token]))
+                response = self.client.post(reverse("api-organization-claim", args=[token]))
+
+                self.assertContains(page, 'data-claim-state="invalid"')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"ok": False, "state": "invalid"})
+                self.assertFalse(Organization.objects.exclude(representative="").exists())
+
+    def test_claim_that_lost_the_race_does_not_take_the_organization_over(self) -> None:
+        organization = Organization.objects.create(name="Contested Org")
+        token = make_organization_claim_token(organization)
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser(
+            "alice", {"uid": ["alice"], "memberof_group": [], settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR: ["US"]},
+        )
+
+        def claimed_by_carol_meanwhile(*_args: object, **_kwargs: object) -> None:
+            Organization.objects.filter(pk=organization.pk).update(representative="carol")
+
+        with (
+            patch("core.views_organizations.block_action_without_coc", side_effect=claimed_by_carol_meanwhile),
+            patch_freeipa_users(alice),
+        ):
+            response = self.client.post(reverse("api-organization-claim", args=[token]))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json(), {"ok": False, "state": "already_claimed"})
+        organization.refresh_from_db()
+        self.assertEqual(organization.representative, "carol")
+
+    def test_claim_that_freeipa_refuses_leaves_the_organization_and_invitation_unclaimed(self) -> None:
+        MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "category_id": "sponsorship", "enabled": True, "group_cn": "almalinux-gold"},
+        )
+        organization = Organization.objects.create(name="Refused Org")
+        Membership.objects.create(target_organization=organization, membership_type_id="gold", expires_at=FAR_FUTURE)
+        invitation = AccountInvitation.objects.create(
+            email="invitee@example.org", organization=organization, invited_by_username="staff",
+        )
+        token = make_organization_claim_token(organization)
+        login_as_freeipa(self.client, "alice")
+
+        with fake_freeipa_client() as freeipa, patch("core.views_organizations.block_action_without_coc", return_value=None):
+            freeipa.add_user("alice", **{settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR: ["US"]})
+            freeipa.add_group("almalinux-gold")
+            freeipa.failures[("group_add_member", "alice")] = "Insufficient access"
+            response = self.client.post(reverse("api-organization-claim", args=[token]))
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.json(),
+            {"ok": False, "error": "Failed to update FreeIPA group membership for the representative."},
+        )
+        organization.refresh_from_db()
+        invitation.refresh_from_db()
+        self.assertEqual((organization.representative, organization.status), ("", Organization.Status.unclaimed))
+        self.assertIsNone(invitation.accepted_at)
 
     @override_settings(COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN="code-of-conduct")
     def test_claim_api_refuses_without_signed_coc(self) -> None:

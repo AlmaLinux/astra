@@ -27,7 +27,9 @@ def _png_upload() -> SimpleUploadedFile:
     return SimpleUploadedFile("logo.png", png.getvalue(), content_type="image/png")
 
 
-def _freeipa_user(username: str, **_kwargs: object) -> FreeIPAUser:
+def _freeipa_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
+    if username == "gone":
+        return None
     user_data: dict[str, list[str]] = {"uid": [username], "memberof_group": [], "c": ["US"]}
     if username in _USER_DISPLAY_NAMES:
         user_data["displayname"] = [_USER_DISPLAY_NAMES[username]]
@@ -142,6 +144,21 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
         self.assertEqual((first.status_code, deleted.status_code, second.status_code), (200, 200, 429))
         self.assertFalse(Organization.objects.filter(name="Org 2").exists())
 
+        # The same budget covers deleting and logo uploads, but not an edit without a logo.
+        kept = Organization.objects.create(
+            name="Kept Org", representative="alice", country_code="US", website="https://example.com/",
+        )
+        refused_delete = self.client.post(reverse("api-organization-delete", args=[kept.pk]))
+        refused_logo = self._edit(kept, {**_valid_payload(name="Kept Org"), "logo": _png_upload()})
+        plain_edit = self._edit(kept, _valid_payload(name="Kept Org Renamed"))
+
+        self.assertEqual(
+            (refused_delete.status_code, refused_logo.status_code, plain_edit.status_code), (429, 429, 200),
+        )
+        kept.refresh_from_db()
+        self.assertEqual(kept.name, "Kept Org Renamed")
+        self.assertFalse(kept.logo)
+
     def test_a_storage_error_while_saving_the_logo_leaves_no_organization(self) -> None:
         login_as_freeipa(self.client, "alice")
         self.client.raise_request_exception = False
@@ -182,6 +199,30 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
             response.json()["errors"]["representative"],
             ["That user is already the representative of another organization."],
         )
+
+    def test_create_that_loses_the_race_for_a_representative_is_a_form_error(self) -> None:
+        grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
+        original_save = OrganizationEditForm.save
+        cases = {
+            "creator": ("alice", "", "__all__", "You already represent an organization and cannot create another."),
+            "picked by the committee": (
+                "reviewer", "carol", "representative", "That user is already the representative of another organization.",
+            ),
+        }
+        for label, (username, picked, field, message) in cases.items():
+            representative = picked or username
+
+            def save_after_competing_create(form: OrganizationEditForm, *args: object, **kwargs: object) -> Organization:
+                Organization.objects.create(name=f"Competing {representative}", representative=representative)
+                return original_save(form, *args, **kwargs)
+
+            with self.subTest(label), patch.object(OrganizationEditForm, "save", save_after_competing_create):
+                login_as_freeipa(self.client, username)
+                response = self._create(_valid_payload(name="Late Org") | {"representative": picked})
+
+                self.assertEqual(response.status_code, 400)
+                self.assertTrue(response.json()["errors"][field][0].startswith(message), response.json())
+                self.assertFalse(Organization.objects.filter(name="Late Org").exists())
 
     def test_create_validation_errors_come_back_by_field(self) -> None:
         login_as_freeipa(self.client, "alice")
@@ -378,6 +419,53 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(default_storage.exists(logo_name))
+
+    def test_a_logo_that_cannot_be_deleted_does_not_fail_the_organization_deletion(self) -> None:
+        login_as_freeipa(self.client, "bob")
+        self.assertEqual(self._edit(self.organization, {**_valid_payload(name="AlmaLinux"), "logo": _png_upload()}).status_code, 200)
+
+        with patch(
+            "django.core.files.storage.memory.InMemoryStorage.delete", side_effect=OSError("bucket down"),
+        ) as delete:
+            response = self.client.post(reverse("api-organization-delete", args=[self.organization.pk]))
+
+        delete.assert_called_once()
+        self.assertEqual(response.json(), {"ok": True})
+        self.assertFalse(Organization.objects.filter(pk=self.organization.pk).exists())
+
+    def test_a_representative_freeipa_no_longer_has_still_shows(self) -> None:
+        Organization.objects.filter(pk=self.organization.pk).update(representative="gone")
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        grant_permission("reviewer", ASTRA_VIEW_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+
+        detail = self.client.get(reverse("api-organization-detail-page", args=[self.organization.pk]))
+        form = self.client.get(reverse("api-organization-edit-detail", args=[self.organization.pk]))
+
+        self.assertEqual(detail.json()["organization"]["representative"], {"username": "gone", "full_name": "gone"})
+        self.assertEqual(self._field(form.json(), "representative")["value"], "gone")
+        self.assertEqual(form.json()["representative_full_name"], "")
+
+    def test_edit_that_loses_the_race_for_a_representative_is_a_form_error(self) -> None:
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+        original_save = Organization.save
+
+        def save_after_competing_create(organization: Organization, *args: object, **kwargs: object) -> None:
+            if organization.pk == self.organization.pk:
+                Organization.objects.create(name="Competing Org", representative="carol")
+            original_save(organization, *args, **kwargs)
+
+        with patch.object(Organization, "save", save_after_competing_create):
+            response = self._edit(self.organization, {**_valid_payload(name="AlmaLinux"), "representative": "carol"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json()["errors"]["representative"],
+            ["That user is already the representative of another organization."],
+        )
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.representative, "bob")
 
     def test_committee_edit_that_left_the_representative_alone_keeps_a_concurrent_change(self) -> None:
         # The page was rendered with bob; the invitee claimed the organization before the save.
@@ -696,6 +784,17 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
             response.json()["errors"]["representative"],
             ["That user is already the representative of another organization."],
         )
+        self.organization.refresh_from_db()
+        self.assertEqual(self.organization.representative, "bob")
+
+    def test_representative_must_be_an_existing_user(self) -> None:
+        grant_permission("reviewer", ASTRA_CHANGE_MEMBERSHIP)
+        login_as_freeipa(self.client, "reviewer")
+
+        response = self._edit(self.organization, {**_valid_payload(name="AlmaLinux"), "representative": "gone"})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["errors"]["representative"], ["Unknown user: gone"])
         self.organization.refresh_from_db()
         self.assertEqual(self.organization.representative, "bob")
 
