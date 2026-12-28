@@ -91,8 +91,6 @@ def _read_ranking(ballot: Mapping[str, object], candidate_ids: frozenset[int]) -
 
 def _format_list(items: Iterable[str], joiner: str = "and") -> str:
     items_list = list(items)
-    if not items_list:
-        return "none"
     if len(items_list) == 1:
         return items_list[0]
     if len(items_list) == 2:
