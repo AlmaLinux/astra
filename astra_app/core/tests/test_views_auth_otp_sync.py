@@ -122,5 +122,5 @@ class OTPSyncViewTests(TestCase):
         self.assertEqual(log_extra["http_method"], "POST")
         self.assertIn("ip_hash", log_extra)
         self.assertIn("subject_hash", log_extra)
-        self.assertNotIn("203.0.113.42", str(log_extra))
+        self.assertNotIn("198.51.100.42", str(log_extra))
         self.assertNotIn("alice", str(log_extra).lower())

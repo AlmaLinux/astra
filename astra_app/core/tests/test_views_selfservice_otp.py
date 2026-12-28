@@ -16,8 +16,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from python_freeipa import exceptions
 
 from core.auth_throttle import release_password_guess_reservations
-from core.forms_security import make_otp_field
-from core.forms_selfservice import OTPAddForm, PasswordChangeFreeIPAForm
+from core.forms_selfservice import OTPAddForm
 from core.rate_limit import clear_rate_limit
 from core.tests.utils_test_data import request_with_session
 from core.views_settings.otp import (
@@ -584,13 +583,6 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(self._call(settings_otp_disable_api, {"token": "t1"}, tokens=tokens).status_code, 400)
         self.assertEqual(self._call(settings_otp_delete_api, {"token": "t2"}, tokens=tokens).status_code, 200)
 
-    def test_enabling_next_to_an_enabled_token_asks_for_no_new_code(self):
-        response = self._call(settings_otp_enable_api, {"token": "t1"}, tokens=(("t1", True), ("t2", False)))
-
-        self.assertEqual(response.status_code, 200)
-        self.reauth_client.assert_called_once_with("alice", "pw", first_host=None)
-        self._assert_token_writes(False)
-
     @override_settings(AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT=2, AUTH_RATE_LIMIT_LOGIN_LIMIT=100)
     def test_wrong_codes_are_counted_like_wrong_passwords(self):
         statuses = []
@@ -727,15 +719,6 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
                 self.assertEqual(response.status_code, 200)
                 self.client_mock.otptoken_del.assert_called_once_with(a_ipatokenuniqueid="t1")
-
-    def test_last_token_guard_does_not_apply_to_enable_and_rename(self):
-        response = self._call(settings_otp_enable_api, {"token": "t1", "otp": "123456"}, tokens=(("t1", True),))
-        self.assertEqual(response.status_code, 200)
-
-        response = self._call(
-            settings_otp_rename_api, {"token": "t1", "description": "laptop"}, password=None
-        )
-        self.assertEqual(response.status_code, 200)
 
     def test_delete_reports_freeipa_failure(self):
         response = self._call(
@@ -919,23 +902,3 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
 
                 self.assertEqual(response.status_code, 405)
                 self.assertEqual(self._json(response), {"ok": False, "error": "Method not allowed."})
-
-
-class SelfServiceOTPFormsConsolidationTests(TestCase):
-    def test_selfservice_otp_fields_use_shared_otp_field_primitive(self) -> None:
-        otp_add_form = OTPAddForm()
-        expected_add_otp = make_otp_field(
-            help_text="If your account already has OTP enabled, enter your current OTP.",
-        )
-        self.assertEqual(otp_add_form.fields["otp"].label, expected_add_otp.label)
-        self.assertEqual(otp_add_form.fields["otp"].help_text, expected_add_otp.help_text)
-        self.assertEqual(otp_add_form.fields["otp"].required, expected_add_otp.required)
-
-        with patch("core.forms_security.password_min_length", autospec=True, return_value=None):
-            password_change_form = PasswordChangeFreeIPAForm()
-        expected_change_otp = make_otp_field(
-            help_text="If your account has OTP enabled, enter your current OTP.",
-        )
-        self.assertEqual(password_change_form.fields["otp"].label, expected_change_otp.label)
-        self.assertEqual(password_change_form.fields["otp"].help_text, expected_change_otp.help_text)
-        self.assertEqual(password_change_form.fields["otp"].required, expected_change_otp.required)

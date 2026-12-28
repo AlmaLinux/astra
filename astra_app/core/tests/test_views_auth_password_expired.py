@@ -145,7 +145,7 @@ class PasswordExpiredViewTests(TestCase):
         self.assertEqual(log_extra["http_method"], "POST")
         self.assertIn("ip_hash", log_extra)
         self.assertIn("subject_hash", log_extra)
-        self.assertNotIn("203.0.113.41", str(log_extra))
+        self.assertNotIn("198.51.100.41", str(log_extra))
         self.assertNotIn("alice", str(log_extra).lower())
 
     def test_unexpected_error_logs_structured_extra(self) -> None:
