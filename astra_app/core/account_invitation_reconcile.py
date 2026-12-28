@@ -69,20 +69,6 @@ def persist_non_org_invitation_acceptance(
     normalized_accepted_username = str(accepted_username or "").strip().lower()
     normalized_actor_username = str(actor_username or "").strip().lower()
 
-    if invitation.pk is None:
-        accepted_transition = invitation.organization_id is None and invitation.accepted_at is None
-        invitation.freeipa_matched_usernames = normalized_matches
-        invitation.freeipa_last_checked_at = now
-        update_fields = ["freeipa_matched_usernames", "freeipa_last_checked_at"]
-        if invitation.organization_id is None:
-            invitation.accepted_at = invitation.accepted_at or now
-            update_fields.insert(0, "accepted_at")
-            if normalized_accepted_username and not invitation.accepted_username:
-                invitation.accepted_username = normalized_accepted_username
-                update_fields.insert(1, "accepted_username")
-        invitation.save(update_fields=update_fields)
-        return accepted_transition
-
     with transaction.atomic():
         locked_invitation = AccountInvitation.objects.select_for_update().get(pk=invitation.pk)
         accepted_transition = False
