@@ -1659,6 +1659,28 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json().get("error"), "Invalid credential.")
 
+    def test_vote_submit_rejects_an_active_member_who_was_issued_no_credential(self) -> None:
+        login_as_freeipa(self.client, "latecomer")
+        Membership.objects.create(
+            target_username="latecomer",
+            membership_type=MembershipType.objects.get(code="voter"),
+            expires_at=FAR_FUTURE,
+        )
+
+        with patch_freeipa_users(FreeIPAUser("latecomer", {"uid": ["latecomer"], "memberof_group": []})):
+            response = self.client.post(
+                reverse("api-election-vote-submit", args=[self.election.id]),
+                data={
+                    "credential_public_id": self.cred.public_id,
+                    "ranking": [self.c1.id],
+                },
+                content_type="application/json",
+            )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json().get("error"), "Not eligible to vote in this election.")
+        self.assertFalse(Ballot.objects.filter(election=self.election).exists())
+
     def test_vote_submit_rejects_voter_with_revoked_membership(self) -> None:
         login_as_freeipa(self.client, "voter1")
         Membership.objects.filter(target_username="voter1").delete()

@@ -2,6 +2,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
+from django.http import HttpResponse
 from django.test import TestCase
 from django.urls import reverse
 
@@ -107,3 +108,54 @@ class GroupDetailPromoteMemberToSponsorTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.json()["ok"])
         group.remove_sponsor.assert_called_once_with("sponsor2")
+
+    def _post_team_lead_action(self, payload: dict[str, str], *, client: MagicMock) -> HttpResponse:
+        """Run a group action as Team Lead sponsor1, with `client` in place of the FreeIPA connection."""
+        login_as_freeipa(self.client, "sponsor1")
+        group = FreeIPAGroup(
+            "testgroup",
+            {
+                "cn": ["testgroup"],
+                "member_user": ["member1"],
+                "membermanager_user": ["sponsor1", "sponsor2"],
+                "objectclass": ["fasgroup"],
+            },
+        )
+        with (
+            patch_freeipa_users(make_freeipa_user("sponsor1")),
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=group),
+            patch("core.freeipa.group.FreeIPAGroup.get_client", return_value=client),
+        ):
+            return self.client.post(
+                reverse("api-group-action", args=["testgroup"]),
+                data=json.dumps(payload),
+                content_type="application/json",
+            )
+
+    def test_team_lead_changes_are_sent_to_freeipa(self) -> None:
+        for payload, command, username in (
+            ({"action": "promote_member", "username": "member1"}, "group_add_member_manager", "member1"),
+            ({"action": "demote_sponsor", "username": "sponsor2"}, "group_remove_member_manager", "sponsor2"),
+            ({"action": "stop_sponsoring"}, "group_remove_member_manager", "sponsor1"),
+        ):
+            with self.subTest(action=payload["action"]):
+                client = MagicMock()
+                # FreeIPA lists every kind of member under "failed", empty when all went well.
+                client._request.return_value = {"completed": 1, "failed": {"membermanager": {"user": [], "group": []}}}
+
+                response = self._post_team_lead_action(payload, client=client)
+
+                self.assertEqual(response.status_code, 200, response.content)
+                client._request.assert_called_once_with(command, ["testgroup"], {"user": [username]})
+
+    def test_a_team_lead_change_freeipa_refuses_is_reported_as_failed(self) -> None:
+        client = MagicMock()
+        client._request.return_value = {
+            "completed": 0,
+            "failed": {"membermanager": {"user": [["member1", "no such entry"]], "group": []}},
+        }
+
+        response = self._post_team_lead_action({"action": "promote_member", "username": "member1"}, client=client)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("no such entry", response.json()["error"])
