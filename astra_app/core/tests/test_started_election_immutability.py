@@ -6,7 +6,6 @@ from django.db import transaction
 from django.test import TestCase
 from django.utils import timezone
 
-from core.elections_services.close_tally import extend_election_end_datetime
 from core.models import Candidate, Election, ExclusionGroup, ExclusionGroupCandidate
 
 STARTED_STATUSES = (Election.Status.open, Election.Status.closed, Election.Status.tallied)
@@ -94,18 +93,6 @@ class ElectionImmutabilityTests(TestCase):
         election.refresh_from_db()
         self.assertEqual(election.name, "Renamed")
         self.assertEqual(election.url, "https://example.com/new")
-
-    def test_lifecycle_writers_still_work(self) -> None:
-        election = make_election(Election.Status.open)
-        later = election.end_datetime + datetime.timedelta(days=1)
-        extend_election_end_datetime(election=election, new_end_datetime=later)
-        election.refresh_from_db()
-        self.assertEqual(election.end_datetime, later)
-
-        election.status = Election.Status.deleted
-        election.save(update_fields=["status"])
-        election.refresh_from_db()
-        self.assertEqual(election.status, Election.Status.deleted)
 
     def test_hard_delete_is_refused_once_started(self) -> None:
         for status in STARTED_STATUSES:

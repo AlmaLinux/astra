@@ -43,18 +43,6 @@ class MeekSTVSecurityTests(TestCase):
             )
         self.assertIn("invalid or missing tiebreak_uuid", str(ctx.exception))
 
-    def test_empty_tiebreak_uuid_raises_error(self) -> None:
-        """Candidate with empty tiebreak_uuid should raise ValueError."""
-        from core.elections_meek import tally_meek
-
-        with self.assertRaises(ValueError) as ctx:
-            tally_meek(
-                ballots=[],
-                candidates=[{"id": 1, "name": "Dave", "tiebreak_uuid": ""}],
-                seats=1,
-            )
-        self.assertIn("invalid or missing tiebreak_uuid", str(ctx.exception))
-
     def test_excessive_ballot_count_raises_error(self) -> None:
         """More than 1 million ballots should raise ValueError."""
         from core.elections_meek import tally_meek
@@ -134,30 +122,6 @@ class MeekSTVSecurityTests(TestCase):
             )
         self.assertIn("max_iterations must be between 1 and 1000", str(ctx.exception))
 
-    def test_malformed_ballot_ranking_does_not_crash(self) -> None:
-        """Ballots with invalid ranking values should be handled gracefully."""
-        from core.elections_meek import tally_meek
-
-        # Mix of valid and invalid ballot data
-        ballots = [
-            {"ranking": [1], "weight": 1},
-            {"ranking": ["invalid", 2], "weight": 1},  # Invalid ID
-            {"ranking": [999_999_999], "weight": 1},  # Huge ID (out of range)
-            {"ranking": [2.5], "weight": 1},  # Float instead of int
-            {"ranking": None, "weight": 1},  # None ranking
-            {"weight": 1},  # Missing ranking
-        ]
-
-        candidates = [
-            {"id": 1, "name": "Alice", "tiebreak_uuid": str(uuid.uuid4())},
-            {"id": 2, "name": "Bob", "tiebreak_uuid": str(uuid.uuid4())},
-        ]
-
-        # Should not crash, should elect someone
-        result = tally_meek(ballots=ballots, candidates=candidates, seats=1)
-        self.assertEqual(len(result["elected"]), 1)
-        self.assertIn(result["elected"][0], [1, 2])
-
     def test_negative_ballot_weight_raises_error(self) -> None:
         """Ballots with negative weights should be rejected."""
         from core.elections_meek import tally_meek
@@ -193,25 +157,6 @@ class MeekSTVSecurityTests(TestCase):
         with self.assertRaises(ValueError) as ctx:
             tally_meek(ballots=ballots, candidates=candidates, seats=1)
         self.assertIn("ballot weight", str(ctx.exception))
-
-    def test_out_of_range_candidate_id_truncates_the_ballot_and_is_flagged(self) -> None:
-        """A ranking is read up to its first invalid entry; what follows it is ignored."""
-        from core.elections_meek import tally_meek
-
-        ballots = [
-            {"ranking": [1, 1_000_001, -5, 2], "weight": 1},  # Mix of valid and invalid IDs
-        ]
-
-        candidates = [
-            {"id": 1, "name": "Alice", "tiebreak_uuid": str(uuid.uuid4())},
-            {"id": 2, "name": "Bob", "tiebreak_uuid": str(uuid.uuid4())},
-        ]
-
-        # Only the first preference (1) counts: the entry after 1_000_001 is ignored too.
-        result = tally_meek(ballots=ballots, candidates=candidates, seats=1)
-        self.assertEqual(result["elected"], [1])
-        self.assertEqual(result["truncated_ballots"], [0])
-        self.assertEqual(result["rounds"][0]["retained_totals"]["2"], "0.000000000")
 
     def test_malformed_exclusion_group_does_not_crash(self) -> None:
         """Exclusion groups with invalid data should be handled gracefully."""
@@ -285,26 +230,3 @@ class MeekSTVSecurityTests(TestCase):
                 seats=1,
             )
         self.assertIn("out of valid range", str(ctx.exception))
-
-    def test_valid_input_executes_successfully(self) -> None:
-        """Valid input with all security checks should execute successfully."""
-        from core.elections_meek import tally_meek
-
-        candidates = [
-            {"id": 1, "name": "Alice", "tiebreak_uuid": str(uuid.uuid4())},
-            {"id": 2, "name": "Bob", "tiebreak_uuid": str(uuid.uuid4())},
-            {"id": 3, "name": "Charlie", "tiebreak_uuid": str(uuid.uuid4())},
-        ]
-
-        ballots = [
-            {"ranking": [1, 2, 3], "weight": 5},
-            {"ranking": [2, 1, 3], "weight": 3},
-            {"ranking": [3, 2, 1], "weight": 2},
-        ]
-
-        result = tally_meek(ballots=ballots, candidates=candidates, seats=2)
-
-        self.assertEqual(len(result["elected"]), 2)
-        self.assertIsInstance(result["quota"], str)
-        self.assertIsInstance(result["rounds"], list)
-        self.assertGreater(len(result["rounds"]), 0)

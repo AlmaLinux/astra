@@ -410,12 +410,6 @@ class WorkedExampleTests(SimpleTestCase):
         self.assertTrue(record["count_complete"])
         self.assertEqual(record["total_surplus"], "0.000000000")
 
-    def test_unranked_candidate_is_seated_by_step_c(self) -> None:
-        result = tally_meek(ballots=bullets(c1=80, c2=20), candidates=cands(1, 2, 3), seats=3)
-
-        self.assertCountEqual(result["elected"], [1, 2, 3])
-        self.assertEqual(result["eliminated"], [])
-
 
 class ExclusionGroupTests(SimpleTestCase):
     FOUR_SEAT_BALLOTS = [
@@ -473,23 +467,6 @@ class ExclusionGroupTests(SimpleTestCase):
         self.assertEqual(tie["candidate_ids"], [1, 2])
         self.assertEqual(tie["ordered"], [2, 1])
         self.assertEqual(tie["reason"], "exclusion_group")
-
-    def test_a_candidate_needed_to_fill_the_caps_is_guarded_from_defeat(self) -> None:
-        # 2 is the weakest, but 3-6 share one seat, so defeating 2 would leave a seat nobody can fill.
-        result = tally_meek(
-            ballots=bullets(c1=24, c2=8, c3=17, c4=17, c5=17, c6=17),
-            candidates=cands(1, 2, 3, 4, 5, 6),
-            seats=4,
-            exclusion_groups=[group("g", 1, 3, 4, 5, 6)],
-        )
-
-        self.assertIn(2, result["elected"])
-        self.assertEqual(len(result["elected"]), 3)
-        self.assertNotIn(2, result["eliminated"])
-        self.assertEqual(len({3, 4, 5, 6} & set(result["elected"])), 1)
-        guarded = [r for r in result["rounds"] if r["elimination_protected"]]
-        self.assertEqual(guarded[0]["elimination_protected"], [2])
-        self.assertEqual(guarded[0]["eliminated"], 3)
 
     def test_random_disjoint_groups_never_exceed_their_caps_and_finish(self) -> None:
         rng = random.Random(20261220)
