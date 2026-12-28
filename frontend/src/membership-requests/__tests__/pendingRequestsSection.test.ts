@@ -152,6 +152,14 @@ describe("PendingRequestsSection", () => {
     expect(header.text()).toMatch(/Former Org\s*\(deleted\)/);
   });
 
+  it("keeps a deleted requester unlinked and says they are deleted", () => {
+    const wrapper = mountPending([{ ...row, requested_by: { show: true, username: "bob", full_name: "bob", deleted: true } }]);
+    const header = card(wrapper).get(".card-header");
+
+    expect(header.find('a[href="/user/bob/"]').exists()).toBe(false);
+    expect(header.text()).toMatch(/Requested by:\s*bob\s*\(deleted\)/);
+  });
+
   it("labels a requester whose full name is the username once", () => {
     // The backend falls back to full_name = username for users without a display name.
     const wrapper = mountPending([{ ...row, requested_by: { show: true, username: "bob", full_name: "bob", deleted: false } }]);

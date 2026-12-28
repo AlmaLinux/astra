@@ -245,8 +245,8 @@ function hasDetails(row: MembershipRequestRow): boolean {
             </div>
             <div v-if="row.requested_by.show" class="small text-muted">
               Requested by:
-              <a :href="userProfileUrl(row.requested_by.username)">{{ userLabel(row.requested_by.username, row.requested_by.full_name) }}</a>
-              <span v-if="row.requested_by.deleted"> (deleted)</span>
+              <template v-if="row.requested_by.deleted">{{ userLabel(row.requested_by.username, row.requested_by.full_name) }} (deleted)</template>
+              <a v-else :href="userProfileUrl(row.requested_by.username)">{{ userLabel(row.requested_by.username, row.requested_by.full_name) }}</a>
             </div>
           </div>
           <MembershipRequestRowActions class="ms-auto" :row="row" :bootstrap="bootstrap" @open-action="emit('open-action', $event)" />
