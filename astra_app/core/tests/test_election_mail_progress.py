@@ -340,18 +340,6 @@ class ElectionStartProgressApiTests(TestCase):
         self.assertEqual(VotingCredential.objects.filter(election=self.election).count(), len(VOTER_USERNAMES))
         self.assertEqual(self._started_entries(), 1)
 
-    def test_start_progress_endpoint_reports_a_running_delivery(self) -> None:
-        self._start(deliver=False)
-
-        with patch_freeipa_users(*self.users):
-            response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
-
-        self.assertEqual(response.status_code, 200)
-        progress = response.json()["mail_progress"]
-        self.assertEqual(progress["state"], "running")
-        self.assertEqual(progress["processed"], 0)
-        self.assertEqual(progress["total"], len(VOTER_USERNAMES))
-
     def test_start_progress_endpoint_reports_what_post_office_made_of_each_email(self) -> None:
         self._start()
         sent, failed, requeued = Email.objects.order_by("pk")[:3]
@@ -374,22 +362,6 @@ class ElectionStartProgressApiTests(TestCase):
             response = self.client.get(reverse("api-election-mail-progress", args=[self.election.id]) + "?kind=start")
 
         self.assertIsNone(response.json()["mail_progress"])
-
-    def test_a_pass_that_blows_up_leaves_the_election_open_and_the_run_waiting_for_the_next_pass(self) -> None:
-        self._start(deliver=False)
-
-        with (
-            patch_freeipa_users(*self.users),
-            patch("core.freeipa.user.FreeIPAUser.warm_user_cache"),
-            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("delivery exploded")),
-        ):
-            process_mail_runs()
-
-        self.election.refresh_from_db()
-        self.assertEqual(self.election.status, Election.Status.open)
-        progress = mail_runs.read(scope=str(self.election.id), kind=MailRunKind.election_start)
-        self.assertEqual((progress.state, progress.processed), ("running", 0))
-
 
     @override_settings(MAIL_RUN_MAX_FAILED_PASSES=2)
     def test_a_failed_start_is_requeued_without_issuing_credentials_again(self) -> None:

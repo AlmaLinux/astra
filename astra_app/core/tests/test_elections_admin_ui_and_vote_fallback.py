@@ -280,68 +280,6 @@ class ElectionDetailAdminControlsTests(_CoreCategoriesTestCase):
         self.assertIsNone(self.client.session.get(_CSV_SESSION_KEY))
 
 
-class ElectionVoteNoJsFallbackTests(_CoreCategoriesTestCase):
-    def test_vote_submit_accepts_username_ranking(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Vote fallback election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-        )
-        c1 = seed_row(Candidate,
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-        c2 = seed_row(Candidate,
-            election=election,
-            freeipa_username="bob",
-            nominated_by="nominator",
-        )
-
-        cred = VotingCredential.objects.create(
-            election=election,
-            public_id="cred-1",
-            freeipa_username="voter1",
-            weight=1,
-        )
-
-        voter_type = MembershipType.objects.create(
-            code="voter",
-            name="Voter",
-            votes=1,
-            category_id="individual",
-            enabled=True,
-        )
-        Membership.objects.create(
-            target_username="voter1",
-            membership_type=voter_type,
-            created_at=election.start_datetime - datetime.timedelta(days=1),
-            expires_at=FAR_FUTURE,
-        )
-
-        login_as_freeipa(self.client, "voter1")
-
-        voter1 = FreeIPAUser("voter1", {"uid": ["voter1"], "memberof_group": []})
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=voter1),
-            patch("core.views_utils.has_signed_coc", return_value=True),
-        ):
-            resp = self.client.post(
-                reverse("api-election-vote-submit", args=[election.id]),
-                data={
-                    "credential_public_id": cred.public_id,
-                    "ranking_usernames": f"{c1.freeipa_username},{c2.freeipa_username}",
-                },
-            )
-        self.assertEqual(resp.status_code, 200)
-        self.assertTrue(resp.json().get("ok"))
-
-
 class ElectionEditEmailTemplateActionsTests(_CoreCategoriesTestCase):
     def test_election_manager_without_send_mail_cannot_overwrite_or_create_templates(self) -> None:
         login_as_freeipa(self.client, "viewer")

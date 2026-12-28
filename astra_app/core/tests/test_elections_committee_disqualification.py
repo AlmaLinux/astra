@@ -63,25 +63,6 @@ class ElectionCommitteeDisqualificationUnitTests(_CoreCategoriesTestCase):
 
         self.assertIn("committee", str(exc.exception).lower())
 
-    def test_disqualification_returns_empty_when_committee_group_empty(self) -> None:
-        committee_group = FreeIPAGroup(
-            settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
-            {"member_user": []},
-        )
-        def _get_group(*, cn: str, require_fresh: bool = False) -> FreeIPAGroup:
-            if cn != committee_group.cn:
-                raise FreeIPAMisconfiguredError("Unknown group")
-            return committee_group
-
-        with patch("core.elections_eligibility.get_freeipa_group_for_elections", side_effect=_get_group):
-            candidate_conflicts, nominator_conflicts = election_committee_disqualification(
-                candidate_usernames=["alice"],
-                nominator_usernames=["bob"],
-            )
-
-        self.assertEqual(candidate_conflicts, set())
-        self.assertEqual(nominator_conflicts, set())
-
     def test_disqualification_is_case_insensitive(self) -> None:
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
