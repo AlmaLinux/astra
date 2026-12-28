@@ -4,7 +4,7 @@ import datetime
 from typing import override
 from unittest.mock import patch
 
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 from django.utils import timezone
 
@@ -77,6 +77,83 @@ class MembershipMirrorValidationCommandTests(TestCase):
         # One row always gets done, so a budget of zero still makes progress.
         self.assertEqual(run_validation.call_count, 1)
         self.assertEqual(MirrorMembershipValidation.objects.filter(status="pending").count(), 1)
+
+    def test_refused_invocations_validate_nothing(self) -> None:
+        ensure_membership_type("individual")
+        other = MembershipRequest.objects.create(requested_username="carol", membership_type_id="individual")
+
+        for options, error in (
+            ({"dry_run": True, "fix": True}, "--fix cannot be used with --dry-run"),
+            ({"request_id": other.pk + 1000}, "does not exist"),
+            ({"request_id": other.pk}, "is not a mirror membership request"),
+        ):
+            with self.subTest(options=options), self.assertRaisesMessage(CommandError, error):
+                call_command("membership_mirror_validation", **options)
+
+        self.assertFalse(MirrorMembershipValidation.objects.exists())
+
+    def test_a_closed_request_loses_its_row_only_outside_a_dry_run(self) -> None:
+        closed = self._create_mirror_request(username="alice", status=MembershipRequest.Status.rejected)
+        MirrorMembershipValidation.objects.create(
+            membership_request=closed,
+            status=MirrorMembershipValidation.Status.pending,
+            answer_fingerprint="x",
+            next_run_at=timezone.now() - datetime.timedelta(hours=1),
+        )
+        missing = self._create_mirror_request(username="bob")
+
+        with patch(
+            "core.management.commands.membership_mirror_validation.run_validation", autospec=True
+        ) as run_validation:
+            with self.assertLogs("core.management.commands.membership_mirror_validation", level="INFO") as logs:
+                call_command("membership_mirror_validation", "--dry-run")
+                call_command("membership_mirror_validation", "--dry-run", request_id=closed.pk)
+
+            self.assertEqual(MirrorMembershipValidation.objects.count(), 1)
+            output = "\n".join(logs.output)
+            self.assertIn(f"would delete closed-request validation for request {closed.pk}", output)
+            self.assertIn(f"would delete closed-request validation for request ID {closed.pk}", output)
+            self.assertIn(f"missing mirror validation row for request {missing.pk}", output)
+
+            call_command("membership_mirror_validation", request_id=closed.pk)
+            self.assertFalse(MirrorMembershipValidation.objects.exists())
+
+            # Nothing left to delete is not an error, dry run or not.
+            call_command("membership_mirror_validation", request_id=closed.pk)
+            call_command("membership_mirror_validation", "--dry-run", request_id=closed.pk)
+
+        run_validation.assert_not_called()
+
+    def test_a_row_left_behind_by_a_killed_run_is_taken_over_once_its_claim_lapses(self) -> None:
+        validation = MirrorMembershipValidation.objects.create(
+            membership_request=self._create_mirror_request(username="alice"),
+            status=MirrorMembershipValidation.Status.pending,
+            answer_fingerprint="x",
+            next_run_at=timezone.now(),
+        )
+
+        with patch(
+            "core.management.commands.membership_mirror_validation.run_validation",
+            autospec=True,
+            side_effect=[KeyboardInterrupt, self._fake_validation_outcome()],
+        ) as run_validation:
+            with self.assertRaises(KeyboardInterrupt):
+                call_command("membership_mirror_validation")
+
+            # Another run may still be working on the row while the claim lasts.
+            call_command("membership_mirror_validation", "--force")
+            self.assertEqual(run_validation.call_count, 1)
+
+            MirrorMembershipValidation.objects.update(claim_expires_at=timezone.now())
+            call_command("membership_mirror_validation")
+            call_command("membership_mirror_validation")
+
+        self.assertEqual(run_validation.call_count, 2)
+        validation.refresh_from_db()
+        self.assertEqual(
+            (validation.status, validation.attempt_count), (MirrorMembershipValidation.Status.completed, 1)
+        )
+        self.assertEqual(validation.membership_request.notes.count(), 1)
 
     def test_dry_run_reports_open_mirror_requests_missing_validation_row(self) -> None:
         membership_request = self._create_mirror_request(username="alice")

@@ -148,13 +148,325 @@ class MirrorMembershipValidationTests(TestCase):
             responses=responses or self._mirror_responses(),
         )
 
-    def test_parse_mirror_timestamp_accepts_12_hour_utc_format(self) -> None:
-        parsed = _parse_mirror_timestamp_value(b"Sun May 17 08:00:07 AM UTC 2026\n")
+    def test_parse_mirror_timestamp_reads_what_mirrors_publish_and_nothing_else(self) -> None:
+        expected = datetime.datetime(2026, 5, 17, 8, 0, 7, tzinfo=datetime.UTC)
+        for raw, parsed in (
+            (b"Sun May 17 08:00:07 AM UTC 2026\n", expected),
+            (b"2026-05-17T08:00:07Z", expected),
+            (b"2026-05-17 08:00:07", expected),
+            (b"2026-05-17T10:00:07+02:00", expected),
+            (str(int(expected.timestamp())).encode(), expected),
+            (b" \n", None),
+            (b"9" * 30, None),
+            (b"<html>not a timestamp</html>", None),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(_parse_mirror_timestamp_value(raw), parsed)
 
-        self.assertEqual(
-            parsed,
-            datetime.datetime(2026, 5, 17, 8, 0, 7, tzinfo=datetime.UTC),
+    def _validate_over_the_network(
+        self,
+        *,
+        answers: dict[str, object] | None = None,
+        dns: list[object] | None = None,
+        domain: str = "https://mirror.example.org",
+        pull_request: str = "https://github.com/AlmaLinux/mirrors/pull/123",
+    ) -> dict[str, dict[str, object]]:
+        """Run the real checks against a healthy mirror, with *answers* replacing what a URL answers.
+
+        Only name resolution and the two transports are stand-ins. *dns* gives the outcomes of the
+        successive lookups; once used up, every name resolves to a public address.
+        """
+        network: dict[str, object] = {
+            "https://mirror.example.org/": _FakeResponse(status_code=200),
+            "https://mirror.example.org/TIME": _FakeResponse(
+                status_code=200, body=self._alma_timestamp_text(age=datetime.timedelta(hours=1))
+            ),
+            self._mirror_network_lookup_url("mirror.example.org"): _FakeResponse(status_code=200),
+            "https://github.com/AlmaLinux/mirrors/pull/123": _FakeResponse(status_code=200),
+            "https://github.com/AlmaLinux/mirrors/pull/123.diff": _FakeResponse(
+                status_code=200, body=b"+++ b/mirrors.d/mirror.example.org.yml\n"
+            ),
+        } | (answers or {})
+        lookups = list(dns or [])
+
+        def answer(url: str) -> _FakeResponse:
+            response = network.get(url, _FakeResponse(status_code=404))
+            if isinstance(response, Exception):
+                raise response
+            return response  # type: ignore[return-value]
+
+        def getaddrinfo(host: str, port: int, **_kwargs: object) -> list[object]:
+            outcome = lookups.pop(0) if lookups else "93.184.216.34"
+            if isinstance(outcome, Exception):
+                raise outcome
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (outcome, port))]
+
+        def pinned(method: str, url: str, **_kwargs: object) -> _FakeResponse:
+            # The bare domain is fetched without a trailing slash.
+            return answer(url if urlsplit(url).path else f"{url}/")
+
+        membership_request = self._create_user_request(
+            responses=self._mirror_responses(domain=domain, pull_request=pull_request)
         )
+        with (
+            patch("core.public_address.socket.getaddrinfo", side_effect=getaddrinfo),
+            patch("core.mirror_membership_validation.pinned_request", side_effect=pinned),
+            patch("core.mirror_membership_validation.requests.get", side_effect=lambda url, **_kw: answer(url)),
+        ):
+            result = run_validation(membership_request=membership_request).result
+        membership_request.delete()
+        return result  # type: ignore[return-value]
+
+    def test_each_kind_of_bad_answer_from_a_mirror_or_github_is_told_apart(self) -> None:
+        network_url = self._mirror_network_lookup_url("mirror.example.org")
+        time_url = "https://mirror.example.org/TIME"
+        pull_url = "https://github.com/AlmaLinux/mirrors/pull/123"
+        diff_url = f"{pull_url}.diff"
+        timeout = requests.exceptions.ReadTimeout("slow")
+        public = "93.184.216.34"
+        dns_failure = socket.gaierror("no such host")
+        cases: tuple[tuple[str, dict[str, object], str, str, str | None], ...] = (
+            # label, what differs, check, status, detail
+            ("unresolvable", {"dns": [dns_failure]}, "domain", "inaccessible", "dns_lookup_failed"),
+            (
+                "a name the resolver cannot encode",
+                {"dns": [UnicodeError("label too long")]},
+                "domain",
+                "malformed",
+                "invalid_hostname",
+            ),
+            ("resolves to nothing", {"dns": [socket.gaierror()]}, "timestamp", "not_checked", "domain status was inaccessible"),
+            ("no domain given", {"domain": ""}, "domain", "malformed", "invalid_http_url"),
+            ("no pull request given", {"pull_request": ""}, "github", "invalid_malformed", "invalid_github_url"),
+            (
+                "resolution lost after the first fetch",
+                {"dns": [public, dns_failure]},
+                "timestamp",
+                "retryable_failure",
+                "dns_lookup_failed",
+            ),
+            ("TIME times out", {"answers": {time_url: timeout}}, "timestamp", "retryable_failure", "timeout"),
+            (
+                "TIME is unavailable",
+                {"answers": {time_url: _FakeResponse(status_code=503)}},
+                "timestamp",
+                "retryable_failure",
+                "timestamp_http_503",
+            ),
+            (
+                "pull request is gone",
+                {"answers": {pull_url: _FakeResponse(status_code=404)}},
+                "github",
+                "invalid_not_found",
+                None,
+            ),
+            (
+                "GitHub is failing",
+                {"answers": {pull_url: _FakeResponse(status_code=503)}},
+                "github",
+                "retryable_upstream_failure",
+                None,
+            ),
+            # Redirects of the reference itself are not followed.
+            (
+                "pull request redirects",
+                {"answers": {pull_url: _FakeResponse(status_code=302)}},
+                "github",
+                "invalid_malformed",
+                None,
+            ),
+            (
+                "diff is unavailable",
+                {"answers": {diff_url: _FakeResponse(status_code=503)}},
+                "github",
+                "retryable_upstream_failure",
+                "github_diff_http_503",
+            ),
+            (
+                "diff redirects forever",
+                {"answers": {diff_url: requests.exceptions.TooManyRedirects("loop")}},
+                "github",
+                "retryable_upstream_failure",
+                "redirect_blocked",
+            ),
+            (
+                "mirror list times out",
+                {"answers": {network_url: timeout}},
+                "almalinux_mirror_network",
+                "retryable_upstream_failure",
+                "timeout",
+            ),
+            (
+                "mirror list is failing",
+                {"answers": {network_url: _FakeResponse(status_code=503)}},
+                "almalinux_mirror_network",
+                "retryable_upstream_failure",
+                None,
+            ),
+            (
+                "mirror list answers oddly",
+                {"answers": {network_url: _FakeResponse(status_code=418)}},
+                "almalinux_mirror_network",
+                "retryable_upstream_failure",
+                "github_http_418",
+            ),
+            (
+                "not a GitHub URL",
+                {"pull_request": "https://gitlab.com/AlmaLinux/mirrors/pull/1"},
+                "github",
+                "invalid_malformed",
+                "invalid_github_url",
+            ),
+            (
+                "no reference in the path",
+                {"pull_request": "https://github.com/AlmaLinux/mirrors"},
+                "github",
+                "invalid_malformed",
+                "invalid_github_path",
+            ),
+            (
+                "an issue",
+                {"pull_request": "https://github.com/AlmaLinux/mirrors/issues/5"},
+                "github",
+                "invalid_malformed",
+                "invalid_github_reference",
+            ),
+            (
+                "another repository",
+                {"pull_request": "https://github.com/someone/mirrors/pull/1"},
+                "github",
+                "invalid_wrong_repo",
+                "wrong_github_repo",
+            ),
+        )
+        for label, differs, check, status, detail in cases:
+            with self.subTest(label):
+                result = self._validate_over_the_network(**differs)  # type: ignore[arg-type]
+
+                self.assertEqual((result[check]["status"], result[check].get("detail")), (status, detail))
+
+    def test_a_commit_url_and_a_public_ipv6_mirror_are_accepted(self) -> None:
+        commit_url = "https://github.com/AlmaLinux/mirrors/commit/abc123"
+        result = self._validate_over_the_network(
+            pull_request=commit_url,
+            answers={
+                commit_url: _FakeResponse(status_code=200),
+                f"{commit_url}.diff": _FakeResponse(
+                    status_code=200, body=b"+++ b/mirrors.d/mirror.example.org.yml\n"
+                ),
+            },
+        )
+        self.assertEqual((result["github"]["status"], result["github"]["expected_file_status"]), ("commit", "matched"))
+
+        result = self._validate_over_the_network(
+            domain="https://[2606:4700::6810:1]",
+            answers={"https://[2606:4700::6810:1]/": _FakeResponse(status_code=200)},
+            dns=["2606:4700::6810:1"] * 10,
+        )
+        self.assertEqual(
+            (result["domain"]["status"], result["domain"]["url"]), ("reachable", "https://[2606:4700::6810:1]")
+        )
+
+    def test_checks_that_never_succeed_end_in_one_note_saying_what_failed(self) -> None:
+        commit_url = "https://github.com/AlmaLinux/mirrors/commit/abc123"
+        for label, domain, fetches, expected in (
+            (
+                "domain times out",
+                "https://mirror.example.org",
+                [requests.exceptions.ReadTimeout("slow")],
+                "retryable failure (timeout)",
+            ),
+            (
+                "TIME times out",
+                "https://mirror.example.org",
+                [_FakeResponse(status_code=200), requests.exceptions.ReadTimeout("slow")],
+                "retryable failure (timeout)",
+            ),
+            # Without a usable domain there is no mirror file the commit could be checked for.
+            ("unusable domain", "mailto:mirror@example.org", [], "commit URL is valid"),
+        ):
+            with self.subTest(label):
+                membership_request = self._create_user_request(
+                    responses=self._mirror_responses(domain=domain, pull_request=commit_url)
+                )
+                schedule_mirror_membership_validation(membership_request=membership_request)
+                answers = iter(fetches * 3)
+
+                def pinned(*_args: object, **_kwargs: object) -> _FakeResponse:
+                    outcome = next(answers)
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+
+                with (
+                    patch(
+                        "core.public_address.socket.getaddrinfo",
+                        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+                    ),
+                    patch("core.mirror_membership_validation.pinned_request", side_effect=pinned),
+                    patch(
+                        "core.mirror_membership_validation.requests.get",
+                        return_value=_FakeResponse(status_code=200),
+                    ),
+                ):
+                    for _run in range(4):
+                        call_command("membership_mirror_validation", "--force")
+
+                [note] = Note.objects.filter(membership_request=membership_request, username=CUSTOS)
+                self.assertIn(expected, note.content)
+                membership_request.delete()
+
+    def test_credentials_in_an_unusable_domain_answer_are_not_stored(self) -> None:
+        for domain in (
+            "https://bob:hunter2@mirror.example.org:99999/path",
+            "https://bob:hunter2@[2606:4700::1]:8080",
+        ):
+            with self.subTest(domain=domain):
+                result = self._validate_over_the_network(domain=domain)
+
+                self.assertEqual(result["domain"]["status"], "malformed")
+                self.assertNotIn("hunter2", str(result))
+
+    def test_a_queued_row_whose_request_is_no_longer_a_mirror_request_is_skipped(self) -> None:
+        membership_request = self._create_user_request(membership_type_id="individual")
+        MirrorMembershipValidation.objects.create(
+            membership_request=membership_request,
+            status=MirrorMembershipValidation.Status.pending,
+            answer_fingerprint="stale",
+            next_run_at=timezone.now(),
+        )
+
+        with patch("core.public_address.socket.getaddrinfo") as getaddrinfo:
+            call_command("membership_mirror_validation")
+
+        getaddrinfo.assert_not_called()
+        validation = MirrorMembershipValidation.objects.get(membership_request=membership_request)
+        self.assertEqual(
+            (validation.status, validation.answer_fingerprint), (MirrorMembershipValidation.Status.skipped, "")
+        )
+
+    def test_the_answer_for_a_row_deleted_while_it_was_being_validated_is_dropped(self) -> None:
+        membership_request = self._create_user_request()
+        validation = MirrorMembershipValidation.objects.create(
+            membership_request=membership_request,
+            status=MirrorMembershipValidation.Status.running,
+            answer_fingerprint="x",
+            next_run_at=timezone.now(),
+            claimed_at=timezone.now(),
+        )
+        MirrorMembershipValidation.objects.all().delete()
+
+        note = finalize_validation(
+            validation=validation,
+            outcome=ValidationOutcome(
+                overall_status=MirrorMembershipValidation.Status.completed, result={}, should_retry=False
+            ),
+            now=timezone.now(),
+        )
+
+        self.assertIsNone(note)
+        self.assertFalse(MirrorMembershipValidation.objects.exists())
+        self.assertFalse(Note.objects.filter(membership_request=membership_request).exists())
 
     def test_run_validation_prefers_retryable_over_soft_terminal_timestamp_failure(self) -> None:
         membership_request = self._create_user_request()

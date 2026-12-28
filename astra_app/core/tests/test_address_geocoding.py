@@ -55,6 +55,31 @@ class AddressGeocodingTests(TestCase):
             },
         )
 
+    def test_an_answer_without_a_usable_address_is_no_match_and_is_asked_once(self) -> None:
+        answers: tuple[object, ...] = (
+            ["not", "an", "object"],
+            {},
+            {"features": []},
+            {"features": "none"},
+            {"features": ["not an object"]},
+            {"features": [{"properties": None}]},
+            {"features": [{"properties": {"street": "  "}}]},
+        )
+        for index, answer in enumerate(answers):
+            with self.subTest(answer=answer):
+                query = f"nowhere {index}"
+                with patch(
+                    "core.address_geocoding.requests.get", return_value=_FakeResponse(answer)  # type: ignore[arg-type]
+                ) as get_mock:
+                    self.assertEqual(decompose_full_address_with_photon(query), {})
+                    self.assertEqual(decompose_full_address_with_photon(query), {})
+
+                get_mock.assert_called_once()
+
+        with patch("core.address_geocoding.requests.get") as get_mock:
+            self.assertEqual(decompose_full_address_with_photon("   "), {})
+        get_mock.assert_not_called()
+
     def test_a_failed_lookup_is_not_cached_and_does_not_log_the_address(self) -> None:
         address = "123 Secret Lane, Austin, TX 2"
         with (
