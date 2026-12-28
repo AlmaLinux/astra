@@ -1,5 +1,5 @@
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from core.forms_selfservice import ProfileForm, SocialsForm
 
@@ -127,6 +127,46 @@ class SocialsFormValidationTests(SimpleTestCase):
     def test_irc_nick_accepts_nick_and_nick_server(self):
         form = SocialsForm(data={"fasIRCNick": "nick\nnick:irc.example.org"})
         self.assertTrue(form.is_valid(), form.errors)
+
+    @override_settings(
+        CHAT_NETWORKS={
+            "irc": {"default_server": "irc.libera.chat"},
+            "matrix": {"default_server": "matrix.org"},
+            "mattermost": {"default_server": "chat.almalinux.org", "default_team": "almalinux"},
+        }
+    )
+    def test_typed_chat_nicks_are_stored_in_one_form_that_saves_again_unchanged(self):
+        for typed, stored in (
+            ("@alice", "irc://alice"),
+            ("alice@irc.oftc.net", "irc://irc.oftc.net/alice"),
+            ("irc:#alice", "irc://alice"),
+            ("@alice:example.org", "matrix://example.org/alice"),
+            ("@alice:chat.example.org:infra", "mattermost://chat.example.org/infra/alice"),
+            ("@alice:chat.example.org:8065:infra", "mattermost://chat.example.org:8065/infra/alice"),
+            ("mattermost://chat.almalinux.org/alice", "mattermost://chat.almalinux.org/almalinux/alice"),
+            ("mattermost://chat.example.org/infra/messages/@alice", "mattermost://chat.example.org/infra/alice"),
+        ):
+            with self.subTest(typed=typed):
+                for value in (typed, stored):
+                    form = SocialsForm(data={"fasIRCNick": value})
+                    self.assertTrue(form.is_valid(), form.errors)
+                    self.assertEqual(form.cleaned_data["fasIRCNick"], stored)
+
+    def test_chat_nicks_that_would_make_a_broken_link_are_refused_with_the_reason(self):
+        for typed, reason in (
+            ("1alice", "valid IRC nickname"),
+            ("alice:bad_server", "valid IRC server name"),
+            ("@al!ce:example.org", "valid Matrix username"),
+            ("@alice:bad_server", "valid Matrix server name"),
+            ("mattermost://_alice", "valid Mattermost username"),
+            ("mattermost://bad_server/infra/alice", "valid Mattermost server name"),
+            ("mattermost://chat.example.org/_infra/alice", "valid Mattermost team name"),
+            ("a" * 65, "at most 64 characters"),
+        ):
+            with self.subTest(typed=typed):
+                form = SocialsForm(data={"fasIRCNick": typed})
+                self.assertFalse(form.is_valid())
+                self.assertIn(reason, " ".join(form.errors["fasIRCNick"]))
 
     def test_irc_nick_accepts_irc_url_forms(self):
         form = SocialsForm(data={"fasIRCNick": "irc://irc.example.org/nick"})
