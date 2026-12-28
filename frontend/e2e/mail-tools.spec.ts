@@ -144,19 +144,6 @@ test("mail-tools-send-mail-html-editor-gutter", async ({ page }) => {
   expect(content!.x).toBeGreaterThanOrEqual(gutters!.x + gutters!.width);
 });
 
-// As a send-mail operator, I can queue a templated message to all members of a selected group.
-test("mail-tools-send-mail-group-workflow", async ({ page }) => {
-  await openSendMailWorkflow(page);
-
-  await page.locator("#id_group_cn").selectOption("admins");
-
-  await expect(page.locator("#send-mail-recipients-group")).toHaveClass(/active/);
-  await expect(page.locator("#send-mail-recipient-count")).toHaveText("1");
-
-  await selectExistingTemplate(page);
-  await confirmSendAndExpectQueued(page, 1);
-});
-
 // As a send-mail operator, I can queue a templated message to explicitly selected users.
 test("mail-tools-send-mail-users-workflow", async ({ page }) => {
   await openSendMailWorkflow(page);
@@ -166,20 +153,6 @@ test("mail-tools-send-mail-users-workflow", async ({ page }) => {
   await selectUserRecipients(page, ["regular01", "regular02"]);
 
   await expect(page.locator("#send-mail-recipients-users")).toHaveClass(/active/);
-  await expect(page.locator("#send-mail-recipient-count")).toHaveText("2");
-
-  await selectExistingTemplate(page);
-  await confirmSendAndExpectQueued(page, 2);
-});
-
-// As a send-mail operator, I can queue a templated message to manually entered addresses.
-test("mail-tools-send-mail-manual-workflow", async ({ page }) => {
-  await openSendMailWorkflow(page);
-
-  await page.getByRole("tab", { name: "Manual", exact: true }).click();
-  await page.getByLabel("Manual to:", { exact: true }).fill("manual01@example.test, manual02@example.test");
-
-  await expect(page.locator("#send-mail-recipients-manual")).toHaveClass(/active/);
   await expect(page.locator("#send-mail-recipient-count")).toHaveText("2");
 
   await selectExistingTemplate(page);

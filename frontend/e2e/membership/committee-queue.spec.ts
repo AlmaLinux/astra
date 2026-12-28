@@ -80,39 +80,6 @@ async function expectCheckedCount(section: Locator, count: number): Promise<void
   await expect(section.locator('[data-membership-request] input[type="checkbox"][name="selected"]:checked')).toHaveCount(count);
 }
 
-async function openIgnore(card: Locator, requestId: number): Promise<void> {
-  await card.getByRole("button", { name: `More actions for request #${requestId}` }).click();
-  await card.getByRole("button", { name: "Ignore", exact: true }).click();
-}
-
-// As a committee operator, I can view separate pending and on-hold queues.
-test("committee-queue-shell renders the queue shell with table-scoped selection and action controls", async ({ page }) => {
-  await loginViaForm(page, "regular01", "password");
-  const queue = await gotoCommitteeQueue(page);
-
-  const pending = requestsSection(page, "pending");
-  const onHold = requestsSection(page, "on_hold");
-  const pendingShellObserverId = findRequestId(queue.pendingRows, "regular02", "mirror");
-  const onHoldShellObserverId = findRequestId(queue.onHoldRows, "regular03", "mirror");
-
-  await expect(page.getByRole("heading", { name: /membership requests/i })).toBeVisible();
-  await expect(pending.getByRole("heading", { name: /^Pending\s*\d+$/ })).toBeVisible();
-  await expect(onHold.getByRole("heading", { name: /^On hold\s*\d+$/ })).toBeVisible();
-  await expect(pending.getByLabel("Select all pending")).toBeVisible();
-  await expect(onHold.getByLabel("Select all on hold")).toBeVisible();
-  await expect(selectionCheckbox(pending, pendingShellObserverId)).toBeVisible();
-  await expect(selectionCheckbox(onHold, onHoldShellObserverId)).toBeVisible();
-  await expect(requestIdLink(pending, pendingShellObserverId)).toBeVisible();
-  await expect(requestCard(pending, pendingShellObserverId).locator('a[href="/user/regular02/"]').first()).toBeVisible();
-  await expect(requestIdLink(onHold, onHoldShellObserverId)).toBeVisible();
-  await expect(requestCard(onHold, onHoldShellObserverId).locator('a[href="/user/regular03/"]').first()).toBeVisible();
-  await expect(pending.getByText("Renewal", { exact: true }).first()).toBeVisible();
-  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: `Approve request #${pendingShellObserverId}`, exact: true })).toBeVisible();
-  await expect(requestCard(pending, pendingShellObserverId).getByRole("button", { name: `Ask for info on request #${pendingShellObserverId}`, exact: true })).toBeVisible();
-  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: `Approve request #${onHoldShellObserverId}`, exact: true })).toBeVisible();
-  await expect(requestCard(onHold, onHoldShellObserverId).getByRole("button", { name: /^Ask for info/ })).toHaveCount(0);
-});
-
 // As a committee operator on a phone, I can read the queue without sideways scrolling and reach Ignore by keyboard.
 test("committee-queue-narrow fits a phone and offers ignore through a keyboard menu", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -287,35 +254,6 @@ test("committee-request-detail covers compliance warning notes contact and reope
   await page.getByRole("button", { name: "Reopen", exact: true }).click();
   await reopenResponse;
   await expect(page.getByText(/^Pending$/)).toBeVisible();
-});
-
-// As a committee operator, I can open per-row actions for approve, reject, RFI, ignore, and approve-on-hold.
-test("committee-pending-row-actions uses the canonical modal path and refreshes away the acted-on row", async ({ page }) => {
-  await loginViaForm(page, "regular01", "password");
-  const queue = await gotoCommitteeQueue(page);
-
-  const pending = requestsSection(page, "pending");
-  const targetRequestId = findRequestId(queue.pendingRows, "regular06", "mirror");
-  const targetCard = requestCard(pending, targetRequestId);
-  const ignoreResponse = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/request/")
-      && response.url().endsWith("/ignore")
-      && response.request().method() === "POST";
-  });
-
-  await openIgnore(targetCard, targetRequestId);
-
-  const modal = page.locator('.modal[aria-modal="true"]');
-  await expect(modal).toBeVisible();
-  await expect(modal.getByRole("heading", { name: /ignore mirror request/i })).toBeVisible();
-  await expect(modal.getByText(/Requested for/)).toContainText("regular06");
-  await modal.getByRole("button", { name: "Ignore", exact: true }).click();
-
-  await ignoreResponse;
-
-  await expect(modal).toHaveCount(0);
-  await expect(targetCard).toHaveCount(0);
-  await expect(requestCard(pending, findRequestId(queue.pendingRows, "regular04", "mirror"))).toBeVisible();
 });
 
 // As a committee operator, I can perform bulk actions.

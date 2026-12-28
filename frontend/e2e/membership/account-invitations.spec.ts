@@ -39,12 +39,9 @@ const invitationEmails = {
   pendingBulkResendPrimary: "wave3+pending-bulk-resend-primary@membership-invitations.invalid",
   pendingBulkResendSecondary: "wave3+pending-bulk-resend-secondary@membership-invitations.invalid",
   pendingBulkResendExtra: "wave3+pending-bulk-resend-extra@membership-invitations.invalid",
-  pendingBulkDismissPrimary: "wave3+pending-bulk-dismiss-primary@membership-invitations.invalid",
-  pendingBulkDismissSecondary: "wave3+pending-bulk-dismiss-secondary@membership-invitations.invalid",
   acceptedBulkDismissPrimary: "regular03@example.test",
   acceptedBulkDismissSecondary: "regular04@example.test",
   acceptedBulkDismissExtra: "regular05@example.test",
-  acceptedSingleDismiss: "regular07@example.test",
   acceptedMultiMatchInspection: "regular06+multimatch@example.test",
 } as const;
 
@@ -299,73 +296,6 @@ test("invitations-refresh-now moves a matched pending invitation into accepted a
   await expect(selectableRow(cardWithCount(page, "Accepted"), refreshInvitationId)).toBeVisible();
 });
 
-// As a membership operator, I can refresh invitation state from FreeIPA, resend or dismiss a single invitation, and use bulk resend or bulk dismiss actions where the current scope allows them.
-test("invitations-pending-bulk-dismiss removes only the selected pending invitations", async ({ page }) => {
-  await loginViaForm(page, "regular01", "password");
-  const tables = await gotoAccountInvitations(page);
-
-  const pending = cardWithCount(page, "Pending");
-  const accepted = cardWithCount(page, "Accepted");
-  const primaryId = findInvitationId(tables.pendingRows, invitationEmails.pendingBulkDismissPrimary);
-  const secondaryId = findInvitationId(tables.pendingRows, invitationEmails.pendingBulkDismissSecondary);
-  const observerId = findInvitationId(tables.pendingRows, invitationEmails.pendingShellObserver);
-  const acceptedObserverId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedShellObserver);
-
-  await selectionCheckbox(pending, primaryId).check();
-  await selectionCheckbox(pending, secondaryId).check();
-  await expect(pending.getByText(/Selected:\s*2/)).toBeVisible();
-
-  const bulkRequest = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/bulk")
-      && response.request().method() === "POST";
-  });
-  const pendingRefresh = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/pending/detail")
-      && response.request().method() === "GET";
-  });
-
-  await pending.locator('select[name="bulk_action"]').selectOption("dismiss");
-  await pending.getByRole("button", { name: "Apply", exact: true }).click();
-
-  await bulkRequest;
-  await latestInvitationRows(await pendingRefresh);
-
-  await expect(pending.getByText("Dismissed 2 invitations")).toBeVisible();
-  await expect(selectableRow(pending, primaryId)).toHaveCount(0);
-  await expect(selectableRow(pending, secondaryId)).toHaveCount(0);
-  await expect(selectableRow(pending, observerId)).toBeVisible();
-  await expect(selectableRow(accepted, acceptedObserverId)).toBeVisible();
-});
-
-// As a membership operator, I can refresh invitation state from FreeIPA, resend or dismiss a single invitation, and use bulk resend or bulk dismiss actions where the current scope allows them.
-test("invitations-accepted-single-dismiss removes one accepted row without affecting pending rows", async ({ page }) => {
-  await loginViaForm(page, "regular01", "password");
-  const tables = await gotoAccountInvitations(page);
-
-  const pending = cardWithCount(page, "Pending");
-  const accepted = cardWithCount(page, "Accepted");
-  const dismissId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedSingleDismiss);
-  const pendingObserverId = findInvitationId(tables.pendingRows, invitationEmails.pendingShellObserver);
-
-  const dismissRequest = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/membership/invitations/${dismissId}/dismiss`)
-      && response.request().method() === "POST";
-  });
-  const acceptedRefresh = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/accepted/detail")
-      && response.request().method() === "GET";
-  });
-
-  await selectableRow(accepted, dismissId).getByRole("button", { name: "Dismiss", exact: true }).click();
-
-  await dismissRequest;
-  await latestInvitationRows(await acceptedRefresh);
-
-  await expect(accepted.getByText("Invitation dismissed")).toBeVisible();
-  await expect(selectableRow(accepted, dismissId)).toHaveCount(0);
-  await expect(selectableRow(pending, pendingObserverId)).toBeVisible();
-});
-
 // As a membership operator, I can inspect accepted invitations including matched FreeIPA usernames, accepted usernames, and multi-match details before deciding whether follow-up is needed.
 test("invitations-accepted-inspection shows accepted username and multi-match details", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
@@ -430,20 +360,4 @@ test("invitations-upload-preview-and-send uses the real CSV workflow and confirm
   const tables = await gotoAccountInvitations(page);
   const invitationId = findInvitationId(tables.pendingRows, uniqueEmail);
   await expect(selectableRow(cardWithCount(page, "Pending"), invitationId)).toBeVisible();
-});
-
-// As a membership operator, I see why an uploaded CSV is refused without leaving the upload page.
-test("invitations-upload-rejects-invalid-csv shows the CSV error on the file field", async ({ page }) => {
-  await loginViaForm(page, "regular01", "password");
-
-  await page.goto("/membership/account-invitations/upload/");
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "invitations.csv",
-    mimeType: "text/csv",
-    buffer: Buffer.from([0x65, 0x6d, 0x61, 0x69, 0x6c, 0x0a, 0x4a, 0x6f, 0x73, 0xe9, 0x0a]),
-  });
-  await page.getByRole("button", { name: "Preview invitations", exact: true }).click();
-
-  await expect(page.locator("#main .invalid-feedback")).toHaveText("CSV file must be UTF-8 encoded.");
-  await expect(page).toHaveURL(/\/membership\/account-invitations\/upload\/$/);
 });

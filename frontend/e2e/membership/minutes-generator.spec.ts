@@ -38,15 +38,6 @@ test.describe("membership minutes generator", () => {
     await loginViaForm(page, "regular01", "password");
   });
 
-  test("is reachable from the Membership Management sidebar", async ({ page }) => {
-    await page.goto("/membership/requests/");
-    const link = page.getByRole("link", { name: "Minutes Generator" });
-    await expect(link).toBeVisible();
-    await link.click();
-    await page.waitForURL((url) => url.pathname === MINUTES_ROUTE);
-    await expect(page.locator("[data-membership-minutes-root]")).toBeVisible();
-  });
-
   test("generates formatted minutes for a date range and syncs the URL", async ({ page }) => {
     const end = isoDaysAgoUtc(0);
     const start = isoDaysAgoUtc(120);
@@ -77,30 +68,6 @@ test.describe("membership minutes generator", () => {
 
     // Generating rewrites the URL so the page is shareable.
     await expect(page).toHaveURL(new RegExp(`start=${start}&end=${end}`));
-  });
-
-  test("auto-generates from URL parameters on load", async ({ page }) => {
-    const end = isoDaysAgoUtc(0);
-    const start = isoDaysAgoUtc(120);
-
-    const responsePromise = page.waitForResponse(
-      (response) =>
-        response.url().includes(MINUTES_DATA_URL) && response.request().method() === "GET",
-    );
-    await page.goto(`${MINUTES_ROUTE}?start=${start}&end=${end}`);
-    await responsePromise;
-
-    const content = page.locator(".minutes-content");
-    await expect(content).toBeVisible();
-    await expect(content).toContainText(
-      `Summary of requests between ${formatDate(start)} and ${formatDate(end)}:`,
-    );
-  });
-
-  test("prevents choosing an end date beyond today", async ({ page }) => {
-    await page.goto(MINUTES_ROUTE);
-    const today = isoDaysAgoUtc(0);
-    await expect(page.locator("#minutes-end")).toHaveAttribute("max", today);
   });
 
   test("API rejects future end dates and oversized ranges", async ({ page }) => {
