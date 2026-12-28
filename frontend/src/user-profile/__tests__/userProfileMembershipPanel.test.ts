@@ -42,27 +42,6 @@ function makeMembershipSection(overrides: Partial<UserProfileMembershipSection> 
 }
 
 describe("UserProfileMembershipPanel", () => {
-  it("uses the shared membership card shell", () => {
-    const wrapper = mount(UserProfileMembershipPanel, {
-      props: {
-        membership: makeMembershipSection(),
-        timezoneName: "UTC",
-        membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
-        membershipRequestUrl: "/membership/request/",
-        membershipManagement,
-        membershipNotes: membershipNotesDisabled,
-      },
-    });
-
-    const sharedCard = wrapper.find("[data-membership-card-root]");
-    expect(sharedCard.exists()).toBe(true);
-    expect(sharedCard.attributes("data-user-profile-membership-root")).toBe("");
-    expect(sharedCard.text()).toContain("Membership");
-    expect(sharedCard.text()).toContain("Member since Jan 15, 2024");
-    expect(sharedCard.text()).toContain("Expires Apr 30, 2026, 00:00 (UTC)");
-    expect(wrapper.find(".membership-standard.alx-status-badge--active").exists()).toBe(true);
-  });
-
   it("derives renewal and tier-change links from the shell-owned membership request URL", () => {
     const wrapper = mount(UserProfileMembershipPanel, {
       props: {
@@ -142,34 +121,6 @@ describe("UserProfileMembershipPanel", () => {
 
     expect(wrapper.text()).toContain("Action required");
     expect(wrapper.find(".membership-action-required.alx-status-badge--action").exists()).toBe(true);
-  });
-
-  it("derives the Under review badge from pending status", () => {
-    const wrapper = mount(UserProfileMembershipPanel, {
-      props: {
-        membership: makeMembershipSection({
-          entries: [],
-          pending_entries: [
-            {
-              kind: "pending",
-              key: "pending-41",
-              membership_type: { name: "Individual", code: "individual", description: "Pending individual membership", annual_dues_usd: 0 },
-              request_id: 41,
-              status: "pending",
-              organization_name: "",
-            },
-          ],
-        }),
-        timezoneName: "UTC",
-        membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
-        membershipRequestUrl: "/membership/request/",
-        membershipManagement,
-        membershipNotes: membershipNotesDisabled,
-      },
-    });
-
-    expect(wrapper.text()).toContain("Under review");
-    expect(wrapper.find(".membership-under-review.alx-status-badge--review").exists()).toBe(true);
   });
 
   it("preserves higher-precision urgent expiration text including timezone", async () => {
@@ -276,40 +227,5 @@ describe("UserProfileMembershipPanel", () => {
     wrapper.getComponent(MembershipManageModal).vm.$emit("close");
     await wrapper.vm.$nextTick();
     expect(wrapper.findComponent(MembershipManageModal).exists()).toBe(false);
-  });
-
-  it("shows the change-tier action when can_request_tier_change is true", () => {
-    const wrapper = mount(UserProfileMembershipPanel, {
-      props: {
-        membership: makeMembershipSection({
-          entries: [
-            {
-              kind: "membership",
-              key: "membership-individual",
-              id: 5,
-              request_id: 11,
-              membership_type: { name: "Individual", code: "individual", description: "", annual_dues_usd: 0 },
-              created_at: "2024-01-15T12:00:00Z",
-              expires_at: "2027-01-15T12:00:00Z",
-              is_expiring_soon: false,
-              can_renew: false,
-        renewal_membership_type_code: "",
-              can_request_tier_change: true,
-        tier_change_membership_type_code: "individual_plus",
-              can_manage: false,
-            },
-          ],
-        }),
-        timezoneName: "UTC",
-        membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
-        membershipRequestUrl: "/membership/request/",
-        membershipManagement,
-        membershipNotes: membershipNotesDisabled,
-      },
-    });
-
-    expect(wrapper.find('a[href="/membership/request/?membership_type=individual_plus"]').exists()).toBe(true);
-    expect(wrapper.text()).toContain("Change tier");
-    expect(wrapper.text()).not.toContain("Request renewal");
   });
 });

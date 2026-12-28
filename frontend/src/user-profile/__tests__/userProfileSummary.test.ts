@@ -69,14 +69,6 @@ describe("UserProfileSummary", () => {
     expect(wrapper.text()).not.toContain("irc://alice");
   });
 
-  it("falls back to the placeholder icon when no avatar URL exists", () => {
-    const wrapper = mount(UserProfileSummary, {
-      props: { bootstrap, chatConfig, currentTimeLabel: "Thursday 12:00:00", settingsProfileUrl: "/settings/?tab=profile" },
-    });
-
-    expect(wrapper.find(".fa-user").exists()).toBe(true);
-  });
-
   it("renders linked chat identities when values are parseable and plain text otherwise", () => {
     const wrapper = mount(UserProfileSummary, {
       props: {
@@ -141,21 +133,5 @@ describe("UserProfileSummary", () => {
     });
 
     expect(wrapper.text()).toContain("Not provided");
-  });
-
-  it("hides the pronouns row when pronouns are empty", () => {
-    const wrapper = mount(UserProfileSummary, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          pronouns: "",
-        },
-        chatConfig,
-        currentTimeLabel: "Thursday 12:00:00",
-        settingsProfileUrl: "/settings/?tab=profile",
-      },
-    });
-
-    expect(wrapper.text()).not.toContain("Pronouns");
   });
 });

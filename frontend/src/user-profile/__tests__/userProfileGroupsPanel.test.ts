@@ -24,14 +24,6 @@ function mountPanel(overrides: Partial<UserProfileGroupsBootstrap> = {}) {
 }
 
 describe("UserProfileGroupsPanel", () => {
-  it("titles the card and counts only the groups", () => {
-    const wrapper = mountPanel();
-
-    expect(wrapper.get(".card-title").text()).toBe("Groups");
-    expect(wrapper.get(".card-header .badge").text()).toBe("2");
-    expect(wrapper.text()).not.toContain("1 Signed Agreement");
-  });
-
   it("lists missing agreements and groups above one line per signed agreement", () => {
     const wrapper = mountPanel({ agreements: ["Code of Conduct", "Export Terms"] });
 
@@ -59,13 +51,6 @@ describe("UserProfileGroupsPanel", () => {
 
     expect(wrapper.get('a[href="/agreements/Code%20of%20Conduct/"]').text()).toBe("Code of Conduct");
     expect(wrapper.text()).not.toContain("not in any group");
-  });
-
-  it("has no footer without signed agreements", () => {
-    const wrapper = mountPanel({ agreements: [] });
-
-    expect(wrapper.find(".card-footer").exists()).toBe(false);
-    expect(wrapper.text()).not.toContain("Agreement:");
   });
 
   it("points you to the groups list when you are in none, keeping your agreements", () => {

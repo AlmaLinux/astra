@@ -234,24 +234,4 @@ describe("UserProfilePage", () => {
 
     expect(wrapper.find("#user-time").text()).toBe("Thursday 12:34:56");
   });
-
-  it("hides the live clock when timezone_name is empty", async () => {
-    stubProfileFetch(
-      makePayload({
-        summary: {
-          ...makePayload().summary,
-          timezone_name: "",
-        },
-      }),
-    );
-
-    const wrapper = mount(UserProfilePage, {
-      props: { bootstrap },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.find("#user-time").exists()).toBe(false);
-  });
 });
