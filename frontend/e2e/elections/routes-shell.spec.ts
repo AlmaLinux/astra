@@ -2,6 +2,7 @@ import { expect, test } from "../support/test";
 
 import { readElectionsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";
+import { expectKeyboardToggle } from "../support/ui";
 
 const resetState = readElectionsResetState();
 
@@ -71,6 +72,17 @@ test("elections-turnout-report-shell renders the standalone turnout report table
   await expect(page.locator("canvas")).toBeVisible();
   await expect(page.locator(`a[href="${resetState.routes.tallied_detail}"]`)).toBeVisible();
   await expect(page.locator(`a[href="${resetState.elections.past_list_election.route}"]`)).toBeVisible();
+});
+
+// As an election operator using the keyboard, I can open and close the exclusion groups.
+test("elections-edit-exclusion-groups-keyboard toggles once per press", async ({ page }) => {
+  const manager = resetState.actors.manager;
+
+  await loginViaForm(page, manager.username, manager.password);
+  await page.goto(resetState.routes.edit_draft);
+  const toggle = page.getByRole("button", { name: "Configure exclusion groups" });
+  await expect(toggle).toHaveJSProperty("type", "button");
+  await expectKeyboardToggle(toggle);
 });
 
 // As a viewer of a finished election, I can reach audit log and public ballots/audit artifact links.

@@ -277,6 +277,10 @@ h6 {
 .alx-app-header .alx-navbar-search-input:focus + .alx-navbar-search-btn {
   color: #ced4da;
   background-color: #454d55;
+}
+
+/* The input keeps the border and ring every focused control gets; the button only matches its fill. */
+.alx-app-header .alx-navbar-search-input:focus + .alx-navbar-search-btn {
   border-color: #6c757d;
   box-shadow: none;
 }
@@ -558,6 +562,29 @@ a:not(.alx-status-badge):hover {
 
 /* Keyboard accessibility: clear focus ring for links. */
 .app-main a:not(.btn):not(.btn-link):not(.badge):not(.nav-link):not(.dropdown-item):not(.list-group-item):not(.page-link):not(.navbar-brand):not(.brand-link):not(.alx-status-badge):focus-visible {
+  outline: 2px solid var(--alx-primary-text);
+  outline-offset: 2px;
+  border-radius: 0.15rem;
+}
+
+/* A button that reads as an in-content link: the one that opens a form's extra part. */
+.alx-text-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 70%, transparent);
+  text-decoration-thickness: max(1px, 0.08em);
+  text-underline-offset: 0.14em;
+}
+
+.alx-text-toggle:hover {
+  text-decoration-color: currentColor;
+  text-decoration-thickness: max(2px, 0.12em);
+}
+
+.alx-text-toggle:focus-visible {
   outline: 2px solid var(--alx-primary-text);
   outline-offset: 2px;
   border-radius: 0.15rem;

@@ -190,17 +190,13 @@ function membershipRequestHref(group: NoteGroup): string {
       :class="{ 'collapsed-card': !isOpen }"
       :data-membership-notes-card="String(requestId)"
     >
+      <!-- The button below is the control; the rest of the header only takes mouse clicks. -->
       <div
         class="card-header membership-notes-header-compact"
         :data-membership-notes-toggle="String(requestId)"
         :data-membership-notes-header="String(requestId)"
-        role="button"
-        tabindex="0"
-        aria-label="Toggle membership notes"
         style="cursor: pointer;"
         @click="onToggle()"
-        @keydown.enter.prevent="onToggle()"
-        @keydown.space.prevent="onToggle()"
       >
         <h3 class="card-title membership-notes-title">Membership Committee Notes</h3>
         <div class="card-tools">
@@ -218,7 +214,8 @@ function membershipRequestHref(group: NoteGroup): string {
           <button
             type="button"
             class="btn btn-tool"
-            aria-label="Collapse"
+            aria-label="Membership committee notes"
+            :aria-expanded="isOpen"
             title="Expand or collapse notes"
             :data-membership-notes-collapse="String(requestId)"
             @click.stop="onToggle()"

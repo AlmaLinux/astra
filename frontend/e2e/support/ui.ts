@@ -8,6 +8,18 @@ export async function ensureMembershipManagementOpen(page: Page): Promise<void> 
   }
 }
 
+// One press opens and the next closes. AdminLTE's script also clicks some controls on Enter and Space, so
+// only a real browser shows whether a press toggles once.
+export async function expectKeyboardToggle(toggle: Locator): Promise<void> {
+  await toggle.focus();
+  for (const key of ["Enter", "Space"]) {
+    await toggle.press(key);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.press(key);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  }
+}
+
 export function cardByHeading(page: Page, headingName: string | RegExp): Locator {
   return page.locator(".card").filter({ has: page.getByRole("heading", { name: headingName }) }).first();
 }

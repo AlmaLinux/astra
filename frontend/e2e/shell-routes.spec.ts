@@ -76,6 +76,20 @@ test("shell-routes-phone-header-is-one-line", async ({ page }) => {
   }
 });
 
+// As a keyboard user, I can see that the header's search field has the focus, in both colour schemes.
+test("shell-routes-header-search-shows-focus", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const search = page.locator("#global-search-input");
+    await search.focus();
+    // The ring, not only the slightly lighter fill.
+    await expect(search).toHaveCSS("box-shadow", /0px 0px 0px 4px/);
+    await search.blur();
+  }
+});
+
 // As a membership operator, I can use the notifications dropdown as a cross-page entry point.
 // As an authenticated user, I can use the sidebar and footer as navigational workflows rather than treating them as passive chrome.
 test("shell-routes-notifications-and-sidebar", async ({ page }) => {

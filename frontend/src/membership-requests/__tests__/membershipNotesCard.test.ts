@@ -10,6 +10,30 @@ describe("MembershipNotesCard", () => {
     window.localStorage.clear();
   });
 
+  it("has one control, which says whether the notes are open, and a header that toggles by mouse", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: null, groups: [], avatar_urls: {} }))),
+    );
+    const wrapper = mount(MembershipNotesCard, {
+      props: { requestId: 3, summaryUrl: "/s", detailUrl: "/d", addUrl: "/a", canWrite: false },
+    });
+    await flushPromises();
+    const header = wrapper.get('[data-membership-notes-header="3"]');
+    const control = wrapper.get('[data-membership-notes-collapse="3"]');
+
+    expect(header.attributes("role")).toBeUndefined();
+    expect(header.attributes("tabindex")).toBeUndefined();
+    expect(control.attributes("aria-label")).toBe("Membership committee notes");
+    expect(control.attributes("aria-expanded")).toBe("false");
+
+    await header.trigger("click");
+    await flushPromises();
+    expect(control.attributes("aria-expanded")).toBe("true");
+    await control.trigger("click");
+    expect(control.attributes("aria-expanded")).toBe("false");
+  });
+
   it("starts collapsed without localStorage restore and shows legacy loading placeholders", async () => {
     window.localStorage.setItem("membership_notes_open_15", "true");
 

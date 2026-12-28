@@ -2,7 +2,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { expect, test } from "../support/test";
 
 import { loginViaForm } from "../support/auth";
-import { requestCard, requestsSection } from "../support/ui";
+import { expectKeyboardToggle, requestCard, requestsSection } from "../support/ui";
 
 type MembershipRequestRow = {
   request_id: number;
@@ -151,6 +151,33 @@ test("committee-queue-narrow fits a phone and offers ignore through a keyboard m
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await expect(ignore).toBeHidden();
+});
+
+// As a committee operator using the keyboard, I can open and close a request's notes, and see where I am.
+test("committee-queue-notes-keyboard opens and closes the notes with one press each", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+  const queue = await gotoCommitteeQueue(page);
+  const requestId = findRequestId(queue.pendingRows, "regular02", "mirror");
+  const card = requestCard(requestsSection(page, "pending"), requestId);
+  const notes = card.locator("[data-membership-notes-card]");
+  const body = notes.locator(".card-body");
+  // The notes card's first control in tab order.
+  const control = notes.locator(".card-header[tabindex], .card-header button").first();
+
+  await control.focus();
+  for (const key of ["Enter", "Space"]) {
+    await page.keyboard.press(key);
+    await expect(body).toBeVisible();
+    await page.keyboard.press(key);
+    await expect(body).toHaveCount(0);
+  }
+
+  const toggle = notes.getByRole("button", { name: "Membership committee notes", exact: true });
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveCSS("outline-style", "solid");
+  await expectKeyboardToggle(toggle);
+  await notes.locator(".card-title").click();
+  await expect(body).toBeVisible();
 });
 
 // As a committee operator, I can view separate pending and on-hold queues.

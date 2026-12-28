@@ -650,18 +650,17 @@ onMounted(async () => {
 
               <hr>
 
-              <a
+              <button
                 id="exclusion-groups-toggle"
-                class="text-muted"
-                href="#exclusion-groups-collapse"
-                role="button"
+                type="button"
+                class="alx-text-toggle text-muted"
                 :aria-expanded="groupsOpen ? 'true' : 'false'"
                 aria-controls="exclusion-groups-collapse"
-                @click.prevent="groupsOpen = !groupsOpen"
+                @click="groupsOpen = !groupsOpen"
               >
                 <span aria-hidden="true" class="me-1 alx-collapse-chevron">▸</span>
                 Configure exclusion groups
-              </a>
+              </button>
 
               <div id="exclusion-groups-collapse" class="collapse mt-2" :class="{ show: groupsOpen }">
                 <div class="card card-body">

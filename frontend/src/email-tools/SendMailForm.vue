@@ -527,18 +527,17 @@ onBeforeUnmount(cancelScheduledLoad);
               </div>
 
               <div class="mb-2">
-                <a
-                  class="text-muted"
+                <button
                   id="send-mail-extra-options-toggle"
-                  href="#send-mail-extra-options"
-                  role="button"
+                  type="button"
+                  class="alx-text-toggle text-muted"
                   :aria-expanded="extraOptionsOpen ? 'true' : 'false'"
                   aria-controls="send-mail-extra-options"
-                  @click.prevent="extraOptionsOpen = !extraOptionsOpen"
+                  @click="extraOptionsOpen = !extraOptionsOpen"
                 >
                   <span aria-hidden="true" class="me-1 alx-collapse-chevron">▸</span>
                   Additional options
-                </a>
+                </button>
                 <div class="collapse mt-2" :class="{ show: extraOptionsOpen }" id="send-mail-extra-options">
                   <div class="card card-body">
                     <div class="row">

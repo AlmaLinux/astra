@@ -4,7 +4,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { expect, test } from "./support/test";
 
 import { loginViaForm } from "./support/auth";
-import { expectMailProgressToComplete } from "./support/ui";
+import { expectKeyboardToggle, expectMailProgressToComplete } from "./support/ui";
 
 const tinyPng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==",
@@ -184,6 +184,15 @@ test("mail-tools-send-mail-manual-workflow", async ({ page }) => {
 
   await selectExistingTemplate(page);
   await confirmSendAndExpectQueued(page, 2);
+});
+
+// As a send-mail operator using the keyboard, I can open and close the additional options.
+test("mail-tools-send-mail-additional-options-keyboard", async ({ page }) => {
+  await openSendMailWorkflow(page);
+
+  const toggle = page.getByRole("button", { name: "Additional options" });
+  await expect(toggle).toHaveJSProperty("type", "button");
+  await expectKeyboardToggle(toggle);
 });
 
 // As a send-mail operator, I can attach files for every recipient, one pick at a time, and remove one before sending.

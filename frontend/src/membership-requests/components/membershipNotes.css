@@ -42,6 +42,11 @@
   gap: .25rem;
 }
 
+/* AdminLTE's tool buttons void Bootstrap's focus shadow, which would leave no visible focus. */
+[data-membership-notes-container] .btn-tool:focus-visible {
+  outline: 2px solid var(--alx-primary-text);
+}
+
 /* Author pastels are identity colours: the dark default text is a fixed pair with them, not
    --bs-body-color, which turns light on the dark theme. Neutral bubbles set --bubble-fg. */
 [data-membership-notes-container] .membership-notes-bubble {
