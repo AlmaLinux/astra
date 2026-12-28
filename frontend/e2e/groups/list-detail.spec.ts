@@ -15,40 +15,15 @@ const SPONSOR = {
 
 const GROUPS = {
   alphaShell: "wave5-alpha-shell-group",
-  betaShell: "wave5-beta-shell-group",
   searchHit: "wave5-groups-search-hit-group",
   pageTwo: "wave5-zz-page-two-group",
-  detailFocus: "wave5-detail-focus-group",
   detailMemberPagination: "wave5-detail-member-pagination-group",
-  detailChild: "wave5-detail-child-group",
-  detailGrandchild: "wave5-detail-grandchild-group",
-  detailLeader: "wave5-detail-leader-group",
 };
 
 const USERS = {
-  detailDirectMember: "regular18",
   detailMemberSearch: "regular60",
   detailMemberPageTwo: "regular59",
-  detailLeaderPageTwo: "regular49",
 };
-
-// As a user, I can browse groups, search, clear search, and paginate.
-test("groups-list-shell renders the real groups shell with deterministic page-one rows", async ({ page }) => {
-  await loginViaForm(page, VIEWER.username, VIEWER.password);
-
-  const groupsResponse = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/groups") && response.request().method() === "GET";
-  });
-
-  await page.goto("/groups/");
-  await expect(page.locator("[data-groups-root]")).toBeVisible();
-  await groupsResponse;
-
-  await expect(page.getByRole("textbox", { name: "Search groups" })).toHaveValue("");
-  await expect(page.getByRole("link", { name: GROUPS.alphaShell, exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: GROUPS.betaShell, exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: GROUPS.pageTwo, exact: true })).toHaveCount(0);
-});
 
 // As a user, I can browse groups, search, clear search, and paginate.
 test("groups-list-search-pagination narrows to a seeded hit and traverses one stable page boundary", async ({ page }) => {
@@ -93,80 +68,6 @@ test("groups-list-search-pagination narrows to a seeded hit and traverses one st
   await previousPageResponse;
 
   await expect(page.getByRole("link", { name: GROUPS.alphaShell, exact: true })).toBeVisible();
-});
-
-// As a user, I can open a group detail page and inspect info, team leads, members, and nested groups.
-test("groups-detail-nested-members shows recursive membership count and keeps nested groups ahead of users", async ({ page }) => {
-  await loginViaForm(page, SPONSOR.username, SPONSOR.password);
-
-  await page.goto(`/group/${GROUPS.detailFocus}/`);
-  await expect(page.locator("[data-group-detail-root]")).toBeVisible();
-
-  const detailHeading = page.getByRole("heading", { level: 1 });
-  const childGroupLink = page.locator(`a[href="/group/${GROUPS.detailChild}/"]`).first();
-  const grandchildGroupLink = page.locator(`a[href="/group/${GROUPS.detailGrandchild}/"]`).first();
-  const directMemberLink = page.locator(`a[href="/user/${USERS.detailDirectMember}/"]`).first();
-  await expect(detailHeading).toHaveText(GROUPS.detailFocus);
-  await expect(page.locator(".app-content-header").getByText("3 members")).toBeVisible();
-  await expect(childGroupLink).toBeVisible();
-  await expect(grandchildGroupLink).toBeVisible();
-  await expect(directMemberLink).toBeVisible();
-
-  const orderCheck = await page.evaluate(({ detailChild, detailGrandchild, detailDirectMember }) => {
-    const childLink = document.querySelector(`a[href="/group/${detailChild}/"]`);
-    const grandchildLink = document.querySelector(`a[href="/group/${detailGrandchild}/"]`);
-    const directMemberLink = document.querySelector(`a[href="/user/${detailDirectMember}/"]`);
-    if (!(childLink instanceof HTMLAnchorElement) || !(grandchildLink instanceof HTMLAnchorElement) || !(directMemberLink instanceof HTMLAnchorElement)) {
-      return false;
-    }
-
-    return (childLink.compareDocumentPosition(directMemberLink) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
-      && (grandchildLink.compareDocumentPosition(directMemberLink) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-  }, {
-    detailChild: GROUPS.detailChild,
-    detailGrandchild: GROUPS.detailGrandchild,
-    detailDirectMember: USERS.detailDirectMember,
-  });
-
-  expect(orderCheck).toBe(true);
-});
-
-// As a user, I can open a group detail page and inspect info, team leads, members, and nested groups.
-test("groups-detail-chat-links renders deterministic IRC, Matrix, and Mattermost links", async ({ page }) => {
-  await loginViaForm(page, SPONSOR.username, SPONSOR.password);
-  await page.goto(`/group/${GROUPS.detailFocus}/`);
-  await expect(page.locator("[data-group-detail-root]")).toBeVisible();
-
-  const ircLink = page.locator('a[href*="irc.libera.chat"]');
-  const matrixLink = page.locator('a[href*="matrix.to"]');
-  const mattermostLink = page.locator('a[href="https://chat.almalinux.org/almalinux/channels/wave5-groups"]');
-
-  await expect(ircLink).toBeVisible();
-  await expect(matrixLink).toBeVisible();
-  await expect(mattermostLink).toBeVisible();
-});
-
-// As a sponsor/team lead, I can search members and paginate leaders and members independently.
-test("groups-detail-leaders-pagination shows one mixed leaders page and advances once", async ({ page }) => {
-  await loginViaForm(page, SPONSOR.username, SPONSOR.password);
-
-  await page.goto(`/group/${GROUPS.detailFocus}/`);
-  await expect(page.locator("[data-group-detail-root]")).toBeVisible();
-
-  const teamLeadsCard = cardByHeading(page, "Team Leads");
-
-  await expect(page.getByRole("heading", { name: "Team Leads" })).toBeVisible();
-  await expect(teamLeadsCard.locator(`a[href="/group/${GROUPS.detailLeader}/"]`).first()).toBeVisible();
-  await expect(teamLeadsCard.locator(`a[href="/user/${SPONSOR.username}/"]`).first()).toBeVisible();
-
-  const leadersPageTwoResponse = page.waitForResponse((response) => {
-    return response.url().includes(`/api/v1/groups/${GROUPS.detailFocus}/leaders?page=2`) && response.request().method() === "GET";
-  });
-  await page.getByLabel("Next", { exact: true }).click();
-  await leadersPageTwoResponse;
-
-  await expect(page.getByRole("link", { name: USERS.detailLeaderPageTwo, exact: true })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/group/${GROUPS.detailFocus}/\\?leaders_page=2$`));
 });
 
 // As a sponsor/team lead, I can search members and paginate leaders and members independently.

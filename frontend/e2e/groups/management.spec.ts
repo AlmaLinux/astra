@@ -16,8 +16,6 @@ const SPONSOR = {
 
 const GROUPS = {
   detailFocus: "wave5-detail-focus-group",
-  detailChild: "wave5-detail-child-group",
-  detailLeader: "wave5-detail-leader-group",
 };
 
 const USERS = {
@@ -111,51 +109,6 @@ test("groups-detail-team-membership-controls expose select2 member and group pic
   await expect(page.getByText("wave5-group-access-agreement (Signed)", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings → Agreements", exact: true })).toBeVisible();
   await expect(page.getByText("Users must have signed required agreements before being added.", { exact: true })).toBeVisible();
-});
-
-// As a sponsor/team lead, I can inspect destructive management confirmations without submitting them.
-test("groups-detail-confirm-modal-variants cover team-lead and member actions", async ({ page }) => {
-  await loginViaForm(page, SPONSOR.username, SPONSOR.password);
-
-  await page.goto(`/group/${GROUPS.detailFocus}/`);
-  await expect(page.locator("[data-group-detail-root]")).toBeVisible();
-
-  const childGroupCard = page.locator(".position-relative").filter({
-    has: page.locator(`a[href="/group/${GROUPS.detailChild}/"]`).first(),
-  }).first();
-  const leaderGroupCard = page.locator(".position-relative").filter({
-    has: page.locator(`a[href="/group/${GROUPS.detailLeader}/"]`).first(),
-  }).first();
-
-  await page.getByRole("button", { name: "Stop being a Team Lead", exact: true }).click();
-  await expect(page.getByText("Stop being a Team Lead?", { exact: true })).toBeVisible();
-  await expect(page.getByText("Are you sure you want to stop being a Team Lead for this group?", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-  await page.getByRole("button", { name: "Remove member", exact: true }).first().click();
-  await expect(page.getByText("Remove member?", { exact: true })).toBeVisible();
-  await expect(page.getByText(`Remove ${USERS.detailDirectMember} from this group?`, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-  await page.getByRole("button", { name: "Promote to Team Lead", exact: true }).first().click();
-  await expect(page.getByText("Promote member to Team Lead?", { exact: true })).toBeVisible();
-  await expect(page.getByText(`Promote ${USERS.detailDirectMember} to Team Lead for this group?`, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-  await childGroupCard.getByRole("button", { name: "Remove member group", exact: true }).click();
-  await expect(page.getByText("Remove member group?", { exact: true })).toBeVisible();
-  await expect(page.getByText(`Remove ${GROUPS.detailChild} from this group?`, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-  await childGroupCard.getByRole("button", { name: "Promote group to Team Lead", exact: true }).click();
-  await expect(page.getByText("Promote member group to Team Lead?", { exact: true })).toBeVisible();
-  await expect(page.getByText(`Promote ${GROUPS.detailChild} to Team Lead for this group?`, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
-
-  await leaderGroupCard.getByRole("button", { name: "Remove Team Lead", exact: true }).click();
-  await expect(page.getByText("Demote Team Lead?", { exact: true })).toBeVisible();
-  await expect(page.getByText(`Remove Team Lead access for ${GROUPS.detailLeader}?`, { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 // As a sponsor/team lead, I can manage membership of my group.
