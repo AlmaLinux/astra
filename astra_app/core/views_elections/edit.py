@@ -240,9 +240,6 @@ def _save_candidates_and_groups(
         candidate.save()
 
     for form in _live_forms(group_formset):
-        # Empty extra rows have no cleaned values.
-        if not form.cleaned_data.get("name"):
-            continue
         group = form.save(commit=False)
         group.election = election
         group.save()
