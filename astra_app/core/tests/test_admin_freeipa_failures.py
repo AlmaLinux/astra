@@ -17,6 +17,7 @@ from post_office.models import Email
 from python_freeipa import exceptions
 
 from core.admin.freeipa import IPAFASAgreementAdmin, IPAGroupAdmin, IPAUserAdmin
+from core.freeipa.user import FreeIPAUser
 from core.models import IPAFASAgreement, IPAGroup, IPAUser, Membership, MembershipLog, Organization
 from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
@@ -257,6 +258,128 @@ class AdminGroupTests(_AdminTestCase):
                 cache.delete("freeipa_group_sig")
 
                 self.assertEqual(self.client.get(reverse(url_name, args=["sig"])).status_code, 404)
+
+
+class AdminGroupDeletionTests(_AdminTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.freeipa.add_group("child")
+        self.freeipa.add_group("sig", members=["bob"], member_groups=["child"])
+
+    def _delete(self):
+        return self.client.post(reverse("admin:core_ipagroup_delete", args=["sig"]), {"post": "yes"})
+
+    def test_a_group_is_emptied_then_deleted(self) -> None:
+        self.assertIn("sig", FreeIPAUser.get("bob").groups_list)
+
+        self._delete()
+
+        self.assertNotIn("sig", self.freeipa.groups)
+        self.assertEqual(
+            self.freeipa.written(),
+            [("group_remove_member", "sig"), ("group_remove_member", "sig"), ("group_del", "sig")],
+        )
+        # The cached member must not keep the permissions of a group that is gone.
+        self.assertNotIn("sig", FreeIPAUser.get("bob").groups_list)
+
+    def test_a_group_that_cannot_be_emptied_is_not_deleted(self) -> None:
+        for member in ("bob", "child"):
+            with self.subTest(refused=member):
+                self.freeipa.add_group("sig", members=["bob"], member_groups=["child"])
+                cache.clear()
+                self.freeipa.failures = {("group_remove_member", member): "Insufficient access"}
+
+                response = self._delete()
+
+                self.assertIn("sig", self.freeipa.groups)
+                self.assertIn("Insufficient access", self._messages(response))
+                self.client.cookies.pop("messages", None)
+
+    def test_a_group_freeipa_refuses_to_create_is_reported(self) -> None:
+        self.freeipa.failures = {("group_add", "new"): exceptions.DuplicateEntry("group already exists", 4002)}
+
+        response = self.client.post(reverse("admin:core_ipagroup_add"), {"cn": "new"})
+
+        self.assertIn("group already exists", self._messages(response))
+        self.assertNotIn("new", self.freeipa.groups)
+
+
+class AdminRefusedWriteTests(_AdminTestCase):
+    def test_a_user_change_freeipa_refuses_is_reported(self) -> None:
+        self.freeipa.failures = {("user_mod", "bob"): exceptions.ValidationError("invalid mail", 3009)}
+
+        response = self.client.post(
+            reverse("admin:core_ipauser_change", args=["bob"]),
+            {"first_name": "Bob", "last_name": "Jones", "email": "new@example.com", "is_active": "on"},
+        )
+
+        self.assertIn("invalid mail", self._messages(response))
+        self.assertNotIn("successfully", self._messages(response))
+        # The owner is only told of an address change that happened.
+        self.assertFalse(Email.objects.exists())
+
+    def test_a_user_without_names_is_not_created(self) -> None:
+        response = self.client.post(reverse("admin:core_ipauser_add"), {"username": "carol"})
+
+        self.assertIn("requires first_name and last_name", self._messages(response))
+        self.assertEqual(self.freeipa.writes, [])
+
+    def test_an_agreement_freeipa_refuses_to_add_disable_enable_or_delete_is_reported(self) -> None:
+        self.freeipa.add_agreement("on")
+        self.freeipa.add_agreement("off", enabled=False)
+        for case, command, name, url, data in (
+            ("add", "fasagreement_add", "new", reverse("admin:core_ipafasagreement_add"), {"cn": "new"}),
+            (
+                "disable",
+                "fasagreement_disable",
+                "on",
+                reverse("admin:core_ipafasagreement_change", args=["on"]),
+                {},
+            ),
+            (
+                "enable",
+                "fasagreement_enable",
+                "off",
+                reverse("admin:core_ipafasagreement_change", args=["off"]),
+                {"enabled": "on"},
+            ),
+            (
+                "text",
+                "fasagreement_mod",
+                "on",
+                reverse("admin:core_ipafasagreement_change", args=["on"]),
+                {"enabled": "on", "description": "New"},
+            ),
+            ("delete", "fasagreement_del", "on", reverse("admin:core_ipafasagreement_delete", args=["on"]), {"post": "1"}),
+        ):
+            with self.subTest(case=case):
+                self.freeipa.failures = {(command, name): exceptions.FreeIPAError(f"{case} broke", 500)}
+
+                response = self.client.post(url, data)
+
+                self.assertEqual(response.status_code, 302)
+                self.assertIn(f"{case} broke", self._messages(response))
+                self.assertNotIn("successfully", self._messages(response))
+                self.client.cookies.pop("messages", None)
+
+    def test_an_agreement_is_disabled_and_enabled_in_freeipa(self) -> None:
+        self.freeipa.add_agreement("coc")
+        url = reverse("admin:core_ipafasagreement_change", args=["coc"])
+        for data, flag in (({}, "FALSE"), ({"enabled": "on"}, "TRUE")):
+            with self.subTest(flag=flag):
+                self.client.post(url, data)
+
+                self.assertEqual(self.freeipa.agreements["coc"]["ipaenabledflag"], [flag])
+
+    def test_an_agreement_whose_groups_cannot_be_unlinked_is_not_deleted(self) -> None:
+        self.freeipa.add_agreement("coc", groups=["sig"])
+        self.freeipa.failures = {("fasagreement_remove_group", "sig"): "Insufficient access"}
+
+        response = self.client.post(reverse("admin:core_ipafasagreement_delete", args=["coc"]), {"post": "yes"})
+
+        self.assertIn("coc", self.freeipa.agreements)
+        self.assertIn("Insufficient access", self._messages(response))
 
 
 class AdminAgreementSaveTests(_AdminTestCase):
