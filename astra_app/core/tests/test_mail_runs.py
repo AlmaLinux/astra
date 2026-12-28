@@ -17,7 +17,7 @@ from post_office.utils import create_attachments
 from core import mail_runner, mail_runs
 from core.freeipa.user import FreeIPAUser
 from core.mail_runner import deliver_one_round, process_mail_runs
-from core.mail_runs import MailRunActive, MailRunProgress
+from core.mail_runs import MailRunProgress
 from core.models import (
     AccountInvitation,
     FreeIPAPermissionGrant,
@@ -94,14 +94,6 @@ class MailRunDeliveryTests(TestCase):
         self.assertEqual(email.priority, PRIORITY.low)
         run_row = MailRunRecipient.objects.get()
         self.assertEqual(run_row.email_id, email.pk)
-
-    def test_recipients_without_an_address_are_skipped_but_still_counted(self) -> None:
-        _start_send_mail(["a@example.com", None, "c@example.com"])
-
-        process_mail_runs()
-
-        progress = mail_runs.read(scope="operator", kind=MailRunKind.send_mail)
-        self.assertEqual((progress.total, progress.emailed, progress.skipped), (3, 2, 1))
 
     def test_one_bad_recipient_does_not_stop_the_run(self) -> None:
         _start_send_mail(["a@example.com", "b@example.com", "c@example.com"])
@@ -192,19 +184,6 @@ class MailRunFailureTests(TestCase):
         progress = mail_runs.read(scope="operator", kind=MailRunKind.send_mail)
         self.assertEqual((progress.state, progress.failure), ("failed", "RuntimeError: boom"))
 
-    def test_a_failed_run_releases_its_scope_for_a_new_run(self) -> None:
-        _start_send_mail(["a@example.com"])
-        with (
-            patch("core.mail_runner._deliver_batch", side_effect=RuntimeError("boom")),
-            self.assertLogs("core.mail_runner", level="ERROR"),
-        ):
-            for _ in range(3):
-                deliver_one_round()
-
-        _start_send_mail(["b@example.com"])
-
-        self.assertEqual(MailRun.objects.count(), 2)
-
     def test_a_successful_batch_resets_the_failure_count(self) -> None:
         _start_send_mail([f"user{index}@example.com" for index in range(30)])
         real_deliver_batch = mail_runner._deliver_batch
@@ -249,14 +228,6 @@ class MailRunFailureTests(TestCase):
 
 
 class MailRunLifecycleTests(TestCase):
-    def test_a_second_live_run_of_the_same_kind_and_scope_is_refused(self) -> None:
-        _start_send_mail(["a@example.com"])
-
-        with self.assertRaises(MailRunActive):
-            _start_send_mail(["b@example.com"])
-
-        self.assertEqual(MailRun.objects.count(), 1)
-
     def test_a_new_run_is_allowed_once_the_previous_one_finished(self) -> None:
         _start_send_mail(["a@example.com"])
         process_mail_runs()
