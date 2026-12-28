@@ -479,6 +479,8 @@ class ElectionsTimestampingTests(TestCase):
             ("two entries", answer(201, {"a": entry_body, "b": entry_body}), None),
             ("an entry that is not an object", answer(201, {"a": "entry"}), None),
             ("a 409 naming nothing", answer(409, {"code": 409, "message": "conflict"}), None),
+            ("a 409 body that is not an object", answer(409, ["uuid"]), None),
+            ("a 409 naming a blank id", answer(409, {" ": {}}), None),
             ("a 409 whose entry is another one", answer(409, {"uuid": "mine"}), answer(200, {"other": entry_body})),
             ("an unexpected success status", answer(200, {"a": entry_body}), None),
             ("a server error", refused, None),
