@@ -1189,6 +1189,139 @@ class AdminImportMembershipsCSVTests(TestCase):
         add_to_group.assert_called()
         send_mail.assert_not_called()
 
+    def _preview_as_admin(self, csv_content: str, users: list[FreeIPAUser]):
+        login_as_freeipa(self.client, "alex")
+        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.org"], "memberof_group": ["admins"]})
+        everyone = [admin_user, *users]
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=everyone),
+            patch_freeipa_users(*everyone),
+            patch(
+                "core.membership_csv_import.missing_required_agreements_for_user_in_group",
+                side_effect=lambda username, _group: ["Code of Conduct"] if username == "dave" else [],
+            ),
+        ):
+            return self.client.post(
+                reverse("admin:core_membershipcsvimportlink_import"),
+                data={
+                    "resource": "0",
+                    "format": "0",
+                    "membership_type": "individual",
+                    "enable_name_matching": "on",
+                    "import_file": SimpleUploadedFile("members.csv", csv_content.encode(), content_type="text/csv"),
+                },
+            )
+
+    def test_preview_says_why_each_row_is_or_is_not_imported(self) -> None:
+        membership_type = ensure_membership_type("individual")
+        # A name unlike the code, so the CSV's type column is matched by either.
+        membership_type.name = "Individual Member"
+        membership_type.save(update_fields=["name"])
+        Membership.objects.create(
+            target_username="erin",
+            membership_type=membership_type,
+            expires_at=timezone.now() + datetime.timedelta(days=30),
+        )
+
+        def user(username: str, mail: str, name: str = "") -> FreeIPAUser:
+            return FreeIPAUser(username, {"uid": [username], "mail": [mail], "displayname": [name or username]})
+
+        users = [
+            user("alice", "alice@example.org"),
+            user("dave", "dave@example.org"),
+            user("erin", "erin@example.org"),
+            user("sam1", "shared@example.org", "Sam Twin"),
+            user("sam2", "shared@example.org", "Sam Twin"),
+        ]
+        rows = [
+            # name, email, active, start, end, type, note, expected reason
+            ("Alice", "", "yes", "", "", "", "", "Missing Email"),
+            ("", "shared@example.org", "yes", "", "", "", "", "Ambiguous email (matches 2 users)"),
+            ("", "who@example.org", "yes", "", "", "", "", "No FreeIPA user with this email"),
+            ("Sam Twin", "who@example.org", "yes", "", "", "", "", "Ambiguous name (matches 2 users)"),
+            ("Nobody", "who@example.org", "yes", "", "", "", "", "No FreeIPA user with this email or name"),
+            ("", "alice@example.org", "no", "", "", "", "", "Not an Active Member"),
+            ("", "alice@example.org", "yes", "", "", "mirror", "", "CSV type 'mirror' does not match selected 'individual'"),
+            ("", "alice@example.org", "yes", "", "", membership_type.name, "", "New request will be created"),
+            ("", "alice@example.org", "yes", "", "someday", "", "", "Invalid membership end date"),
+            ("", "alice@example.org", "yes", "2024-01-02", "2023-01-01", "", "", "Membership end date must be after start date"),
+            (
+                "",
+                "dave@example.org",
+                "yes",
+                "",
+                "",
+                "",
+                "",
+                f"Missing required agreements for '{membership_type.group_cn}': Code of Conduct",
+            ),
+            ("", "erin@example.org", "yes", "", "", "", "", "Already up-to-date"),
+            ("", "erin@example.org", "yes", "", "", "", "New note", "Active membership, importing updates"),
+        ]
+        content = "Name,Email,Active Member,Start date,End date,Membership Type,Committee Notes\n" + "".join(
+            ",".join(row[:-1]) + "\n" for row in rows
+        )
+
+        preview = self._preview_as_admin(content, users)
+
+        reasons = [row.instance.decision_reason for row in preview.context["result"].rows]
+        self.assertEqual(reasons, [row[-1] for row in rows])
+        self.assertEqual(MembershipRequest.objects.count(), 0)
+
+    def test_a_file_without_an_email_column_is_refused(self) -> None:
+        ensure_membership_type("individual")
+
+        preview = self._preview_as_admin("Name,Active Member\nAlice,yes\n", [])
+
+        self.assertContains(preview, "CSV must include an Email column")
+        self.assertIsNone(preview.context.get("confirm_form"))
+
+    def test_a_row_without_a_start_date_starts_the_membership_now(self) -> None:
+        before = timezone.now()
+        dataset = Dataset(headers=["Email"])
+        dataset.append(["alice@example.org"])
+
+        self._import_alice_rows(dataset)
+
+        membership = Membership.objects.get(target_username="alice", membership_type_id="individual")
+        self.assertTrue(before <= membership.created_at <= timezone.now())
+
+    def test_an_answer_the_open_request_already_has_is_not_added_twice(self) -> None:
+        ensure_membership_type("individual")
+        request = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual", responses=[{"Team": "SIG"}]
+        )
+        dataset = Dataset(headers=["Email", "Team", "City"])
+        dataset.append(["alice@example.org", "SIG", "Geneva"])
+
+        self._import_alice_rows(dataset)
+
+        request.refresh_from_db()
+        self.assertEqual(request.responses, [{"Team": "SIG"}, {"City": "Geneva"}])
+
+    def test_the_unmatched_export_keeps_a_reason_column_the_file_already_had(self) -> None:
+        dataset = Dataset(headers=["Email", "Reason"])
+        dataset.append(["who@example.org", "Joined at a conference"])
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
+            patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]),
+        ):
+            result = MembershipCSVImportResource(
+                membership_type=ensure_membership_type("individual"), actor_username="alex"
+            ).import_data(dataset, dry_run=True)
+
+        self.assertEqual(
+            list(csv.DictReader(io.StringIO(result.unmatched_csv_content))),
+            [
+                {
+                    "Email": "who@example.org",
+                    "Reason": "Joined at a conference",
+                    "unmatched_reason": "No FreeIPA user with this email",
+                }
+            ],
+        )
+
     def _import_alice_rows(self, dataset: Dataset) -> None:
         membership_type = ensure_membership_type("individual")
         alice_user = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})
