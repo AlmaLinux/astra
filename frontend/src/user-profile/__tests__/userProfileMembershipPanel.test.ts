@@ -41,7 +41,41 @@ function makeMembershipSection(overrides: Partial<UserProfileMembershipSection> 
   } as UserProfileMembershipSection;
 }
 
+function mountPanel(overrides: Partial<UserProfileMembershipSection>) {
+  return mount(UserProfileMembershipPanel, {
+    props: {
+      membership: makeMembershipSection({ entries: [], ...overrides }),
+      timezoneName: "UTC",
+      membershipHistoryUrlTemplate: "/membership/log/__username__/?username=__username__",
+      membershipRequestUrl: "/membership/request/",
+      membershipManagement,
+      membershipNotes: membershipNotesDisabled,
+    },
+  });
+}
+
 describe("UserProfileMembershipPanel", () => {
+  it("offers a membership request only to an owner who may make one", () => {
+    const requestLinks = (overrides: Partial<UserProfileMembershipSection>) => {
+      const wrapper = mountPanel(overrides);
+      expect(wrapper.text()).toContain("No memberships yet.");
+      return wrapper.findAll('a[href="/membership/request/"]').length;
+    };
+
+    // The card's button and the line under "No memberships yet".
+    expect(requestLinks({})).toBe(2);
+    expect(requestLinks({ can_request_any: false })).toBe(0);
+    expect(requestLinks({ is_owner: false })).toBe(0);
+  });
+
+  it("shows no history link without the capability, and no card for a private profile", () => {
+    const noHistory = mountPanel({ can_view_history: false });
+    expect(noHistory.text()).toContain("No memberships yet.");
+    expect(noHistory.text()).not.toContain("History");
+
+    expect(mountPanel({ show_card: false }).text()).toBe("");
+  });
+
   it("derives renewal and tier-change links from the shell-owned membership request URL", () => {
     const wrapper = mount(UserProfileMembershipPanel, {
       props: {

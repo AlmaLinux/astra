@@ -212,6 +212,71 @@ describe("UserProfilePage", () => {
     expect(wrapper.find("#account-setup-recommended-alert").exists()).toBe(false);
   });
 
+  it("remembers a dismissed recommendation for the next visit", async () => {
+    stubProfileFetch(
+      makePayload({
+        account_setup: {
+          required_actions: [],
+          required_is_rfi: false,
+          recommended_actions: [{ id: "membership-request-recommended-alert" }],
+        },
+      }),
+    );
+    const wrapper = mount(UserProfilePage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('#account-setup-recommended-alert button[aria-label="Close"]').trigger("click");
+
+    expect(wrapper.find("#account-setup-recommended-alert").exists()).toBe(false);
+    const nextVisit = mount(UserProfilePage, { props: { bootstrap } });
+    await flushPromises();
+    expect(nextVisit.text()).toContain("Alice User");
+    expect(nextVisit.find("#account-setup-recommended-alert").exists()).toBe(false);
+  });
+
+  it("still shows and dismisses the recommendation when the browser refuses storage", async () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => { throw new DOMException("denied", "SecurityError"); },
+      setItem: () => { throw new DOMException("full", "QuotaExceededError"); },
+      clear: () => {},
+    });
+    stubProfileFetch(
+      makePayload({
+        account_setup: {
+          required_actions: [],
+          required_is_rfi: false,
+          recommended_actions: [{ id: "membership-request-recommended-alert" }],
+        },
+      }),
+    );
+    const wrapper = mount(UserProfilePage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('#account-setup-recommended-alert button[aria-label="Close"]').trigger("click");
+
+    expect(wrapper.find("#account-setup-recommended-alert").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Alice User");
+  });
+
+  it("says that the profile cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "boom" }), { status: 500 })));
+
+    const wrapper = mount(UserProfilePage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toBe("Unable to load profile right now.");
+  });
+
+  it("leaves the clock blank for a time zone the browser does not know", async () => {
+    stubProfileFetch(makePayload({ summary: { ...makePayload().summary, timezone_name: "Factory" } }));
+
+    const wrapper = mount(UserProfilePage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Alice User");
+    expect(wrapper.get("#user-time").text()).toBe("");
+  });
+
   it("preserves the fixed-format timezone clock from the REST payload timezone", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-30T12:34:56Z"));

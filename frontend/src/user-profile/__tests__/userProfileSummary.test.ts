@@ -134,4 +134,77 @@ describe("UserProfileSummary", () => {
 
     expect(wrapper.text()).toContain("Not provided");
   });
+
+  it("shows neither the country nor Edit Profile to another member", () => {
+    const wrapper = mount(UserProfileSummary, {
+      props: {
+        bootstrap: { ...bootstrap, viewer_is_membership_committee: false, is_self: false },
+        chatConfig,
+        currentTimeLabel: "Thursday 12:00:00",
+        settingsProfileUrl: "/settings/?tab=profile",
+      },
+    });
+
+    expect(wrapper.text()).not.toContain("Country");
+    expect(wrapper.text()).not.toContain("United States");
+    expect(wrapper.text()).not.toContain("Edit Profile");
+  });
+
+  it("shows the avatar, and no clock or time zone for a profile without one", () => {
+    const wrapper = mount(UserProfileSummary, {
+      props: {
+        bootstrap: { ...bootstrap, avatar_url: "https://img.example.test/alice.png", timezone_name: "" },
+        chatConfig,
+        currentTimeLabel: "",
+        settingsProfileUrl: "/settings/?tab=profile",
+      },
+    });
+
+    expect(wrapper.findAll('img[src="https://img.example.test/alice.png"]')).toHaveLength(2);
+    expect(wrapper.text()).not.toContain("Timezone");
+    expect(wrapper.text()).not.toContain("Current Time");
+  });
+
+  it.each([
+    ["bluesky", "https://bsky.app/profile/@alice.example.org", "@alice.example.org"],
+    ["bluesky", "https://carol.bsky.social", "@carol.bsky.social"],
+    ["bluesky", "https://bsky.app/", "bsky.app"],
+    ["mastodon", "https://fosstodon.org/@alice", "@alice@fosstodon.org"],
+    ["mastodon", "https://mastodon.social/about", "mastodon.social"],
+    ["x", "x.com/@alice", "@alice"],
+    ["instagram", "https://instagram.com/", "instagram.com"],
+    ["tiktok", "https://tiktok.com/@alice", "@alice"],
+    ["reddit", "https://reddit.com/u/alice", "u/alice"],
+    ["reddit", "https://reddit.com/user/alice", "u/alice"],
+    ["reddit", "https://reddit.com/r/AlmaLinux", "r/AlmaLinux"],
+    ["reddit", "https://reddit.com/u", "reddit.com"],
+    ["signal", "https://signal.me/#p/abc", "signal.me"],
+    // A host the server accepts and the browser cannot parse.
+    ["signal", "my group.signal.group/abc", "Signal link"],
+    ["x", "my page.x.com/alice", "my page.x.com/alice"],
+    ["youtube", "https://youtube.com/@alice", "@alice"],
+    ["youtube", "https://youtube.com/watch?v=1", "youtube.com"],
+    ["linkedin", "https://linkedin.com/in/alice", "alice"],
+    ["linkedin", "https://linkedin.com/company/alma", "linkedin.com"],
+    ["facebook", "https://facebook.com/alice", "facebook.com"],
+  ])("names a %s link %s as %s", (platform, url, shown) => {
+    const wrapper = mount(UserProfileSummary, {
+      props: {
+        bootstrap: {
+          ...bootstrap,
+          irc_nicks: [],
+          github_username: "",
+          gitlab_username: "",
+          website_urls: [],
+          rss_urls: [],
+          social_profiles: [{ platform, urls: [url] }],
+        },
+        chatConfig,
+        currentTimeLabel: "",
+        settingsProfileUrl: "/settings/?tab=profile",
+      },
+    });
+
+    expect(wrapper.get("#user_attributes .font-monospace").text()).toBe(shown);
+  });
 });
