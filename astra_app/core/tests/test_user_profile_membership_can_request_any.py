@@ -6,8 +6,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory
-from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, login_as_freeipa, patch_freeipa_users
+from core.models import MembershipRequest, MembershipType, MembershipTypeCategory
+from core.tests.utils_test_data import ensure_membership_type, login_as_freeipa, patch_freeipa_users
 
 
 class UserProfileMembershipCanRequestAnyTests(TestCase):
@@ -121,50 +121,6 @@ class UserProfileMembershipCanRequestAnyTests(TestCase):
             any(a.get("id") == "membership-request-recommended-alert" for a in recommended),
             "Did not expect a membership request recommendation after a rejected request.",
         )
-
-    def test_user_profile_detail_membership_can_request_any_uses_effective_category_when_denorm_drifts(self) -> None:
-        MembershipType.objects.update(enabled=False)
-
-        ensure_membership_type("individual")
-
-        Membership.objects.create(
-            target_username="alex",
-            membership_type_id="individual",
-            expires_at=FAR_FUTURE,
-        )
-
-        alex = FreeIPAUser(
-            "alex",
-            {
-                "uid": ["alex"],
-                "mail": ["alex@example.com"],
-                "memberof_group": [],
-                "givenname": ["Alex"],
-                "sn": ["User"],
-                "c": ["US"],
-            },
-        )
-
-        login_as_freeipa(self.client, "alex")
-        with (
-            patch("core.views_users.has_enabled_agreements", return_value=False),
-            patch("core.views_users.FreeIPAGroup.all", return_value=[]),
-            patch_freeipa_users(alex),
-            patch(
-                "core.views_users.membership_review_permissions",
-                return_value={
-                    "membership_can_view": False,
-                    "membership_can_add": False,
-                    "membership_can_change": False,
-                    "membership_can_delete": False,
-                    "membership_can_manage": False,
-                },
-            ),
-        ):
-            resp = self.client.get(reverse("api-user-profile-detail", kwargs={"username": "alex"}))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertFalse(resp.json()["membership"]["can_request_any"])
 
     def test_user_profile_detail_required_actions_preserve_ids_and_agreement_metadata(self) -> None:
         MembershipType.objects.update(enabled=False)

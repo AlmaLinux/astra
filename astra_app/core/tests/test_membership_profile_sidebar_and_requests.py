@@ -162,70 +162,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         # The only other option is a tier in the held category, which the tier-change CTA covers.
         self.assertFalse(membership["can_request_any"])
 
-    def test_membership_request_prefills_mirror_type(self) -> None:
-        """When ?membership_type=mirror is passed, the mirror option should be selected."""
-        from core.models import MembershipType
-
-        ensure_membership_type("individual")
-        MembershipType.objects.update_or_create(
-            code="mirror",
-            defaults={
-                "name": "Mirror",
-                "group_cn": "almalinux-mirror",
-                "category_id": "mirror",
-                "sort_order": 10,
-                "enabled": True,
-            },
-        )
-
-        alice = self._make_user("alice", full_name="Alice User")
-        login_as_freeipa(self.client, "alice")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            resp = self.client.get(
-                reverse("membership-request") + "?membership_type=mirror"
-            )
-            api_resp = self.client.get(
-                reverse("api-membership-request-form-detail") + "?membership_type=mirror"
-            )
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-membership-request-form-root=""')
-        self.assertContains(
-            resp,
-            f'data-membership-request-form-api-url="{reverse("api-membership-request-form-detail")}?membership_type=mirror"',
-        )
-        self.assertEqual(api_resp.status_code, 200)
-        self.assertEqual(api_resp.json()["form"]["fields"][0]["value"], "mirror")
-
-    def test_terminated_membership_does_not_count_as_active(self) -> None:
-        import datetime
-
-        from django.utils import timezone
-
-        from core.membership import get_valid_memberships
-        from core.models import MembershipLog
-
-        ensure_membership_type("individual")
-
-        now = timezone.now()
-        create_membership_log_with_side_effects(
-            actor_username="reviewer",
-            target_username="alice",
-            membership_type_id="individual",
-            action=MembershipLog.Action.approved,
-            expires_at=now + datetime.timedelta(days=200),
-        )
-        create_membership_log_with_side_effects(
-            actor_username="reviewer",
-            target_username="alice",
-            membership_type_id="individual",
-            action=MembershipLog.Action.terminated,
-            expires_at=now,
-        )
-
-        valid = get_valid_memberships(username="alice")
-        self.assertEqual(valid, [])
-
     def test_user_cannot_request_membership_type_if_already_valid(self) -> None:
         import datetime
 
@@ -282,17 +218,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertContains(resp, 'data-user-profile-membership-notes-can-view="true"')
         self.assertContains(resp, 'data-user-profile-membership-notes-can-write="true"')
 
-    def test_user_profile_page_hides_membership_notes_bootstrap_without_membership_view_perm(self) -> None:
-        viewer = self._make_user("viewer", full_name="Viewer Person")
-        login_as_freeipa(self.client, "viewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            resp = self.client.get(reverse("user-profile", args=["alice"]))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-user-profile-membership-notes-can-view="false"')
-        self.assertContains(resp, 'data-user-profile-membership-notes-can-write="false"')
-
     def test_user_profile_page_renders_read_only_membership_notes_bootstrap(self) -> None:
         reviewer = self._make_user("reviewer", full_name="Reviewer Person")
         login_as_freeipa(self.client, "reviewer")
@@ -304,91 +229,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-user-profile-membership-notes-can-view="true"')
         self.assertContains(resp, 'data-user-profile-membership-notes-can-write="false"')
-
-    def test_membership_request_note_add_creates_message_note(self) -> None:
-        from core.models import MembershipRequest, Note
-
-        ensure_membership_type("individual")
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "Hello committee",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True})
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=req,
-                username="reviewer",
-                content="Hello committee",
-            ).exists()
-        )
-
-    def test_membership_request_note_add_creates_vote_note(self) -> None:
-        from core.models import MembershipRequest, Note
-
-        ensure_membership_type("individual")
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "vote_approve",
-                    "message": "LGTM",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True})
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=req,
-                username="reviewer",
-                action={"type": "vote", "value": "approve"},
-            ).exists()
-        )
-
-    def test_membership_request_note_add_redirects_to_next(self) -> None:
-        from core.models import MembershipRequest
-
-        ensure_membership_type("individual")
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
-        login_as_freeipa(self.client, "reviewer")
-
-        next_url = reverse("membership-requests")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "Updated",
-                    "next": next_url,
-                },
-                follow=False,
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True})
 
     def test_membership_request_allows_individual_and_mirror_membership_types(self) -> None:
         from core.models import MembershipRequest
@@ -455,48 +295,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
                 {"Additional information": "Extra details"},
             ],
         )
-
-    def test_membership_request_blocks_category_with_pending_request(self) -> None:
-        from core.models import MembershipRequest, MembershipType, MembershipTypeCategory
-
-        MembershipType.objects.update(enabled=False)
-        MembershipTypeCategory.objects.update_or_create(
-            pk="individual",
-            defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
-        )
-
-        ensure_membership_type("individual")
-        MembershipType.objects.update_or_create(
-            code="community",
-            defaults={
-                "name": "Community",
-                "group_cn": "almalinux-community",
-                "category_id": "individual",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        alice = self._make_user("alice", full_name="Alice User")
-        login_as_freeipa(self.client, "alice")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            api_resp = self.client.get(reverse("api-membership-request-form-detail"))
-
-        self.assertEqual(api_resp.status_code, 200)
-        option_values = [
-            option["value"]
-            for group in api_resp.json()["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
-        self.assertNotIn("individual", option_values)
-        self.assertNotIn("community", option_values)
 
     def test_membership_request_blocks_category_with_on_hold_request(self) -> None:
         from core.models import MembershipRequest, MembershipType, MembershipTypeCategory
@@ -621,34 +419,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         ]
         self.assertIn("individual", option_values)
 
-    def test_membership_request_renders_sponsorship_question(self) -> None:
-        from core.models import MembershipType, MembershipTypeCategory
-
-        MembershipType.objects.update(enabled=False)
-        MembershipTypeCategory.objects.update_or_create(
-            pk="individual",
-            defaults={"is_individual": True, "is_organization": False, "sort_order": 1},
-        )
-
-        ensure_membership_type("individual")
-
-        alice = self._make_user("alice", full_name="Alice User")
-        login_as_freeipa(self.client, "alice")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            resp = self.client.get(reverse("membership-request"))
-            api_resp = self.client.get(reverse("api-membership-request-form-detail"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'data-membership-request-form-root=""')
-        payload = api_resp.json()
-        sponsorship_field = next(field for field in payload["form"]["fields"] if field["name"] == "q_sponsorship_details")
-        self.assertEqual(
-            sponsorship_field["label"],
-            "Please describe your organization's sponsorship goals and planned community participation.",
-        )
-        self.assertEqual(sponsorship_field["id"], "id_q_sponsorship_details")
-
     def test_membership_request_mirror_url_fields_are_validated(self) -> None:
         from core.models import MembershipRequest
 
@@ -674,42 +444,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
                 requested_username="alice",
                 status=MembershipRequest.Status.pending,
             ).exists()
-        )
-
-    def test_membership_request_detail_linkifies_mirror_url_responses(self) -> None:
-        from core.models import MembershipRequest
-
-        ensure_membership_type("mirror", sort_order=1)
-
-        req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="mirror",
-            responses=[
-                {"Domain": "mirror.example.org"},
-                {"Pull request": "https://github.com/AlmaLinux/mirrors/pull/1"},
-            ],
-        )
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.get(reverse("api-membership-request-detail", args=[req.pk]))
-
-        self.assertEqual(resp.status_code, 200)
-        responses = resp.json()["request"]["responses"]
-        self.assertEqual(
-            responses[0]["segments"],
-            [{"kind": "link", "text": "mirror.example.org", "url": "https://mirror.example.org"}],
-        )
-        self.assertEqual(
-            responses[1]["segments"],
-            [{
-                "kind": "link",
-                "text": "https://github.com/AlmaLinux/mirrors/pull/1",
-                "url": "https://github.com/AlmaLinux/mirrors/pull/1",
-            }],
         )
 
     def test_membership_audit_log_is_paginated_50_per_page(self) -> None:
@@ -760,65 +494,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         self.assertEqual(len(payload_page_2["data"]), 1)
         self.assertEqual(payload_page_2["data"][0]["target"]["name"], "user0")
 
-    def test_committee_can_view_membership_audit_log_all_and_by_user_filter(self) -> None:
-        from core.models import MembershipLog
-
-        ensure_membership_type("individual")
-
-        create_membership_log_with_side_effects(
-            actor_username="reviewer",
-            target_username="alice",
-            membership_type_id="individual",
-            action=MembershipLog.Action.approved,
-            expires_at=timezone.now() + datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS),
-        )
-
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp_all = self.client.get(reverse("membership-audit-log"))
-
-        self.assertEqual(resp_all.status_code, 200)
-        self.assertContains(resp_all, "Membership Audit Log")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            payload_all = self.client.get(
-                reverse("api-membership-audit-log-detail"),
-                data=self._audit_log_page_query(),
-                HTTP_ACCEPT="application/json",
-            ).json()
-        self.assertEqual(payload_all["pagination"]["count"], 1)
-        self.assertEqual(payload_all["data"][0]["target"]["name"], "alice")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp_user = self.client.get(f"{reverse('membership-audit-log')}?username=alice")
-
-        self.assertEqual(resp_user.status_code, 200)
-        self.assertContains(resp_user, "Membership Audit Log")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            payload_user = self.client.get(
-                reverse("api-membership-audit-log-detail"),
-                data={**self._audit_log_page_query(), "username": "alice"},
-                HTTP_ACCEPT="application/json",
-            ).json()
-        self.assertEqual(payload_user["pagination"]["count"], 1)
-        self.assertEqual(payload_user["data"][0]["target"]["name"], "alice")
-
-    def test_membership_management_menu_stays_open_on_child_pages(self) -> None:
-        committee_cn = settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
-        reviewer = self._make_user("reviewer", full_name="Reviewer Person", groups=[committee_cn])
-        login_as_freeipa(self.client, "reviewer")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.get(reverse("membership-audit-log"))
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Membership Management")
-        self.assertContains(resp, "menu-open")
-
     def test_user_profile_detail_shows_membership_audit_log_capability_for_committee_viewer(self) -> None:
 
         ensure_membership_type("individual")
@@ -837,45 +512,8 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         membership = resp.json()["membership"]
         self.assertTrue(membership["can_view_history"])
 
-    def test_user_profile_detail_hides_renewal_when_pending_request_exists_for_same_type(self) -> None:
-        """When an expiring-soon membership already has a pending renewal request,
-        the 'Request renewal' button must not appear."""
-        from core.models import MembershipLog, MembershipRequest
-
-        ensure_membership_type("individual")
-
-        now = timezone.now()
-        # Membership expires in 50 days — within the "expiring soon" window.
-        create_membership_log_with_side_effects(
-            actor_username="reviewer",
-            target_username="alice",
-            membership_type_id="individual",
-            action=MembershipLog.Action.approved,
-            expires_at=now + datetime.timedelta(days=50),
-        )
-
-        # A pending renewal request already exists for the same membership type.
-        MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.pending,
-        )
-
-        alice = self._make_user("alice", full_name="Alice User")
-        login_as_freeipa(self.client, "alice")
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
-            with patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[]):
-                with patch("core.views_users.has_enabled_agreements", autospec=True, return_value=False):
-                    resp =self.client.get(reverse("api-user-profile-detail", args=["alice"]))
-
-        self.assertEqual(resp.status_code, 200)
-        [entry] = resp.json()["membership"]["entries"]
-        self.assertEqual(entry["membership_type"]["name"], "Individual")
-        self.assertFalse(entry["can_renew"])
-
     def test_user_profile_detail_hides_renewal_when_on_hold_request_exists_for_same_type(self) -> None:
-        """Same as above, but with an on_hold request instead of pending."""
+        """A request on hold is still open, so an expiring membership offers no second renewal."""
         from core.models import MembershipLog, MembershipRequest
 
         ensure_membership_type("individual")

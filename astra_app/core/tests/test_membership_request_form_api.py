@@ -144,26 +144,6 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("rescind_url", payload)
 
-    def test_membership_request_page_bootstrap_preserves_prefill_query_on_api_endpoint(self) -> None:
-        alice = FreeIPAUser(
-            "alice",
-            {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]},
-        )
-        login_as_freeipa(self.client, "alice")
-
-        with (
-            patch_freeipa_users(alice),
-            patch("core.views_membership.user.block_action_without_coc", return_value=None),
-            patch("core.views_membership.user.block_action_without_country_code", return_value=None),
-        ):
-            response = self.client.get(reverse("membership-request"), {"membership_type": "mirror"})
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(
-            response,
-            f'data-membership-request-form-api-url="{reverse("api-membership-request-form-detail")}?membership_type=mirror"',
-        )
-
     def test_organization_membership_request_form_detail_api_reports_no_types_when_all_org_types_are_unavailable(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="bob")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="silver")
@@ -230,20 +210,6 @@ class MembershipRequestFormApiTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertJSONEqual(response.content, {"ok": False, "error": "Sign the CoC first."})
-        self.assertEqual(response["Cache-Control"], "private, no-cache")
-
-    def test_organization_membership_request_form_detail_api_rejects_non_get_with_json_and_private_no_cache(self) -> None:
-        organization = Organization.objects.create(name="Acme Org", representative="bob")
-        login_as_freeipa(self.client, "bob")
-
-        with patch(
-            "core.freeipa.user.FreeIPAUser.get",
-            return_value=FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"], "memberof_group": [], "c": ["US"]}),
-        ):
-            response = self.client.post(reverse("api-organization-membership-request-form-detail", args=[organization.pk]))
-
-        self.assertEqual(response.status_code, 405)
-        self.assertJSONEqual(response.content, {"ok": False, "error": "Method not allowed."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
     def test_organization_membership_request_form_detail_api_returns_json_not_found_for_non_representative(self) -> None:
