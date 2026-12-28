@@ -818,6 +818,17 @@ class GroupActionFreeIPATests(TestCase):
                 self.assertEqual(response.status_code, 200, response.content)
                 self.assertEqual(self.freeipa.groups["infra-team"]["member_user"], members)
 
+    def test_a_member_team_can_be_made_team_lead_and_back(self) -> None:
+        for action, group_name, sponsor_groups in (
+            ("promote_member_group", "child-team", ["lead-team", "child-team"]),
+            ("demote_sponsor_group", "lead-team", ["child-team"]),
+        ):
+            with self.subTest(action=action):
+                response = self._act("infra-team", action=action, group_name=group_name)
+
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(self.freeipa.groups["infra-team"]["membermanager_group"], sponsor_groups)
+
     def test_a_failed_change_is_reported_without_internal_details(self) -> None:
         for failure, status, error in (
             ("Insufficient access", 400, "Insufficient access"),

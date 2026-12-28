@@ -179,6 +179,21 @@ class FreeIPATeamLeadsSyncCommandTests(TestCase):
         MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN="custom_source",
         MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN="custom_destination",
     )
+    def test_command_dry_run_lists_the_leads_of_a_destination_that_does_not_exist_yet(self) -> None:
+        stdout = io.StringIO()
+        with fake_freeipa_client() as freeipa:
+            freeipa.add_group("custom_source", member_groups=["sig1"])
+            freeipa.add_group("sig1", sponsors=["jimbo"])
+
+            call_command("freeipa_team_leads_sync", "--dry-run", stdout=stdout)
+
+        self.assertEqual(freeipa.writes, [])
+        self.assertIn("Adding 1 user(s): jimbo", stdout.getvalue())
+
+    @override_settings(
+        MATERIALIZED_TEAM_LEADS_SOURCE_GROUP_CN="custom_source",
+        MATERIALIZED_TEAM_LEADS_DESTINATION_GROUP_CN="custom_destination",
+    )
     def test_command_dry_run_reports_without_mutating(self) -> None:
         stdout = io.StringIO()
 

@@ -1,18 +1,20 @@
 
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import requests
 from django.conf import settings
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from python_freeipa.exceptions import FreeIPAError
 
 from core.cache_tools import state_cache
 from core.freeipa.circuit_breaker import elections_freeipa_breaker, freeipa_breaker
 from core.freeipa.client import with_freeipa_service_client_retry
-from core.freeipa.exceptions import FreeIPAUnavailableError
+from core.freeipa.exceptions import FreeIPAMisconfiguredError, FreeIPAUnavailableError
 from core.freeipa.group import get_freeipa_group_for_elections
+from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import flood_default_cache_past_its_cap
 
 
@@ -256,3 +258,129 @@ class FreeIPACircuitBreakerHalfOpenTests(TestCase):
             get_freeipa_group_for_elections(cn="elections-voters", require_fresh=True)
             self.assertEqual(lookup.call_count, 1)
             self.assertFalse(elections_freeipa_breaker.is_open())
+
+
+class FreeIPACircuitBreakerStateStoreTests(TestCase):
+    """The cache holding the breaker's state can fail too; requests must not fail with it."""
+
+    def setUp(self) -> None:
+        state_cache.clear()
+        freeipa_breaker.reset()
+        self.addCleanup(state_cache.clear)
+        self.addCleanup(freeipa_breaker.reset)
+
+    @staticmethod
+    def _fail(_client: object) -> None:
+        raise requests.exceptions.Timeout()
+
+    def _call_fails_as_freeipa_did(self) -> None:
+        with self.assertRaises(requests.exceptions.Timeout):
+            with_freeipa_service_client_retry(object, self._fail)
+
+    def test_calls_keep_working_while_the_state_store_is_down(self) -> None:
+        down = ConnectionError("state store down")
+        with patch.multiple(
+            state_cache,
+            get=Mock(side_effect=down),
+            add=Mock(side_effect=down),
+            set=Mock(side_effect=down),
+            delete_many=Mock(side_effect=down),
+        ):
+            for _ in range(settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES + 1):
+                self._call_fails_as_freeipa_did()
+            freeipa_breaker.open()
+
+            self.assertEqual(with_freeipa_service_client_retry(object, lambda _client: "ok"), "ok")
+
+    def test_a_probe_is_let_through_when_its_lease_cannot_be_taken(self) -> None:
+        state_cache.set(freeipa_breaker.open_key, time.time() - 1)
+
+        with patch.object(state_cache, "add", side_effect=ConnectionError("state store down")):
+            self.assertTrue(freeipa_breaker.allow_request())
+
+    def test_a_breaker_that_cannot_be_stored_stays_closed_and_is_not_announced(self) -> None:
+        with (
+            patch.object(state_cache, "set", side_effect=ConnectionError("state store down")),
+            self.assertNoLogs("core.backends", level="WARNING"),
+        ):
+            freeipa_breaker.open()
+
+        self.assertFalse(freeipa_breaker.is_open())
+
+    def test_a_reset_that_failed_is_retried_on_the_next_success(self) -> None:
+        freeipa_breaker.open()
+        with patch.object(state_cache, "delete_many", side_effect=ConnectionError("state store down")):
+            freeipa_breaker.reset()
+        self.assertTrue(freeipa_breaker.is_open())
+
+        freeipa_breaker.reset()
+
+        self.assertFalse(freeipa_breaker.is_open())
+
+    def test_a_late_failure_does_not_extend_the_cooldown(self) -> None:
+        freeipa_breaker.open()
+        open_until = state_cache.get(freeipa_breaker.open_key)
+
+        # A request already in flight when the breaker opened.
+        freeipa_breaker.record_failure()
+
+        self.assertEqual(state_cache.get(freeipa_breaker.open_key), open_until)
+
+
+class FreeIPAElectionsGroupLookupTests(TestCase):
+    def setUp(self) -> None:
+        context = fake_freeipa_client()
+        self.freeipa = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        self.freeipa.add_group("voters", members=["alice"])
+        self.addCleanup(elections_freeipa_breaker.reset)
+
+    def test_a_group_freeipa_does_not_have_is_a_configuration_error_not_an_outage(self) -> None:
+        for case, cn, answer in (
+            # A search for an empty name would not filter, and answer with some other group.
+            ("no name", "", {"count": 1, "result": [{"cn": ["voters"]}]}),
+            ("unknown", "gone", None),
+            ("counted but not listed", "voters", {"count": 1, "result": []}),
+            ("not an answer", "voters", ["voters"]),
+        ):
+            with self.subTest(case=case):
+                find = self.freeipa.group_find
+                if answer is not None:
+                    self.freeipa.group_find = lambda **_options: answer
+
+                with self.assertRaises(FreeIPAMisconfiguredError):
+                    get_freeipa_group_for_elections(cn=cn, require_fresh=True)
+
+                self.freeipa.group_find = find
+                self.assertFalse(elections_freeipa_breaker.is_open())
+
+    def test_a_refused_lookup_is_not_counted_as_an_outage(self) -> None:
+        self.freeipa.failures = {("group_find", "voters"): FreeIPAError("refused", 500)}
+
+        for _ in range(settings.FREEIPA_CIRCUIT_BREAKER_CONSECUTIVE_FAILURES):
+            with self.assertRaises(FreeIPAError):
+                get_freeipa_group_for_elections(cn="voters", require_fresh=True)
+
+        self.assertFalse(elections_freeipa_breaker.is_open())
+
+    def test_a_cached_group_is_served_only_when_freshness_is_not_required(self) -> None:
+        get_freeipa_group_for_elections(cn="voters", require_fresh=True)
+        self.freeipa.failures = {("group_find", "voters"): AssertionError("asked despite the cache")}
+
+        self.assertEqual(get_freeipa_group_for_elections(cn="voters").members, ["alice"])
+        with self.assertRaises(AssertionError):
+            get_freeipa_group_for_elections(cn="voters", require_fresh=True)
+
+    def test_nothing_is_asked_while_the_breaker_is_open_or_another_request_is_probing(self) -> None:
+        get_freeipa_group_for_elections(cn="voters", require_fresh=True)
+        self.freeipa.failures = {("group_find", "voters"): AssertionError("FreeIPA was asked")}
+
+        elections_freeipa_breaker.open()
+        # Even the cached group: eligibility must not be decided on stale data during an outage.
+        with self.assertRaises(FreeIPAUnavailableError):
+            get_freeipa_group_for_elections(cn="voters")
+
+        state_cache.set(elections_freeipa_breaker.open_key, time.time() - 1)
+        self.assertTrue(elections_freeipa_breaker.allow_request())
+        with self.assertRaises(FreeIPAUnavailableError):
+            get_freeipa_group_for_elections(cn="voters", require_fresh=True)
