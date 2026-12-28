@@ -182,6 +182,7 @@ class Command(E2EResetCommand):
                 ),
                 "settings_profile": settings_profile_route,
                 "settings_emails": self._settings_tab_route("emails"),
+                "settings_socials": self._settings_tab_route("socials"),
                 "settings_keys": self._settings_tab_route("keys"),
                 "settings_security": self._settings_tab_route("security"),
                 "settings_privacy": self._settings_tab_route("privacy"),

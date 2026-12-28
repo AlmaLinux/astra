@@ -202,6 +202,7 @@ def _build_settings_route_config(request: HttpRequest) -> dict[str, object]:
     return {
         "profile_url": settings_url(tab="profile"),
         "emails_url": settings_url(tab="emails"),
+        "socials_url": settings_url(tab="socials"),
         "keys_url": settings_url(tab="keys"),
         "security_url": settings_url(tab="security"),
         "privacy_url": settings_url(tab="privacy"),
@@ -211,6 +212,7 @@ def _build_settings_route_config(request: HttpRequest) -> dict[str, object]:
         "agreement_detail_url_template": settings_url(tab="agreements", agreement="__agreement_cn__"),
         "profile_submit_url": reverse("api-settings-profile"),
         "emails_submit_url": reverse("api-settings-emails"),
+        "socials_submit_url": reverse("api-settings-socials"),
         "keys_submit_url": reverse("api-settings-keys"),
         "password_submit_url": reverse("api-settings-password"),
         "privacy_submit_url": reverse("api-settings-privacy"),

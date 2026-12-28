@@ -11,6 +11,7 @@ class SettingsTabSpec:
 SETTINGS_TAB_REGISTRY: Final[tuple[SettingsTabSpec, ...]] = (
     SettingsTabSpec("profile", "Profile"),
     SettingsTabSpec("emails", "Emails"),
+    SettingsTabSpec("socials", "Socials"),
     SettingsTabSpec("keys", "SSH & GPG Keys"),
     SettingsTabSpec("security", "Security"),
     SettingsTabSpec("privacy", "Privacy"),

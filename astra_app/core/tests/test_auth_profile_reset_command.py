@@ -212,6 +212,7 @@ class AuthProfileResetCommandTests(TestCase):
         self.assertEqual(payload["routes"]["register"], reverse("register"))
         self.assertEqual(payload["routes"]["settings_profile"], f'{reverse("settings")}?tab=profile')
         self.assertEqual(payload["routes"]["settings_emails"], f'{reverse("settings")}?tab=emails')
+        self.assertEqual(payload["routes"]["settings_socials"], f'{reverse("settings")}?tab=socials')
         self.assertEqual(payload["routes"]["settings_keys"], f'{reverse("settings")}?tab=keys')
         self.assertEqual(payload["routes"]["settings_security"], f'{reverse("settings")}?tab=security')
         self.assertEqual(payload["routes"]["settings_privacy"], f'{reverse("settings")}?tab=privacy')

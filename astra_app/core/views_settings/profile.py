@@ -15,6 +15,7 @@ from core.forms_selfservice import (
     KeysForm,
     PrivacySettingsForm,
     ProfileForm,
+    SocialsForm,
     normalize_locale_tag,
 )
 from core.freeipa.utils import first_attr_ci, get_attr_ci
@@ -65,6 +66,11 @@ def _profile_initial(data: dict[str, Any], *, country_attr: str) -> dict[str, ob
         "fasPronoun": _value_to_csv(get_attr_ci(data, "fasPronoun", "")),
         "fasLocale": normalize_locale_tag(first_attr_ci(data, "fasLocale", "") or ""),
         "fasTimezone": first_attr_ci(data, "fasTimezone", "") or "",
+    }
+
+
+def _socials_initial(data: dict[str, Any]) -> dict[str, object]:
+    return {
         "fasWebsiteUrl": _value_to_text(get_attr_ci(data, "fasWebsiteUrl", "")),
         "fasRssUrl": _value_to_text(get_attr_ci(data, "fasRssUrl", "")),
         "fasIRCNick": _value_to_text(get_attr_ci(data, "fasIRCNick", "")),
@@ -235,36 +241,6 @@ def _build_profile_changes(
         current_value=profile_initial.get("fasTimezone"),
         new_value=profile_form.cleaned_data["fasTimezone"],
     )
-    _add_change_list_setattr(
-        addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
-        attr="fasWebsiteUrl",
-        current_values=get_attr_ci(data, "fasWebsiteUrl", []),
-        new_values=split_list_field(profile_form.cleaned_data["fasWebsiteUrl"]),
-    )
-    _add_change_list_setattr(
-        addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
-        attr="fasRssUrl",
-        current_values=get_attr_ci(data, "fasRssUrl", []),
-        new_values=split_list_field(profile_form.cleaned_data["fasRssUrl"]),
-    )
-    _add_change_list_setattr(
-        addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
-        attr="fasIRCNick",
-        current_values=get_attr_ci(data, "fasIRCNick", []),
-        new_values=split_list_field(profile_form.cleaned_data["fasIRCNick"]),
-    )
-    _add_change(
-        setattrs=setattrs, delattrs=delattrs,
-        attr="fasGitHubUsername",
-        current_value=profile_initial.get("fasGitHubUsername"),
-        new_value=profile_form.cleaned_data["fasGitHubUsername"],
-    )
-    _add_change(
-        setattrs=setattrs, delattrs=delattrs,
-        attr="fasGitLabUsername",
-        current_value=profile_initial.get("fasGitLabUsername"),
-        new_value=profile_form.cleaned_data["fasGitLabUsername"],
-    )
     if country_attr_lower in {"c", "st", "l", "postalcode"}:
         _add_change(
             updates=direct_updates, delattrs=delattrs,
@@ -283,6 +259,37 @@ def _build_profile_changes(
         )
 
     return direct_updates, addattrs, setattrs, delattrs, old_country, new_country
+
+
+def _build_socials_changes(
+    *,
+    socials_form: SocialsForm,
+    data: dict[str, object],
+) -> tuple[list[str], list[str], list[str]]:
+    """Build FreeIPA update lists for the socials tab.
+
+    Returns (addattrs, setattrs, delattrs).
+    """
+    addattrs: list[str] = []
+    setattrs: list[str] = []
+    delattrs: list[str] = []
+
+    for attr in ("fasWebsiteUrl", "fasRssUrl", "fasIRCNick"):
+        _add_change_list_setattr(
+            addattrs=addattrs, setattrs=setattrs, delattrs=delattrs,
+            attr=attr,
+            current_values=get_attr_ci(data, attr, []),
+            new_values=split_list_field(socials_form.cleaned_data[attr]),
+        )
+    for attr in ("fasGitHubUsername", "fasGitLabUsername"):
+        _add_change(
+            setattrs=setattrs, delattrs=delattrs,
+            attr=attr,
+            current_value=socials_form.initial.get(attr),
+            new_value=socials_form.cleaned_data[attr],
+        )
+
+    return addattrs, setattrs, delattrs
 
 
 def _build_emails_changes(
@@ -556,6 +563,31 @@ def settings_keys_api(request: HttpRequest) -> JsonResponse:
         setattrs=setattrs,
         delattrs=delattrs,
         security_notice="The SSH or GPG keys on your account were changed.",
+    )
+
+
+@json_post_only
+def settings_socials_api(request: HttpRequest) -> JsonResponse:
+    fu = _settings_user(request)
+    if isinstance(fu, JsonResponse):
+        return fu
+
+    username = get_username(request)
+    data = fu._user_data
+    socials_form = SocialsForm(request.POST, initial=_socials_initial(data))
+    if not socials_form.is_valid():
+        _log_invalid_form(form_label="Socials", username=username, form=socials_form)
+        return form_errors_response(socials_form)
+
+    addattrs, setattrs, delattrs = _build_socials_changes(socials_form=socials_form, data=data)
+    return _apply_attr_changes(
+        username=username,
+        form=socials_form,
+        label="socials",
+        gate_user_data=data,
+        addattrs=addattrs,
+        setattrs=setattrs,
+        delattrs=delattrs,
     )
 
 

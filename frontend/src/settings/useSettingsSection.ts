@@ -10,7 +10,7 @@ export interface Notice {
   text: string;
 }
 
-export type SectionName = "profile" | "emails" | "keys" | "security" | "privacy" | "agreements" | "membership";
+export type SectionName = "profile" | "emails" | "socials" | "keys" | "security" | "privacy" | "agreements" | "membership";
 
 export function fieldValue(field: SettingsField): string {
   return field.widget === "checkbox" ? String(Boolean(field.checked)) : field.value;

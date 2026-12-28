@@ -9,6 +9,7 @@ type SettingsWidget = "hidden" | "password" | "email" | "textarea" | "select" | 
 export const settingsTabLabels: Record<string, string> = {
   profile: "Profile",
   emails: "Emails",
+  socials: "Socials",
   keys: "SSH & GPG keys",
   security: "Security",
   privacy: "Privacy",
@@ -24,6 +25,7 @@ export type SettingsForm = ServerForm<SettingsField>;
 export interface SettingsRouteConfig {
   profileUrl: string;
   emailsUrl: string;
+  socialsUrl: string;
   keysUrl: string;
   securityUrl: string;
   privacyUrl: string;
@@ -34,6 +36,7 @@ export interface SettingsRouteConfig {
   // /api/v1/ endpoints the settings forms submit to.
   profileSubmitUrl: string;
   emailsSubmitUrl: string;
+  socialsSubmitUrl: string;
   keysSubmitUrl: string;
   passwordSubmitUrl: string;
   privacySubmitUrl: string;
@@ -51,7 +54,7 @@ export interface SettingsRouteConfig {
   membershipTerminateUrlTemplate: string;
 }
 
-/** Response of the profile/emails/keys/privacy save endpoints. */
+/** Response of the profile/emails/socials/keys/privacy save endpoints. */
 export interface SettingsSaveResult {
   changed: boolean;
   // Form fields FreeIPA refused to store.
@@ -74,9 +77,12 @@ export interface SettingsPayload {
     avatarProvider: string;
     avatarIsPrivate: boolean;
     highlight: string;
-    chatDefaults: ChatDefaults;
     username: string;
     fullName: string;
+  };
+  socials: {
+    form: SettingsForm;
+    chatDefaults: ChatDefaults;
   };
   emails: {
     form: SettingsForm;
@@ -168,14 +174,17 @@ interface SettingsApiPayload {
     avatar_provider: string;
     avatar_is_private: boolean;
     highlight: string;
+    username: string;
+    full_name: string;
+  };
+  socials: {
+    form: SettingsFormApiPayload;
     chat_defaults: {
       mattermost_server: string;
       mattermost_team: string;
       irc_server: string;
       matrix_server: string;
     };
-    username: string;
-    full_name: string;
   };
   emails: {
     form: SettingsFormApiPayload;
@@ -238,7 +247,7 @@ function normalizeEmails(payload: SettingsApiPayload["emails"]): SettingsPayload
 }
 
 function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
-  const profileChatDefaults = payload.profile.chat_defaults;
+  const chatDefaults = payload.socials.chat_defaults;
   return {
     activeTab: payload.active_tab,
     tabs: payload.tabs,
@@ -248,16 +257,19 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
       avatarProvider: payload.profile.avatar_provider || "",
       avatarIsPrivate: payload.profile.avatar_is_private,
       highlight: payload.profile.highlight || "",
-      chatDefaults: {
-        mattermostServer: profileChatDefaults.mattermost_server || "",
-        mattermostTeam: profileChatDefaults.mattermost_team || "",
-        ircServer: profileChatDefaults.irc_server || "",
-        matrixServer: profileChatDefaults.matrix_server || "",
-      },
       username: payload.profile.username,
       fullName: payload.profile.full_name,
     },
     emails: normalizeEmails(payload.emails),
+    socials: {
+      form: normalizeForm(payload.socials.form),
+      chatDefaults: {
+        mattermostServer: chatDefaults.mattermost_server || "",
+        mattermostTeam: chatDefaults.mattermost_team || "",
+        ircServer: chatDefaults.irc_server || "",
+        matrixServer: chatDefaults.matrix_server || "",
+      },
+    },
     keys: { form: normalizeForm(payload.keys.form) },
     security: {
       usingOtp: Boolean(payload.security.using_otp),
@@ -336,6 +348,7 @@ function normalizeSettingsEmailValidationPayload(payload: SettingsEmailValidatio
 interface SettingsRouteConfigPayload {
   profile_url: string;
   emails_url: string;
+  socials_url: string;
   keys_url: string;
   security_url: string;
   privacy_url: string;
@@ -345,6 +358,7 @@ interface SettingsRouteConfigPayload {
   agreement_detail_url_template: string;
   profile_submit_url: string;
   emails_submit_url: string;
+  socials_submit_url: string;
   keys_submit_url: string;
   password_submit_url: string;
   privacy_submit_url: string;
@@ -366,6 +380,7 @@ function normalizeRouteConfig(payload: SettingsRouteConfigPayload): SettingsRout
   return {
     profileUrl: payload.profile_url,
     emailsUrl: payload.emails_url,
+    socialsUrl: payload.socials_url,
     keysUrl: payload.keys_url,
     securityUrl: payload.security_url,
     privacyUrl: payload.privacy_url,
@@ -375,6 +390,7 @@ function normalizeRouteConfig(payload: SettingsRouteConfigPayload): SettingsRout
     agreementDetailUrlTemplate: payload.agreement_detail_url_template,
     profileSubmitUrl: payload.profile_submit_url,
     emailsSubmitUrl: payload.emails_submit_url,
+    socialsSubmitUrl: payload.socials_submit_url,
     keysSubmitUrl: payload.keys_submit_url,
     passwordSubmitUrl: payload.password_submit_url,
     privacySubmitUrl: payload.privacy_submit_url,

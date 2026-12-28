@@ -13,6 +13,7 @@ const { bootstrap, tabs, activeTab, identity } = page;
 const sectionLinks: Record<string, { url: string; icon: string }> = {
   profile: { url: bootstrap.routeConfig.profileUrl, icon: "fa-user" },
   emails: { url: bootstrap.routeConfig.emailsUrl, icon: "fa-envelope" },
+  socials: { url: bootstrap.routeConfig.socialsUrl, icon: "fa-share-alt" },
   keys: { url: bootstrap.routeConfig.keysUrl, icon: "fa-key" },
   security: { url: bootstrap.routeConfig.securityUrl, icon: "fa-lock" },
   privacy: { url: bootstrap.routeConfig.privacyUrl, icon: "fa-eye" },

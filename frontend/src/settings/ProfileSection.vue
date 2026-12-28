@@ -2,30 +2,18 @@
 import { computed, nextTick, onMounted } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
-import ListEditor from "../shared/components/ListEditor.vue";
-import type { ListOptions } from "../shared/listValue";
 import { fieldAttrs } from "../shared/serverForm";
-import ChatHelp from "./ChatHelp.vue";
-import { fieldsByName, hasFieldErrors, invalidFieldClass } from "./fields";
+import { fieldsByName, invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
 import SectionNotices from "./SectionNotices.vue";
 import SettingsCard from "./SettingsCard.vue";
-import type { SettingsPayload } from "./types";
 import UnsavedElsewhere from "./UnsavedElsewhere.vue";
 import { useSettingsPage } from "./useSettingsPage";
-
-const props = defineProps<{ payload: SettingsPayload }>();
 
 const page = useSettingsPage();
 const { bootstrap, submitting, identity } = page;
 
-const chatDefaults = props.payload.profile.chatDefaults;
-const lists: Record<string, ListOptions> = {
-  fasWebsiteUrl: { splitComma: true },
-  fasRssUrl: { splitComma: true },
-  fasIRCNick: { chat: { kind: "nickname", defaults: chatDefaults } },
-};
-const profile = page.section("profile", (data) => ({ profile: data.form }), lists);
+const profile = page.section("profile", (data) => ({ profile: data.form }));
 
 const fieldLabels: Record<string, string> = {
   givenname: "First name",
@@ -34,11 +22,6 @@ const fieldLabels: Record<string, string> = {
   fasPronoun: "Pronouns",
   fasLocale: "Locale",
   fasTimezone: "Timezone",
-  fasWebsiteUrl: "Website or blog",
-  fasRssUrl: "RSS feed",
-  fasIRCNick: "Chat nicknames",
-  fasGitHubUsername: "GitHub username",
-  fasGitLabUsername: "GitLab username",
 };
 
 const profileFields = computed(() => fieldsByName(profile.data.form));
@@ -105,44 +88,12 @@ onMounted(() => {
             </FormField>
           </template>
         </div>
-      </SettingsCard>
-
-      <SettingsCard title="Chat">
-        <FormField v-if="profileFields.fasIRCNick" input-id="id_fasIRCNick" :field="profileFields.fasIRCNick" :label="fieldLabels.fasIRCNick">
-          <ListEditor v-model="profileFields.fasIRCNick.value" v-bind="lists.fasIRCNick" :invalid="hasFieldErrors(profileFields.fasIRCNick)" name="fasIRCNick" input-id="id_fasIRCNick" :label="fieldLabels.fasIRCNick" add-label="Add nickname" add-title="Add another chat nickname">
-            <template #help="{ schemes }"><ChatHelp :schemes="schemes" :defaults="chatDefaults" /></template>
-          </ListEditor>
-        </FormField>
-      </SettingsCard>
-
-      <SettingsCard title="Websites and code">
-        <div class="row">
-          <FormField v-if="profileFields.fasGitHubUsername" class="col-md-6" :field="profileFields.fasGitHubUsername" :label="fieldLabels.fasGitHubUsername">
-            <div class="input-group">
-              <span class="input-group-text">@</span>
-              <input :id="profileFields.fasGitHubUsername.id" v-model="profileFields.fasGitHubUsername.value" name="fasGitHubUsername" type="text" :class="invalidFieldClass(profileFields.fasGitHubUsername)" v-bind="fieldAttrs(profileFields.fasGitHubUsername)">
-            </div>
-          </FormField>
-          <FormField v-if="profileFields.fasGitLabUsername" class="col-md-6" :field="profileFields.fasGitLabUsername" :label="fieldLabels.fasGitLabUsername">
-            <div class="input-group">
-              <span class="input-group-text">@</span>
-              <input :id="profileFields.fasGitLabUsername.id" v-model="profileFields.fasGitLabUsername.value" name="fasGitLabUsername" type="text" :class="invalidFieldClass(profileFields.fasGitLabUsername)" v-bind="fieldAttrs(profileFields.fasGitLabUsername)">
-            </div>
-          </FormField>
-        </div>
-
-        <FormField v-if="profileFields.fasWebsiteUrl" input-id="id_fasWebsiteUrl" :field="profileFields.fasWebsiteUrl" :label="fieldLabels.fasWebsiteUrl">
-          <ListEditor v-model="profileFields.fasWebsiteUrl.value" v-bind="lists.fasWebsiteUrl" :invalid="hasFieldErrors(profileFields.fasWebsiteUrl)" name="fasWebsiteUrl" input-id="id_fasWebsiteUrl" :label="fieldLabels.fasWebsiteUrl" add-label="Add website" add-title="Add another website" input-type="url" placeholder="https://example.com" />
-        </FormField>
-
-        <FormField v-if="profileFields.fasRssUrl" input-id="id_fasRssUrl" :field="profileFields.fasRssUrl" :label="fieldLabels.fasRssUrl">
-          <ListEditor v-model="profileFields.fasRssUrl.value" v-bind="lists.fasRssUrl" :invalid="hasFieldErrors(profileFields.fasRssUrl)" name="fasRssUrl" input-id="id_fasRssUrl" :label="fieldLabels.fasRssUrl" add-label="Add RSS feed" add-title="Add another RSS feed" input-type="url" placeholder="https://example.com/rss.xml" />
-        </FormField>
 
         <template #footer>
           <button type="submit" class="btn btn-primary" title="Save profile changes" :disabled="submitting">Save profile</button>
         </template>
       </SettingsCard>
+
     </form>
     <UnsavedElsewhere :sections="page.unsavedElsewhere(profile)" />
   </div>

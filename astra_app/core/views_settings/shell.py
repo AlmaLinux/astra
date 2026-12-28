@@ -33,6 +33,7 @@ from core.forms_selfservice import (
     PasswordChangeFreeIPAForm,
     PrivacySettingsForm,
     ProfileForm,
+    SocialsForm,
 )
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import first_attr_ci
@@ -55,6 +56,7 @@ from core.views_settings.profile import (
     _is_private,
     _keys_initial,
     _profile_initial,
+    _socials_initial,
 )
 from core.views_utils import get_username, json_error, json_get_only, settings_context
 
@@ -173,12 +175,6 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             # A private user's identicon is forced by username, so a photo uploaded at the provider never shows.
             "avatar_is_private": _is_private(data),
             "highlight": highlight,
-            "chat_defaults": {
-                "mattermost_server": settings.CHAT_NETWORKS["mattermost"]["default_server"],
-                "mattermost_team": settings.CHAT_NETWORKS["mattermost"]["default_team"],
-                "irc_server": settings.CHAT_NETWORKS["irc"]["default_server"],
-                "matrix_server": settings.CHAT_NETWORKS["matrix"]["default_server"],
-            },
             "username": username,
             "full_name": fu.full_name,
         },
@@ -186,6 +182,15 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             "form": _serialize_settings_form(form=EmailsForm(initial=_emails_initial(data))),
             "email_is_blacklisted": email_is_blacklisted,
             "pending": pending_emails(request.session, username=username, current=_emails_initial(data)),
+        },
+        "socials": {
+            "form": _serialize_settings_form(form=SocialsForm(initial=_socials_initial(data))),
+            "chat_defaults": {
+                "mattermost_server": settings.CHAT_NETWORKS["mattermost"]["default_server"],
+                "mattermost_team": settings.CHAT_NETWORKS["mattermost"]["default_team"],
+                "irc_server": settings.CHAT_NETWORKS["irc"]["default_server"],
+                "matrix_server": settings.CHAT_NETWORKS["matrix"]["default_server"],
+            },
         },
         "keys": {"form": _serialize_settings_form(form=KeysForm(initial=_keys_initial(data)))},
         "security": {

@@ -8,6 +8,7 @@ import PrivacySection from "./PrivacySection.vue";
 import ProfileSection from "./ProfileSection.vue";
 import SecuritySection from "./SecuritySection.vue";
 import SettingsNav from "./SettingsNav.vue";
+import SocialsSection from "./SocialsSection.vue";
 import type { SettingsBootstrap, SettingsPayload } from "./types";
 import { provideSettingsPage } from "./useSettingsPage";
 
@@ -27,8 +28,9 @@ const { onFieldBlur, onFieldInput } = provideSettingsPage(props.bootstrap, props
         <SettingsNav />
       </div>
       <div class="col-lg-8 col-xl-9 tab-content">
-        <ProfileSection :payload="payload" />
+        <ProfileSection />
         <EmailsSection />
+        <SocialsSection :payload="payload" />
         <KeysSection />
         <SecuritySection />
         <PrivacySection />

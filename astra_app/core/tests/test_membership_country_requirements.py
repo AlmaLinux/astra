@@ -551,11 +551,6 @@ class MembershipCountryRequirementsTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
             },
         )
         request.user = self._auth_user("alice")

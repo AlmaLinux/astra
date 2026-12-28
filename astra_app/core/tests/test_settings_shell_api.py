@@ -52,6 +52,8 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(route_config["profile_submit_url"], reverse("api-settings-profile"))
         self.assertEqual(route_config["emails_submit_url"], reverse("api-settings-emails"))
         self.assertEqual(route_config["keys_submit_url"], reverse("api-settings-keys"))
+        self.assertEqual(route_config["socials_submit_url"], reverse("api-settings-socials"))
+        self.assertEqual(route_config["socials_url"], f'{reverse("settings")}?tab=socials')
         self.assertEqual(route_config["password_submit_url"], reverse("api-settings-password"))
         self.assertEqual(route_config["privacy_submit_url"], reverse("api-settings-privacy"))
         self.assertEqual(route_config["agreement_sign_url"], reverse("api-settings-agreement-sign"))
@@ -79,7 +81,7 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(api_response.status_code, 200)
         payload = api_response.json()
         self.assertEqual(payload["active_tab"], "security")
-        self.assertEqual(payload["tabs"], ["profile", "emails", "keys", "security", "privacy", "membership"])
+        self.assertEqual(payload["tabs"], ["profile", "emails", "socials", "keys", "security", "privacy", "membership"])
         self.assertIn("password", payload["security"])
         # The new token's secret/URI/QR come back from the OTP add API, not the detail payload.
         self.assertEqual(set(payload["security"]["otp_confirm"]), {"form"})

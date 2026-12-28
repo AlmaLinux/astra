@@ -17,7 +17,12 @@ from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, re
 from core.views_settings.agreements import settings_agreement_sign_api
 from core.views_settings.email_validation import settings_email_validate_api, settings_email_validate_detail_api
 from core.views_settings.password import settings_password_api
-from core.views_settings.profile import settings_emails_api, settings_keys_api, settings_profile_api
+from core.views_settings.profile import (
+    settings_emails_api,
+    settings_keys_api,
+    settings_profile_api,
+    settings_socials_api,
+)
 from core.views_settings.shell import settings_detail_api, settings_root
 from core.views_utils import MSG_SERVICE_UNAVAILABLE
 
@@ -33,11 +38,6 @@ def _profile_data(**overrides: str) -> dict[str, str]:
         "fasPronoun": "",
         "fasLocale": "",
         "fasTimezone": "",
-        "fasWebsiteUrl": "",
-        "fasRssUrl": "",
-        "fasIRCNick": "",
-        "fasGitHubUsername": "",
-        "fasGitLabUsername": "",
     }
     data.update(overrides)
     return data
@@ -126,7 +126,10 @@ class SelfServiceSettingsPagesTests(TestCase):
             payload = self._settings_detail(fake_user, "?tab=security")
 
         self.assertEqual(payload["active_tab"], "security")
-        self.assertEqual(payload["tabs"], ["profile", "emails", "keys", "security", "privacy", "agreements", "membership"])
+        self.assertEqual(
+            payload["tabs"],
+            ["profile", "emails", "socials", "keys", "security", "privacy", "agreements", "membership"],
+        )
 
     def test_settings_root_rejects_post(self) -> None:
         request = RequestFactory().post("/settings/", data={"tab": "profile", "givenname": "Alicia"})
@@ -144,6 +147,7 @@ class SelfServiceSettingsPagesTests(TestCase):
             "profile": settings_profile_api,
             "emails": settings_emails_api,
             "keys": settings_keys_api,
+            "socials": settings_socials_api,
             "password": settings_password_api,
             "agreement_sign": settings_agreement_sign_api,
             "email_validate": settings_email_validate_api,
@@ -176,15 +180,22 @@ class SelfServiceSettingsPagesTests(TestCase):
                 self.assertEqual(fields[name]["widget"], "select")
                 self.assertIn(known, [option["value"] for option in fields[name]["options"]])
 
-    def test_settings_detail_profile_includes_chat_nicknames_field(self) -> None:
+    def test_settings_detail_offers_the_social_fields_in_their_own_section(self) -> None:
         fake_user = _fake_ipa_user(
             {"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "fasIRCNick": ["irc://alice"]}
         )
 
-        profile = self._settings_detail(fake_user, "?tab=profile")["profile"]
+        payload = self._settings_detail(fake_user, "?tab=socials")
 
-        self.assertIn("fasIRCNick", self._form_fields(profile["form"]))
-        self.assertIn("chat_defaults", profile)
+        self.assertEqual(payload["active_tab"], "socials")
+        self.assertEqual(self._form_fields(payload["socials"]["form"])["fasIRCNick"]["value"], "irc://alice")
+        self.assertIn("chat_defaults", payload["socials"])
+        self.assertEqual(
+            set(self._form_fields(payload["socials"]["form"])),
+            {"fasIRCNick", "fasWebsiteUrl", "fasRssUrl", "fasGitHubUsername", "fasGitLabUsername"},
+        )
+        self.assertFalse(set(self._form_fields(payload["profile"]["form"])) & set(self._form_fields(payload["socials"]["form"])))
+        self.assertNotIn("chat_defaults", payload["profile"])
 
     def test_settings_detail_privacy_accepts_boolean_fasisprivate(self):
         fake_user = _fake_ipa_user(
@@ -297,14 +308,14 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "c": ["US"]})
         request = self._api_post(
             "/api/v1/settings/profile",
-            _profile_data(country_code="CA", fasGitHubUsername="alice-gh"),
+            _profile_data(country_code="CA", fasPronoun="they/them"),
         )
 
         with patch_freeipa_users(fake_user):
             with patch(
                 "core.views_settings.profile._update_user_attrs",
                 autospec=True,
-                return_value=(["c", "fasgithubusername"], True),
+                return_value=(["c", "faspronoun"], True),
             ):
                 response = settings_profile_api(request)
 
@@ -312,7 +323,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         payload = _json(response)
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["changed"])
-        self.assertCountEqual(payload["skipped_fields"], ["country_code", "fasGitHubUsername"])
+        self.assertCountEqual(payload["skipped_fields"], ["country_code", "fasPronoun"])
 
     @override_settings(
         FREEIPA_HOST="ipa.test",
@@ -576,12 +587,12 @@ class SelfServiceSettingsPagesTests(TestCase):
                 "cn": ["Alice User"],
                 "c": ["US"],
                 # Legacy invalid value already in FreeIPA.
-                "fasGitHubUsername": ["-legacy-"],
+                "fasPronoun": ["x" * 65],
             }
         )
         request = self._api_post(
             "/api/v1/settings/profile",
-            _profile_data(country_code="CA", fasGitHubUsername="-legacy-"),
+            _profile_data(country_code="CA", fasPronoun="x" * 65),
         )
 
         with patch_freeipa_users(fake_user):
@@ -591,7 +602,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
         self.assertFalse(payload["ok"])
-        self.assertIn("fasGitHubUsername", payload["errors"])
+        self.assertIn("fasPronoun", payload["errors"])
         self.assertEqual(payload["errors"]["__all__"], [_COUNTRY_SAVED_WARNING])
         kwargs = mocked_update.call_args.kwargs
         self.assertEqual(kwargs.get("direct_updates"), {"o_c": "CA"})
@@ -608,7 +619,7 @@ class SelfServiceSettingsPagesTests(TestCase):
     )
     def test_settings_profile_api_logs_invalid_profile_field_errors(self):
         fake_user = _fake_ipa_user({"givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "c": ["US"]})
-        request = self._api_post("/api/v1/settings/profile", _profile_data(fasGitLabUsername="-bad-"))
+        request = self._api_post("/api/v1/settings/profile", _profile_data(fasTimezone="Not/AZone"))
 
         with patch_freeipa_users(fake_user):
             with patch("core.views_settings.profile._update_user_attrs", autospec=True) as mocked_update:
@@ -618,11 +629,11 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
         self.assertFalse(payload["ok"])
-        self.assertIn("fasGitLabUsername", payload["errors"])
+        self.assertIn("fasTimezone", payload["errors"])
         mocked_update.assert_not_called()
         self.assertTrue(any("Profile form validation failed" in line for line in log_ctx.output))
-        self.assertTrue(any("fasGitLabUsername" in line for line in log_ctx.output))
-        self.assertTrue(any("-bad-" in line for line in log_ctx.output))
+        self.assertTrue(any("fasTimezone" in line for line in log_ctx.output))
+        self.assertTrue(any("Not/AZone" in line for line in log_ctx.output))
 
     @override_settings(
         FREEIPA_HOST="ipa.test",
@@ -707,12 +718,12 @@ class SelfServiceSettingsPagesTests(TestCase):
                 "sn": ["User"],
                 "cn": ["Alice User"],
                 "c": ["US"],
-                "fasGitLabUsername": ["good.name"],
+                "fasTimezone": ["UTC"],
             }
         )
         request = self._api_post(
             "/api/v1/settings/profile",
-            _profile_data(country_code="CA", fasGitLabUsername="-bad-"),
+            _profile_data(country_code="CA", fasTimezone="Not/AZone"),
         )
 
         with patch_freeipa_users(fake_user):
@@ -722,7 +733,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertEqual(response.status_code, 400)
         payload = _json(response)
         self.assertFalse(payload["ok"])
-        self.assertIn("fasGitLabUsername", payload["errors"])
+        self.assertIn("fasTimezone", payload["errors"])
         self.assertEqual(payload["errors"]["__all__"], [_COUNTRY_SAVED_WARNING])
         self.assertEqual(mocked_update.call_count, 1)
         self.assertEqual(mocked_update.call_args.kwargs.get("direct_updates"), {"o_c": "CA"})

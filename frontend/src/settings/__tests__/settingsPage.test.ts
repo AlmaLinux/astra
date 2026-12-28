@@ -13,11 +13,16 @@ function form(fields: SettingsField[] = []): SettingsForm {
   return { isBound: false, nonFieldErrors: [], fields };
 }
 
+function socialsWith(...fields: SettingsField[]): SettingsPayload["socials"] {
+  return { form: form(fields), chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" } };
+}
+
 function buildPayload(): SettingsPayload {
   return {
     activeTab: "emails",
-    tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
-    profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "libravatar", avatarIsPrivate: false, highlight: "", chatDefaults: { mattermostServer: "chat.almalinux.org", mattermostTeam: "almalinux", ircServer: "irc.libera.chat", matrixServer: "matrix.org" }, username: "alice", fullName: "Alice User" },
+    tabs: ["profile", "emails", "socials", "keys", "security", "privacy", "membership"],
+    profile: { form: form([field("givenname", "text", { value: "Alice" })]), avatarUrl: "https://example.com/avatar.png", avatarProvider: "libravatar", avatarIsPrivate: false, highlight: "", username: "alice", fullName: "Alice User" },
+    socials: socialsWith(),
     emails: { form: form([field("mail", "email", { value: "alice@example.org", required: true }), field("fasRHBZEmail", "email")]), emailIsBlacklisted: true, pending: [] },
     keys: { form: form() },
     security: { usingOtp: false, password: { form: form([field("current_password", "password"), field("new_password", "password"), field("confirm_new_password", "password")]) }, otpAdd: { form: form([field("description", "text", { id: "id_add-description" }), field("password", "password", { id: "id_add-password" })]) }, otpConfirm: { form: form([field("code", "text", { id: "id_confirm-code" })]) }, otpTokenAction: { form: form([field("password", "password", { id: "id_password" }), field("otp", "text", { id: "id_otp" })]) }, otpTokens: [] },
@@ -29,8 +34,9 @@ function buildPayload(): SettingsPayload {
 // The detail API's raw (snake_case) payload, returned when the page refetches after a successful submit.
 const detailApiPayload = {
   active_tab: "profile",
-  tabs: ["profile", "emails", "keys", "security", "privacy", "membership"],
-  profile: {
+  tabs: ["profile", "emails", "socials", "keys", "security", "privacy", "membership"],
+  profile: { form: apiForm() },
+  socials: {
     form: apiForm(),
     chat_defaults: { mattermost_server: "chat.almalinux.org", mattermost_team: "almalinux", irc_server: "irc.libera.chat", matrix_server: "matrix.org" },
   },
@@ -56,6 +62,7 @@ const bootstrap: SettingsBootstrap = {
   routeConfig: {
     profileUrl: "/settings/?tab=profile",
     emailsUrl: "/settings/?tab=emails",
+    socialsUrl: "/settings/?tab=socials",
     keysUrl: "/settings/?tab=keys",
     securityUrl: "/settings/?tab=security",
     privacyUrl: "/settings/?tab=privacy",
@@ -65,6 +72,7 @@ const bootstrap: SettingsBootstrap = {
     agreementDetailUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
     profileSubmitUrl: "/api/v1/settings/profile",
     emailsSubmitUrl: "/api/v1/settings/emails",
+    socialsSubmitUrl: "/api/v1/settings/socials",
     keysSubmitUrl: "/api/v1/settings/keys",
     passwordSubmitUrl: "/api/v1/settings/password",
     privacySubmitUrl: "/api/v1/settings/privacy",
@@ -178,7 +186,7 @@ describe("SettingsTabs", () => {
   });
 
   it("saves the profile through the API, refetches the current tab and reports what FreeIPA refused", async () => {
-    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: ["fasGitHubUsername"] }]);
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: ["fasPronoun"] }]);
     const wrapper = mountWith({ activeTab: "profile" });
 
     await wrapper.get('[data-settings-tab-pane="profile"] form').trigger("submit");
@@ -189,34 +197,46 @@ describe("SettingsTabs", () => {
     expect(postedBody(fetchMock).get("givenname")).toBe("Alice");
     expect(fetchMock.mock.calls[1][0]).toMatch(/^\/api\/v1\/settings\/detail\?.*tab=profile/);
     expect(wrapper.text()).toContain("Profile saved.");
-    expect(wrapper.text()).toContain("Saved, but 'GitHub username' can't be changed here.");
+    expect(wrapper.text()).toContain("Saved, but 'Pronouns' can't be changed here.");
+  });
+
+  it("saves the socials through their own endpoint and reports what FreeIPA refused", async () => {
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: ["fasGitHubUsername"] }]);
+    const wrapper = mountWith({ activeTab: "socials", socials: socialsWith(field("fasGitHubUsername", "text", { value: "alice" })) });
+
+    await wrapper.get('[data-settings-tab-pane="socials"] form').trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/socials");
+    expect(postedBody(fetchMock).get("fasGitHubUsername")).toBe("alice");
+    expect(fetchMock.mock.calls[1][0]).toMatch(/^\/api\/v1\/settings\/detail\?.*tab=socials/);
+    const socials = wrapper.get('[data-settings-tab-pane="socials"]');
+    expect(socials.text()).toContain("Socials saved.");
+    expect(socials.text()).toContain("Saved, but 'GitHub username' can't be changed here.");
   });
 
   it("edits the list fields as rows and posts them one entry per line", async () => {
     const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
     const wrapper = mountWith({
-      activeTab: "profile",
-      profile: {
-        ...buildPayload().profile,
-        form: form([
-          field("fasWebsiteUrl", "textarea", { value: "https://a.example, https://b.example" }),
-          field("fasRssUrl", "textarea"),
-          field("fasIRCNick", "textarea", { value: "mattermost://alice\nirc://alice" }),
-        ]),
-      },
+      activeTab: "socials",
+      socials: socialsWith(
+        field("fasWebsiteUrl", "textarea", { value: "https://a.example, https://b.example" }),
+        field("fasRssUrl", "textarea"),
+        field("fasIRCNick", "textarea", { value: "mattermost://alice\nirc://alice" }),
+      ),
     });
-    const profile = wrapper.get('[data-settings-tab-pane="profile"]');
+    const socials = wrapper.get('[data-settings-tab-pane="socials"]');
 
-    expect(profile.findAll<HTMLInputElement>('input[aria-label="Website or blog"]').map((input) => input.element.value)).toEqual([
+    expect(socials.findAll<HTMLInputElement>('input[aria-label="Website or blog"]').map((input) => input.element.value)).toEqual([
       "https://a.example",
       "https://b.example",
     ]);
-    const nicknames = profile.findAll<HTMLInputElement>('input[aria-label="Chat nicknames"]');
+    const nicknames = socials.findAll<HTMLInputElement>('input[aria-label="Chat nicknames"]');
     expect(nicknames[0].attributes("id")).toBe("id_fasIRCNick");
     expect(nicknames.map((input) => input.element.value)).toEqual(["@alice", "alice"]);
 
     await nicknames[1].setValue("alice:irc.oftc.net");
-    await profile.get("form").trigger("submit");
+    await socials.get("form").trigger("submit");
     await flushPromises();
 
     const body = postedBody(fetchMock);
@@ -709,7 +729,7 @@ describe("SettingsTabs", () => {
     withSignedAgreement(fetchMock.detail);
     const wrapper = mountWith({
       activeTab: "agreements",
-      tabs: ["profile", "emails", "keys", "security", "privacy", "membership", "agreements"],
+      tabs: ["profile", "emails", "socials", "keys", "security", "privacy", "membership", "agreements"],
       agreements: {
         agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], fasGroups: [], signed: false, required: false },
         agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: false, required: false }],
@@ -748,12 +768,14 @@ describe("SettingsTabs", () => {
       profileWith(
         field("givenname", "text", { value: "Alice" }),
         field("fasTimezone", "select", { value: "UTC", options: ["UTC", "Madrid"].map((value) => ({ value, label: value })) }),
-        field("fasWebsiteUrl", "textarea", { value: "https://a.example" }),
       );
+    const savedSocials = () =>
+      socialsWith(field("fasWebsiteUrl", "textarea", { value: "https://a.example" }), field("fasGitHubUsername", "text", { value: "alice" }));
 
     const refusedTimezone: [unknown, number] = [{ ok: false, errors: { fasTimezone: ["Choose a timezone from the list, such as Europe/Madrid."] } }, 400];
 
     const profilePane = (wrapper: ReturnType<typeof mountWith>) => wrapper.get('[data-settings-tab-pane="profile"]');
+    const socialsPane = (wrapper: ReturnType<typeof mountWith>) => wrapper.get('[data-settings-tab-pane="socials"]');
     const websites = (wrapper: ReturnType<typeof mountWith>) =>
       wrapper.findAll<HTMLInputElement>('input[aria-label="Website or blog"]');
     const dottedTabs = (wrapper: ReturnType<typeof mountWith>) =>
@@ -770,28 +792,46 @@ describe("SettingsTabs", () => {
 
       await wrapper.get("#id_givenname").setValue("Robin");
       await wrapper.get("#id_fasTimezone").setValue("Madrid");
-      await profilePane(wrapper).get('button[title="Add another website"]').trigger("click");
-      await websites(wrapper)[1].setValue("https://b.example");
       await submit(wrapper, "profile");
 
       expect(wrapper.get<HTMLInputElement>("#id_givenname").element.value).toBe("Robin");
       expect(wrapper.get<HTMLInputElement>("#id_fasTimezone").element.value).toBe("Madrid");
-      expect(websites(wrapper).map((input) => input.element.value)).toEqual(["https://a.example", "https://b.example"]);
       expect(profilePane(wrapper).findAll(".is-invalid").map((control) => control.attributes("id"))).toEqual(["id_fasTimezone"]);
       expect(profilePane(wrapper).get("form .alert-danger").text()).toBe("Your changes are not saved yet. Check Timezone below.");
       expect(dottedTabs(wrapper)).toEqual(["profile"]);
     });
 
-    it("marks a refused list field as a whole", async () => {
-      stubFetch([{ ok: false, errors: { fasWebsiteUrl: ["Enter a valid URL."], givenname: ["Too long."] } }, 400]);
-      const wrapper = mountWith({ activeTab: "profile", profile: savedProfile() });
+    it("marks a refused list field as a whole, and names each refused field of the socials", async () => {
+      stubFetch([{ ok: false, errors: { fasWebsiteUrl: ["Enter a valid URL."], fasGitHubUsername: ["Not valid."] } }, 400]);
+      const wrapper = mountWith({ activeTab: "socials", socials: savedSocials() });
 
-      await submit(wrapper, "profile");
+      await socialsPane(wrapper).get('button[title="Add another website"]').trigger("click");
+      await websites(wrapper)[1].setValue("https://b.example");
+      await submit(wrapper, "socials");
 
+      expect(websites(wrapper).map((input) => input.element.value)).toEqual(["https://a.example", "https://b.example"]);
       expect(websites(wrapper)[0].classes()).toContain("is-invalid");
-      expect(profilePane(wrapper).get("form .alert-danger").text()).toBe(
-        "Your changes are not saved yet. Check First name and Website or blog below.",
+      expect(socialsPane(wrapper).get("form .alert-danger").text()).toBe(
+        "Your changes are not saved yet. Check Website or blog and GitHub username below.",
       );
+      expect(dottedTabs(wrapper)).toEqual(["socials"]);
+    });
+
+    it.each([
+      ["socials", "profile", "#id_givenname", "Socials saved.", "Profile"],
+      ["profile", "socials", "#id_fasGitHubUsername", "Profile saved.", "Socials"],
+    ])("keeps what was typed in %s's neighbour %s through its save", async (saved, edited, input, notice, label) => {
+      stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+      const wrapper = mountWith({ activeTab: saved, profile: savedProfile(), socials: savedSocials() });
+
+      await wrapper.get(input).setValue("robin");
+      await submit(wrapper, saved);
+
+      const pane = wrapper.get(`[data-settings-tab-pane="${saved}"]`);
+      expect(pane.text()).toContain(notice);
+      expect(pane.text()).toContain(`You have unsaved changes in ${label}.`);
+      expect(wrapper.get<HTMLInputElement>(input).element.value).toBe("robin");
+      expect(dottedTabs(wrapper)).toEqual([edited]);
     });
 
     it("keeps what was typed while a save cannot reach the server", async () => {
@@ -830,8 +870,8 @@ describe("SettingsTabs", () => {
     it("counts only what differs from the saved value as unsaved", async () => {
       const wrapper = mountWith({
         activeTab: "profile",
-        profile: profileWith(
-          field("givenname", "text", { value: "Alice" }),
+        profile: profileWith(field("givenname", "text", { value: "Alice" })),
+        socials: socialsWith(
           field("fasWebsiteUrl", "textarea", { value: "https://a.example, https://b.example" }),
           field("fasIRCNick", "textarea", { value: "alice" }),
         ),
@@ -845,9 +885,9 @@ describe("SettingsTabs", () => {
       expect(dottedTabs(wrapper)).toEqual([]);
 
       await websites(wrapper)[0].setValue("https://c.example");
-      expect(dottedTabs(wrapper)).toEqual(["profile"]);
+      expect(dottedTabs(wrapper)).toEqual(["socials"]);
       await websites(wrapper)[0].setValue("https://a.example");
-      await profilePane(wrapper).get('button[title="Add another website"]').trigger("click");
+      await socialsPane(wrapper).get('button[title="Add another website"]').trigger("click");
       expect(dottedTabs(wrapper)).toEqual([]);
 
       await wrapper.get("#id_fasIsPrivate").trigger("click");
@@ -1021,7 +1061,7 @@ describe("Settings layout", () => {
     window.history.replaceState({}, "", "/");
   });
 
-  const allTabs = ["profile", "emails", "keys", "security", "privacy", "agreements", "membership"];
+  const allTabs = ["profile", "emails", "socials", "keys", "security", "privacy", "agreements", "membership"];
   const signedCla = { agreement: null, agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: true, required: false }] };
   const link = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab="${tab}"]`);
   const pane = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab-pane="${tab}"]`);
@@ -1072,6 +1112,12 @@ describe("Settings layout", () => {
     expect(document.activeElement).toBe(menu(wrapper).element);
 
     await menu(wrapper).trigger("click");
+    await link(wrapper, "socials").trigger("click");
+    expect(menu(wrapper).text()).toBe("Socials");
+    expect(currentSections(wrapper)).toEqual(["socials"]);
+    expect(activePanes(wrapper)).toEqual(["socials"]);
+
+    await menu(wrapper).trigger("click");
     (link(wrapper, "keys").element as HTMLElement).focus();
     await link(wrapper, "keys").trigger("keydown", { key: "Escape" });
     expect(menu(wrapper).attributes("aria-expanded")).toBe("false");
@@ -1116,45 +1162,58 @@ describe("Settings layout", () => {
     expect(pane(wrapper, "emails").text()).toContain("Avatar updated.");
   });
 
-  it("groups the profile into four titled cards with one Save", () => {
-    const names = ["givenname", "sn", "fasPronoun", "country_code", "fasLocale", "fasTimezone", "fasIRCNick", "fasGitHubUsername", "fasGitLabUsername", "fasWebsiteUrl", "fasRssUrl"];
+  it.each([
+    [
+      "profile",
+      "Save profile",
+      [
+        ["Personal details", ["First name", "Last name", "Pronouns", "Country"]],
+        ["Language and time", ["Locale", "Timezone"]],
+      ],
+    ],
+    [
+      "socials",
+      "Save socials",
+      [
+        ["Chat", ["Chat nicknames"]],
+        ["Websites and code", ["GitHub username", "GitLab username", "Website or blog", "RSS feed"]],
+      ],
+    ],
+  ])("groups the %s section into titled cards with one Save in the last", (tab, save, cards) => {
+    const profileNames = ["givenname", "sn", "fasPronoun", "country_code", "fasLocale", "fasTimezone"];
+    const socialNames = ["fasIRCNick", "fasGitHubUsername", "fasGitLabUsername", "fasWebsiteUrl", "fasRssUrl"];
     const wrapper = mountWith({
-      activeTab: "profile",
-      profile: { ...buildPayload().profile, form: form(names.map((name) => field(name, "text"))) },
+      activeTab: tab,
+      profile: { ...buildPayload().profile, form: form(profileNames.map((name) => field(name, "text"))) },
+      socials: socialsWith(...socialNames.map((name) => field(name, "text"))),
     });
-    const profile = pane(wrapper, "profile");
+    const section = pane(wrapper, tab);
 
-    expect(profile.findAll("form")).toHaveLength(1);
-    expect(profile.findAll('button[type="submit"]').map((button) => button.text())).toEqual(["Save profile"]);
+    expect(section.findAll("form")).toHaveLength(1);
+    expect(section.findAll('button[type="submit"]').map((button) => button.text())).toEqual([save]);
     expect(
-      profile.findAll(".card").map((card) => [
+      section.findAll(".card").map((card) => [
         card.get(".card-title").text(),
         card.findAll("label.form-label").map((label) => label.text()),
       ]),
-    ).toEqual([
-      ["Personal details", ["First name", "Last name", "Pronouns", "Country"]],
-      ["Language and time", ["Locale", "Timezone"]],
-      ["Chat", ["Chat nicknames"]],
-      ["Websites and code", ["GitHub username", "GitLab username", "Website or blog", "RSS feed"]],
-    ]);
-    expect(profile.findAll(".card").at(-1)!.get(".card-footer").text()).toBe("Save profile");
-    expect(profile.text()).toContain("Separate several with commas.");
+    ).toEqual(cards);
+    expect(section.findAll(".card").at(-1)!.get(".card-footer").text()).toBe(save);
   });
 
   it("explains the address format of the chosen chat services only", async () => {
     const wrapper = mountWith({
-      activeTab: "profile",
-      profile: { ...buildPayload().profile, form: form([field("fasIRCNick", "textarea", { value: "mattermost://alice" })]) },
+      activeTab: "socials",
+      socials: socialsWith(field("fasIRCNick", "textarea", { value: "mattermost://alice" })),
     });
-    const help = () => pane(wrapper, "profile").get("[data-chat-help]").text();
+    const help = () => pane(wrapper, "socials").get("[data-chat-help]").text();
 
     expect(help()).toBe("Uses chat.almalinux.org, team almalinux. On another server, type @name:server:team.");
 
-    await pane(wrapper, "profile").get('select[aria-label="Chat protocol"]').setValue("irc");
+    await pane(wrapper, "socials").get('select[aria-label="Chat protocol"]').setValue("irc");
     expect(help()).toBe("Uses irc.libera.chat. On another server, type name:server.");
 
-    await pane(wrapper, "profile").get('button[title="Add another chat nickname"]').trigger("click");
-    await pane(wrapper, "profile").findAll('select[aria-label="Chat protocol"]')[1].setValue("matrix");
+    await pane(wrapper, "socials").get('button[title="Add another chat nickname"]').trigger("click");
+    await pane(wrapper, "socials").findAll('select[aria-label="Chat protocol"]')[1].setValue("matrix");
     expect(help()).toContain("IRC: Uses irc.libera.chat. On another server, type name:server.");
     expect(help()).toContain("Matrix: Uses matrix.org. On another server, type @name:server.");
   });
@@ -1175,6 +1234,7 @@ describe("Settings layout", () => {
 
   it.each([
     ["emails", ["Email addresses"]],
+    ["socials", ["Chat", "Websites and code"]],
     ["keys", ["SSH & GPG keys"]],
     ["security", ["Change password", "OTP tokens"]],
     ["privacy", ["Profile visibility", "Delete my account"]],

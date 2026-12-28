@@ -115,6 +115,7 @@ from core.views_settings.profile import (
     settings_keys_api,
     settings_privacy_api,
     settings_profile_api,
+    settings_socials_api,
 )
 from core.views_settings.shell import settings_detail_api
 from core.views_templated_email import (
@@ -341,6 +342,7 @@ urlpatterns = [
     path("settings/emails/validate", settings_email_validate_api, name="api-settings-email-validate"),
     path("settings/profile", settings_profile_api, name="api-settings-profile"),
     path("settings/emails", settings_emails_api, name="api-settings-emails"),
+    path("settings/socials", settings_socials_api, name="api-settings-socials"),
     path("settings/keys", settings_keys_api, name="api-settings-keys"),
     path("settings/password", settings_password_api, name="api-settings-password"),
     path("settings/privacy", settings_privacy_api, name="api-settings-privacy"),

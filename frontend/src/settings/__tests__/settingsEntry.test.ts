@@ -16,6 +16,7 @@ describe("settings entrypoint", () => {
   const routeConfig = {
     profile_url: "/settings/?tab=profile",
     emails_url: "/settings/?tab=emails",
+    socials_url: "/settings/?tab=socials",
     keys_url: "/settings/?tab=keys",
     security_url: "/settings/?tab=security",
     privacy_url: "/settings/?tab=privacy",

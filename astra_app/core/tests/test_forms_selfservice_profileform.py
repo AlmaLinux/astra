@@ -2,7 +2,7 @@
 from django.test import SimpleTestCase
 
 from core.country_codes import get_country_choices
-from core.forms_selfservice import ProfileForm
+from core.forms_selfservice import ProfileForm, SocialsForm
 
 
 class ProfileFormValidationTests(SimpleTestCase):
@@ -44,112 +44,6 @@ class ProfileFormValidationTests(SimpleTestCase):
         self.assertFalse(form.is_valid())
         self.assertIn("country_code", form.errors)
 
-    def test_github_username_strips_at_and_validates(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasGitHubUsername": "@octocat",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["fasGitHubUsername"], "octocat")
-
-    def test_github_username_rejects_invalid(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasGitHubUsername": "-bad-",
-            }
-        )
-        self.assertFalse(form.is_valid())
-        self.assertIn("fasGitHubUsername", form.errors)
-
-    def test_github_username_accepts_profile_url_and_normalizes_handle(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasGitHubUsername": "https://github.com/octo-cat/?tab=repositories",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["fasGitHubUsername"], "octo-cat")
-
-    def test_gitlab_username_strips_at_and_validates(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasGitLabUsername": "@good.name",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["fasGitLabUsername"], "good.name")
-
-    def test_gitlab_username_accepts_profile_url_and_normalizes_handle(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasGitLabUsername": "https://gitlab.com/good.name/-/projects",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["fasGitLabUsername"], "good.name")
-
-    def test_chat_nick_accepts_matrix_url_forms_and_keeps_scheme(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasIRCNick": "matrix://matrix.example/alice\nmatrix://bob",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-
-        # Noggin stores chat nicks as URLs that include the scheme (irc/matrix).
-        # This ensures we can render correct links later.
-        cleaned = form.cleaned_data["fasIRCNick"].splitlines()
-        self.assertIn("matrix://matrix.example/alice", cleaned)
-        self.assertIn("matrix://bob", cleaned)
-
-    def test_chat_nick_accepts_mattermost_url_forms_and_keeps_scheme(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasIRCNick": "mattermost://chat.almalinux.org/almalinux/alice\nmattermost://bob\nmattermost://alex.iribarren",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-
-        cleaned = form.cleaned_data["fasIRCNick"].splitlines()
-        self.assertIn("mattermost://chat.almalinux.org/almalinux/alice", cleaned)
-        self.assertIn("mattermost://bob", cleaned)
-        self.assertIn("mattermost://alex.iribarren", cleaned)
-
-    def test_chat_nick_rejects_mattermost_custom_server_without_team(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasIRCNick": "mattermost://chat.example.org/alice",
-            }
-        )
-        self.assertFalse(form.is_valid())
-        self.assertIn("fasIRCNick", form.errors)
-        self.assertIn("team", " ".join(form.errors["fasIRCNick"]).lower())
-
     def test_timezone_accepts_valid_iana_timezone(self):
         form = ProfileForm(
             data={
@@ -174,52 +68,6 @@ class ProfileFormValidationTests(SimpleTestCase):
         self.assertFalse(form.is_valid())
         self.assertEqual(form.errors["fasTimezone"], ["Choose a timezone from the list, such as Europe/Madrid."])
 
-    def test_website_url_requires_http_or_https(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasWebsiteUrl": "ftp://example.org",
-            }
-        )
-        self.assertFalse(form.is_valid())
-        self.assertIn("fasWebsiteUrl", form.errors)
-
-    def test_website_url_accepts_multiple_lines_and_commas(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasWebsiteUrl": "https://example.org, https://example.com\nhttps://example.net",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-
-    def test_irc_nick_accepts_nick_and_nick_server(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasIRCNick": "nick\nnick:irc.example.org",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-
-    def test_irc_nick_accepts_irc_url_forms(self):
-        form = ProfileForm(
-            data={
-                "givenname": "Alice",
-                "sn": "User",
-                "country_code": "US",
-                "fasIRCNick": "irc://irc.example.org/nick",
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["fasIRCNick"].strip(), "irc://irc.example.org/nick")
-
     def test_names_reject_characters_that_make_lures(self):
         # Names are echoed in validation mail sent to addresses the user picks.
         for field in ("givenname", "sn"):
@@ -228,3 +76,77 @@ class ProfileFormValidationTests(SimpleTestCase):
                     form = ProfileForm(data={"givenname": "Alice", "sn": "User", "country_code": "US", field: name})
                     self.assertFalse(form.is_valid())
                     self.assertIn(field, form.errors)
+
+
+class SocialsFormValidationTests(SimpleTestCase):
+    def test_github_username_strips_at_and_validates(self):
+        form = SocialsForm(data={"fasGitHubUsername": "@octocat"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["fasGitHubUsername"], "octocat")
+
+    def test_github_username_rejects_invalid(self):
+        form = SocialsForm(data={"fasGitHubUsername": "-bad-"})
+        self.assertFalse(form.is_valid())
+        self.assertIn("fasGitHubUsername", form.errors)
+
+    def test_github_username_accepts_profile_url_and_normalizes_handle(self):
+        form = SocialsForm(data={"fasGitHubUsername": "https://github.com/octo-cat/?tab=repositories"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["fasGitHubUsername"], "octo-cat")
+
+    def test_gitlab_username_strips_at_and_validates(self):
+        form = SocialsForm(data={"fasGitLabUsername": "@good.name"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["fasGitLabUsername"], "good.name")
+
+    def test_gitlab_username_accepts_profile_url_and_normalizes_handle(self):
+        form = SocialsForm(data={"fasGitLabUsername": "https://gitlab.com/good.name/-/projects"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["fasGitLabUsername"], "good.name")
+
+    def test_chat_nick_accepts_matrix_url_forms_and_keeps_scheme(self):
+        form = SocialsForm(data={"fasIRCNick": "matrix://matrix.example/alice\nmatrix://bob"})
+        self.assertTrue(form.is_valid(), form.errors)
+
+        # Noggin stores chat nicks as URLs that include the scheme (irc/matrix).
+        # This ensures we can render correct links later.
+        cleaned = form.cleaned_data["fasIRCNick"].splitlines()
+        self.assertIn("matrix://matrix.example/alice", cleaned)
+        self.assertIn("matrix://bob", cleaned)
+
+    def test_chat_nick_accepts_mattermost_url_forms_and_keeps_scheme(self):
+        form = SocialsForm(
+            data={
+                "fasIRCNick": "mattermost://chat.almalinux.org/almalinux/alice\nmattermost://bob\nmattermost://alex.iribarren",
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+
+        cleaned = form.cleaned_data["fasIRCNick"].splitlines()
+        self.assertIn("mattermost://chat.almalinux.org/almalinux/alice", cleaned)
+        self.assertIn("mattermost://bob", cleaned)
+        self.assertIn("mattermost://alex.iribarren", cleaned)
+
+    def test_chat_nick_rejects_mattermost_custom_server_without_team(self):
+        form = SocialsForm(data={"fasIRCNick": "mattermost://chat.example.org/alice"})
+        self.assertFalse(form.is_valid())
+        self.assertIn("fasIRCNick", form.errors)
+        self.assertIn("team", " ".join(form.errors["fasIRCNick"]).lower())
+
+    def test_website_url_requires_http_or_https(self):
+        form = SocialsForm(data={"fasWebsiteUrl": "ftp://example.org"})
+        self.assertFalse(form.is_valid())
+        self.assertIn("fasWebsiteUrl", form.errors)
+
+    def test_website_url_accepts_multiple_lines_and_commas(self):
+        form = SocialsForm(data={"fasWebsiteUrl": "https://example.org, https://example.com\nhttps://example.net"})
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_irc_nick_accepts_nick_and_nick_server(self):
+        form = SocialsForm(data={"fasIRCNick": "nick\nnick:irc.example.org"})
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_irc_nick_accepts_irc_url_forms(self):
+        form = SocialsForm(data={"fasIRCNick": "irc://irc.example.org/nick"})
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["fasIRCNick"].strip(), "irc://irc.example.org/nick")

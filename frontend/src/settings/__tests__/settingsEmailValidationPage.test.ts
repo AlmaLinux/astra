@@ -10,6 +10,7 @@ const bootstrap: SettingsEmailValidationBootstrap = {
   routeConfig: {
     profileUrl: "/settings/?tab=profile",
     emailsUrl: "/settings/?tab=emails",
+    socialsUrl: "/settings/?tab=socials",
     keysUrl: "/settings/?tab=keys",
     securityUrl: "/settings/?tab=security",
     privacyUrl: "/settings/?tab=privacy",
@@ -19,6 +20,7 @@ const bootstrap: SettingsEmailValidationBootstrap = {
     agreementDetailUrlTemplate: "/settings/?tab=agreements&agreement=__agreement_cn__",
     profileSubmitUrl: "/api/v1/settings/profile",
     emailsSubmitUrl: "/api/v1/settings/emails",
+    socialsSubmitUrl: "/api/v1/settings/socials",
     keysSubmitUrl: "/api/v1/settings/keys",
     passwordSubmitUrl: "/api/v1/settings/password",
     privacySubmitUrl: "/api/v1/settings/privacy",

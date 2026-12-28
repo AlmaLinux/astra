@@ -293,44 +293,6 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
     fasLocale = _LocaleChoiceField(label="Locale", required=False, choices=())
     fasTimezone = forms.ChoiceField(label="Timezone", required=False, choices=())
 
-    fasWebsiteUrl = forms.CharField(
-        label="Website or Blog URL",
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 2}),
-    )
-    fasRssUrl = forms.CharField(
-        label="RSS URL",
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 2}),
-    )
-
-    fasIRCNick = forms.CharField(
-        label="Chat Nicknames",
-        required=False,
-        widget=forms.Textarea(attrs={"rows": 3}),
-        help_text=(
-            "One per line (or comma-separated). "
-            "Use URL-style values to specify protocol: "
-            "mattermost://nick or mattermost://server/team/nick; "
-            "irc://nick or irc://server/nick; "
-            "matrix://nick or matrix://server/nick. "
-            "(Tip: Matrix handles like @nick:server are accepted too.)"
-        ),
-    )
-
-    fasGitHubUsername = forms.CharField(
-        label="GitHub Username",
-        required=False,
-        max_length=255,
-        widget=forms.TextInput(attrs={"autocomplete": "username"}),
-    )
-    fasGitLabUsername = forms.CharField(
-        label="GitLab Username",
-        required=False,
-        max_length=255,
-        widget=forms.TextInput(attrs={"autocomplete": "username"}),
-    )
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
@@ -395,6 +357,46 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
         if not is_valid_country_alpha2(value):
             raise forms.ValidationError("Country code must be a valid ISO 3166-1 alpha-2")
         return value
+
+
+class SocialsForm(FasProfileCleanMixin, StyledForm):
+    fasWebsiteUrl = forms.CharField(
+        label="Website or Blog URL",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+    fasRssUrl = forms.CharField(
+        label="RSS URL",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+    fasIRCNick = forms.CharField(
+        label="Chat Nicknames",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=(
+            "One per line (or comma-separated). "
+            "Use URL-style values to specify protocol: "
+            "mattermost://nick or mattermost://server/team/nick; "
+            "irc://nick or irc://server/nick; "
+            "matrix://nick or matrix://server/nick. "
+            "(Tip: Matrix handles like @nick:server are accepted too.)"
+        ),
+    )
+
+    fasGitHubUsername = forms.CharField(
+        label="GitHub Username",
+        required=False,
+        max_length=255,
+        widget=forms.TextInput(attrs={"autocomplete": "username"}),
+    )
+    fasGitLabUsername = forms.CharField(
+        label="GitLab Username",
+        required=False,
+        max_length=255,
+        widget=forms.TextInput(attrs={"autocomplete": "username"}),
+    )
 
 
 class EmailsForm(FasProfileCleanMixin, StyledForm):

@@ -15,7 +15,12 @@ from core.tests.utils_test_data import (
     patch_freeipa_users,
     request_with_session,
 )
-from core.views_settings.profile import settings_emails_api, settings_keys_api, settings_profile_api
+from core.views_settings.profile import (
+    settings_emails_api,
+    settings_keys_api,
+    settings_profile_api,
+    settings_socials_api,
+)
 from core.views_users import user_profile_detail_api
 
 
@@ -194,8 +199,238 @@ class FASAttributesTests(TestCase):
         self.assertEqual(response.status_code, status, response.content)
         return json.loads(response.content)
 
+    def test_profile_save_leaves_social_attributes_alone(self):
+        # An empty social field means "delete it", so Profile must not read them at all.
+        social = {
+            "fasIRCNick": ["irc://alice"],
+            "fasWebsiteUrl": ["https://example.com"],
+            "fasRssUrl": ["https://example.com/rss.xml"],
+            "fasGitHubUsername": ["alice-1"],
+            "fasGitLabUsername": ["alice_1"],
+        }
+        base = {"givenname": "Alicia", "sn": "User", "country_code": "US"}
+        for posted in (base, base | dict.fromkeys(social, "")):
+            with self.subTest(posted=sorted(posted)):
+                cache.clear()
+                fu = _DummyFreeIPAUser(
+                    first_name="Alice",
+                    last_name="User",
+                    _user_data={"cn": ["Alice User"], "givenname": ["Alice"], "sn": ["User"], **social},
+                )
+                self._seed_valid_country_code(fu)
+                client = SimpleNamespace(user_mod=Mock())
+                req = self.factory.post("/api/v1/settings/profile", data=posted)
+                request_with_session(req)
+                req.user = self._auth_user()
+
+                with patch_freeipa_users(fu):
+                    with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                        resp = settings_profile_api(req)
+
+                self.assertTrue(self._assert_json(resp, 200)["changed"])
+                self._assert_user_mod_called_with_sets(
+                    client.user_mod, "alice", direct={"o_givenname": "Alicia", "o_cn": "Alicia User"}
+                )
+
+    def _socials_user(self, **social: list[str]) -> _DummyFreeIPAUser:
+        fu = _DummyFreeIPAUser(
+            first_name="Alice",
+            last_name="User",
+            _user_data={"cn": ["Alice User"], "givenname": ["Alice"], "sn": ["User"], **social},
+        )
+        self._seed_valid_country_code(fu)
+        return fu
+
+    def _post_socials(self, fu: _DummyFreeIPAUser, data: dict[str, str]):
+        """POST the Socials form for `fu`; returns the response and the mocked FreeIPA client."""
+        client = SimpleNamespace(user_mod=Mock())
+        client.user_mod.side_effect = lambda _username, **kwargs: self._apply_user_mod_to_dummy(fu, kwargs)
+        req = self.factory.post("/api/v1/settings/socials", data=data)
+        request_with_session(req)
+        req.user = self._auth_user()
+        with patch_freeipa_users(fu):
+            with patch("core.ipa_user_attrs.FreeIPAUser.get_client", autospec=True, return_value=client):
+                response = settings_socials_api(req)
+        return response, client
+
+    def test_socials_save_leaves_profile_attributes_alone(self):
+        profile = {
+            "fasPronoun": ["she/her"],
+            "fasLocale": ["en_US"],
+            "fasTimezone": ["UTC"],
+        }
+        fu = self._socials_user(**profile)
+        ignored = {
+            "givenname": "Mallory",
+            "sn": "",
+            "country_code": "FR",
+            "fasPronoun": "",
+            "fasLocale": "",
+            "fasTimezone": "",
+        }
+
+        response, client = self._post_socials(fu, ignored | {"fasGitHubUsername": "alice-1"})
+
+        self.assertTrue(self._assert_json(response, 200)["changed"])
+        self._assert_user_mod_called_with_sets(client.user_mod, "alice", set_={"fasGitHubUsername=alice-1"})
+        self.assertFalse(set(client.user_mod.call_args.kwargs) & {"o_givenname", "o_sn", "o_cn"})
+
+    def test_socials_set_all_fields(self):
+        fu = self._socials_user()
+
+        response, client = self._post_socials(
+            fu,
+            {
+                "fasWebsiteUrl": "https://example.com",
+                "fasRssUrl": "https://example.com/rss.xml",
+                "fasIRCNick": "alice\nmatrix://matrix.example/alice",
+                "fasGitHubUsername": "alice-1",
+                "fasGitLabUsername": "alice_1",
+            },
+        )
+
+        self.assertEqual(self._assert_json(response, 200), {"ok": True, "changed": True, "skipped_fields": []})
+        self._assert_user_mod_called_with_sets(
+            client.user_mod,
+            "alice",
+            add={
+                "fasWebsiteUrl=https://example.com",
+                "fasRssUrl=https://example.com/rss.xml",
+                "fasIRCNick=irc://alice",
+                "fasIRCNick=matrix://matrix.example/alice",
+            },
+            set_={"fasGitHubUsername=alice-1", "fasGitLabUsername=alice_1"},
+        )
+
+    def test_socials_edit_all_fields(self):
+        fu = self._socials_user(
+            fasWebsiteUrl=["https://old.example.com"],
+            fasRssUrl=["https://old.example.com/rss.xml"],
+            fasIRCNick=["irc://alice", "matrix://matrix.old/alice"],
+            fasGitHubUsername=["alice-old"],
+            fasGitLabUsername=["alice_old"],
+        )
+
+        response, client = self._post_socials(
+            fu,
+            {
+                "fasWebsiteUrl": "https://new.example.com",
+                "fasRssUrl": "https://old.example.com/rss.xml\nhttps://new.example.com/rss.xml",
+                "fasIRCNick": "alice:new.irc.example\n@alice:matrix.example",
+                "fasGitHubUsername": "alice-1",
+                "fasGitLabUsername": "alice_1",
+            },
+        )
+
+        self.assertTrue(self._assert_json(response, 200)["changed"])
+        self._assert_user_mod_called_with_sets(
+            client.user_mod,
+            "alice",
+            add={
+                "fasWebsiteUrl=https://new.example.com",
+                "fasRssUrl=https://new.example.com/rss.xml",
+                "fasIRCNick=irc://new.irc.example/alice",
+                "fasIRCNick=matrix://matrix.example/alice",
+            },
+            set_={"fasGitHubUsername=alice-1", "fasGitLabUsername=alice_1"},
+            del_={
+                "fasWebsiteUrl=https://old.example.com",
+                "fasIRCNick=irc://alice",
+                "fasIRCNick=matrix://matrix.old/alice",
+            },
+        )
+
+    def test_socials_clear_all_fields(self):
+        fu = self._socials_user(
+            fasWebsiteUrl=["https://example.com"],
+            fasRssUrl=["https://example.com/rss.xml"],
+            fasIRCNick=["irc://alice", "matrix://matrix.example/alice"],
+            fasGitHubUsername=["alice-1"],
+            fasGitLabUsername=["alice_1"],
+        )
+        fields = ["fasWebsiteUrl", "fasRssUrl", "fasIRCNick", "fasGitHubUsername", "fasGitLabUsername"]
+
+        response, client = self._post_socials(fu, dict.fromkeys(fields, ""))
+
+        self.assertTrue(self._assert_json(response, 200)["changed"])
+        self._assert_user_mod_called_with_sets(
+            client.user_mod,
+            "alice",
+            del_={
+                "fasWebsiteUrl=https://example.com",
+                "fasRssUrl=https://example.com/rss.xml",
+                "fasIRCNick=irc://alice",
+                "fasIRCNick=matrix://matrix.example/alice",
+                "fasGitHubUsername=",
+                "fasGitLabUsername=",
+            },
+        )
+
+    def test_socials_refuses_invalid_values_under_their_field_and_writes_nothing(self):
+        for name, value in (
+            ("fasIRCNick", "mattermost://chat.example.org/alice"),
+            ("fasWebsiteUrl", "ftp://example.org"),
+            ("fasRssUrl", "javascript:alert(1)"),
+            ("fasGitHubUsername", "-bad-"),
+            ("fasGitLabUsername", "-bad-"),
+        ):
+            with self.subTest(name):
+                cache.clear()
+                with self.assertLogs("core.views_settings", level="WARNING") as logs:
+                    response, client = self._post_socials(self._socials_user(), {name: value})
+
+                self.assertEqual(list(self._assert_json(response, 400)["errors"]), [name])
+                client.user_mod.assert_not_called()
+                self.assertIn("Socials form validation failed", logs.output[0])
+
+    def test_socials_reports_attrs_freeipa_refused_as_form_field_names(self):
+        with patch(
+            "core.views_settings._helpers._update_user_attrs",
+            autospec=True,
+            return_value=(["fasgithubusername"], False),
+        ):
+            response, _client = self._post_socials(self._socials_user(), {"fasGitHubUsername": "alice-1"})
+
+        self.assertEqual(
+            self._assert_json(response, 200),
+            {"ok": True, "changed": False, "skipped_fields": ["fasGitHubUsername"]},
+        )
+
+    def test_socials_apply_error_returns_internal_error_json(self):
+        with patch("core.views_settings._helpers._update_user_attrs", autospec=True, side_effect=Exception("boom")):
+            response, _client = self._post_socials(self._socials_user(), {"fasGitHubUsername": "alice-1"})
+
+        self.assertEqual(
+            self._assert_json(response, 500),
+            {"ok": False, "error": "Failed to update socials due to an internal error."},
+        )
+
+    @override_settings(AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT=1)
+    def test_socials_writes_draw_on_the_settings_write_budget(self):
+        fu = self._socials_user()
+
+        statuses = [
+            self._post_socials(fu, {"fasGitHubUsername": handle})[0].status_code for handle in ("alice-1", "alice-2")
+        ]
+
+        self.assertEqual(statuses, [200, 429])
+
+    @override_settings(SELF_SERVICE_ADDRESS_COUNTRY_ATTR="fasstatusnote")
+    def test_socials_changes_are_blocked_without_a_country(self):
+        fu = self._socials_user()
+        fu._user_data.pop("fasstatusnote")
+
+        response, client = self._post_socials(fu, {"fasGitHubUsername": "alice-1"})
+        keys_request = self.factory.post("/api/v1/settings/keys", data={"fasGPGKeyId": "0123456789ABCDEF"})
+        keys_request.user = self._auth_user()
+        with patch_freeipa_users(fu):
+            keys_response = settings_keys_api(keys_request)
+
+        self.assertEqual(self._assert_json(response, 400), self._assert_json(keys_response, 400))
+        client.user_mod.assert_not_called()
+
     def test_settings_tab_apis_reject_non_post(self):
-        for view in (settings_profile_api, settings_emails_api, settings_keys_api):
+        for view in (settings_profile_api, settings_emails_api, settings_keys_api, settings_socials_api):
             with self.subTest(view=view.__name__):
                 req = self.factory.get("/api/v1/settings/")
                 req.user = self._auth_user()
@@ -226,11 +461,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "she/her",
                 "fasLocale": "en-US",
                 "fasTimezone": "UTC",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
             },
         )
         req.user = self._auth_user()
@@ -275,11 +505,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "she/her",
                 "fasLocale": "en-US",
                 "fasTimezone": "UTC",
-                "fasWebsiteUrl": "https://example.com",
-                "fasRssUrl": "https://example.com/rss.xml",
-                "fasIRCNick": "alice\nmatrix://matrix.example/alice",
-                "fasGitHubUsername": "alice-1",
-                "fasGitLabUsername": "alice_1",
             },
         )
         request_with_session(req)
@@ -293,19 +518,8 @@ class FASAttributesTests(TestCase):
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
-            add={
-                "fasPronoun=she/her",
-                "fasWebsiteUrl=https://example.com",
-                "fasRssUrl=https://example.com/rss.xml",
-                "fasIRCNick=irc://alice",
-                "fasIRCNick=matrix://matrix.example/alice",
-            },
-            set_={
-                "fasLocale=en-US",
-                "fasTimezone=UTC",
-                "fasGitHubUsername=alice-1",
-                "fasGitLabUsername=alice_1",
-            },
+            add={"fasPronoun=she/her"},
+            set_={"fasLocale=en-US", "fasTimezone=UTC"},
             del_=set(),
             direct={
                 "o_givenname": "Alice",
@@ -343,11 +557,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
                 "fasIsPrivate": "",
             },
         )
@@ -386,14 +595,9 @@ class FASAttributesTests(TestCase):
                 "givenname": "Alice",
                 "sn": "User",
                 "country_code": "US",
-                "fasPronoun": "",
+                "fasPronoun": "she/her",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "alice-1",
-                "fasGitLabUsername": "",
             },
         )
         req.user = self._auth_user("alice")
@@ -403,14 +607,14 @@ class FASAttributesTests(TestCase):
             patch(
                 "core.views_settings.profile._update_user_attrs",
                 autospec=True,
-                return_value=(["fasstatusnote", "fasgithubusername"], False),
+                return_value=(["fasstatusnote", "faspronoun"], False),
             ),
         ):
             resp = settings_profile_api(req)
 
         payload = self._assert_json(resp, 200)
         self.assertFalse(payload["changed"])
-        self.assertCountEqual(payload["skipped_fields"], ["country_code", "fasGitHubUsername"])
+        self.assertCountEqual(payload["skipped_fields"], ["country_code", "fasPronoun"])
 
     @patch("core.forms_selfservice.get_timezone_options", autospec=True, return_value=["UTC"])
     @patch("core.forms_selfservice.get_locale_options", autospec=True, return_value=["en-US"])
@@ -446,11 +650,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
                 "fasIsPrivate": "",
             },
         )
@@ -505,11 +704,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
                 "fasIsPrivate": "",
             },
         )
@@ -577,11 +771,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
                 "fasIsPrivate": "",
             },
         )
@@ -682,11 +871,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "they/them",
                 "fasLocale": "fr-FR",
                 "fasTimezone": "Europe/Paris",
-                "fasWebsiteUrl": "https://new.example.com",
-                "fasRssUrl": "https://old.example.com/rss.xml\nhttps://new.example.com/rss.xml",
-                "fasIRCNick": "alice:new.irc.example\n@alice:matrix.example",
-                "fasGitHubUsername": "alice-1",
-                "fasGitLabUsername": "alice_1",
             },
         )
         request_with_session(req)
@@ -700,25 +884,9 @@ class FASAttributesTests(TestCase):
         self._assert_user_mod_called_with_sets(
             client.user_mod,
             "alice",
-            add={
-                "fasPronoun=they/them",
-                "fasWebsiteUrl=https://new.example.com",
-                "fasRssUrl=https://new.example.com/rss.xml",
-                "fasIRCNick=irc://new.irc.example/alice",
-                "fasIRCNick=matrix://matrix.example/alice",
-            },
-            set_={
-                "fasLocale=fr-FR",
-                "fasTimezone=Europe/Paris",
-                "fasGitHubUsername=alice-1",
-                "fasGitLabUsername=alice_1",
-            },
-            del_={
-                "fasPronoun=she/her",
-                "fasWebsiteUrl=https://old.example.com",
-                "fasIRCNick=irc://alice",
-                "fasIRCNick=matrix://matrix.old/alice",
-            },
+            add={"fasPronoun=they/them"},
+            set_={"fasLocale=fr-FR", "fasTimezone=Europe/Paris"},
+            del_={"fasPronoun=she/her"},
             direct={
                 "o_givenname": "Alicia",
                 "o_cn": "Alicia User",
@@ -757,11 +925,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
             },
         )
         request_with_session(req)
@@ -824,11 +987,6 @@ class FASAttributesTests(TestCase):
                 "fasPronoun": "",
                 "fasLocale": "",
                 "fasTimezone": "",
-                "fasWebsiteUrl": "",
-                "fasRssUrl": "",
-                "fasIRCNick": "",
-                "fasGitHubUsername": "",
-                "fasGitLabUsername": "",
             },
         )
         request_with_session(req)
@@ -844,18 +1002,7 @@ class FASAttributesTests(TestCase):
             "alice",
             add=set(),
             set_=set(),
-            del_={
-                "fasPronoun=she/her",
-                "fasPronoun=they/them",
-                "fasLocale=",
-                "fasTimezone=",
-                "fasWebsiteUrl=https://example.com",
-                "fasRssUrl=https://example.com/rss.xml",
-                "fasIRCNick=irc://alice",
-                "fasIRCNick=matrix://matrix.example/alice",
-                "fasGitHubUsername=",
-                "fasGitLabUsername=",
-            },
+            del_={"fasPronoun=she/her", "fasPronoun=they/them", "fasLocale=", "fasTimezone="},
         )
 
         after = self._load_profile(fu)
