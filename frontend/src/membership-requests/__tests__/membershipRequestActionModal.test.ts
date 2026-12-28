@@ -206,6 +206,60 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("close")).toBeUndefined();
   });
 
+  it.each([
+    ["approve_on_hold", "Approve Individual request", "Approve", "justification", "Vouched for"],
+    ["reject", "Reject Individual request", "Reject", "reason", "Vouched for"],
+    ["rfi", "Request information for Individual request", "Send question", "rfi_message", "Vouched for"],
+    ["ignore", "Ignore Individual request", "Ignore", "", ""],
+  ] as const)("sends a %s action with its own field", async (actionKind, title, button, field, text) => {
+    const { fetchMock } = stubCustomEmailAction({ ok: true });
+    const wrapper = mount(MembershipRequestActionModal, { props: { action: { ...rejectAction, actionKind } } });
+    expect(wrapper.get(".modal-title").text()).toBe(title);
+    if (field) {
+      await wrapper.get("#membership-request-action-text").setValue(text);
+    } else {
+      expect(wrapper.find("textarea").exists()).toBe(false);
+      expect(wrapper.text()).toContain("does not approve the membership, nor does it notify the user");
+    }
+
+    await buttonByText(wrapper, button)!.trigger("click");
+    await flushPromises();
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(Object.fromEntries((init.body as FormData).entries())).toEqual(field ? { [field]: text } : {});
+    expect(wrapper.emitted("success")?.[0]?.[0]).toMatchObject({ actionKind });
+  });
+
+  it.each([
+    ["one request", {}],
+    ["a bulk approval", { actionKind: "approve_on_hold", bulkRequestIds: [7, 9] } as const],
+  ])("stays open with the server's reason when %s is refused", async (_name, overrides) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Already decided." }), { status: 400 })));
+    const wrapper = mount(MembershipRequestActionModal, { props: { action: { ...rejectAction, ...overrides } } });
+
+    await wrapper.get("#membership-request-action-text").setValue("Verified");
+    await wrapper.findAll(".modal-footer button").at(-1)!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get('[role="alert"]').text()).toBe("Already decided.");
+    expect(wrapper.emitted("success")).toBeUndefined();
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(wrapper.find(".modal-footer button[disabled]").exists()).toBe(false);
+  });
+
+  it("cannot be dismissed while the action is being sent", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const wrapper = mount(MembershipRequestActionModal, { props: { action: rejectAction } });
+
+    await buttonByText(wrapper, "Reject")!.trigger("click");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await wrapper.get(".modal").trigger("click");
+
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(wrapper.find('[aria-label="Close"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("requires the question for the standard email but not for a custom one", async () => {
     const { fetchMock } = stubCustomEmailAction({ ok: true, send_mail: { ...sendMail, cc: [], attachments: [] } });
     const wrapper = mount(MembershipRequestActionModal, {
