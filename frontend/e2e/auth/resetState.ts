@@ -28,6 +28,7 @@ export type AuthResetState = {
     register_activate: string;
     settings_profile: string;
     settings_emails: string;
+    settings_socials: string;
     settings_keys: string;
     settings_security: string;
     settings_privacy: string;

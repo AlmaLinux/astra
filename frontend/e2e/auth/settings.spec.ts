@@ -6,7 +6,8 @@ import { loginViaForm } from "../support/auth";
 const authResetState = readAuthResetState();
 
 // As an authenticated user, I can navigate across settings tabs.
-// As a user, I can edit profile fields including names, pronouns, country, locale, timezone, websites, RSS URLs, chat nicknames, and GitHub/GitLab usernames.
+// As a user, I can edit profile fields including names, pronouns, country, locale and timezone.
+// As a user, I can edit my websites, RSS URLs, chat nicknames and GitHub/GitLab usernames under Socials.
 test("settings-profile tabs expose the seeded profile editors and avatar controls", async ({ page }) => {
   const actor = authResetState.actors.regular05;
 
@@ -23,6 +24,15 @@ test("settings-profile tabs expose the seeded profile editors and avatar control
 
   await page.locator('[data-settings-tab="emails"]').click();
   await expect(page).toHaveURL(/tab=emails/);
+  await page.locator('[data-settings-tab="socials"]').click();
+  await expect(page).toHaveURL(/tab=socials/);
+  await expect(page.locator('[data-settings-tab="socials"]')).toHaveAttribute("aria-current", "page");
+  await expect(page.getByLabel("GitHub username")).toHaveValue("regular05-gh");
+  await expect(page.getByLabel("GitLab username")).toHaveValue("regular05-gl");
+  await expect(page.getByLabel("Website or blog")).toHaveValue("https://regular05.example.test");
+  await expect(page.getByLabel("RSS feed")).toHaveValue("https://regular05.example.test/feed.xml");
+  await expect(page.getByLabel("Chat nicknames")).toHaveValue("regular05");
+  await expect(page.getByRole("button", { name: "Save socials" })).toBeVisible();
   await page.locator('[data-settings-tab="security"]').click();
   await expect(page).toHaveURL(/tab=security/);
   await page.locator('[data-settings-tab="privacy"]').click();
@@ -55,30 +65,77 @@ test("settings on a phone picks the section from a menu", async ({ page }) => {
   await expect(menu).toHaveText("Emails");
   await expect(emailsLink).toBeHidden();
   await expect(page.getByLabel("Red Hat Bugzilla email")).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  const sidewaysScroll = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(await sidewaysScroll()).toBe(0);
+
+  await menu.click();
+  await page.locator('[data-settings-tab="socials"]').click();
+  await expect(page).toHaveURL(/tab=socials/);
+  await expect(menu).toHaveText("Socials");
+  await expect(page.getByLabel("GitHub username")).toBeVisible();
+  expect(await sidewaysScroll()).toBe(0);
 });
 
 // As a user whose save is refused, I keep everything I typed and see which field to correct.
-test("settings-profile keeps what was typed when a save is refused", async ({ page }) => {
+test("settings-socials keeps what was typed when a save is refused", async ({ page }) => {
   const actor = authResetState.actors.regular06;
+
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_socials);
+
+  const socials = page.locator('[data-settings-tab-pane="socials"]');
+  const websites = socials.getByLabel("Website or blog");
+  const gitHub = socials.getByLabel("GitHub username");
+  await socials.getByLabel("GitLab username").fill("robin");
+  await gitHub.fill("-robin-");
+  await socials.getByRole("button", { name: /^Add (another )?website$/ }).click();
+  await websites.nth(1).fill("https://robin.example.test");
+  await socials.getByRole("button", { name: "Save socials" }).click();
+
+  await expect(socials.getByRole("alert")).toHaveText("Your changes are not saved yet. Check GitHub username below.");
+  await expect(socials.getByLabel("GitLab username")).toHaveValue("robin");
+  await expect(gitHub).toHaveValue("-robin-");
+  await expect(websites.nth(1)).toHaveValue("https://robin.example.test");
+  await expect(socials.locator(".is-invalid")).toHaveCount(1);
+});
+
+// As a user, saving my socials or my profile changes neither the other section nor what I typed there.
+test("settings saves profile and socials apart", async ({ page }) => {
+  const actor = authResetState.actors.regular11;
 
   await loginViaForm(page, actor.username, actor.password);
   await page.goto(authResetState.routes.settings_profile);
 
   const profile = page.locator('[data-settings-tab-pane="profile"]');
-  const websites = profile.getByLabel("Website or blog");
-  const gitHub = profile.getByLabel("GitHub username");
-  await profile.getByLabel(/^First name/).fill("Robin");
-  await gitHub.fill("-robin-");
-  await profile.getByRole("button", { name: /^Add (another )?website$/ }).click();
-  await websites.nth(1).fill("https://robin.example.test");
+  const socials = page.locator('[data-settings-tab-pane="socials"]');
+  const profileTab = page.locator('[data-settings-tab="profile"]');
+  const socialsTab = page.locator('[data-settings-tab="socials"]');
+  await profile.getByLabel("Pronouns").fill("she / her / hers");
+  await socialsTab.click();
+  await socials.getByLabel("GitHub username").fill("saved-regular11");
+  await socials.getByRole("button", { name: "Save socials" }).click();
+
+  await expect(socials.getByText("Socials saved.")).toBeVisible();
+  await expect(socials.getByText("You have unsaved changes in Profile.")).toBeVisible();
+  await expect(profileTab.locator("[data-settings-unsaved]")).toBeVisible();
+
+  await socials.getByLabel("GitLab username").fill("typed-regular11");
+  await profileTab.click();
+  await expect(profile.getByLabel("Pronouns")).toHaveValue("she / her / hers");
   await profile.getByRole("button", { name: "Save profile" }).click();
 
-  await expect(profile.getByRole("alert")).toHaveText("Your changes are not saved yet. Check GitHub username below.");
-  await expect(profile.getByLabel(/^First name/)).toHaveValue("Robin");
-  await expect(gitHub).toHaveValue("-robin-");
-  await expect(websites.nth(1)).toHaveValue("https://robin.example.test");
-  await expect(profile.locator(".is-invalid")).toHaveCount(1);
+  await expect(profile.getByText("Profile saved.")).toBeVisible();
+  await expect(profile.getByText("You have unsaved changes in Socials.")).toBeVisible();
+  await expect(socialsTab.locator("[data-settings-unsaved]")).toBeVisible();
+  await socialsTab.click();
+  await expect(socials.getByLabel("GitLab username")).toHaveValue("typed-regular11");
+
+  // What is stored, not what the page holds.
+  await page.goto(authResetState.routes.settings_socials);
+  await expect(socials.getByLabel("GitHub username")).toHaveValue("saved-regular11");
+  await expect(socials.getByLabel("GitLab username")).toHaveValue("regular11-gl");
+  await expect(socials.getByLabel("Chat nicknames")).toHaveValue("regular11");
+  await expect(socials.getByLabel("Website or blog")).toHaveValue("https://regular11.example.test");
 });
 
 // As a user, saving one section leaves what I typed in another, and tells me it is still unsaved.
