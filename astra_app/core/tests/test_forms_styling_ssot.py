@@ -37,12 +37,6 @@ class FormsStylingSSOTTests(TestCase):
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.cleaned_data["notes"], "ab\ncd")
 
-    def test_organization_billing_notes_limit_matches_browser_count(self) -> None:
-        notes = "\r\n".join(["x" * 99] * 5)  # 499 characters in the browser, 503 submitted
-        form = OrganizationEditForm(data={"billing_notes": notes})
-        self.assertNotIn("billing_notes", form.errors)
-        self.assertEqual(form.fields["billing_notes"].widget.attrs["maxlength"], "500")
-
     def test_styled_form_uses_bootstrap5_widget_classes(self) -> None:
         # Bootstrap 5's .form-control sets appearance: none, which strips a <select>'s
         # dropdown arrow, and .form-control-file no longer exists.

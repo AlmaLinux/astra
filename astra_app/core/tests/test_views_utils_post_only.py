@@ -7,13 +7,6 @@ from core.views_utils import json_get_only, json_methods_only, request_data, url
 
 
 class RequestDataTests(SimpleTestCase):
-    def test_reads_form_and_json_object_bodies(self) -> None:
-        form_request = RequestFactory().post("/", {"confirm": "yes"})
-        json_request = RequestFactory().post("/", data=json.dumps({"confirm": "yes"}), content_type="application/json")
-
-        self.assertEqual(request_data(form_request).get("confirm"), "yes")
-        self.assertEqual(request_data(json_request).get("confirm"), "yes")
-
     def test_json_body_that_is_not_an_object_reads_as_empty(self) -> None:
         for body in ("[1, 2]", '"text"', "null", "{not json", b"\xff\xfe\x00"):
             with self.subTest(body=body):

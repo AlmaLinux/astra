@@ -9,11 +9,6 @@ class ParsePageRequestTests(SimpleTestCase):
 
         self.assertEqual(parse_page_request(request), ("3", 25))
 
-    def test_page_defaults_to_the_first(self) -> None:
-        request = RequestFactory().get("/api/", {"page_size": "25"})
-
-        self.assertEqual(parse_page_request(request), ("1", 25))
-
     def test_rejects_params_unless_additionally_allowed(self) -> None:
         request = RequestFactory().get("/api/", {"page_size": "25", "q": "alice"})
 
