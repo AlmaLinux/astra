@@ -8,7 +8,15 @@ from django.utils import timezone
 from post_office.models import STATUS, Email, Log
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipLog, MembershipRequest, MembershipType, Note
+from core.models import (
+    FreeIPAPermissionGrant,
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    Note,
+    Organization,
+)
 from core.permissions import ASTRA_ADD_MEMBERSHIP
 from core.tests.utils_test_data import (
     ensure_core_categories,
@@ -507,6 +515,59 @@ class MembershipRequestQueueApiTests(TestCase):
 
                     self.assertEqual(response.status_code, 400)
                     self.assertEqual(response.json()["error"], "Invalid query parameters.")
+
+    def test_each_pending_filter_serves_the_requests_it_counts(self) -> None:
+        ensure_membership_type("mirror")
+        MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "group_cn": "almalinux-gold", "category_id": "sponsorship", "enabled": True},
+        )
+        organization = Organization.objects.create(name="Acme", representative="rep")
+        # alice and Acme already hold what they ask for, so theirs are renewals.
+        for target in ({"target_username": "alice", "membership_type_id": "individual"},
+                       {"target_organization": organization, "membership_type_id": "gold"}):
+            Membership.objects.create(expires_at=timezone.now() + datetime.timedelta(days=30), **target)
+        requests = {
+            "alice": MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual"),
+            "acme": MembershipRequest.objects.create(requested_organization=organization, membership_type_id="gold"),
+            "bob": MembershipRequest.objects.create(requested_username="bob", membership_type_id="mirror"),
+            "carol": MembershipRequest.objects.create(requested_username="carol", membership_type_id="individual"),
+        }
+        # Whoever filed carol's request no longer has an account.
+        MembershipLog.objects.create(
+            actor_username="gone",
+            target_username="carol",
+            membership_type_id="individual",
+            membership_request=requests["carol"],
+            action=MembershipLog.Action.requested,
+        )
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        users = [reviewer, *(make_freeipa_user(name) for name in ("alice", "bob", "carol", "rep"))]
+        login_as_freeipa(self.client, "reviewer")
+
+        expected = {
+            "all": {"alice", "acme", "bob", "carol"},
+            "renewals": {"alice", "acme"},
+            "individuals": {"alice", "carol"},
+            "mirrors": {"bob"},
+            "sponsorships": {"acme"},
+        }
+        with patch_freeipa_users(*users):
+            for queue_filter, names in expected.items():
+                with self.subTest(queue_filter=queue_filter):
+                    payload = self.client.get(
+                        reverse("api-membership-requests-pending"),
+                        data={**self._page_query(length=25), "queue_filter": queue_filter},
+                    ).json()
+
+                    rows = {row["request_id"]: row for row in payload["data"]}
+                    self.assertEqual(set(rows), {requests[name].pk for name in names})
+                    self.assertEqual(
+                        {option["value"]: option["count"] for option in payload["pending_filter"]["options"]},
+                        {value: len(members) for value, members in expected.items()},
+                    )
+                    if queue_filter == "all":
+                        self.assertIs(rows[requests["carol"].pk]["requested_by"]["deleted"], True)
 
     def test_queues_reject_an_unknown_filter_or_a_bad_page(self) -> None:
         reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])

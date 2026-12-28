@@ -116,6 +116,60 @@ class MembershipRequestRepairCommandTests(TestCase):
                 "--apply",
             )
 
+    def test_refused_invocations_change_nothing(self) -> None:
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type=self._membership_type(),
+            status=MembershipRequest.Status.pending,
+        )
+        request_id = str(membership_request.pk)
+        for args, error in (
+            ((request_id,), "Choose one repair action."),
+            ((request_id, "--reset-to-pending", "--dry-run", "--apply"), "Choose only one of --dry-run or --apply."),
+            ((str(membership_request.pk + 1000), "--reset-to-pending"), "does not exist"),
+            # The preview refuses what the repair itself would.
+            ((request_id, "--reset-to-pending", "--dry-run"), "Only rejected requests can be reset to pending"),
+        ):
+            with self.subTest(args=args), self.assertRaisesMessage(CommandError, error):
+                call_command("membership_request_repair", "--request-id", *args, stdout=io.StringIO())
+
+        # The command checks these too, but the repair must never go unattributed from any caller.
+        MembershipRequest.objects.filter(pk=membership_request.pk).update(status=MembershipRequest.Status.rejected)
+        for actor, reason in (("", "why"), ("alex", "  ")):
+            with self.subTest(actor=actor), self.assertRaisesMessage(ValidationError, "requires both actor"):
+                reset_rejected_membership_request_to_pending(
+                    membership_request=membership_request,
+                    actor_username=actor,
+                    note_content=reason,
+                    apply_changes=True,
+                )
+
+        membership_request.refresh_from_db()
+        self.assertEqual(membership_request.status, MembershipRequest.Status.rejected)
+        self.assertFalse(Note.objects.exists())
+
+    def test_only_a_trailing_rejection_reason_is_trimmed_from_odd_stored_answers(self) -> None:
+        for responses in ([], ["free text"], {"legacy": "shape"}):
+            with self.subTest(responses=responses):
+                MembershipRequest.objects.all().delete()
+                membership_request = MembershipRequest.objects.create(
+                    requested_username="alice",
+                    membership_type=self._membership_type(),
+                    status=MembershipRequest.Status.rejected,
+                    responses=responses,
+                )
+
+                result = reset_rejected_membership_request_to_pending(
+                    membership_request=membership_request,
+                    actor_username="alex",
+                    note_content="why",
+                    apply_changes=True,
+                )
+
+                self.assertFalse(result.trimmed_rejection_reason)
+                membership_request.refresh_from_db()
+                self.assertEqual(membership_request.responses, responses if isinstance(responses, list) else [])
+
     def test_multi_message_validation_error_becomes_command_error(self) -> None:
         membership_request = MembershipRequest.objects.create(
             requested_username="alice",

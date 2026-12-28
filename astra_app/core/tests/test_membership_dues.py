@@ -380,6 +380,16 @@ class DuesRequestNoteTests(MembershipDuesTestMixin, TestCase):
 
         self.assertIn("previous", note.content.lower())
 
+    def test_a_waiver_that_a_price_cut_caught_up_with_reads_as_the_default_price(self) -> None:
+        self._active_gold(dues_usd=5000)
+        MembershipType.objects.filter(pk=self.gold.pk).update(annual_dues_usd=5000)
+        self.gold.refresh_from_db()
+
+        note = self._system_note(self._record_created(self.gold))
+
+        # "$5,000 of $5,000" would tell the committee about a discount that is not there.
+        self.assertIn("this sponsor pays the default $5,000 on", note.content)
+
     def test_no_note_without_a_waiver(self) -> None:
         self._active_gold()
 

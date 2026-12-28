@@ -435,7 +435,8 @@ class SponsorshipInvoiceModuleTests(SponsorshipInvoiceTestMixin, TestCase):
 
         membership = self._membership(expires_at=datetime.datetime(2026, 11, 18, 23, 59, 59, tzinfo=datetime.UTC))
 
-        for configured_path in ("", "/nonexistent/payment-details.txt"):
+        # /dev/null reads as an empty file.
+        for configured_path in ("", "/nonexistent/payment-details.txt", "/dev/null"):
             with self.subTest(configured_path=configured_path):
                 with override_settings(SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE=configured_path):
                     with self.assertRaises(ImproperlyConfigured):
