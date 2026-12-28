@@ -212,8 +212,10 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
         for label, (username, picked, field, message) in cases.items():
             representative = picked or username
 
-            def save_after_competing_create(form: OrganizationEditForm, *args: object, **kwargs: object) -> Organization:
-                Organization.objects.create(name=f"Competing {representative}", representative=representative)
+            def save_after_competing_create(
+                form: OrganizationEditForm, *args: object, taken: str = representative, **kwargs: object,
+            ) -> Organization:
+                Organization.objects.create(name=f"Competing {taken}", representative=taken)
                 return original_save(form, *args, **kwargs)
 
             with self.subTest(label), patch.object(OrganizationEditForm, "save", save_after_competing_create):

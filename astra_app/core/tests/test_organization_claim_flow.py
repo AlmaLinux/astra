@@ -12,8 +12,8 @@ from core.membership import FreeIPARepresentativeSyncJournal
 from core.models import AccountInvitation, Membership, MembershipType, Organization
 from core.organization_claim import make_organization_claim_token
 from core.tests.fake_freeipa_client import fake_freeipa_client
-from core.tokens import make_organization_claim_token as make_signed_claim_payload
 from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
+from core.tokens import make_organization_claim_token as make_signed_claim_payload
 
 
 class OrganizationClaimFlowTests(TestCase):
