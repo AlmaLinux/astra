@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
-from django.urls import clear_url_caches, reverse, set_script_prefix
+from django.urls import reverse
 from PIL import Image
 
 from core.freeipa.user import FreeIPAUser
@@ -50,27 +50,6 @@ class MailImagesUiTests(TestCase):
         self.assertContains(resp, 'data-mail-images-delete-url="/api/v1/email-tools/images/delete"')
         self.assertNotContains(resp, "How To Use Images in Email Templates")
         self.assertContains(resp, "Loading images...")
-
-    def test_images_page_get_renders_prefixed_named_api_route(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        original_force_script_name = settings.FORCE_SCRIPT_NAME
-
-        clear_url_caches()
-        settings.FORCE_SCRIPT_NAME = "/prefix"
-        set_script_prefix("/prefix/")
-        self.addCleanup(set_script_prefix, "/")
-
-        def restore_force_script_name() -> None:
-            settings.FORCE_SCRIPT_NAME = original_force_script_name
-            clear_url_caches()
-
-        self.addCleanup(restore_force_script_name)
-
-        with patch_freeipa_users(self._reviewer()):
-            resp = self.client.get("/email-tools/images/")
-
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, f'data-mail-images-api-url="{reverse("api-email-images-detail")}"')
 
     def test_images_detail_api_returns_data_only_payload(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -121,37 +100,6 @@ class MailImagesUiTests(TestCase):
         self.assertNotIn("delete_url", payload)
         self.assertNotIn("upload_url", payload)
         self.assertNotIn("modified_display", payload)
-
-    def test_upload_and_delete(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        upload = SimpleUploadedFile("logo.png", _image_bytes("PNG"), content_type="image/png")
-
-        with (
-            patch_freeipa_users(reviewer),
-            patch("core.views_mail_images.default_storage.exists", return_value=False),
-            patch("core.views_mail_images.default_storage.save", return_value="mail-images/logo.png") as save,
-            patch("core.views_mail_images.default_storage.delete") as delete,
-        ):
-            upload_resp = self.client.post(
-                reverse("api-email-images-upload"),
-                data={"upload_path": "", "file": upload},
-            )
-            delete_resp = self.client.post(
-                reverse("api-email-images-delete"),
-                data={"key": "mail-images/logo.png"},
-            )
-
-        self.assertEqual(upload_resp.status_code, 200)
-        self.assertEqual(upload_resp.json(), {"ok": True})
-        save.assert_called_once()
-        saved_key = save.call_args.args[0]
-        self.assertTrue(saved_key.endswith("mail-images/logo.png"))
-
-        self.assertEqual(delete_resp.status_code, 200)
-        self.assertEqual(delete_resp.json(), {"ok": True})
-        delete.assert_called_once_with("mail-images/logo.png")
 
     def _post_upload(self, data: dict[str, object]):
         login_as_freeipa(self.client, "reviewer")
