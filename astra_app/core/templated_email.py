@@ -667,10 +667,8 @@ def _try_get_count(value: object) -> int | None:
     if isinstance(value, int):
         return value
 
+    # Digit strings were already made numbers by _coerce_pluralize_inputs.
     if isinstance(value, str):
-        raw = value.strip()
-        if raw.isdigit():
-            return int(raw)
         return None
 
     # Best-effort: if it's a container (list/queryset/etc), use its length.
