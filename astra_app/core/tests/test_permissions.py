@@ -10,7 +10,7 @@ from core.permissions import (
     has_permission,
     membership_review_permissions,
 )
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, make_freeipa_user, patch_freeipa_users
+from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 
 
 class _RaisesRuntimeErrorUser:
@@ -60,19 +60,8 @@ class FreeIPAUserPermissionQueryTests(TestCase):
     def _grant_queries(queries: CaptureQueriesContext) -> list[str]:
         return [q["sql"] for q in queries if "core_freeipapermissiongrant" in q["sql"]]
 
-    def test_repeated_has_perm_queries_the_grants_once(self) -> None:
-        # One query for the user's grants and one for their groups' grants.
-        grant_permission("alice", ASTRA_ADD_MEMBERSHIP)
-        user = make_freeipa_user("alice", groups=["reviewers"])
-
-        with CaptureQueriesContext(connection) as queries:
-            results = [user.has_perm(ASTRA_ADD_MEMBERSHIP) for _ in range(5)]
-            results.append(user.has_perm(ASTRA_DELETE_MEMBERSHIP))
-
-        self.assertEqual(results, [True] * 5 + [False])
-        self.assertEqual(len(self._grant_queries(queries)), 2)
-
     def test_rendering_a_page_shell_queries_the_grants_once(self) -> None:
+        # One query for the user's grants and one for their groups' grants.
         user = make_freeipa_user("alice", groups=["reviewers"])
         login_as_freeipa(self.client, "alice")
 

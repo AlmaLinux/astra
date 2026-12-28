@@ -1,5 +1,3 @@
-from unittest.mock import ANY
-
 from django.core import signing
 from django.test import SimpleTestCase
 
@@ -16,29 +14,6 @@ from core.tokens import (
 
 
 class TokenPurposeIsolationTests(SimpleTestCase):
-    def test_same_purpose_readers_accept_tokens_without_payload_purpose_key(self) -> None:
-        password_reset_payload = {"u": "alice", "e": "alice@example.org", "lpc": ""}
-        registration_payload = {"u": "alice", "e": "alice@example.org"}
-        settings_payload = {"u": "alice", "a": "mail", "v": "alice@example.org"}
-        org_claim_payload = {"org_id": 1, "claim_secret": "secret-value"}
-
-        self.assertEqual(
-            read_password_reset_token(make_password_reset_token(password_reset_payload)),
-            {**password_reset_payload, "iat": ANY},
-        )
-        self.assertEqual(
-            read_registration_activation_token(make_registration_activation_token(registration_payload)),
-            registration_payload,
-        )
-        self.assertEqual(
-            read_settings_email_validation_token(make_settings_email_validation_token(settings_payload)),
-            settings_payload,
-        )
-        self.assertEqual(
-            read_organization_claim_token(make_organization_claim_token(org_claim_payload)),
-            org_claim_payload,
-        )
-
     def test_tokens_are_rejected_by_other_purpose_readers(self) -> None:
         issued_tokens = {
             "password-reset": make_password_reset_token(

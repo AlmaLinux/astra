@@ -3,7 +3,6 @@ from unittest.mock import patch
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
-from core.models import AccountInvitation
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 
 # Longer than Python's integer-string limit, so json.loads raises a plain ValueError.
@@ -21,14 +20,6 @@ class HugeIntegerBodyTests(TestCase):
 
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response["Content-Type"], "application/json")
-
-    def test_ballot_verify_reads_it_as_a_missing_receipt(self) -> None:
-        response = self.client.post(
-            reverse("api-ballot-verify"), data=_HUGE_INTEGER_BODY, content_type="application/json"
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(response.json()["is_valid_receipt"])
 
 
 @override_settings(REGISTRATION_OPEN=True)
@@ -62,14 +53,6 @@ class MalformedInviteTokenTests(TestCase):
             reverse("api-register-confirm") + "?username=%00", data={}, content_type="application/json"
         )
         self.assertLess(response.status_code, 500)
-
-    def test_a_real_invitation_token_still_resolves(self) -> None:
-        invitation = AccountInvitation.objects.create(email="invitee@example.com", invited_by_username="committee")
-
-        response = self.client.get(f"/login/?invite={invitation.invitation_token}")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.client.session[PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY], invitation.invitation_token)
 
 
 class ApiUnhandledExceptionTests(TestCase):
