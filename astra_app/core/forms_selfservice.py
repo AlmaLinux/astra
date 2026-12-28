@@ -422,8 +422,8 @@ class PrivacySettingsForm(StyledForm):
         label="Hide profile details",
         required=False,
         help_text=(
-            "Hide personal details, including your name and email, and hide your memberships "
-            "from other signed-in users. Your profile stays visible, as do your groups."
+            "Other signed-in members will not see your name, email or memberships. "
+            "Your profile and groups stay visible."
         ),
     )
 

@@ -258,6 +258,68 @@ test("settings-security exposes password fields, no-token state, and the add-tok
   await expect(setup).toHaveCount(0);
 });
 
+// As a user with tokens, I can fill every token dialog by its labels: no two fields share an id.
+test("settings-security token dialogs label their own fields", async ({ page }) => {
+  const actor = authResetState.actors.regular10;
+  // The fake FreeIPA has no tokens, so the real response gets two.
+  await page.route("**/api/v1/settings/detail*", async (route) => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    payload.security.using_otp = true;
+    payload.security.otp_tokens = [
+      { description: "Phone", unique_id: "token-1", disabled: false },
+      { description: "Key", unique_id: "token-2", disabled: false },
+    ];
+    await route.fulfill({ response, json: payload });
+  });
+  const doubledIds = () => page.evaluate(() => {
+    const ids = Array.from(document.querySelectorAll("[id]"), (element) => element.id);
+    return ids.filter((id, index) => ids.indexOf(id) !== index);
+  });
+
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_security);
+
+  await page.getByRole("button", { name: "Delete token Phone" }).click();
+  const dialog = page.locator("#otp-token-action-modal");
+  expect(await doubledIds()).toEqual([]);
+  for (const name of [/^Enter your current password/, /^OTP code/]) {
+    const input = dialog.getByLabel(name);
+    await dialog.locator("label").filter({ hasText: name }).click();
+    await expect(input).toBeFocused();
+  }
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Add OTP token" }).click();
+  expect(await doubledIds()).toEqual([]);
+  await expect(page.locator("#add-token-modal").getByLabel(/^OTP code/)).toBeVisible();
+  await page.locator("#add-token-modal").getByRole("button", { name: "Close" }).click();
+
+  await page.locator('[data-settings-tab="privacy"]').click();
+  await page.getByRole("button", { name: "Request deletion..." }).click();
+  expect(await doubledIds()).toEqual([]);
+  const deletion = page.getByRole("dialog", { name: "Delete my account" });
+  await deletion.locator("label").filter({ hasText: "Current password" }).click();
+  await expect(deletion.getByLabel(/^Current password/)).toBeFocused();
+});
+
+// As a user on a phone, I can read the whole chat nickname I type.
+test("settings-socials on a phone puts the chat nickname on its own line", async ({ page }) => {
+  const actor = authResetState.actors.regular05;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto(authResetState.routes.settings_socials);
+  const nickname = page.getByLabel("Chat nicknames");
+  await expect(nickname).toHaveValue("@regular05");
+  const input = (await nickname.boundingBox())!;
+  const protocol = (await page.getByLabel("Chat protocol").boundingBox())!;
+  const table = (await page.locator("table", { has: nickname }).boundingBox())!;
+
+  expect(input.y).toBeGreaterThanOrEqual(protocol.y + protocol.height);
+  expect(input.width).toBeGreaterThan(table.width - 20);
+});
+
 // As a user, I can save privacy settings and request account deletion.
 test("settings-privacy exposes the visibility checkbox and deletion-request form", async ({ page }) => {
   const actor = authResetState.actors.regular11;

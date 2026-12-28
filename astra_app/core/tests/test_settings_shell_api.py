@@ -115,6 +115,29 @@ class SettingsShellApiTests(TestCase):
             [("astra.security.rate_limit.denied", "settings-detail")],
         )
 
+    def test_settings_fields_have_one_id_each(self) -> None:
+        # The page holds every section and dialog at once, so a shared id would leave a label on the wrong control.
+        login_as_freeipa(self.client, "alice")
+        self.otp_tokens.return_value = [{"ipatokenuniqueid": ["token-1"], "description": ["Phone"]}]
+
+        with (
+            patch_freeipa_users(self._fake_user()),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+        ):
+            payload = self.client.get(f'{reverse("api-settings-detail")}?tab=security').json()
+
+        def field_ids(node: object) -> list[str]:
+            if isinstance(node, dict):
+                if "widget" in node:
+                    return [node["id"]] if node["widget"] != "hidden" else []
+                return [found for value in node.values() for found in field_ids(value)]
+            if isinstance(node, list):
+                return [found for value in node for found in field_ids(value)]
+            return []
+
+        ids = field_ids(payload)
+        self.assertEqual(sorted(ids), sorted(set(ids)))
+
     def test_settings_profile_select_value_is_the_selected_option(self) -> None:
         # The Vue page preselects the option whose value equals field.value, so it must be a string.
         login_as_freeipa(self.client, "alice")

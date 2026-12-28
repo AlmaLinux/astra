@@ -6,6 +6,7 @@ import { computed, useId } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import VueModal from "../shared/components/VueModal.vue";
+import { applyFieldErrors } from "../shared/http";
 import { fieldsByName, invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
 import type { SettingsForm } from "./types";
@@ -29,12 +30,23 @@ const emit = defineEmits<{
 
 const formId = useId();
 const fields = computed(() => fieldsByName(props.form));
+
+/** Say what is missing under each field, as the server would; the form's own checks then hold the submit. */
+function submit(event: Event): void {
+  const controls = (event.target as HTMLFormElement).elements;
+  const missing = props.form.fields.filter((field) => {
+    const control = controls.namedItem(field.name) as HTMLInputElement | null;
+    return control?.validity.valueMissing;
+  });
+  applyFieldErrors(props.form.fields, Object.fromEntries(missing.map((field) => [field.name, ["This field is required."]])));
+  emit("submit", event);
+}
 </script>
 
 <template>
   <VueModal :id="id" :title="title" footer-class="justify-content-between" :dismissible="!busy" @close="emit('close')">
     <slot name="intro" />
-    <form :id="formId" novalidate @submit.prevent="emit('submit', $event)">
+    <form :id="formId" novalidate @submit.prevent="submit">
       <FormAlerts :form="form" />
       <FormField v-if="fields.reason_category" :field="fields.reason_category" :label="reasonLabel">
         <select :id="fields.reason_category.id" v-model="fields.reason_category.value" name="reason_category" :class="invalidFieldClass(fields.reason_category, 'form-select')" :required="fields.reason_category.required">

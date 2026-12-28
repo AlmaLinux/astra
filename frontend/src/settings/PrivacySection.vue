@@ -75,7 +75,7 @@ async function requestAccountDeletion(event: Event, form: SettingsForm): Promise
           :input-id="privacyFields.fasIsPrivate.id"
           :field="privacyFields.fasIsPrivate"
           :label="fieldLabels.fasIsPrivate"
-          help-text="Hide personal details, including your name and email, and hide your memberships from other signed-in users. Your profile stays visible, as do your groups."
+          help-text="Other signed-in members will not see your name, email or memberships. Your profile and groups stay visible."
         >
           <input :id="privacyFields.fasIsPrivate.id" v-model="privacyFields.fasIsPrivate.checked" name="fasIsPrivate" type="checkbox" value="on" :class="checkboxFieldClass(privacyFields.fasIsPrivate)" :required="privacyFields.fasIsPrivate.required" :disabled="privacyFields.fasIsPrivate.disabled" v-bind="fieldAttrs(privacyFields.fasIsPrivate)">
         </FormField>

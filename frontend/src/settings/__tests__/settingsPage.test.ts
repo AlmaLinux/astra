@@ -524,6 +524,25 @@ describe("SettingsTabs", () => {
     expect(wrapper.get("#otp-token-action-modal").text()).toContain("Unable to verify your current password.");
   });
 
+  it("names each token's buttons after it, and puts Cancel before the dialog's main button", async () => {
+    const wrapper = mountWith({
+      activeTab: "security",
+      security: {
+        ...buildPayload().security,
+        usingOtp: true,
+        otpTokens: [
+          { description: "Laptop", uniqueId: "token-1", disabled: false },
+          { description: "", uniqueId: "token-2", disabled: false },
+        ],
+      },
+    });
+    const names = wrapper.findAll("[data-settings-tab-pane=security] .list-group button[aria-label]").map((b) => b.attributes("aria-label"));
+    expect(names).toEqual(["Rename token Laptop", "Delete token Laptop", "Rename token token-2", "Delete token token-2"]);
+
+    await wrapper.get('button[aria-label="Delete token Laptop"]').trigger("click");
+    expect(wrapper.findAll("#otp-token-action-modal form button").map((b) => b.text())).toEqual(["Cancel", "Delete"]);
+  });
+
   it("uploads an avatar from a Vue-controlled modal", async () => {
     const fetchMock = stubFetch([{ ok: true }]);
     const wrapper = mountWith({ activeTab: "profile" });
@@ -1463,6 +1482,30 @@ describe("Account deletion and leaving a membership", () => {
       expect(wrapper.get(id).text()).not.toContain("Unable to verify your current password.");
     },
   );
+
+  it.each(dialogs)("says what is missing under each field of an empty $name request", async ({ overrides, id, open }) => {
+    const fetchMock = stubFetch();
+    const wrapper = mountWith(overrides());
+    await button(wrapper, open).trigger("click");
+
+    await wrapper.get(`${id} form`).trigger("submit");
+    await flushPromises();
+
+    const refused = wrapper.findAll(`${id} [aria-invalid="true"]`);
+    expect(refused.map((control) => control.attributes("name"))).toEqual(
+      wrapper.findAll(`${id} form [required]`).map((control) => control.attributes("name")),
+    );
+    expect(wrapper.findAll(`${id} .invalid-feedback`).map((message) => message.text())).toEqual(
+      refused.map(() => "This field is required."),
+    );
+    expect(refused.length).toBeGreaterThan(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await fillDialog(wrapper, id);
+    await wrapper.get(`${id} form`).trigger("submit");
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalled();
+  });
 
   it("moves the manual-review warnings into the deletion dialog", async () => {
     const warning = "Manual review required because you are an organization representative.";

@@ -208,18 +208,18 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
         <TwoFactorWarning v-if="enableTurnsOnTwoFactor" />
         <p>Enter your current password to {{ otpTokenActionLabels[otpTokenAction.kind].title.toLowerCase() }} the token <strong>{{ otpTokenAction.token.description || otpTokenAction.token.uniqueId }}</strong>.</p>
         <FormField :field="findField(security.data.otpTokenAction.form, 'password')" label="Enter your current password">
-          <input :id="findField(security.data.otpTokenAction.form, 'password')?.id || 'id_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'password'))">
+          <input :id="findField(security.data.otpTokenAction.form, 'password')?.id || 'id_token_action_password'" name="password" type="password" autocomplete="current-password" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'password'))">
         </FormField>
         <FormField v-if="enableTurnsOnTwoFactor" :field="findField(security.data.otpTokenAction.form, 'otp')" label="Enter the 6-digit code this authenticator shows" :required="true">
-          <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
+          <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_token_action_otp'" name="otp" type="text" inputmode="numeric" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
         </FormField>
         <FormField v-else-if="security.data.otpTokens.length" :field="findField(security.data.otpTokenAction.form, 'otp')" :label="fieldLabels.otp" help-text="Enter your current OTP.">
-          <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
+          <input :id="findField(security.data.otpTokenAction.form, 'otp')?.id || 'id_token_action_otp'" name="otp" type="text" autocomplete="one-time-code" :class="invalidFieldClass(findField(security.data.otpTokenAction.form, 'otp'))">
         </FormField>
         <FormAlerts :form="security.data.otpTokenAction.form" />
         <div class="d-flex justify-content-between">
-          <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="otpTokenActionSubmit.title" :disabled="submitting">{{ otpTokenActionSubmit.text }}</button>
           <button type="button" class="btn btn-secondary" title="Close dialog without changing the token" @click="otpTokenAction = null">Cancel</button>
+          <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="otpTokenActionSubmit.title" :disabled="submitting">{{ otpTokenActionSubmit.text }}</button>
         </div>
       </form>
     </VueModal>
@@ -235,7 +235,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
               <div class="col">
                 <div v-if="renamingTokenId !== token.uniqueId" class="fw-bold otp-description">
                   <span data-role="token-description">{{ token.description || '(no name)' }}</span>
-                  <button class="btn btn-sm btn-outline-secondary ms-1" type="button" title="Rename this token" @click="showOtpRename(token)"><i class="fa fa-edit"></i></button>
+                  <button class="btn btn-sm btn-outline-secondary ms-1" type="button" title="Rename this token" :aria-label="`Rename token ${token.description || token.uniqueId}`" @click="showOtpRename(token)"><i class="fa fa-edit" aria-hidden="true"></i></button>
                 </div>
                 <form v-else class="otp-rename-form d-flex flex-wrap align-items-center gap-2" @submit.prevent="renameOtpToken($event, token.uniqueId)">
                   <input type="hidden" name="token" :value="token.uniqueId">
@@ -249,7 +249,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
                 <template v-if="token.uniqueId !== lastEnabledTokenId">
                   <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
                   <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
-                  <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash"></i></button>
+                  <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" :aria-label="`Delete token ${token.description || token.uniqueId}`" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash" aria-hidden="true"></i></button>
                 </template>
                 <small v-else class="text-muted">Your only active token can't be disabled or deleted.</small>
               </div>

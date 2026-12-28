@@ -74,8 +74,8 @@ test("reports-admin-account-deletion-object-tools", async ({ page }) => {
   const deletionCard = page.locator(".card.border-danger").filter({ hasText: "Delete my account" }).first();
   await deletionCard.getByRole("button", { name: "Request deletion..." }).click();
   const dialog = page.getByRole("dialog", { name: "Delete my account" });
-  await dialog.locator("#id_reason_category").selectOption("privacy");
-  await dialog.locator("#id_acknowledge_retained_data").check();
+  await dialog.getByLabel("Why are you requesting account deletion?").selectOption("privacy");
+  await dialog.getByLabel("I understand that some records may be retained").check();
   await dialog.locator('input[name="current_password"]').fill("password");
   await dialog.getByRole("button", { name: "Submit deletion request", exact: true }).click();
 

@@ -198,14 +198,17 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
             "password": {"form": _serialize_settings_form(form=PasswordChangeFreeIPAForm(password_user=User(username=username)))},
             "otp_add": {"form": _serialize_settings_form(form=OTPAddForm(prefix="add"))},
             "otp_confirm": {"form": _serialize_settings_form(form=OTPConfirmForm(prefix="confirm"))},
-            "otp_token_action": {"form": _serialize_settings_form(form=OTPTokenActionForm())},
+            # Its own ids, as its fields are named like the password card's and a prefix would rename them.
+            "otp_token_action": {
+                "form": _serialize_settings_form(form=OTPTokenActionForm(auto_id="id_token_action_%s"))
+            },
             "otp_tokens": otp_tokens,
         },
         "privacy": {
             "form": _serialize_settings_form(form=PrivacySettingsForm(initial={"fasIsPrivate": _is_private(data)})),
             "account_deletion_form": None
             if active_deletion_request is not None
-            else _serialize_settings_form(form=AccountDeletionRequestForm()),
+            else _serialize_settings_form(form=AccountDeletionRequestForm(auto_id="id_deletion_%s")),
             "active_deletion_request": None
             if active_deletion_request is None
             else {"status": active_deletion_request.status},
