@@ -53,11 +53,8 @@ def user_matches_search_query(
     if " " not in normalized_query_for_name:
         return False
 
-    query_tokens = [token for token in normalized_query_for_name.split(" ") if token]
-    if len(query_tokens) < 2:
-        return False
-
-    name_tokens = [token for token in normalized_full_name_for_name.split(" ") if token]
+    query_tokens = normalized_query_for_name.split(" ")
+    name_tokens = normalized_full_name_for_name.split(" ")
     if len(name_tokens) < 2:
         return False
 
@@ -65,15 +62,8 @@ def user_matches_search_query(
     if not name_tokens[0].startswith(query_tokens[0]):
         return False
 
-    trailing_initials = "".join(token[0] for token in name_tokens[1:] if token)
-    if not trailing_initials:
-        return False
-
-    trailing_initials_query = "".join(query_tokens[1:])
-    if not trailing_initials_query:
-        return False
-
-    return trailing_initials.startswith(trailing_initials_query)
+    trailing_initials = "".join(token[0] for token in name_tokens[1:])
+    return trailing_initials.startswith("".join(query_tokens[1:]))
 
 
 def _snapshot_user_data(*, username: str, user_data: dict[str, object]) -> dict[str, object]:
@@ -164,8 +154,6 @@ def search_freeipa_users(
 
     excluded = {username for username in (exclude_usernames or []) if username}
     fetch_limit = limit + len(excluded)
-    if fetch_limit <= 0:
-        return []
 
     candidate_rows = _user_find_rows(a_criteria=normalized_query, o_sizelimit=fetch_limit)
     query_tokens = normalized_query.split(" ")
