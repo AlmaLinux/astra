@@ -21,7 +21,6 @@ import type {
 import {
   activeMembershipsChartsFromApi,
   compositionChartsFromApi,
-  isDaysPreset,
   retentionChartsFromApi,
   trendsChartsFromApi,
 } from "../types";
@@ -44,7 +43,7 @@ export function useMembershipStats(bootstrap: MembershipStatsBootstrap): Members
   const trendsCharts = ref<TrendsChartsData | null>(null);
   const retentionCharts = ref<RetentionChartsData | null>(null);
   const activeMembershipsCharts = ref<ActiveMembershipsChartsData | null>(null);
-  const currentDays = ref<DaysPreset>(isDaysPreset(bootstrap.currentDays) ? bootstrap.currentDays : "365");
+  const currentDays = ref<DaysPreset>(bootstrap.currentDays);
   const { isLoading, error, run } = useLatestRequest();
 
   async function load(days: DaysPreset): Promise<void> {

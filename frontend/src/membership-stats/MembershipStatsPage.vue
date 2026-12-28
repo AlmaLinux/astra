@@ -364,13 +364,13 @@ function renderCharts(): void {
   }
 
   const types = compositionCharts.value.membership_types;
-  renderDoughnut("membershipTypes", types.labels ?? [], types.counts ?? [], "Membership types");
+  renderDoughnut("membershipTypes", types.labels, types.counts, "Membership types");
 
   const requests = trendsCharts.value.requests_trend;
-  renderTimeLine("requestsTrend", requests.periodBucket, requests.datasets ?? []);
+  renderTimeLine("requestsTrend", requests.periodBucket, requests.datasets);
 
   const activeMemberships = activeMembershipsCharts.value.active_memberships_over_time;
-  renderTimestampLineDatasets("activeMemberships", activeMemberships.periodBucket, activeMemberships.datasets ?? [], {
+  renderTimestampLineDatasets("activeMemberships", activeMemberships.periodBucket, activeMemberships.datasets, {
     stacked: true,
     fill: true,
   });
@@ -379,36 +379,36 @@ function renderCharts(): void {
   renderTimestampStackedBar(
     "decisionsTrend",
     decisions.periodBucket,
-    decisions.datasets ?? [],
+    decisions.datasets,
   );
 
   const expirations = trendsCharts.value.expirations_upcoming;
-  renderTimestampBar("expirations", expirations.periodBucket, expirations.datasets ?? []);
+  renderTimestampBar("expirations", expirations.periodBucket, expirations.datasets);
 
   const nationalityAll = compositionCharts.value.nationality_all_users;
   renderDoughnut(
     "nationalityAll",
-    nationalityAll.labels ?? [],
-    nationalityAll.counts ?? [],
+    nationalityAll.labels,
+    nationalityAll.counts,
     "Country code (all active FreeIPA users)",
   );
 
   const nationalityMembers = compositionCharts.value.nationality_active_members;
   renderDoughnut(
     "nationalityMembers",
-    nationalityMembers.labels ?? [],
-    nationalityMembers.counts ?? [],
+    nationalityMembers.labels,
+    nationalityMembers.counts,
     "Country code (active individual members)",
   );
 
   const retention = retentionCharts.value.retention_cohorts_12m;
-  if ((retention.datasets[0]?.data.length ?? 0) === 0) {
+  if (retention.datasets[0].data.length === 0) {
     destroyChart("retention");
     hideChartLoading("retention");
     return;
   }
 
-  renderTimestampStackedBar("retention", retention.periodBucket, retention.datasets ?? []);
+  renderTimestampStackedBar("retention", retention.periodBucket, retention.datasets);
 }
 
 watch(
@@ -459,36 +459,19 @@ const DAYS_LABELS: Record<DaysPreset, string> = {
 };
 
 function formatHoursDuration(hours: number | null): string {
-  if (hours === null || hours === undefined) return "N/A";
-
-  const numericHours = Number(hours);
-  if (!Number.isFinite(numericHours) || Number.isNaN(numericHours)) return "N/A";
-
-  if (numericHours < 24) {
-    const totalMinutes = Math.round(numericHours * 60);
-    if (totalMinutes >= 24 * 60) {
-      return `${(numericHours / 24).toFixed(1)} days`;
-    }
-
-    const wholeHours = Math.floor(totalMinutes / 60);
-    const remainingMinutes = totalMinutes % 60;
-    return `${wholeHours}h ${remainingMinutes}m`;
-  }
-
-  if (numericHours < 168) {
-    return `${(numericHours / 24).toFixed(1)} days`;
-  }
-
-  return `${(numericHours / 168).toFixed(1)} weeks`;
+  if (hours === null) return "N/A";
+  // The API sends whole hours.
+  if (hours < 24) return `${hours}h 0m`;
+  if (hours < 168) return `${(hours / 24).toFixed(1)} days`;
+  return `${(hours / 168).toFixed(1)} weeks`;
 }
 
-function retentionTotal(values: Array<number | TimePoint> | undefined): number {
-  if (!values) return 0;
-  return values.reduce<number>((acc, value) => acc + (typeof value === "number" ? value : value.y), 0);
+function retentionTotal(values: TimePoint[]): number {
+  return values.reduce((acc, value) => acc + value.y, 0);
 }
 
 function hasRetentionCohortRows(): boolean {
-  return (stats.retentionCharts.value?.retention_cohorts_12m.datasets[0]?.data.length ?? 0) > 0;
+  return (stats.retentionCharts.value?.retention_cohorts_12m.datasets[0].data.length ?? 0) > 0;
 }
 </script>
 
@@ -659,7 +642,7 @@ function hasRetentionCohortRows(): boolean {
             <span class="info-box-text">Retained</span>
             <span class="info-box-number" data-stat-key="retention_retained_count">
               <span v-if="!stats.retentionCharts.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[0]?.data) }}</template>
+              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[0].data) }}</template>
             </span>
           </div>
         </div>
@@ -672,7 +655,7 @@ function hasRetentionCohortRows(): boolean {
             <span class="info-box-text">Lapsed Then Renewed</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_then_renewed_count">
               <span v-if="!stats.retentionCharts.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[1]?.data) }}</template>
+              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[1].data) }}</template>
             </span>
           </div>
         </div>
@@ -685,7 +668,7 @@ function hasRetentionCohortRows(): boolean {
             <span class="info-box-text">Lapsed (Not Renewed)</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_not_renewed_count">
               <span v-if="!stats.retentionCharts.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[2]?.data) }}</template>
+              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[2].data) }}</template>
             </span>
           </div>
         </div>
