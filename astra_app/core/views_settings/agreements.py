@@ -51,10 +51,7 @@ def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
         agreement_obj.add_user(username)
     except Exception as error:
         # A failed add (e.g. racing a double submit) is only "already signed" if FreeIPA now lists the user.
-        try:
-            refreshed_agreement = FreeIPAFASAgreement.get(cn)
-        except Exception:  # noqa: BLE001  the original failure is logged below
-            refreshed_agreement = None
+        refreshed_agreement = FreeIPAFASAgreement.get(cn)
         if refreshed_agreement is not None and username in refreshed_agreement.users:
             return already_signed
 
