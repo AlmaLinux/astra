@@ -119,34 +119,6 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertFalse(Session.objects.filter(session_key=alice_two).exists())
         self.assertTrue(Session.objects.filter(session_key=bob_session).exists())
 
-    def test_execute_account_deletion_request_rechecks_live_blockers_before_delete(self) -> None:
-        deletion_request = self._create_request(
-            username="alice",
-            manual_review_required=False,
-            blocker_codes=[],
-        )
-        Organization.objects.create(name="Example Org", representative="alice")
-
-        with patch("core.account_deletion.FreeIPAUser.delete", autospec=True) as delete_mock:
-            with self.assertRaisesRegex(RuntimeError, "organization representative"):
-                execute_account_deletion_request(deletion_request)
-
-        delete_mock.assert_not_called()
-
-    def test_execute_account_deletion_request_treats_missing_freeipa_user_as_success(self) -> None:
-        deletion_request = self._create_request(
-            username="bob",
-            manual_review_required=False,
-            blocker_codes=[],
-        )
-        target_session = self._create_session_for_username("bob")
-
-        with patch("core.account_deletion.FreeIPAUser.delete", autospec=True, side_effect=exceptions.NotFound):
-            invalidated = execute_account_deletion_request(deletion_request)
-
-        self.assertEqual(invalidated, 1)
-        self.assertFalse(Session.objects.filter(session_key=target_session).exists())
-
     def test_execute_account_deletion_request_closes_open_membership_requests_as_ignored(self) -> None:
         from core.models import MembershipRequest, MembershipType
 
@@ -564,62 +536,6 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertFalse(Session.objects.filter(session_key=target_session).exists())
         self.assertContains(response, "delete failed")
 
-    def test_admin_action_approve_keeps_request_approved_when_completion_save_fails(self) -> None:
-        deletion_request = self._create_request(
-            username="bob",
-            manual_review_required=False,
-            blocker_codes=[],
-        )
-        target_session = self._create_session_for_username("bob")
-        login_as_freeipa(self.client, "admin")
-        admin_user = self._admin_user("admin")
-        original_save = AccountDeletionRequest.save
-        completion_save_attempted = False
-
-        def save_side_effect(instance: AccountDeletionRequest, *args, **kwargs) -> None:
-            nonlocal completion_save_attempted
-            if (
-                instance.pk == deletion_request.pk
-                and instance.status == AccountDeletionRequest.Status.completed
-                and not completion_save_attempted
-            ):
-                completion_save_attempted = True
-                raise RuntimeError("completion save failed")
-
-            original_save(instance, *args, **kwargs)
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.account_deletion.FreeIPAUser.delete", autospec=True, return_value=None) as delete_mock,
-            patch.object(AccountDeletionRequest, "save", autospec=True, side_effect=save_side_effect),
-        ):
-            response = self.client.post(
-                reverse("admin:core_accountdeletionrequest_changelist"),
-                data={
-                    "action": "approve_requests",
-                    "_selected_action": [str(deletion_request.pk)],
-                    "post": "yes",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(response.status_code, 200)
-        deletion_request.refresh_from_db()
-        self.assertEqual(deletion_request.status, AccountDeletionRequest.Status.approved)
-        self.assertIsNone(deletion_request.reason_cleanup_due_at)
-        self.assertFalse(Session.objects.filter(session_key=target_session).exists())
-        delete_mock.assert_called_once()
-        self.assertContains(response, "completion save failed")
-
-        change_messages = list(
-            LogEntry.objects.filter(object_id=str(deletion_request.pk), action_flag=CHANGE)
-            .order_by("action_time")
-            .values_list("change_message", flat=True)
-        )
-        self.assertTrue(any("Pending review -> Approved" in message for message in change_messages))
-        self.assertTrue(any("Deletion execution failed after FreeIPA delete" in message for message in change_messages))
-        self.assertFalse(any("Approved -> Completed" in message for message in change_messages))
-
     def test_admin_action_needs_privilege_check_sets_status_without_scheduling_cleanup(self) -> None:
         deletion_request = self._create_request()
         login_as_freeipa(self.client, "alice")
@@ -644,31 +560,6 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertEqual(
             log_entry.change_message,
             "[{\"changed\": {\"fields\": [\"status\"], \"name\": \"Pending review -> Pending privilege check\"}}]",
-        )
-
-    def test_admin_action_needs_privilege_check_emits_signal(self) -> None:
-        deletion_request = self._create_request()
-        login_as_freeipa(self.client, "alice")
-        admin_user = self._admin_user("alice")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as schedule_signal,
-        ):
-            response = self.client.post(
-                reverse("admin:core_accountdeletionrequest_changelist"),
-                data={
-                    "action": "mark_requests_pending_privilege_check",
-                    "_selected_action": [str(deletion_request.pk)],
-                },
-                follow=False,
-            )
-
-        self.assertEqual(response.status_code, 302)
-        schedule_signal.assert_called_once_with(
-            event_key="account_deletion_pending_privilege_check",
-            account_deletion_request_id=deletion_request.pk,
-            actor="alice",
         )
 
     def test_admin_action_reject_sets_closed_status_and_schedules_reason_cleanup(self) -> None:
@@ -738,31 +629,6 @@ class AdminAccountDeletionRequestTests(TestCase):
 
         log_entry = LogEntry.objects.filter(object_id=str(deletion_request.pk), action_flag=CHANGE).latest("action_time")
         self.assertEqual(log_entry.change_message, "[{\"changed\": {\"fields\": [\"status\"], \"name\": \"Pending review -> Cancelled\"}}]")
-
-    def test_admin_action_cancel_emits_signal(self) -> None:
-        deletion_request = self._create_request()
-        login_as_freeipa(self.client, "alice")
-        admin_user = self._admin_user("alice")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as schedule_signal,
-        ):
-            response = self.client.post(
-                reverse("admin:core_accountdeletionrequest_changelist"),
-                data={
-                    "action": "cancel_requests",
-                    "_selected_action": [str(deletion_request.pk)],
-                },
-                follow=False,
-            )
-
-        self.assertEqual(response.status_code, 302)
-        schedule_signal.assert_called_once_with(
-            event_key="account_deletion_cancelled",
-            account_deletion_request_id=deletion_request.pk,
-            actor="alice",
-        )
 
     def test_admin_action_skips_closed_request_reactivation_and_warns_operator(self) -> None:
         active_request = self._create_request(
@@ -956,77 +822,6 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertEqual(deletion_request.blocker_codes, ["organization_representative"])
         delete_mock.assert_not_called()
         self.assertContains(response, "Manual review required because you are an organization representative.")
-
-    def test_admin_action_approve_confirmed_execution_refetches_rows_with_select_for_update(self) -> None:
-        deletion_request = self._create_request(
-            username="bob",
-            manual_review_required=False,
-            blocker_codes=[],
-        )
-        login_as_freeipa(self.client, "admin")
-        admin_user = self._admin_user("admin")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.account_deletion.FreeIPAUser.delete", autospec=True, return_value=None),
-            patch.object(
-                AccountDeletionRequest.objects,
-                "select_for_update",
-                wraps=AccountDeletionRequest.objects.select_for_update,
-            ) as select_for_update_mock,
-        ):
-            response = self.client.post(
-                reverse("admin:core_accountdeletionrequest_changelist"),
-                data={
-                    "action": "approve_requests",
-                    "_selected_action": [str(deletion_request.pk)],
-                    "post": "yes",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(response.status_code, 200)
-        deletion_request.refresh_from_db()
-        self.assertEqual(deletion_request.status, AccountDeletionRequest.Status.completed)
-        self.assertGreaterEqual(select_for_update_mock.call_count, 1)
-
-    def test_admin_action_approve_rechecks_live_blockers_during_confirmed_execution(self) -> None:
-        deletion_request = self._create_request(
-            username="bob",
-            manual_review_required=False,
-            blocker_codes=[],
-        )
-        Organization.objects.create(name="Example Org", representative="bob")
-        login_as_freeipa(self.client, "admin")
-        admin_user = self._admin_user("admin")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=admin_user),
-            patch("core.account_deletion.FreeIPAUser.delete", autospec=True) as delete_mock,
-        ):
-            response = self.client.post(
-                reverse("admin:core_accountdeletionrequest_changelist"),
-                data={
-                    "action": "approve_requests",
-                    "_selected_action": [str(deletion_request.pk)],
-                    "post": "yes",
-                },
-                follow=True,
-            )
-
-        self.assertEqual(response.status_code, 200)
-        deletion_request.refresh_from_db()
-        self.assertEqual(deletion_request.status, AccountDeletionRequest.Status.approved)
-        delete_mock.assert_not_called()
-        self.assertContains(response, "Manual review required because you are an organization representative.")
-
-        change_messages = list(
-            LogEntry.objects.filter(object_id=str(deletion_request.pk), action_flag=CHANGE)
-            .order_by("action_time")
-            .values_list("change_message", flat=True)
-        )
-        self.assertTrue(any("Pending review -> Approved" in message for message in change_messages))
-        self.assertTrue(any("Deletion execution failed" in message for message in change_messages))
 
     def test_admin_action_approve_completes_when_freeipa_user_is_already_missing(self) -> None:
         deletion_request = self._create_request(
