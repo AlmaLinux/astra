@@ -5,7 +5,7 @@ from django.test import TestCase
 
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _users_list_cache_key, invalidate_users_list_cache
-from core.freeipa_directory import search_freeipa_users, snapshot_freeipa_users
+from core.freeipa_directory import search_freeipa_users, snapshot_freeipa_users, user_matches_search_query
 
 
 class _DummyUserFindClient:
@@ -87,6 +87,40 @@ class FreeIPADirectoryPerformanceTests(TestCase):
             snapshot_freeipa_users()
 
         self.assertEqual(len(client.calls), 2)
+
+    def test_names_match_across_punctuation_and_by_first_name_and_initials(self) -> None:
+        for query, full_name, expected in (
+            ("o brien", "Sean O'Brien", True),
+            ("mary jane", "Mary-Jane Watson", True),
+            ("alex i r", "Alex Ivan Ramirez", True),
+            ("", "Alex Ivan Ramirez", False),
+            ("...", "Alex Ivan Ramirez", False),
+            ("ramona", "Alex Ivan Ramirez", False),
+            # Initials follow a first name that matches, and need more than one name.
+            ("ivan i", "Alex Ivan Ramirez", False),
+            ("alex r", "Alexandra", False),
+        ):
+            with self.subTest(query=query, full_name=full_name):
+                matched = user_matches_search_query(normalized_query=query, username="jdoe", full_name=full_name)
+
+                self.assertIs(matched, expected)
+
+    def test_search_asks_nothing_for_a_blank_query_and_degrades_to_nothing_when_freeipa_fails(self) -> None:
+        client = _DummyUserFindClient({"result": []})
+        with patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=client):
+            self.assertEqual(search_freeipa_users(query="  ", limit=10), [])
+        self.assertEqual(client.calls, [])
+
+        with patch("core.freeipa_directory.FreeIPAUser.get_client", side_effect=RuntimeError("down")):
+            self.assertEqual(search_freeipa_users(query="alice", limit=10), [])
+
+    def test_search_lists_each_user_once_and_no_more_than_asked(self) -> None:
+        rows = [{"uid": [name]} for name in ("alice1", "alice1", "alice2", "alice3")]
+
+        with patch("core.freeipa_directory.FreeIPAUser.get_client", return_value=_DummyUserFindClient({"result": rows})):
+            users = search_freeipa_users(query="alice", limit=2)
+
+        self.assertEqual([user.username for user in users], ["alice1", "alice2"])
 
     def test_snapshot_uses_one_memberless_user_find_and_normalizes_rows(self) -> None:
         client = _DummyUserFindClient(
