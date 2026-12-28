@@ -446,6 +446,206 @@ describe("SendMailPage", () => {
     expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
   });
 
+  function withFields(values: Record<string, string | string[]>, overrides: Partial<SendMailPayload> = {}): SendMailPayload {
+    const fields = initialPayload.form.fields.map((field) => ({ ...field, value: values[field.name] ?? field.value }));
+    return { ...initialPayload, ...overrides, form: { ...initialPayload.form, fields } };
+  }
+
+  function mountForm(payload: SendMailPayload = initialPayload) {
+    return mount(SendMailForm, { props: { bootstrap, payload }, attachTo: document.body });
+  }
+
+  it.each([
+    // The API sends no mode without a prefill: the group tab is the default.
+    ["", "", "Select a group, or switch to CSV recipients."],
+    ["csv", "", "Upload a CSV, or switch to Group recipients."],
+    ["manual", "", "Add one or more email addresses, or switch to Group/CSV recipients."],
+    ["manual", "bad@", "Invalid email address(es): bad@"],
+    ["users", "", "Select one or more users, or switch to Group/CSV recipients."],
+  ])("does not offer to send in %s mode with %j typed", async (selectedRecipientMode, manualTo, warning) => {
+    const wrapper = mountForm(withFields({ manual_to: manualTo }, { selectedRecipientMode }));
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+
+    expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe(warning);
+    expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
+  });
+
+  it.each([
+    ["cc", "CC"],
+    ["bcc", "BCC"],
+    ["reply_to", "Reply-To"],
+  ])("warns about a bad %s address until that field is fixed", async (name, label) => {
+    const wrapper = mountForm();
+    const warning = () => wrapper.find("#send-mail-recipients-inline-warning");
+
+    await wrapper.get(`#id_${name}`).setValue("nope");
+    expect(warning().text()).toBe(`Invalid ${label} address(es): nope`);
+    // Fixing another field leaves the warning.
+    await wrapper.get(name === "cc" ? "#id_bcc" : "#id_cc").setValue("ann@example.com");
+    expect(warning().text()).toBe(`Invalid ${label} address(es): nope`);
+    await wrapper.get(`#id_${name}`).setValue("ann@example.com");
+    expect(warning().exists()).toBe(false);
+  });
+
+  it("asks for a CSV before loading one, then reuses the loaded file", async () => {
+    const fetchMock = stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients) });
+    const wrapper = mountForm(withFields({}, { selectedRecipientMode: "csv" }));
+
+    await wrapper.get("#send-mail-load-file-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe("Upload a CSV, or switch to Group recipients.");
+    expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
+
+    pickFiles(wrapper.get("#id_csv_file").element as HTMLInputElement, [new File(["Email"], "list.csv")]);
+    await flushPromises();
+    expect(wrapper.find("#send-mail-recipients-inline-warning").exists()).toBe(false);
+    await wrapper.get("#send-mail-load-file-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
+
+    // The server now holds the recipients, so the file is no longer needed.
+    pickFiles(wrapper.get("#id_csv_file").element as HTMLInputElement, []);
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(true);
+  });
+
+  it("ignores a recipient answer that a newer request has overtaken", async () => {
+    let answerFirst: (response: Response) => void = () => {};
+    let requests = 0;
+    stubApi({
+      [bootstrap.recipientsUrl]: () => {
+        requests += 1;
+        return requests === 1
+          ? new Promise<Response>((resolve) => { answerFirst = resolve; })
+          : jsonResponse(loadedRecipients);
+      },
+    });
+    const wrapper = mountForm(withFields({ group_cn: "infra" }, { selectedRecipientMode: "group" }));
+
+    await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await wrapper.get("#id_group_cn").trigger("change");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+    answerFirst(jsonResponse({ ...loadedRecipients, recipient_preview: { ...loadedRecipients.recipient_preview, recipient_count: 900 } }));
+    await flushPromises();
+
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
+  });
+
+  it("puts a refused recipient load on its field", async () => {
+    stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse({ ok: false, errors: { manual_to: ["Too many addresses."] } }, 400) });
+    const wrapper = mountForm(withFields({ manual_to: "ann@example.com" }));
+
+    await wrapper.get("#send-mail-recipients-manual-tab").trigger("click");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+
+    expect(wrapper.get("#send-mail-recipients-manual").text()).toContain("Too many addresses.");
+    expect(wrapper.find("#send-mail-recipients-inline-warning").exists()).toBe(false);
+  });
+
+  function withUsers(picked: string[]): SendMailPayload {
+    const payload = withFields({}, { selectedRecipientMode: "users" });
+    const field = {
+      name: "user_usernames", id: "id_user_usernames", widget: "select-multiple" as const, value: picked, required: false,
+      disabled: false, errors: [], attrs: {}, options: [{ value: "bob", label: "Bob" }],
+    };
+    return { ...payload, form: { ...payload.form, fields: [...payload.form.fields, field] } };
+  }
+
+  it("drops a pending recipient load when the addresses or users are cleared", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubApi({});
+    const wrapper = mountForm(withUsers(["bob"]));
+    const spinner = () => wrapper.find("#send-mail-recipient-count .spinner-border");
+
+    await wrapper.get("#send-mail-recipients-users-tab").trigger("click");
+    expect(spinner().exists()).toBe(true);
+    await wrapper.get("#id_user_usernames").setValue([]);
+    expect(spinner().exists()).toBe(false);
+
+    await wrapper.get("#send-mail-recipients-manual-tab").trigger("click");
+    await wrapper.get("#id_manual_to").setValue("ann@example.com");
+    expect(spinner().exists()).toBe(true);
+    await wrapper.get("#id_manual_to").setValue("");
+    expect(spinner().exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
+  });
+
+  it("loads the recipients of users picked through select2", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubApi({ [bootstrap.recipientsUrl]: () => jsonResponse(loadedRecipients) });
+    let pick: () => void = () => {};
+    const jquery = Object.assign(
+      () => ({ select2: () => {}, on: (_event: string, handler: () => void) => { pick = handler; } }),
+      { fn: { select2: () => {} } },
+    );
+    vi.stubGlobal("jQuery", jquery);
+    const wrapper = mountForm(withUsers([]));
+
+    // select2 changes the <option>s without a native change event.
+    (wrapper.get("#id_user_usernames").element as HTMLSelectElement).options[0]!.selected = true;
+    pick();
+    await vi.advanceTimersByTimeAsync(200);
+
+    const [body] = callsTo(fetchMock, bootstrap.recipientsUrl);
+    expect(body!.getAll("user_usernames")).toEqual(["bob"]);
+    expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
+  });
+
+  it("lists the form-wide reasons a send was refused, and sends nothing when the dialog is cancelled", async () => {
+    const fetchMock = stubApi({
+      [bootstrap.sendUrl]: () => jsonResponse({ ok: false, errors: { __all__: ["Outbound mail is disabled."] } }, 400),
+    });
+    const wrapper = mountForm();
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-modal .btn-secondary").trigger("click");
+    expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
+    expect(callsTo(fetchMock, bootstrap.sendUrl)).toHaveLength(0);
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".alert-danger").text()).toBe("Outbound mail is disabled.");
+    expect(wrapper.text()).not.toContain("Sending");
+  });
+
+  it("closes the delivery dialog when the server no longer knows the run", async () => {
+    vi.useFakeTimers();
+    let polls = 0;
+    stubApi({
+      [bootstrap.mailProgressApiUrl]: () => {
+        polls += 1;
+        return jsonResponse({
+          ok: true,
+          mail_progress: polls === 1 ? { state: "running", total: 5, processed: 1, emailed: 1, skipped: 0, failures: 0 } : null,
+        });
+      },
+    });
+    const wrapper = mountForm();
+    await flushPromises();
+    expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(false);
+  });
+
+  it("opens and closes the additional options", async () => {
+    const wrapper = mountForm();
+    const toggle = wrapper.get("#send-mail-extra-options-toggle");
+
+    await toggle.trigger("click");
+
+    expect(wrapper.get("#send-mail-extra-options").classes()).toContain("show");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+  });
+
   it("keeps Send disabled, saying why, until there are recipients", () => {
     const withoutRecipients = mount(SendMailForm, {
       props: {
