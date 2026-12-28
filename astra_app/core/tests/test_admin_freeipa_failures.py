@@ -16,7 +16,7 @@ from django.urls import reverse
 from post_office.models import Email
 from python_freeipa import exceptions
 
-from core.admin.freeipa import IPAUserAdmin
+from core.admin.freeipa import IPAFASAgreementAdmin, IPAGroupAdmin, IPAUserAdmin
 from core.models import IPAFASAgreement, IPAGroup, IPAUser, Membership, MembershipLog, Organization
 from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
@@ -188,6 +188,129 @@ class AdminPasswordResetTests(_AdminTestCase):
         self.assertFalse(Email.objects.exists())
 
 
+class AdminGroupTests(_AdminTestCase):
+    def _post(self, cn: str, **data: object):
+        return self.client.post(reverse("admin:core_ipagroup_change", args=[cn]), data)
+
+    def test_a_fas_group_the_server_did_not_make_one_is_reported(self) -> None:
+        response = self.client.post(reverse("admin:core_ipagroup_add"), {"cn": "sig-new", "fas_group": "on"})
+
+        self.assertIn("did not create a fasGroup", self._messages(response))
+
+    def test_a_group_deleted_while_it_is_saved_is_not_written(self) -> None:
+        self.freeipa.add_group("sig", members=["bob"])
+        save_model = IPAGroupAdmin.save_model
+
+        def delete_then_save(admin, request, obj, form, change):
+            del self.freeipa.groups["sig"]
+            save_model(admin, request, obj, form, change)
+
+        with patch.object(IPAGroupAdmin, "save_model", delete_then_save):
+            response = self._post("sig", description="New text", members=[])
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.freeipa.writes, [])
+
+    def test_a_member_who_has_not_signed_the_groups_agreement_is_not_added(self) -> None:
+        self.freeipa.add_group("sig")
+        self.freeipa.add_agreement("coc", groups=["sig"])
+
+        response = self._post("sig", members=["bob"])
+
+        self.assertEqual(self.freeipa.groups["sig"]["member_user"], [])
+        self.assertIn("Cannot add user 'bob' to group 'sig' until they have signed: coc", self._messages(response))
+
+    def test_email_export_keeps_the_direct_members_when_nesting_cannot_be_expanded(self) -> None:
+        for username in ("carol", "dave", "erin"):
+            self.freeipa.add_user(username, mail=[f"{username}@example.com"])
+        self.freeipa.add_user("nomail")
+        self.freeipa.add_group("broken")
+        self.freeipa.add_group("leads", members=["carol"], member_groups=["broken"])
+        self.freeipa.add_group(
+            "sig",
+            members=["bob", "nomail", "ghost"],
+            member_groups=["broken"],
+            sponsors=["dave"],
+            sponsor_groups=["leads", "gone"],
+        )
+        self.freeipa.add_group("unrelated", members=["erin"])
+        self.freeipa.failures = {("group_find", "broken"): exceptions.FreeIPAError("broke", 500)}
+
+        response = self.client.get(reverse("admin:core_ipagroup_download_emails", args=["sig"]))
+
+        self.assertEqual(
+            response.content.decode().split(),
+            ["email", "bob@example.com", "carol@example.com", "dave@example.com"],
+        )
+
+    def test_export_and_rename_of_a_group_freeipa_does_not_have_are_not_found(self) -> None:
+        self.freeipa.add_group("sig")
+        for url_name in ("admin:core_ipagroup_download_emails", "admin:core_ipagroup_rename"):
+            with self.subTest(url_name=url_name, case="never existed"):
+                self.assertEqual(self.client.get(reverse(url_name, args=["gone"])).status_code, 404)
+
+            with self.subTest(url_name=url_name, case="deleted, still in the cached list"):
+                self.freeipa.add_group("sig")
+                cache.clear()
+                self.client.get(reverse("admin:core_ipagroup_changelist"))
+                del self.freeipa.groups["sig"]
+                cache.delete("freeipa_group_sig")
+
+                self.assertEqual(self.client.get(reverse(url_name, args=["sig"])).status_code, 404)
+
+
+class AdminAgreementSaveTests(_AdminTestCase):
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        self.freeipa.add_agreement("coc")
+
+    def _change(self, **data: object):
+        return self.client.post(reverse("admin:core_ipafasagreement_change", args=["coc"]), {"enabled": "on", **data})
+
+    def test_a_change_of_text_reaches_freeipa(self) -> None:
+        self._change(description="Be kind.")
+
+        self.assertEqual(self.freeipa.agreements["coc"]["description"], ["Be kind."])
+
+    def test_a_save_freeipa_will_not_take_says_why(self) -> None:
+        for case, failures, reason in (
+            (
+                "signer refused",
+                {("fasagreement_add_user", "bob"): "no such user"},
+                "no such user",
+            ),
+            (
+                "server error",
+                {("fasagreement_add_user", "bob"): exceptions.FreeIPAError("server broke", 500)},
+                "server broke",
+            ),
+        ):
+            with self.subTest(case=case):
+                self.freeipa.failures = failures
+
+                response = self._change(users=["bob"])
+
+                self.assertEqual(response.status_code, 302)
+                self.assertIn(reason, self._messages(response))
+                self.assertNotIn("successfully", self._messages(response))
+                self.assertEqual(self.freeipa.agreements["coc"]["memberuser_user"], [])
+                self.client.cookies.pop("messages", None)
+
+    def test_an_agreement_deleted_while_it_is_saved_is_not_recreated(self) -> None:
+        save_model = IPAFASAgreementAdmin.save_model
+
+        def delete_then_save(admin, request, obj, form, change):
+            del self.freeipa.agreements["coc"]
+            save_model(admin, request, obj, form, change)
+
+        with patch.object(IPAFASAgreementAdmin, "save_model", delete_then_save):
+            response = self._change(users=["bob"])
+
+        self.assertIn("Agreement not found after edit: coc", self._messages(response))
+        self.assertEqual(self.freeipa.writes, [])
+
+
 class AdminUserSaveTests(_AdminTestCase):
     PASSWORD = "Sup3r-Secret-Passw0rd"
 
@@ -266,6 +389,21 @@ class AdminUserSaveTests(_AdminTestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.freeipa.writes, [])
+
+    def test_fas_attributes_are_saved_although_the_fresh_read_fails(self) -> None:
+        user_mod = self.freeipa.user_mod
+
+        def fail_reads_afterwards(username: str, **options: object) -> dict[str, object]:
+            self.freeipa.failures = {("user_show", "bob"): exceptions.FreeIPAError("read broke", 500)}
+            return user_mod(username, **options)
+
+        self.freeipa.user_mod = fail_reads_afterwards
+
+        self._change(first_name="Robert", fasTimezone="Europe/Madrid")
+
+        self.assertIn(
+            ["fasTimezone=Europe/Madrid"], [options.get("o_setattr") for _cmd, _name, options in self.freeipa.writes]
+        )
 
     def test_the_change_page_of_a_user_freeipa_cannot_read_goes_back_to_the_list(self) -> None:
         self.freeipa.failures = {("user_show", "bob"): exceptions.FreeIPAError("lookup broke", 500)}
