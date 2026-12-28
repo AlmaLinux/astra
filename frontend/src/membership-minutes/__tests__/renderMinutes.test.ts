@@ -44,7 +44,7 @@ describe("renderMinutesHtml", () => {
 
   it("appends the membership type name only for sponsors and omits reason on accepted", () => {
     const data = emptyData();
-    data.categories[2].accepted = [{ id: 290, membership_type_name: "Platinum Sponsor" }];
+    data.categories[2].accepted = [{ id: 290, membership_type_name: "Platinum Sponsor", reason: "Paid in full" }];
     data.categories[2].rfi = [{ id: 293, membership_type_name: "Gold Sponsor", reason: "Need details" }];
     const html = renderMinutesHtml(data, REQUEST_URL_TEMPLATE);
     expect(html).toContain('<a href="https://accounts.example/membership/request/290/">#290</a> (Platinum Sponsor)</li>');

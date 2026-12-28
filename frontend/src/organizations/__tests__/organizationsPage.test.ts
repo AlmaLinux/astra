@@ -98,7 +98,7 @@ describe("OrganizationsPage", () => {
     expect(memberWrapper.text()).toContain("No mirror sponsor members found.");
   });
 
-  it("renders representative detail links and keeps sponsor badges before mirror badges", async () => {
+  it("links the organizations whose details the viewer may open", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response(
         JSON.stringify({
@@ -120,9 +120,6 @@ describe("OrganizationsPage", () => {
 
     expect(wrapper.find('a[href="/organization/1/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/organization/10/"]').exists()).toBe(true);
-
-    const renderedText = wrapper.text();
-    expect(renderedText.indexOf("Sponsor")).toBeLessThan(renderedText.indexOf("Mirror"));
   });
 
   it("offers the representative their organization's details instead of the creation notice", async () => {

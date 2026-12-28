@@ -148,16 +148,18 @@ describe("GroupFormPage", () => {
             group: {
               cn: "infra",
               description: "Infrastructure",
-              fas_url: "",
-              fas_mailing_list: "",
-              fas_discussion_url: "",
-              fas_irc_channels: [],
+              fas_url: "https://example.org/infra",
+              fas_mailing_list: "infra@example.org",
+              fas_discussion_url: "https://discussion.example.org/c/infra",
+              fas_irc_channels: ["irc://#infra", "irc://#infra-dev"],
             },
           }),
         ),
       )
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, group: { cn: "infra" } })));
     vi.stubGlobal("fetch", fetchMock);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
 
     const wrapper = mount(GroupFormPage, {
       props: { bootstrap },
@@ -174,6 +176,14 @@ describe("GroupFormPage", () => {
     const putCall = fetchMock.mock.calls[1];
     expect(String(putCall[0])).toContain("/api/v1/groups/infra/edit");
     expect((putCall[1] as RequestInit).method).toBe("PUT");
+    expect(JSON.parse(String((putCall[1] as RequestInit).body))).toEqual({
+      description: "Updated",
+      fas_url: "https://example.org/infra",
+      fas_mailing_list: "infra@example.org",
+      fas_discussion_url: "https://discussion.example.org/c/infra",
+      fas_irc_channels: "irc://#infra\nirc://#infra-dev",
+    });
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/group/infra/");
   });
 
   it("labels each control and does not post while a URL is malformed", async () => {
