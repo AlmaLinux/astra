@@ -61,8 +61,8 @@ class FreeIPAGroupSaveFASAttrsTests(SimpleTestCase):
             },
         )
 
-        # Change the set of channels to force a delta update.
-        group.fas_irc_channels = ["irc://#old", "irc://#new"]
+        # Replace the channel to force both halves of a delta update.
+        group.fas_irc_channels = ["irc://#new"]
 
         class _FakeClient:
             def __init__(self) -> None:
@@ -70,11 +70,6 @@ class FreeIPAGroupSaveFASAttrsTests(SimpleTestCase):
 
             def group_mod(self, cn: str, **kwargs):
                 self.calls.append((cn, dict(kwargs)))
-
-                delattrs = kwargs.get("o_delattr")
-                if delattrs is not None:
-                    for item in delattrs:
-                        assert "=" in str(item), f"delattr must be name=value, got: {item!r}"
                 return {"result": {}}
 
         fake_client = _FakeClient()
@@ -93,4 +88,5 @@ class FreeIPAGroupSaveFASAttrsTests(SimpleTestCase):
         self.assertTrue(fake_client.calls)
         cn, kwargs = fake_client.calls[-1]
         self.assertEqual(cn, "fas1")
-        self.assertIn("o_addattr", kwargs)
+        self.assertEqual(kwargs["o_addattr"], ["fasircchannel=irc://#new"])
+        self.assertEqual(kwargs["o_delattr"], ["fasircchannel=irc://#old"])
