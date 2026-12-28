@@ -240,7 +240,7 @@ describe("MembershipStatsPage", () => {
     expect(calls.some((url) => url.includes("days=30"))).toBe(true);
   });
 
-  it("shows an error message when the API returns a non-OK response", async () => {
+  it("shows only the error, not figures still loading or an empty state, when the API fails", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("{}", { status: 500 })),
@@ -252,7 +252,10 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Failed to load statistics");
-    expect(wrapper.find("[data-chart-loading]").exists()).toBe(false);
+    expect(wrapper.find(".spinner-border").exists()).toBe(false);
+    expect(wrapper.get('[data-stat-key="total_freeipa_users"]').text()).toBe("N/A");
+    expect(wrapper.get('[data-stat-key="retention_retained_count"]').text()).toBe("N/A");
+    expect(wrapper.text()).not.toContain("No join-month cohorts");
   });
 
   it("shows approval times as hours, days or weeks depending on their length", async () => {

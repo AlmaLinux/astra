@@ -7,6 +7,7 @@ import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import "../shared/chartTime";
 import { formatUtcDate } from "../shared/dateFormatting";
+import StatPlaceholder from "./components/StatPlaceholder.vue";
 import { useMembershipStats } from "./composables/useMembershipStats";
 import type { DaysPreset } from "./types";
 import { DAYS_PRESETS } from "./types";
@@ -470,8 +471,9 @@ function retentionTotal(values: TimePoint[]): number {
   return values.reduce((acc, value) => acc + value.y, 0);
 }
 
-function hasRetentionCohortRows(): boolean {
-  return (stats.retentionCharts.value?.retention_cohorts_12m.datasets[0].data.length ?? 0) > 0;
+// False while nothing is known: only an answer without cohorts means there are none.
+function hasNoRetentionCohorts(): boolean {
+  return stats.retentionCharts.value?.retention_cohorts_12m.datasets[0].data.length === 0;
 }
 </script>
 
@@ -511,7 +513,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Total FreeIPA Users</span>
             <span class="info-box-number" data-stat-key="total_freeipa_users">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.total_freeipa_users }}</template>
             </span>
           </div>
@@ -524,7 +526,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Active Individual Members</span>
             <span class="info-box-number" data-stat-key="active_individual_memberships">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.active_individual_memberships }}</template>
             </span>
           </div>
@@ -537,7 +539,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Pending Requests</span>
             <span class="info-box-number" data-stat-key="pending_requests">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.pending_requests }}</template>
             </span>
           </div>
@@ -550,7 +552,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">On Hold Requests</span>
             <span class="info-box-number" data-stat-key="on_hold_requests">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.on_hold_requests }}</template>
             </span>
           </div>
@@ -563,7 +565,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Expiring<template v-if="stats.summary.value"> (≤ {{ stats.summary.value.expiring_soon_days }} days)</template></span>
             <span class="info-box-number" data-stat-key="expiring_soon">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.expiring_soon }}</template>
             </span>
           </div>
@@ -581,7 +583,7 @@ function hasRetentionCohortRows(): boolean {
               <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_mean_hours">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ formatHoursDuration(stats.summary.value.approval_time.mean_hours) }}</template>
             </span>
           </div>
@@ -597,7 +599,7 @@ function hasRetentionCohortRows(): boolean {
               <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_median_hours">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ formatHoursDuration(stats.summary.value.approval_time.median_hours) }}</template>
             </span>
           </div>
@@ -613,7 +615,7 @@ function hasRetentionCohortRows(): boolean {
               <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_p90_hours">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ formatHoursDuration(stats.summary.value.approval_time.p90_hours) }}</template>
             </span>
           </div>
@@ -628,7 +630,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Cohorts Tracked (12m)</span>
             <span class="info-box-number" data-stat-key="retention_cohorts_count">
-              <span v-if="!stats.summary.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.retention_cohort_12m.cohorts }}</template>
             </span>
           </div>
@@ -641,7 +643,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Retained</span>
             <span class="info-box-number" data-stat-key="retention_retained_count">
-              <span v-if="!stats.retentionCharts.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[0].data) }}</template>
             </span>
           </div>
@@ -654,7 +656,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Lapsed Then Renewed</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_then_renewed_count">
-              <span v-if="!stats.retentionCharts.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[1].data) }}</template>
             </span>
           </div>
@@ -667,7 +669,7 @@ function hasRetentionCohortRows(): boolean {
           <div class="info-box-content">
             <span class="info-box-text">Lapsed (Not Renewed)</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_not_renewed_count">
-              <span v-if="!stats.retentionCharts.value" class="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[2].data) }}</template>
             </span>
           </div>
@@ -814,7 +816,7 @@ function hasRetentionCohortRows(): boolean {
                 <div class="mt-2 text-muted">Loading…</div>
               </div>
             </div>
-            <div v-else-if="!hasRetentionCohortRows()" class="d-flex align-items-center justify-content-center h-100 text-center text-muted px-3">
+            <div v-else-if="hasNoRetentionCohorts()" class="d-flex align-items-center justify-content-center h-100 text-center text-muted px-3">
               No join-month cohorts have reached the 12-month renewal window yet.
             </div>
             <canvas v-else ref="canvasRetention" id="retention-cohorts-chart" height="260" />

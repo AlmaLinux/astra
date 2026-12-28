@@ -229,6 +229,29 @@ describe("OrganizationsPage", () => {
 
     expect(wrapper.text()).toContain("Unable to load organizations right now.");
     expect(wrapper.text()).not.toContain("My organization");
+    // Nothing is known about the lists, so they must not claim to be empty.
+    expect(wrapper.text()).not.toMatch(/No .* found/);
+  });
+
+  it("reports a failed page in its own card and loads that card again with the next request", async () => {
+    window.history.replaceState(null, "", "/organizations/");
+    const fetchMock = stubTwoPagedCards();
+    const wrapper = mount(OrganizationsPage, { props: { bootstrap } });
+    await flushPromises();
+    const next = () => wrapper.findAll('a.page-link[aria-label="Next"]');
+
+    fetchMock.mockResolvedValueOnce(new Response("<html>Server Error</html>", { status: 500 }));
+    await next()[0]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text().match(/Unable to load organizations right now\./g)).toHaveLength(1);
+    expect(wrapper.text()).not.toContain("sponsor on page");
+    expect(wrapper.text()).toContain("mirror on page 1");
+
+    await next()[1]!.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("Unable to load");
+    expect(wrapper.text()).toContain("sponsor on page 2");
+    expect(wrapper.text()).toContain("mirror on page 2");
   });
 
   it("keeps mirror card visible while sponsor search is loading", async () => {

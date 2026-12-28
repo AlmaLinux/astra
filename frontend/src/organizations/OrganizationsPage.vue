@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref } from "vue";
 
 import SearchInput from "../shared/components/SearchInput.vue";
 import WidgetGrid from "../shared/components/WidgetGrid.vue";
@@ -24,8 +24,8 @@ const sponsorQ = ref("");
 const mirrorQ = ref("");
 const sponsorPage = ref(1);
 const mirrorPage = ref(1);
-// Cards with a reload in flight. Every request sends both cards' state, so the newest answer
-// is also current for the cards of the requests it superseded.
+// Cards waiting for an answer, a failed request's included. Every request sends both cards' state,
+// so the newest answer is also current for the cards of earlier requests.
 const pendingCards = reactive(new Set<OrganizationsCard>());
 const { isLoading, error, routeUrl, load } = useRoutedList<OrganizationsResponse>({
   apiUrl: props.bootstrap.apiUrl,
@@ -58,18 +58,12 @@ const { isLoading, error, routeUrl, load } = useRoutedList<OrganizationsResponse
       mirrorCard.value = payload.mirror_card;
       mirrorQ.value = payload.mirror_card.q;
     }
+    pendingCards.clear();
   },
   errorMessage: "Unable to load organizations right now.",
 });
 const isSponsorLoading = computed(() => isLoading.value && pendingCards.has("sponsor"));
 const isMirrorLoading = computed(() => isLoading.value && pendingCards.has("mirror"));
-
-// Loading stops only once the newest request settled (useLatestRequest), so nothing is pending then.
-watch(isLoading, (loading) => {
-  if (!loading) {
-    pendingCards.clear();
-  }
-});
 
 async function loadCard(card: OrganizationsCard): Promise<void> {
   pendingCards.add(card);
@@ -134,8 +128,6 @@ async function onMirrorSearch(): Promise<void> {
       </div>
     </div>
 
-    <div v-if="error" class="text-muted mb-3">{{ error }}</div>
-
     <div class="card">
       <div class="card-header">
         <div class="d-flex align-items-center justify-content-between" style="gap: .75rem;">
@@ -153,7 +145,7 @@ async function onMirrorSearch(): Promise<void> {
         <WidgetGrid
           :items="sponsorCard?.items || []"
           :is-loading="isSponsorLoading"
-          :error="''"
+          :error="pendingCards.has('sponsor') ? error : ''"
           empty-message="No AlmaLinux sponsor members found."
           :pagination="sponsorCard?.pagination || null"
           :build-page-href="(pageNumber) => buildPageHref('sponsor', pageNumber)"
@@ -190,7 +182,7 @@ async function onMirrorSearch(): Promise<void> {
         <WidgetGrid
           :items="mirrorCard?.items || []"
           :is-loading="isMirrorLoading"
-          :error="''"
+          :error="pendingCards.has('mirror') ? error : ''"
           :empty-message="
             canManageMemberships
               ? 'No mirror sponsor members or organizations without memberships found.'
