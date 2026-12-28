@@ -85,6 +85,77 @@ describe("ComposeCard", () => {
     }
   });
 
+  // Wrapping it would nest <html> and <body>.
+  it("previews a complete HTML document as it is", async () => {
+    const html = "<!doctype html><html><body><p>Whole</p></body></html>";
+    mountCard({ initial: { preview: { subject: "", html, text: "" } } });
+    await flushPromises();
+
+    expect(iframe("Rendered HTML preview").srcdoc).toBe(html);
+  });
+
+  it("sends what is typed in the editors, and copies the HTML into the text on request", async () => {
+    const { compose } = mountCard();
+    await flushPromises();
+    const html = document.querySelector<HTMLTextAreaElement>("#id_html_content")!;
+    const text = document.querySelector<HTMLTextAreaElement>("#id_text_content")!;
+
+    html.value = "<p>Typed <strong>HTML</strong></p>";
+    html.dispatchEvent(new Event("input"));
+    text.value = "Typed text";
+    text.dispatchEvent(new Event("input"));
+    expect(compose.values()).toMatchObject({ html: "<p>Typed <strong>HTML</strong></p>", text: "Typed text" });
+
+    document.querySelector<HTMLButtonElement>('[data-compose-action="copy-html-to-text"]')!.click();
+    await flushPromises();
+    expect(text.value).toBe("Typed **HTML**");
+  });
+
+  it("keeps the content, with nothing to save over, when (None) is chosen", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { compose } = mountCard({ initial: { values: { subject: "Mine", html: "", text: "" }, selectedTemplateId: 7, templateOptions: [{ id: 7, name: "T" }] } });
+    await flushPromises();
+
+    const select = document.querySelector<HTMLSelectElement>('select[name="email_template_id"]')!;
+    select.value = "";
+    select.dispatchEvent(new Event("change"));
+    await flushPromises();
+
+    expect(compose.selectedTemplateId.value).toBeNull();
+    expect(compose.subject.value).toBe("Mine");
+    expect(document.querySelector<HTMLButtonElement>('[data-compose-action="save"]')!.disabled).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the Save as dialog open with the reason, and lets a template notice be closed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (
+      url.includes("/content")
+        ? jsonResponse({}, 500)
+        : jsonResponse({ ok: false, errors: { name: ["A template with this name already exists."] } }, 400)
+    )));
+    const { compose } = mountCard();
+    await flushPromises();
+    document.querySelector<HTMLButtonElement>('[data-compose-action="save-as"]')!.click();
+    await flushPromises();
+    const nameInput = document.querySelector<HTMLInputElement>(".modal input")!;
+    nameInput.value = "Reminder";
+    nameInput.dispatchEvent(new Event("input"));
+    [...document.querySelectorAll<HTMLButtonElement>(".modal button")].find((button) => button.textContent === "Create")!.click();
+    await flushPromises();
+
+    expect(document.querySelector(".modal .alert-danger")!.textContent).toBe("A template with this name already exists.");
+
+    compose.dialog.value = null;
+    await compose.pickTemplate(7);
+    await flushPromises();
+    expect(document.querySelector(".modal")!.textContent).toContain("The template could not be loaded.");
+
+    document.querySelector<HTMLButtonElement>(".modal .btn-close")!.click();
+    await flushPromises();
+    expect(document.querySelector(".modal")).toBeNull();
+  });
+
   it("explains a rejected preview instead of showing stale output", async () => {
     const { compose } = mountCard();
     compose.previewError.value = "Template error: <bad>";

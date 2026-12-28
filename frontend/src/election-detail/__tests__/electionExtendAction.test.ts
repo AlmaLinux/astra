@@ -62,6 +62,16 @@ describe("ElectionExtendAction", () => {
     expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 12:00 (Europe/Paris)");
   });
 
+  // The server may name a zone this browser's Intl does not have.
+  it("shows the end in UTC, and says so, when the browser does not know the viewer's timezone", async () => {
+    const wrapper = mount(ElectionExtendAction, { props: { ...props, viewerTimezone: "Nowhere/Unknown" } });
+
+    await wrapper.get("button.btn-warning").trigger("click");
+
+    expect(wrapper.get<HTMLInputElement>("#extend-end-datetime").element.value).toBe("2026-04-10T10:00");
+    expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 10:00 (UTC)");
+  });
+
   it("forgets a typed end date when the dialog is cancelled", async () => {
     const wrapper = mount(ElectionExtendAction, { props });
     await wrapper.get("button.btn-warning").trigger("click");

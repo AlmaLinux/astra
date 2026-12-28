@@ -51,6 +51,21 @@ describe("MailProgressModal", () => {
     expect(wrapper.text()).toContain("Delivery carries on after you continue");
   });
 
+  it.each([
+    ["RuntimeError: boom", "Email delivery was stopped after repeated errors (RuntimeError: boom). Some recipients"],
+    [undefined, "Email delivery was stopped after repeated errors. Some recipients"],
+  ])("warns that a run that gave up (%s) left recipients without email", (failure, sentence) => {
+    const wrapper = mountModal({ ...queuedRun, state: "failed", processed: 4, emailed: 4, failure });
+
+    expect(wrapper.get("[role='alert']").text()).toContain(sentence);
+  });
+
+  it("reports failed deliveries when none has been delivered or is waiting", () => {
+    const wrapper = mountModal({ ...queuedRun, delivery_failed: 10 });
+
+    expect(wrapper.get("[data-mail-delivery-counts]").text()).toBe("10 delivery failed");
+  });
+
   it("shows no delivery line before anything is queued", () => {
     const wrapper = mountModal({ ...queuedRun, state: "running", processed: 2, emailed: 2 });
 

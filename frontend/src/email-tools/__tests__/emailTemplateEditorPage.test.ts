@@ -209,6 +209,31 @@ describe("EmailTemplateEditorPage", () => {
     expect(wrapper.find(".alert-success").exists()).toBe(false);
   });
 
+  it("shows why the save was refused outright", async () => {
+    stubApi(unlockedPayload, () => new Response(JSON.stringify({ ok: false, error: "Permission denied." }), { status: 403 }));
+
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    await flushPromises();
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Permission denied.");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeUndefined();
+  });
+
+  it("keeps the template when the delete dialog is cancelled", async () => {
+    const fetchMock = stubApi(unlockedPayload);
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('button[title="Delete this template"]').trigger("click");
+    await wrapper.get("#email-template-delete-modal .modal-footer button:not(.btn-danger)").trigger("click");
+
+    expect(wrapper.find("#email-template-delete-modal").exists()).toBe(false);
+    expect(posts(fetchMock)).toHaveLength(0);
+  });
+
   it("opens the new template's edit page after creating it", async () => {
     stubApi({ ...unlockedPayload, mode: "create", template: null }, () => new Response(JSON.stringify({ ok: true, id: 42 })));
     const assign = vi.fn();

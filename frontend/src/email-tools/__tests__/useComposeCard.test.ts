@@ -82,6 +82,23 @@ describe("useComposeCard", () => {
     expect(compose.subject.value).toBe("Subject");
   });
 
+  it("ignores a template that loads after another one was picked", async () => {
+    const first = deferred<Response>();
+    const content = (name: string) => jsonResponse({ subject: name, html_content: name, text_content: name });
+    vi.stubGlobal("fetch", vi.fn((url: string) => (
+      url.includes("/templates/7/") ? first.promise : Promise.resolve(content("Second"))
+    )));
+    const { compose } = setupCompose();
+
+    const slow = compose.pickTemplate(7);
+    await compose.pickTemplate(8);
+    first.resolve(content("First"));
+    await slow;
+
+    expect(compose.selectedTemplateId.value).toBe(8);
+    expect(compose.subject.value).toBe("Second");
+  });
+
   it("copies the HTML into the text as plain text", () => {
     const { compose } = setupCompose();
     compose.html.value = "<p>Hello <strong>you</strong></p>";

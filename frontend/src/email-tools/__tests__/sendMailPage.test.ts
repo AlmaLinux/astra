@@ -743,6 +743,8 @@ describe("SendMailPage", () => {
           attachments: [
             { token: "tok-invoice", name: "AlmaLinux_OS_Foundation_Invoice_0042-2026-482915.pdf", size: 45122 },
             { token: "tok-agenda", name: "agenda.pdf", size: 2048 },
+            { token: "tok-note", name: "note.txt", size: 900 },
+            { token: "tok-video", name: "video.mp4", size: 3 * 1024 * 1024 },
           ],
         },
       },
@@ -753,13 +755,15 @@ describe("SendMailPage", () => {
     // Attachments must be visible without the operator having to open the section.
     expect(options.classes()).toContain("show");
     const references = () => options.findAll('input[type="hidden"][name="attachment"]').map((input) => (input.element as HTMLInputElement).value);
-    expect(references()).toEqual(["tok-invoice", "tok-agenda"]);
+    expect(references()).toEqual(["tok-invoice", "tok-agenda", "tok-note", "tok-video"]);
     expect(options.text()).toContain("AlmaLinux_OS_Foundation_Invoice_0042-2026-482915.pdf");
     expect(options.text()).toContain("44.1 KB");
+    expect(options.text()).toContain("900 B");
+    expect(options.text()).toContain("3.0 MB");
 
     await options.get('button[aria-label="Remove agenda.pdf"]').trigger("click");
 
-    expect(references()).toEqual(["tok-invoice"]);
+    expect(references()).toEqual(["tok-invoice", "tok-note", "tok-video"]);
     expect(options.text()).not.toContain("agenda.pdf");
   });
 
@@ -800,6 +804,20 @@ describe("SendMailPage", () => {
     expect(input.value).toBe("");
     // Files are uploaded on selection, never again with the form.
     expect(input.getAttribute("name")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("uploads nothing when the file picker is closed without a choice", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: null })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
+    await flushPromises();
+
+    pickFiles(wrapper.get("#send-mail-attachments").element as HTMLInputElement, []);
+    await flushPromises();
+
+    const urls = (fetchMock.mock.calls as unknown as Array<[string]>).map(([url]) => url);
+    expect(urls).not.toContain("/api/v1/email-tools/send-mail/attachments");
     vi.unstubAllGlobals();
   });
 

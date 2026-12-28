@@ -115,6 +115,30 @@ describe("MailImagesPage", () => {
     expect(wrapper.get("#mail-images-upload-files").attributes("multiple")).toBeUndefined();
   });
 
+  it("says why an upload was refused outright", async () => {
+    stubApi(() => new Response(JSON.stringify({ ok: false, error: "Permission denied." }), { status: 403 }));
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Permission denied.");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+  });
+
+  it("keeps the image when the delete dialog is cancelled", async () => {
+    const fetchMock = stubApi(() => new Response("{}", { status: 500 }));
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('button[title="Delete this image"]').trigger("click");
+    await wrapper.get("#delete-mail-image-modal .modal-footer button:not(.btn-danger)").trigger("click");
+
+    expect(wrapper.find("#delete-mail-image-modal").exists()).toBe(false);
+    expect(postCalls(fetchMock)).toHaveLength(0);
+  });
+
   it("deletes an image from a Vue-controlled modal", async () => {
     const fetchMock = stubApi(() => new Response(JSON.stringify({ ok: true })), { ...initialPayload, images: [] });
 

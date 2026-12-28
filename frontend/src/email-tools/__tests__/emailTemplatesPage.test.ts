@@ -69,6 +69,27 @@ describe("EmailTemplatesPage", () => {
     expect(wrapper.text()).not.toContain("Loading email templates...");
   });
 
+  it("says that there are no templates yet", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ templates: [] }))));
+
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get("tbody").text()).toBe("No templates yet.");
+  });
+
+  it("keeps the template when the delete dialog is cancelled", async () => {
+    const fetchMock = stubApi(() => new Response("{}", { status: 500 }));
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    await flushPromises();
+
+    await wrapper.get('button[title="Delete this template"]:not([disabled])').trigger("click");
+    await wrapper.get("#email-template-delete-modal .modal-footer button:not(.btn-danger)").trigger("click");
+
+    expect(wrapper.find("#email-template-delete-modal").exists()).toBe(false);
+    expect(postCalls(fetchMock)).toHaveLength(0);
+  });
+
   it("deletes a template through the API after confirming in the modal", async () => {
     const fetchMock = stubApi(
       () => new Response(JSON.stringify({ ok: true })),

@@ -148,6 +148,14 @@ describe("useMailProgress", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("reads a run without recipients as 0 percent", () => {
+    const { track, percent } = useMailProgress("/api/v1/mail-progress", vi.fn());
+
+    track({ ...running, state: "done", total: 0, processed: 0, emailed: 0 });
+
+    expect(percent.value).toBe(0);
+  });
+
   it("calls onExpired when the progress record is gone", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(ok(null)));
     const onExpired = vi.fn();
