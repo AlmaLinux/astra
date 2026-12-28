@@ -89,6 +89,29 @@ class MembershipNotesApiEndpointTests(TestCase):
             ).exists()
         )
 
+    def test_aggregate_add_api_falls_back_to_the_latest_closed_request(self) -> None:
+        MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.rejected,
+        )
+        latest = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.approved,
+        )
+        login_as_freeipa(self.client, "reviewer")
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer()):
+            response = self.client.post(
+                reverse("api-membership-notes-aggregate-add"),
+                data={"target_type": "user", "target": "alice", "message": "after the decision"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Note.objects.get().membership_request, latest)
+
     def test_request_notes_detail_api_marks_custos_groups(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         Note.objects.create(

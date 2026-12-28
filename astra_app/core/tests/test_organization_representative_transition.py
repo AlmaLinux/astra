@@ -4,10 +4,16 @@ from django.db import IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 
+from core.freeipa.user import FreeIPAUser
 from core.membership import FreeIPARepresentativeSyncError, FreeIPARepresentativeSyncJournal
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note, Organization
 from core.organization_representative_transition import apply_organization_representative_transition
-from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_membership_type,
+    make_freeipa_user,
+)
 
 
 class OrganizationRepresentativeTransitionTests(TestCase):
@@ -101,6 +107,109 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         )
         organization.refresh_from_db()
         self.assertEqual(organization.representative, "bob")
+
+    def test_a_change_moves_every_sponsorship_group_or_puts_back_what_it_moved(self) -> None:
+        gold, mirror = "almalinux-gold", "almalinux-mirror"
+        MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "category_id": "sponsorship", "enabled": True, "group_cn": gold},
+        )
+        ensure_membership_type("mirror", group_cn=mirror)
+        organization = Organization.objects.create(name="Moving Org", representative="bob")
+        for code in ("gold", "mirror"):
+            Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id=code)
+
+        both = {gold, mirror}
+        # (case, new representative, groups before, refused (action, user, group), users who disappear after
+        # their first lookup, groups after, failed groups)
+        cases = (
+            ("the representative is cleared", "", {"bob": {gold}}, (), (), {"bob": set()}, set()),
+            (
+                "the new representative is already in one group",
+                "carol",
+                {"bob": {gold}, "carol": {mirror}},
+                (),
+                (),
+                {"bob": set(), "carol": both},
+                set(),
+            ),
+            (
+                "one group refuses the new representative",
+                "carol",
+                {"bob": both, "carol": set()},
+                (("add", "carol", mirror),),
+                (),
+                {"bob": both, "carol": set()},
+                {mirror},
+            ),
+            ("the new representative is unknown", "carol", {"bob": both}, (), (), {"bob": both}, both),
+            ("the old representative is unknown", "carol", {"carol": set()}, (), (), {"carol": set()}, both),
+            (
+                "undoing fails as well",
+                "carol",
+                {"bob": both, "carol": set()},
+                (("add", "carol", mirror), ("remove", "carol", gold), ("add", "bob", gold)),
+                (),
+                {"bob": {mirror}, "carol": {gold}},
+                {mirror},
+            ),
+            (
+                "both are gone by the time of undoing",
+                "carol",
+                {"bob": both, "carol": set()},
+                (("add", "carol", mirror),),
+                ("bob", "carol"),
+                {"bob": set(), "carol": {gold}},
+                {mirror},
+            ),
+        )
+
+        for case, new_representative, before, refused, vanishing, after, failed in cases:
+            with self.subTest(case=case):
+                Organization.objects.filter(pk=organization.pk).update(representative="bob")
+                groups = {username: set(held) for username, held in before.items()}
+                seen: set[str] = set()
+
+                def get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
+                    if username not in groups or (username in vanishing and username in seen):
+                        return None
+                    seen.add(username)
+                    return make_freeipa_user(username, groups=sorted(groups[username]))
+
+                def add(user: FreeIPAUser, group_name: str) -> None:
+                    if ("add", user.username, group_name) in refused:
+                        raise RuntimeError("refused")
+                    groups[user.username].add(group_name)
+
+                def remove(user: FreeIPAUser, group_name: str) -> None:
+                    if ("remove", user.username, group_name) in refused:
+                        raise RuntimeError("refused")
+                    groups[user.username].remove(group_name)
+
+                def change() -> None:
+                    apply_organization_representative_transition(
+                        organization_id=organization.pk,
+                        new_representative=new_representative,
+                        caller_label="test",
+                        actor_username="committee",
+                        persist_changes=lambda locked: locked.save(),
+                    )
+
+                with (
+                    patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
+                    patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=add),
+                    patch.object(FreeIPAUser, "remove_from_group", autospec=True, side_effect=remove),
+                ):
+                    if failed:
+                        with self.assertRaises(FreeIPARepresentativeSyncError) as raised:
+                            change()
+                        self.assertEqual(set(raised.exception.failure_details), failed)
+                    else:
+                        change()
+
+                self.assertEqual(groups, after)
+                organization.refresh_from_db()
+                self.assertEqual(organization.representative, "bob" if failed else new_representative)
 
     def test_noop_transition_skips_freeipa_sync_and_still_runs_persistence(self) -> None:
         MembershipType.objects.update_or_create(
