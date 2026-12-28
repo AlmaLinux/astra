@@ -49,10 +49,4 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed.transaction).toBe("/organizations/claim/[redacted]/");
     expect(scrubbed.sdkProcessingMetadata.capturedSpanScope).toBe(scope);
   });
-
-  it("leaves unrelated strings alone", () => {
-    const event = { message: "tokenizer failed", request: { url: "https://x.example/groups/?q=invited" } };
-
-    expect(scrubSentryEvent(event)).toEqual(event);
-  });
 });

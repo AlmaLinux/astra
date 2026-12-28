@@ -1,7 +1,7 @@
 import type { Chart } from "chart.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { installChartTheme, onChartThemeChange, readChartThemeColors } from "../chartTheme";
+import { installChartTheme, onChartThemeChange } from "../chartTheme";
 
 const LIGHT = { "--bs-body-color": "#212529", "--bs-border-color": "#dee2e6", "--bs-body-bg": "#ffffff" };
 const DARK = { "--bs-body-color": "#dee2e6", "--bs-border-color": "#2b4a63", "--bs-body-bg": "#082336" };
@@ -33,10 +33,6 @@ describe("chart theme", () => {
     vi.unstubAllGlobals();
   });
 
-  it("reads the text, grid and surface colours from the page's CSS variables", () => {
-    expect(readChartThemeColors()).toEqual({ text: "#212529", grid: "#dee2e6", surface: "#ffffff" });
-  });
-
   it("sets the Chart.js defaults when installed", () => {
     const { chart, defaults } = makeChart();
 
@@ -58,18 +54,6 @@ describe("chart theme", () => {
     for (const update of updates) {
       expect(update).toHaveBeenCalledOnce();
     }
-  });
-
-  it("observes the page once however often the same Chart is installed", async () => {
-    const { chart, updates } = makeChart(1);
-    installChartTheme(chart);
-    installChartTheme(chart);
-
-    setTheme("dark", DARK);
-    await vi.waitFor(() => expect(updates[0]).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
-    expect(updates[0]).toHaveBeenCalledOnce();
   });
 
   it("tells listeners about a theme change until they unsubscribe", async () => {

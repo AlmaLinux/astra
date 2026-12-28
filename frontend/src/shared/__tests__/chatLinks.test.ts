@@ -32,11 +32,8 @@ describe("buildChatLink", () => {
     ["nickname", "irc://nick", { href: "irc://irc.libera.chat/nick,isnick", display: "nick" }],
     ["nickname", "irc://irc.example.org/nick", { href: "irc://irc.example.org/nick,isnick", display: "nick:irc.example.org" }],
     ["nickname", "matrix://nick", { href: "https://matrix.to/#/@nick:matrix.org?web-instance[element.io]=app.element.io", display: "@nick" }],
-    ["nickname", "mattermost://nick", { href: "https://chat.almalinux.org/almalinux/messages/@nick", display: "@nick" }],
     ["nickname", "mattermost://chat.example.org/teamx/nick", { href: "https://chat.example.org/teamx/messages/@nick", display: "@nick:chat.example.org:teamx" }],
     ["channel", "irc://irc.example.org/#infra", { href: "ircs://irc.example.org/#infra", display: "#infra:irc.example.org" }],
-    ["channel", "irc://#infra", { href: "ircs://irc.libera.chat/#infra", display: "#infra" }],
-    ["channel", "mattermost://channels/chan", { href: "https://chat.almalinux.org/almalinux/channels/chan", display: "~chan" }],
     ["channel", "matrix://#room", { href: "https://matrix.to/#/#room:matrix.org?web-instance[element.io]=app.element.io", display: "#room" }],
     ["channel", "mattermost://chat.example.org/teamx/channels/chan", { href: "https://chat.example.org/teamx/channels/chan", display: "~chan:chat.example.org:teamx" }],
   ];

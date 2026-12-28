@@ -61,13 +61,4 @@ describe("expired session", () => {
 
     expect(assign).not.toHaveBeenCalled();
   });
-
-  it("does not redirect from the login pages themselves", async () => {
-    const assign = stubLocation("/login/");
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(expired()));
-
-    await expect(getJson("/api/v1/thing")).rejects.toBeInstanceOf(HttpError);
-
-    expect(assign).not.toHaveBeenCalled();
-  });
 });

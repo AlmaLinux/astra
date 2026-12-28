@@ -16,6 +16,7 @@ describe("csvLine", () => {
   });
 
   it("leaves numbers as they are, so spreadsheets still read them as numbers", () => {
-    expect(csvLine([5000, "x"])).toBe('"5000","x"');
+    // A negative number as text would be taken for a formula.
+    expect(csvLine([-5000, "x"])).toBe('"-5000","x"');
   });
 });

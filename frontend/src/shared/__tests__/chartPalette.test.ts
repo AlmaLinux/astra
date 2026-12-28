@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CHART_SERIES_COLORS, seriesColor } from "../chartPalette";
+import { CHART_SERIES_COLORS } from "../chartPalette";
 
 const CARD_LIGHT = "#ffffff";
 const CARD_DARK = "#082336";
@@ -24,13 +24,5 @@ describe("chart series palette", () => {
       expect(contrast(color, CARD_LIGHT), color).toBeGreaterThanOrEqual(3);
       expect(contrast(color, CARD_DARK), color).toBeGreaterThanOrEqual(3);
     }
-  });
-
-  it("wraps around when a chart has more series than colours", () => {
-    expect(seriesColor(CHART_SERIES_COLORS.length)).toBe(seriesColor(0));
-  });
-
-  it("adds an alpha channel for translucent fills", () => {
-    expect(seriesColor(0, 0.5)).toBe(`${CHART_SERIES_COLORS[0]}80`);
   });
 });

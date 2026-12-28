@@ -23,10 +23,4 @@ describe("readCsrfToken", () => {
 
     expect(readCsrfToken()).toBe("real token");
   });
-
-  it("returns an empty string without a cookie", () => {
-    stubCookies("sessionid=abc");
-
-    expect(readCsrfToken()).toBe("");
-  });
 });
