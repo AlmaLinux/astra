@@ -11,10 +11,10 @@ import subprocess
 import tempfile
 import urllib.request
 import urllib.response
-from email.message import Message
 from collections.abc import Callable
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -385,6 +385,14 @@ class AuditScriptTests(SimpleTestCase):
         status, out, _fetch = self._verify(trusted=())
         self.assertEqual(status, "untrusted_local_only")
         self.assertIn(self.signer.fingerprint, out)
+
+    def test_a_start_that_commits_to_a_key_that_is_not_pinned_is_invalid_offline(self) -> None:
+        # Offline no Rekor entry is read, so only the committed key tells a stranger's export apart.
+        status, out, _fetch = self._verify(online=False, trusted=(_Signer().fingerprint,))
+
+        self.assertEqual(status, "invalid", out)
+        self.assertIn("the signer key in election_started is not one of the pinned keys", out)
+        self.assertIn("INVALID: 1 check(s) failed", out)
 
     def test_tampered_payload_is_invalid_offline(self) -> None:
         self.published.event("election_closed")["payload"]["chain_head"] = "f" * 64
