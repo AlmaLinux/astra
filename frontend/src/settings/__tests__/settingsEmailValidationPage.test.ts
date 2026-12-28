@@ -109,6 +109,16 @@ describe("SettingsEmailValidationPage", () => {
     expect(wrapper.get('.card-footer a[href="/settings/?tab=emails"]').text()).toContain("Back to email settings");
   });
 
+  it("names the Bugzilla address as such, and asks about the link even without a token", async () => {
+    window.history.replaceState({}, "", "/settings/emails/validate/");
+    const fetchMock = stubFetch(jsonResponse({ email: "bugs@example.org", email_type: "bugzilla" }));
+    const wrapper = mount(SettingsEmailValidationPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/emails/validate/detail?token=");
+    expect(wrapper.text()).toContain("update your Red Hat Bugzilla email to bugs@example.org");
+  });
+
   it("shows the API error when the token can no longer be used", async () => {
     stubFetch(
       jsonResponse(detailPayload),

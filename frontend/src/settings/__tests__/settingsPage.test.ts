@@ -269,7 +269,13 @@ describe("SettingsTabs", () => {
     expect(`${destination.pathname}${destination.search}${destination.hash}`).toBe("/membership/request/?a=1#top");
   });
 
-  it.each(["/.//evil.example/x", "/..//evil.example/x", "/%2e//evil.example/x"])(
+  it("goes back to the person's profile for ?return=profile", async () => {
+    const assign = await saveProfileWithReturn("profile");
+
+    expect(assign).toHaveBeenCalledWith("/users/alice/profile/");
+  });
+
+  it.each(["/.//evil.example/x", "/..//evil.example/x", "/%2e//evil.example/x", "/%5Cevil.example/x"])(
     "never leaves the site for the ?return= target %s",
     async (target) => {
       const assign = await saveProfileWithReturn(target);
@@ -1828,4 +1834,202 @@ describe("Settings email addresses", () => {
     expect(wrapper.get('[data-pending-email="mail"]').text()).toContain("we keep using alice@example.org.");
   });
 
+});
+
+describe("Settings saving, avatar and account state", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    window.history.replaceState({}, "", "/");
+  });
+
+  const pane = (wrapper: ReturnType<typeof mountWith>, tab: string) => wrapper.get(`[data-settings-tab-pane="${tab}"]`);
+
+  async function submitPane(wrapper: ReturnType<typeof mountWith>, tab: string): Promise<void> {
+    await pane(wrapper, tab).get("form").trigger("submit");
+    await flushPromises();
+  }
+
+  it("saves the keys through their own endpoint, one per line, and names what FreeIPA refused", async () => {
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: ["ipasshpubkey"] }]);
+    const wrapper = mountWith({
+      activeTab: "keys",
+      keys: { form: form([field("fasGPGKeyId", "textarea", { value: "0123456789ABCDEF" }), field("ipasshpubkey", "textarea")]) },
+    });
+
+    await pane(wrapper, "keys").get('button[title="Add another SSH key"]').trigger("click");
+    await pane(wrapper, "keys").get("textarea[aria-label='SSH public keys']").setValue("ssh-ed25519 AAAA alice");
+    await submitPane(wrapper, "keys");
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/keys");
+    expect(postedBody(fetchMock).get("fasGPGKeyId")).toBe("0123456789ABCDEF");
+    expect(postedBody(fetchMock).get("ipasshpubkey")).toBe("ssh-ed25519 AAAA alice");
+    expect(pane(wrapper, "keys").text()).toContain("Keys saved.");
+    expect(pane(wrapper, "keys").text()).toContain("Saved, but 'SSH public keys' can't be changed here.");
+  });
+
+  it("says so when a save changed nothing", async () => {
+    stubFetch([{ ok: true, changed: false, skipped_fields: [] }]);
+    const wrapper = mountWith({ activeTab: "profile" });
+
+    await submitPane(wrapper, "profile");
+
+    expect(pane(wrapper, "profile").text()).toContain("No changes to save.");
+    expect(pane(wrapper, "profile").text()).not.toContain("Profile saved.");
+  });
+
+  it("keeps the agreement and highlight the page was opened with when it refetches", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=profile&agreement=cla&highlight=country_code&other=1");
+    const fetchMock = stubFetch([{ ok: true, changed: true, skipped_fields: [] }]);
+    const wrapper = mountWith({ activeTab: "profile" });
+
+    await submitPane(wrapper, "profile");
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/settings/detail?agreement=cla&highlight=country_code&tab=profile");
+  });
+
+  async function openLocalAvatar() {
+    const wrapper = mountWith({ activeTab: "profile", profile: { ...buildPayload().profile, avatarProvider: "local" } });
+    await wrapper.get('button[title="Update your avatar"]').trigger("click");
+    await wrapper.get('button[title="Remove uploaded avatar"]').trigger("click");
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("deletes a local avatar and closes the dialog", async () => {
+    const fetchMock = stubFetch([{ ok: true }]);
+    const wrapper = await openLocalAvatar();
+
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/avatar/delete");
+    expect(fetchMock.mock.calls[0][1]?.method).toBe("POST");
+    expect(wrapper.find("#avatar-modal").exists()).toBe(false);
+    expect(pane(wrapper, "profile").text()).toContain("Avatar deleted.");
+  });
+
+  it("keeps the avatar dialog open with the reason when the delete is refused", async () => {
+    stubFetch([{ ok: false, error: "Failed to delete avatar." }, 500]);
+    const wrapper = await openLocalAvatar();
+
+    expect(wrapper.get("#avatar-modal").text()).toContain("Failed to delete avatar.");
+    expect(wrapper.text()).not.toContain("Avatar deleted.");
+  });
+
+  it.each([
+    ["sn", "profile", "text"],
+    ["fasPronoun", "profile", "text"],
+    ["country_code", "profile", "select"],
+    ["fasGitHubUsername", "socials", "text"],
+    ["fasGitLabUsername", "socials", "text"],
+  ] as const)("marks an edit of %s as unsaved", async (name, tab, widget) => {
+    const options = widget === "select" ? [{ value: "", label: "-" }, { value: "ES", label: "Spain" }] : undefined;
+    const fields = form([field(name, widget, { options })]);
+    const wrapper = mountWith(tab === "profile"
+      ? { profile: { ...buildPayload().profile, form: fields } }
+      : { socials: { ...socialsWith(), form: fields } });
+
+    await wrapper.get(`#id_${name}`).setValue("ES");
+
+    expect(wrapper.findAll("[data-settings-unsaved]").map((dot) => dot.element.closest("a")?.getAttribute("data-settings-tab"))).toEqual([tab]);
+  });
+
+  it("shows the first option, saved as such, for a stored value the choices lack", () => {
+    const wrapper = mountWith({
+      activeTab: "profile",
+      profile: {
+        ...buildPayload().profile,
+        form: form([field("country_code", "select", { value: "ZZ", options: [{ value: "", label: "Select a country..." }, { value: "ES", label: "Spain" }] })]),
+      },
+    });
+
+    expect(wrapper.get<HTMLSelectElement>("#id_country_code").element.selectedIndex).toBe(0);
+    expect(wrapper.find("[data-settings-unsaved]").exists()).toBe(false);
+  });
+
+  const tokens = (): SettingsPayload["security"] => ({
+    ...buildPayload().security,
+    otpTokens: [{ description: "Phone", uniqueId: "token-1", disabled: false }, { description: "", uniqueId: "token-2", disabled: true }],
+  });
+
+  it("drops an abandoned token rename", async () => {
+    const wrapper = mountWith({ activeTab: "security", security: tokens() });
+
+    await wrapper.get('button[aria-label="Rename token Phone"]').trigger("click");
+    await wrapper.get('.otp-rename-form input[name="description"]').setValue("Tablet");
+    expect(wrapper.find("[data-settings-unsaved]").exists()).toBe(true);
+    await wrapper.get('button[title="Cancel renaming this token"]').trigger("click");
+
+    expect(wrapper.find(".otp-rename-form").exists()).toBe(false);
+    expect(wrapper.find("[data-settings-unsaved]").exists()).toBe(false);
+    expect(wrapper.get("[data-role=token-description]").text()).toBe("Phone");
+  });
+
+  it("says why a token rename was refused and keeps what was typed", async () => {
+    stubFetch([{ ok: false, errors: { description: ["Ensure this value has at most 64 characters."] } }, 400]);
+    const wrapper = mountWith({ activeTab: "security", security: tokens() });
+
+    await wrapper.get('button[aria-label="Rename token Phone"]').trigger("click");
+    await wrapper.get('.otp-rename-form input[name="description"]').setValue("Tablet");
+    await wrapper.get(".otp-rename-form").trigger("submit");
+    await flushPromises();
+
+    expect(pane(wrapper, "security").text()).toContain("Ensure this value has at most 64 characters.");
+    expect(wrapper.get<HTMLInputElement>('.otp-rename-form input[name="description"]').element.value).toBe("Tablet");
+  });
+
+  it("closes a token action dialog from its header too", async () => {
+    const wrapper = mountWith({ activeTab: "security", security: tokens() });
+
+    await wrapper.get('button[aria-label="Enable token token-2"]').trigger("click");
+    await wrapper.get('#otp-token-action-modal button[aria-label="Close"]').trigger("click");
+
+    expect(wrapper.find("#otp-token-action-modal").exists()).toBe(false);
+  });
+
+  it.each([
+    ["pending_privilege_check", "Pending privilege check", true, "You can cancel it here"],
+    ["approved", "Approved", false, "already in progress"],
+  ])("offers cancelling a %s deletion request only while it is pending", (status, label, cancellable, words) => {
+    const wrapper = mountWith({
+      activeTab: "privacy",
+      privacy: { ...buildPayload().privacy, activeDeletionRequest: { status }, accountDeletionForm: form() },
+    });
+    const privacy = pane(wrapper, "privacy");
+
+    expect(privacy.text()).toContain(`status is ${label}.`);
+    expect(privacy.text()).toContain(words);
+    expect(privacy.findAll("button").some((button) => button.text() === "Cancel deletion request")).toBe(cancellable);
+    expect(privacy.text()).not.toContain("Request deletion...");
+  });
+
+  it("says when the agreement being signed was already signed", async () => {
+    stubFetch([{ ok: true, already_signed: true }]);
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs: ["profile", "agreements"],
+      agreements: { agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], fasGroups: [], signed: false, required: false }, agreements: [] },
+    });
+
+    await submitPane(wrapper, "agreements");
+
+    expect(wrapper.text()).toContain("You have already signed this agreement.");
+    expect(wrapper.text()).not.toContain("Agreement signed.");
+  });
+
+  it("lists the membership history with what happened", () => {
+    const wrapper = mountWith({
+      activeTab: "membership",
+      membership: {
+        reasonRetentionDays: 30,
+        activeMemberships: [],
+        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action: "expiry_changed" }],
+      },
+    });
+    const [, history] = pane(wrapper, "membership").findAll(".card");
+
+    expect(history.text()).toContain("Contributor");
+    expect(history.text()).toContain("Mar 6, 2026");
+    expect(history.text()).not.toContain("No membership history");
+    expect(history.text()).not.toContain("expiry_changed");
+  });
 });
