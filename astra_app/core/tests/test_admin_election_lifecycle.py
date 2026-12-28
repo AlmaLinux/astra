@@ -2,6 +2,7 @@
 import datetime
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
@@ -503,6 +504,14 @@ class AdminStartedElectionGuardTests(TestCase):
         self.assertEqual((group.name, group.max_elected), ("Employees", 1))
         self.assertEqual(ExclusionGroup.objects.filter(election=election).count(), 1)
         self.assertTrue(ExclusionGroupCandidate.objects.filter(exclusion_group=group, candidate=candidate).exists())
+
+    def test_exclusion_group_membership_of_a_started_election_does_not_validate(self) -> None:
+        _election, _candidate, group = self._started(Election.Status.open)
+        membership = ExclusionGroupCandidate.objects.get(exclusion_group=group)
+
+        # A form over the row reports this instead of failing on save.
+        with self.assertRaisesMessage(ValidationError, "an election that is open"):
+            membership.full_clean()
 
     def test_exclusion_group_membership_inline_is_locked_on_started_election(self) -> None:
         _election, candidate, group = self._started(Election.Status.open)

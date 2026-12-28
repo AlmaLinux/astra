@@ -320,6 +320,29 @@ class ElectionCredentialIssuanceAndAnonymizationTests(TestCase):
                 weight=1,
             )
 
+    def test_votingcredential_save_cannot_link_a_name_again_after_anonymization(self) -> None:
+        for username in ("voter1", "voter2"):
+            _issue_voting_credential(election=self.election, freeipa_username=username, weight=1)
+        first, second = VotingCredential.objects.filter(election=self.election).order_by("freeipa_username")
+        # Unlinked in bulk, as anonymization does, but with no audit entry to go by.
+        cases = {
+            # The only credential: it is its own evidence that it was anonymized.
+            "relink an unlinked credential": ([first, second], first),
+            "save a credential while another is unlinked": ([first], second),
+        }
+
+        for label, (unlinked, saved) in cases.items():
+            with self.subTest(label):
+                VotingCredential.objects.filter(pk=first.pk).update(freeipa_username="voter1")
+                VotingCredential.objects.filter(pk=second.pk).update(freeipa_username="voter2")
+                VotingCredential.objects.filter(pk__in=[c.pk for c in unlinked]).update(freeipa_username=None)
+                saved.freeipa_username = "mallory"
+
+                with self.assertRaisesMessage(ValidationError, "after election anonymization"):
+                    saved.save()
+
+                self.assertFalse(VotingCredential.objects.filter(freeipa_username="mallory").exists())
+
     def test_votingcredential_create_rejects_issuance_after_anonymization_without_existing_credentials(self) -> None:
         now = timezone.now()
         election = Election.objects.create(

@@ -1008,6 +1008,20 @@ class MembershipExpiredCleanupHoldAndRaceTests(TestCase):
         self.assertEqual(self._revoked_usernames(revoke_mock), ["alice"])
         self.assertEqual(email_mock.call_count, 1)
 
+    def test_member_renewed_while_being_handled_is_not_recorded_as_lapsed(self) -> None:
+        membership = Membership.objects.create(
+            target_username="alice", membership_type=self.individual, expires_at=self.expired_at
+        )
+        renewed_until = self.frozen_now + datetime.timedelta(days=365)
+
+        self._run(
+            while_handling_alice=lambda: Membership.objects.filter(pk=membership.pk).update(expires_at=renewed_until)
+        )
+
+        membership.refresh_from_db()
+        self.assertEqual(membership.expires_at, renewed_until)
+        self.assertFalse(MembershipLog.objects.filter(action=MembershipLog.Action.expired).exists())
+
     def test_sponsorship_renewed_after_the_snapshot_is_not_removed(self) -> None:
         self._two_lapsed_members()
         MembershipTypeCategory.objects.update_or_create(

@@ -117,6 +117,20 @@ class MembershipReviewBadgeLogicTests(TestCase):
         self.assertEqual(counts_one, {"pending_count": 2, "on_hold_count": 2})
         self.assertEqual(counts_two, counts_one)
 
+    def test_deleting_a_request_updates_the_cached_badge_counts(self) -> None:
+        from core.membership import get_membership_review_badge_counts
+
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.pending,
+        )
+        self.assertEqual(get_membership_review_badge_counts()["pending_count"], 1)
+
+        membership_request.delete()
+
+        self.assertEqual(get_membership_review_badge_counts()["pending_count"], 0)
+
     def test_shared_badge_count_owner_recomputes_when_cache_backend_fails(self) -> None:
         from core.membership import get_membership_review_badge_counts
 

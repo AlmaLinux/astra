@@ -101,3 +101,27 @@ class MembershipTypeIntegrityAdminTests(TestCase):
         user_type.category = sponsorship_category
         with self.assertRaises(ValidationError):
             user_type.full_clean()
+
+    def test_categories_and_types_can_be_edited_while_their_memberships_still_fit(self) -> None:
+        sponsorship = MembershipTypeCategory.objects.get(pk="sponsorship")
+        self.assertFalse(sponsorship.is_individual)
+        org_type = MembershipType.objects.create(
+            code="org_sponsor", name="Org sponsor", votes=5, category=sponsorship, enabled=True,
+        )
+        Membership.objects.create(
+            target_organization=Organization.objects.create(name="Acme", representative="rep1"),
+            membership_type=org_type,
+            expires_at=FAR_FUTURE,
+        )
+
+        sponsorship.full_clean()
+        org_type.full_clean()
+
+    def test_a_target_without_identity_has_no_membership(self) -> None:
+        individual = MembershipType.objects.create(
+            code="user_voter", name="User voter", category_id="individual", enabled=True,
+        )
+        Membership.objects.create(target_username="alice", membership_type=individual, expires_at=FAR_FUTURE)
+
+        # A blank username or a deleted organization must not match someone else's row.
+        self.assertIsNone(Membership.for_target(individual))
