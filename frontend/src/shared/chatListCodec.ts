@@ -185,10 +185,8 @@ function storeNickname(scheme: ChatScheme, raw: string, defaults: ChatDefaults):
     const parts = cleaned.split(":").filter(Boolean);
     if ((cleaned.match(/:/g) ?? []).length >= 2 && parts.length >= 3) {
       const [nick, server, team] = [parts[0], parts.slice(1, -1).join(":"), parts.at(-1) ?? ""];
-      if (nick && server && team) {
-        const isDefault = server === defaults.mattermostServer && team === defaults.mattermostTeam;
-        return isDefault ? `mattermost://${nick}` : `mattermost://${server}/${team}/${nick}`;
-      }
+      const isDefault = server === defaults.mattermostServer && team === defaults.mattermostTeam;
+      return isDefault ? `mattermost://${nick}` : `mattermost://${server}/${team}/${nick}`;
     }
     // @nick:server without a team stays literal, so the server's validation can explain what is missing.
     return `mattermost://${cleaned}`;
@@ -211,10 +209,8 @@ function storeChannel(scheme: ChatScheme, raw: string, defaults: ChatDefaults): 
     const parts = cleaned.split(":").filter(Boolean);
     if ((cleaned.match(/:/g) ?? []).length >= 2 && parts.length >= 3) {
       const [channel, server, team] = [parts[0], parts.slice(1, -1).join(":"), parts.at(-1) ?? ""];
-      if (channel && server && team) {
-        const isDefault = server === defaults.mattermostServer && team === defaults.mattermostTeam;
-        return isDefault ? `mattermost://channels/${channel}` : `mattermost://${server}/${team}/channels/${channel}`;
-      }
+      const isDefault = server === defaults.mattermostServer && team === defaults.mattermostTeam;
+      return isDefault ? `mattermost://channels/${channel}` : `mattermost://${server}/${team}/channels/${channel}`;
     }
     return cleaned ? `mattermost://channels/${cleaned}` : "";
   }
