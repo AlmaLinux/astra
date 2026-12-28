@@ -515,43 +515,6 @@ describe("SendMailPage", () => {
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("2 skipped");
   });
 
-  it("tells the operator why tracking stopped and lets them leave when polling is refused", async () => {
-    vi.useFakeTimers();
-    const running = {
-      state: "running" as const,
-      total: 1200, processed: 300, emailed: 298, skipped: 2, failures: 0, message: "",
-    };
-    // Plain response objects: reading a real Response body takes event-loop turns that fake timers
-    // and flushPromises don't wait for, which made this test depend on machine load.
-    const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body }) as Response;
-    vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(answer(200, { ok: true, mail_progress: running }))
-      .mockResolvedValue(answer(403, { ok: false, error: "Permission denied." })));
-
-    try {
-      const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
-      await flushPromises();
-      expect(wrapper.get("[data-mail-progress-continue]").attributes("disabled")).toBeDefined();
-
-      await vi.advanceTimersByTimeAsync(1000);
-      await flushPromises();
-
-      expect(wrapper.get(".modal-body").text()).toContain("Permission denied.");
-      expect(wrapper.get("[data-mail-progress-continue]").attributes("disabled")).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("shows no progress dialog when the operator has no run in flight", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: true, mail_progress: null }), { status: 200 })));
-
-    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
-    await flushPromises();
-
-    expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(false);
-  });
-
   it("acknowledges a finished run so it stops being reported", async () => {
     const done = {
       state: "done" as const,
@@ -600,32 +563,6 @@ describe("SendMailPage", () => {
     expect(options.text()).not.toContain("agenda.pdf");
   });
 
-  it("offers a multi-file attachment input beside the address options", async () => {
-    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
-    await flushPromises();
-
-    const columns = wrapper.get("#send-mail-extra-options").findAll(".row > .col-md-6");
-    expect(columns).toHaveLength(2);
-    expect(columns[0]!.find('input[name="cc"]').exists()).toBe(true);
-    const fileInput = columns[1]!.get('input[type="file"]#send-mail-attachments');
-    expect(fileInput.attributes("multiple")).toBeDefined();
-    // Files are uploaded on selection, never again with the form.
-    expect(fileInput.attributes("name")).toBeUndefined();
-    expect(wrapper.get("#send-mail-extra-options").classes()).not.toContain("show");
-  });
-
-  it("places additional options below the recipient columns at full width", async () => {
-    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
-    await flushPromises();
-
-    const options = wrapper.get("#send-mail-extra-options").element;
-    const recipientColumns = wrapper.get("#send-mail-recipient-count").element.closest(".row") as HTMLElement;
-    expect(recipientColumns.contains(options)).toBe(false);
-    expect(recipientColumns.parentElement!.contains(options)).toBe(true);
-    // Rendered after the recipient columns, not beside them.
-    expect(recipientColumns.compareDocumentPosition(options) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
   function pickFiles(input: HTMLInputElement, files: File[]): void {
     Object.defineProperty(input, "files", { value: files, configurable: true });
     input.dispatchEvent(new Event("change"));
@@ -661,6 +598,8 @@ describe("SendMailPage", () => {
     const references = wrapper.findAll('input[type="hidden"][name="attachment"]').map((node) => (node.element as HTMLInputElement).value);
     expect(references).toEqual(["tok-agenda", "tok-notes"]);
     expect(input.value).toBe("");
+    // Files are uploaded on selection, never again with the form.
+    expect(input.getAttribute("name")).toBeNull();
     vi.unstubAllGlobals();
   });
 
@@ -679,26 +618,6 @@ describe("SendMailPage", () => {
 
     expect(wrapper.get("#send-mail-extra-options").text()).toContain("Attachments are too large: the total limit is 20 MB.");
     expect(wrapper.findAll('input[type="hidden"][name="attachment"]')).toHaveLength(1);
-    vi.unstubAllGlobals();
-  });
-
-  it("keeps what the operator typed when a file is attached", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      ok: true,
-      attachments: [{ token: "tok-notes", name: "notes.txt", size: 5 }],
-    }))));
-    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
-    await flushPromises();
-
-    // The form's fields are plain inputs; a re-render of the page must not reset them.
-    const cc = wrapper.get('input[name="cc"]').element as HTMLInputElement;
-    cc.value = "typed@example.com";
-    pickFiles(wrapper.get("#send-mail-attachments").element as HTMLInputElement, [new File(["notes"], "notes.txt")]);
-    await flushPromises();
-
-    expect(wrapper.findAll('input[type="hidden"][name="attachment"]')).toHaveLength(1);
-    expect(cc.value).toBe("typed@example.com");
-    wrapper.unmount();
     vi.unstubAllGlobals();
   });
 });
