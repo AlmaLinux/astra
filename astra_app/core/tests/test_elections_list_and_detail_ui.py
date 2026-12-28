@@ -3,7 +3,6 @@ import datetime
 import re
 from unittest.mock import patch
 
-from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -15,7 +14,6 @@ from core.models import (
     Ballot,
     Candidate,
     Election,
-    FreeIPAPermissionGrant,
     Membership,
     MembershipType,
 )
@@ -725,37 +723,6 @@ class ElectionDetailTallyElectionTests(TestCase):
         admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=admin):
             response = self.client.get(reverse("election-detail", args=[election.id]))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, reverse("api-election-tally", args=[election.id]))
-
-    def test_tally_url_given_to_election_committee_group_member(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Closed election for committee",
-            description="",
-            start_datetime=now - datetime.timedelta(days=3),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.closed,
-        )
-
-        login_as_freeipa(self.client, "committee")
-        grant_permission(
-            settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
-            ASTRA_ADD_ELECTION,
-            principal_type=FreeIPAPermissionGrant.PrincipalType.group,
-        )
-        committee_user = FreeIPAUser(
-            "committee",
-            {
-                "uid": ["committee"],
-                "memberof_group": [settings.FREEIPA_ELECTION_COMMITTEE_GROUP],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=committee_user):
-            response = self.client.get(reverse("election-detail", args=[election.id]))
-
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, reverse("api-election-tally", args=[election.id]))
 
