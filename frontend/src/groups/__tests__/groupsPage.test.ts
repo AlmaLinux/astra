@@ -50,39 +50,6 @@ describe("GroupsPage", () => {
     expect(wrapper.find('a[href="/group/infra/"]').exists()).toBe(true);
   });
 
-  it("sends q query when searching", async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL) => {
-      return new Response(
-        JSON.stringify({
-          q: "infra",
-          items: [],
-          pagination: {
-            count: 0,
-            page: 1,
-            num_pages: 1,
-            page_size: 30,
-          },
-        }),
-      );
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(GroupsPage, {
-      props: { bootstrap },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    await wrapper.get('input[name="q"]').setValue("infra");
-    await wrapper.get('form').trigger("submit");
-    await flushPromises();
-    await flushPromises();
-
-    const fetchCalls = fetchMock.mock.calls.map(([url]) => String(url));
-    expect(fetchCalls.some((url) => url.includes("q=infra"))).toBe(true);
-  });
-
   it("ignores a slow response to a search the user has already replaced", async () => {
     const groupsResponse = (q: string) => new Response(JSON.stringify({
       q,

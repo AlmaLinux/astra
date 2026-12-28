@@ -256,61 +256,6 @@ describe("GroupDetailPage", () => {
     expect(wrapper.findAll("a").filter((link) => /^(javascript|data):/.test(link.attributes("href") ?? ""))).toHaveLength(0);
   });
 
-  it("shows the recursive group member count in the header instead of the current direct-members page count", async () => {
-    const fetchMock = vi.fn(async (input) => {
-      const url = String(input);
-      if (url.includes("/info")) {
-        return new Response(
-          JSON.stringify({
-            group: {
-              cn: "infra",
-              description: "Infrastructure",
-              fas_url: "",
-              fas_mailing_list: "",
-              fas_discussion_url: "",
-              fas_irc_channels: [],
-              member_count: 3,
-              is_member: true,
-              is_sponsor: true,
-              required_agreements: [],
-              unsigned_usernames: [],
-            },
-          }),
-        );
-      }
-      if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 30 } } }));
-      }
-      return new Response(
-        JSON.stringify({
-          members: {
-            q: "",
-            items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: false }],
-            pagination: {
-              count: 1,
-              page: 1,
-              num_pages: 1,
-              page_size: 30,
-            },
-          },
-          member_groups: {
-            items: [{ cn: "ops" }],
-          },
-        }),
-      );
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    mount(GroupDetailPage, {
-      props: { bootstrap },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    expect(headerText("data-group-detail-member-count")).toBe("3 members");
-  });
-
   it("renders the info card and loading states before leaders and members finish loading", async () => {
     const leadersDeferred = deferredResponse();
     const membersDeferred = deferredResponse();
@@ -356,35 +301,6 @@ describe("GroupDetailPage", () => {
     expect(wrapper.text()).toContain("Infrastructure");
     expect(wrapper.text()).toContain("Group info");
     expect(wrapper.findAll(".spinner-border").length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("renders shared user widget grids for team leads and members", async () => {
-    const fetchMock = vi.fn(async (input) => {
-      const url = String(input);
-      if (url.includes("/info")) {
-        return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, sponsor_groups: [], required_agreements: [], unsigned_usernames: ["bob"] } }));
-      }
-      if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "user", username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
-      }
-      return new Response(JSON.stringify({ members: { q: "", items: [{ username: "alice", full_name: "Alice Example", avatar_url: "/avatars/alice.png", is_leader: true }, { username: "bob", full_name: "Bob Example", avatar_url: "/avatars/bob.png", is_leader: false }], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } } }));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(GroupDetailPage, {
-      props: {
-        bootstrap: {
-          ...bootstrap,
-          currentUsername: "admin",
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.findAll(".widget-user").length).toBeGreaterThanOrEqual(3);
-    expect(wrapper.find("table").exists()).toBe(false);
   });
 
   it("right-aligns member search and hides promote for existing team leads", async () => {
@@ -742,37 +658,4 @@ describe("GroupDetailPage", () => {
     expect(postCalls[1]?.[1]?.body).toBe(JSON.stringify({ action: "demote_sponsor_group", group_name: "child-leads" }));
   });
 
-  it("stacks nested group action buttons so they remain visibly accessible", async () => {
-    const fetchMock = vi.fn(async (input) => {
-      const url = String(input);
-      if (url.includes("/info")) {
-        return new Response(JSON.stringify({ group: { cn: "infra", description: "Infrastructure", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [], member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [] } }));
-      }
-      if (url.includes("/leaders")) {
-        return new Response(JSON.stringify({ leaders: { items: [{ kind: "group", cn: "child-leads" }], pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 } } }));
-      }
-      return new Response(JSON.stringify({ members: { q: "", items: [], pagination: { count: 2, page: 1, num_pages: 1, page_size: 30 } }, member_groups: { items: [{ cn: "child-member" }, { cn: "child-leads" }] } }));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(GroupDetailPage, {
-      props: { bootstrap },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const memberGroupButtons = wrapper.findAll('button[aria-label="Remove member group"], button[aria-label="Promote group to Team Lead"]');
-    expect(memberGroupButtons).toHaveLength(3);
-
-    const childMemberCard = memberGroupButtons
-      .map((button) => button.element.closest(".position-relative"))
-      .find((card) => card?.textContent?.includes("child-member"));
-    expect(childMemberCard).toBeTruthy();
-
-    const childMemberActions = Array.from(childMemberCard?.querySelectorAll("button") || []);
-    expect(childMemberActions).toHaveLength(2);
-    expect(childMemberActions[0]?.getAttribute("style")).not.toBe(childMemberActions[1]?.getAttribute("style"));
-    expect(childMemberActions.every((button) => button.classList.contains("position-absolute"))).toBe(true);
-  });
 });

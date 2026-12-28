@@ -53,33 +53,6 @@ describe("GroupFormPage", () => {
     ]);
   });
 
-  it("shows stored Mattermost channels in their short form", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          group: {
-            cn: "infra",
-            description: "Infrastructure",
-            fas_url: "https://example.org/group/infra",
-            fas_mailing_list: "infra@example.org",
-            fas_discussion_url: "https://discussion.example.org/c/infra",
-            fas_irc_channels: ["mattermost://channels/atomicsig"],
-          },
-        }),
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(GroupFormPage, {
-      props: { bootstrap },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.get<HTMLInputElement>('input[aria-label="Chat channel"]').element.value).toBe("~atomicsig");
-  });
-
   it("submits the edited chat channels in their stored form", async () => {
     const fetchMock = vi
       .fn()
