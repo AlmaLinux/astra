@@ -10,6 +10,7 @@ from django.db import IntegrityError
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
+from python_freeipa import exceptions
 
 from core.models import Election, Membership, MembershipLog, MembershipType, Organization, VotingCredential
 from core.tests.utils_test_data import ensure_core_categories, request_with_session
@@ -513,6 +514,63 @@ class SelfServiceMembershipPrivacyTests(TestCase):
         self.assertEqual(allow_action.call_args.kwargs["scope"], "settings_account_deletion_request")
         reauth.assert_not_called()
         self.assertFalse(AccountDeletionRequest.objects.filter(username="alice").exists())
+
+    def test_password_guessing_through_the_destructive_actions_is_cut_off(self) -> None:
+        self._create_active_individual_membership()
+        fields = {"reason_category": "privacy", "reason_text": "", "current_password": "guess"}
+        for label, limit, call in (
+            (
+                "termination",
+                5,
+                lambda: settings_membership_terminate_api(
+                    self._terminate_request(fields), membership_type_code="individual"
+                ),
+            ),
+            (
+                "account deletion",
+                3,
+                lambda: settings_account_deletion_request_api(
+                    self._api_post(
+                        reverse("api-settings-account-deletion-request"),
+                        fields | {"acknowledge_retained_data": "on"},
+                    )
+                ),
+            ),
+        ):
+            with (
+                self.subTest(label),
+                patch(
+                    "core.views_settings._helpers.get_freeipa_client",
+                    autospec=True,
+                    side_effect=exceptions.InvalidSessionPassword("bad password", 401),
+                ) as reauth,
+            ):
+                cache.clear()
+                statuses = [call().status_code for _ in range(limit + 1)]
+
+                self.assertEqual(statuses, [400] * limit + [429])
+                self.assertEqual(reauth.call_count, limit)
+
+    def test_a_deletion_request_that_lands_during_the_password_check_is_not_duplicated(self) -> None:
+        from core.models import AccountDeletionRequest  # noqa: PLC0415
+
+        def _other_tab_wins(*_args: object, **_kwargs: object) -> None:
+            AccountDeletionRequest.objects.create(
+                username="alice",
+                status=AccountDeletionRequest.Status.pending_review,
+                reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+            )
+
+        request = self._api_post(
+            reverse("api-settings-account-deletion-request"),
+            {"reason_category": "privacy", "acknowledge_retained_data": "on", "current_password": "pw"},
+        )
+
+        with patch("core.views_settings._helpers.get_freeipa_client", autospec=True, side_effect=_other_tab_wins):
+            response = settings_account_deletion_request_api(request)
+
+        self.assertEqual(self._json(response), {"ok": True, "created": False})
+        self.assertEqual(AccountDeletionRequest.objects.filter(username="alice").count(), 1)
 
     def test_account_deletion_request_existing_active_request_short_circuits_before_reauth(self) -> None:
         from core.models import AccountDeletionRequest  # noqa: PLC0415

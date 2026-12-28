@@ -8,10 +8,12 @@ from django.core.cache import cache
 from django.http import HttpRequest, HttpResponse
 from django.test import Client, RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from post_office.models import Email
 from python_freeipa import exceptions
 
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
+from core.models import RateLimitCounter
 from core.rate_limit import allow_request
 from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, request_with_session
 from core.views_settings.agreements import settings_agreement_sign_api
@@ -1119,3 +1121,117 @@ class SelfServiceSettingsPagesTests(TestCase):
             with self.subTest(query=query):
                 payload = self._settings_detail(fake_user, query)
                 self.assertEqual(payload["profile"]["highlight"], expected)
+
+    def test_single_keys_stored_as_plain_text_are_listed_whole(self) -> None:
+        key = "ssh-ed25519 AAAAC3Nza alice@example"
+        fake_user = _fake_ipa_user({"fasGPGKeyId": "0123456789ABCDEF", "ipasshpubkey": key})
+
+        fields = self._settings_detail(fake_user, "?tab=keys")["keys"]["form"]["fields"]
+
+        # Splitting the text into characters here would be saved back over the keys.
+        self.assertEqual(
+            {field["name"]: field["value"] for field in fields},
+            {"fasGPGKeyId": "0123456789ABCDEF", "ipasshpubkey": key},
+        )
+
+
+@override_settings(SELF_SERVICE_ADDRESS_COUNTRY_ATTR="fasstatusnote")
+class SettingsRefusalTests(TestCase):
+    """Saves that must change nothing: FreeIPA unusable, country missing, budget spent, bad input."""
+
+    _PASSWORD = {"current_password": "oldpw", "new_password": "newpw", "confirm_new_password": "newpw"}
+
+    def setUp(self) -> None:
+        cache.clear()
+        self.enterContext(patch("core.forms_security.password_min_length", autospec=True, return_value=None))
+        login_as_freeipa(self.client, "alice")
+        self.update = self.enterContext(
+            patch("core.views_settings.profile._update_user_attrs", autospec=True, return_value=([], True))
+        )
+        self.password_client = self.enterContext(
+            patch("core.views_settings.password.build_freeipa_client", autospec=True)
+        ).return_value
+
+    def _patch_alice(self, **attrs: str) -> None:
+        data = {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "cn": ["Alice User"], "mail": ["a@x.org"]}
+        data |= {name: [value] for name, value in attrs.items()}
+        users = patch_freeipa_users(FreeIPAUser("alice", {name: value for name, value in data.items() if value != [""]}))
+        users.start()
+        self.addCleanup(users.stop)
+
+    def _post(self, route: str, data: dict[str, str]) -> HttpResponse:
+        return self.client.post(reverse(route), data)
+
+    def test_a_rejected_profile_is_not_partly_saved_through_the_country_fallback(self) -> None:
+        self._patch_alice(fasstatusnote="US", sn="")
+        unchanged = {"givenname": "Alice", "sn": "", "country_code": "CH", "fasTimezone": "Not/AZone"}
+        for label, changes in (
+            ("first name changed", {"givenname": "Alicia", "sn": ""}),
+            ("surname changed", {"sn": "Changed"}),
+            ("unknown country", {"country_code": "XX"}),
+            ("required field still empty", {}),
+        ):
+            with self.subTest(label):
+                response = self._post("api-settings-profile", _profile_data(**(unchanged | changes)))
+
+                self.assertEqual(response.status_code, 400)
+                self.assertNotIn(_COUNTRY_SAVED_WARNING, _json(response)["errors"].get("__all__", []))
+                self.update.assert_not_called()
+
+    def test_email_and_password_changes_wait_for_a_country(self) -> None:
+        self._patch_alice()
+        for route, data in (
+            ("api-settings-emails", {"mail": "new@x.org", "fasRHBZEmail": ""}),
+            ("api-settings-password", self._PASSWORD),
+        ):
+            with self.subTest(route):
+                response = self._post(route, data)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("country code", _json(response)["error"])
+        self.assertEqual(list(Email.objects.all()), [])
+        self.password_client.change_password.assert_not_called()
+
+    @override_settings(AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT=1)
+    def test_profile_and_email_writes_stop_when_the_write_budget_is_spent(self) -> None:
+        # Making the verified Bugzilla address primary is written at once, without a validation mail.
+        self._patch_alice(fasstatusnote="US", fasRHBZEmail="bz@x.org")
+        for route, data in (
+            ("api-settings-profile", _profile_data(givenname="Alicia")),
+            ("api-settings-emails", {"mail": "bz@x.org", "fasRHBZEmail": "bz@x.org"}),
+        ):
+            with self.subTest(route):
+                cache.clear()
+                RateLimitCounter.objects.all().delete()
+                self.update.reset_mock()
+
+                statuses = [self._post(route, data).status_code for _ in range(2)]
+
+                self.assertEqual(statuses, [200, 429])
+                self.update.assert_called_once()
+
+    def test_nothing_is_read_or_written_while_freeipa_is_marked_unavailable(self) -> None:
+        self._patch_alice(fasstatusnote="US")
+        with patch("core.views_settings._helpers.freeipa_breaker.is_open", return_value=True):
+            response = self._post("api-settings-profile", _profile_data(givenname="Alicia"))
+
+        self.assertEqual(response.status_code, 503)
+        self.update.assert_not_called()
+
+    def test_a_failed_password_change_announces_nothing(self) -> None:
+        self._patch_alice(fasstatusnote="US")
+        for error, status in (
+            (exceptions.PasswordExpired("expired"), 400),
+            (exceptions.FreeIPAError("ldap secret detail"), 502),
+            (RuntimeError("ldap secret detail"), 500),
+        ):
+            with self.subTest(error=type(error).__name__):
+                RateLimitCounter.objects.all().delete()
+                self.password_client.change_password.side_effect = error
+
+                response = self._post("api-settings-password", self._PASSWORD)
+
+                self.assertEqual(response.status_code, status)
+                self.assertFalse(_json(response)["ok"])
+                self.assertNotIn(b"secret detail", response.content)
+                self.assertEqual(list(Email.objects.all()), [])

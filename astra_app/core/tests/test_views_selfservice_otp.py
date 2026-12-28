@@ -326,6 +326,19 @@ class SettingsOTPViewTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(self._json(response), {"ok": False, "error": COUNTRY_REQUIRED_MESSAGE})
         client.otptoken_add.assert_not_called()
 
+    @override_settings(
+        **FREEIPA_TEST_SETTINGS, OTP_ENROLMENT_MAX_AGE_SECONDS=600, AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT=1
+    )
+    def test_otp_confirm_api_creates_no_token_once_the_write_budget_is_spent(self):
+        for attempt, expected_status in enumerate((200, 429)):
+            add_request, secret = self._enrol()
+
+            response, client = self._confirm(add_request, {"confirm-code": pyotp.TOTP(secret).now()})
+
+            self.assertEqual(response.status_code, expected_status, attempt)
+
+        client.otptoken_add.assert_not_called()
+
     def test_otp_add_and_confirm_apis_reject_get(self):
         for view in (settings_otp_add_api, settings_otp_confirm_api):
             with self.subTest(view=view.__name__):
@@ -621,14 +634,12 @@ class SettingsOTPTokenActionApiTests(_SettingsRequestMixin, TestCase):
         self.assertEqual(self._json(response), {"ok": True})
 
     def test_rename_reports_freeipa_failure(self):
-        response = self._call(
-            settings_otp_rename_api,
-            {"token": "t1", "description": "laptop"},
-            mod_error=exceptions.FreeIPAError("boom", 500),
-        )
+        for error in (exceptions.FreeIPAError("boom", 500), exceptions.BadRequest("invalid name", 400)):
+            with self.subTest(error=type(error).__name__):
+                response = self._call(settings_otp_rename_api, {"token": "t1", "description": "laptop"}, mod_error=error)
 
-        self.assertEqual(response.status_code, 502)
-        self.assertEqual(self._json(response), {"ok": False, "error": "Cannot rename the token."})
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(self._json(response), {"ok": False, "error": "Cannot rename the token."})
 
     def test_enable_and_disable_toggle_token(self):
         for view, disabled in (

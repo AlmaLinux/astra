@@ -1,11 +1,14 @@
 
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
+from python_freeipa import exceptions
 
 from core.freeipa.user import FreeIPAUser
 from core.models import RateLimitCounter
@@ -392,6 +395,54 @@ class EmailChangeValidationFlowTests(TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(json.loads(response.content), {"ok": False, "error": error})
                 update_mock.assert_not_called()
+
+    def test_settings_email_validate_api_rejects_expired_and_unexpected_links(self) -> None:
+        from core.tokens import make_settings_email_validation_token
+
+        with patch("django.core.signing.time.time", return_value=time.time() - settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS - 1):
+            expired = make_settings_email_validation_token({"u": "alice", "a": "mail", "v": "new@example.org"})
+        # Signed, but naming an attribute this flow must never write.
+        other_attribute = make_settings_email_validation_token({"u": "alice", "a": "userPassword", "v": "x@example.org"})
+
+        for token, error in (
+            (expired, "This token is no longer valid, please request a new validation email."),
+            (other_attribute, "The token is invalid, please request a validation email."),
+        ):
+            with self.subTest(error=error):
+                request = self.factory.post(reverse("api-settings-email-validate"), data={"token": token})
+                request.user = self._auth_user("alice")
+                with (
+                    patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "mail": ["old@example.org"]})),
+                    patch("core.views_settings.email_validation._update_user_attrs", autospec=True) as update_mock,
+                ):
+                    response = settings_email_validate_api(request)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(json.loads(response.content), {"ok": False, "error": error})
+                update_mock.assert_not_called()
+
+    def test_a_validated_address_that_cannot_be_saved_is_not_announced(self) -> None:
+        from core.tokens import make_settings_email_validation_token
+
+        token = make_settings_email_validation_token({"u": "alice", "a": "mail", "v": "new@example.org"})
+        request = self.factory.post(reverse("api-settings-email-validate"), data={"token": token})
+        request.user = self._auth_user("alice")
+        fu = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["old@example.org"]})
+
+        with (
+            patch_freeipa_users(fu),
+            patch(
+                "core.views_settings.email_validation._update_user_attrs",
+                autospec=True,
+                side_effect=exceptions.FreeIPAError("ldap secret detail"),
+            ),
+            patch("core.views_settings.email_validation.send_email_change_notice", autospec=True) as notice_mock,
+        ):
+            response = settings_email_validate_api(request)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn(b"secret detail", response.content)
+        notice_mock.assert_not_called()
 
     def test_settings_email_validate_api_rejects_non_post(self) -> None:
 
