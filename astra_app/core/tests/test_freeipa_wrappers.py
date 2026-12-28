@@ -205,6 +205,12 @@ class UserWrapperTests(_FakeClientTestCase):
 
                 self.assertEqual(FreeIPAUser.find_usernames_by_email("a@example.com"), expected)
 
+    def test_a_blank_email_matches_nobody_without_asking_freeipa(self) -> None:
+        # FreeIPA ignores an empty option, so searching for it would answer with every user.
+        self.freeipa.user_find = lambda **_options: {"count": 1, "result": [{"uid": ["alice"]}]}
+
+        self.assertEqual(FreeIPAUser.find_usernames_by_email("  "), [])
+
     def test_the_directory_listing_skips_rows_that_are_no_user(self) -> None:
         self.freeipa.user_find = lambda **_options: {"result": ["junk", {"cn": ["no uid"]}, {"uid": ["alice"]}]}
 
