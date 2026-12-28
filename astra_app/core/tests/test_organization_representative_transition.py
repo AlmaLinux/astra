@@ -167,49 +167,64 @@ class OrganizationRepresentativeTransitionTests(TestCase):
         for case, new_representative, before, refused, vanishing, after, failed in cases:
             with self.subTest(case=case):
                 Organization.objects.filter(pk=organization.pk).update(representative="bob")
-                groups = {username: set(held) for username, held in before.items()}
-                seen: set[str] = set()
 
-                def get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
-                    if username not in groups or (username in vanishing and username in seen):
-                        return None
-                    seen.add(username)
-                    return make_freeipa_user(username, groups=sorted(groups[username]))
+                groups, failure_details = self._change_representative(
+                    organization, new_representative, before=before, refused=refused, vanishing=vanishing
+                )
 
-                def add(user: FreeIPAUser, group_name: str) -> None:
-                    if ("add", user.username, group_name) in refused:
-                        raise RuntimeError("refused")
-                    groups[user.username].add(group_name)
-
-                def remove(user: FreeIPAUser, group_name: str) -> None:
-                    if ("remove", user.username, group_name) in refused:
-                        raise RuntimeError("refused")
-                    groups[user.username].remove(group_name)
-
-                def change() -> None:
-                    apply_organization_representative_transition(
-                        organization_id=organization.pk,
-                        new_representative=new_representative,
-                        caller_label="test",
-                        actor_username="committee",
-                        persist_changes=lambda locked: locked.save(),
-                    )
-
-                with (
-                    patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
-                    patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=add),
-                    patch.object(FreeIPAUser, "remove_from_group", autospec=True, side_effect=remove),
-                ):
-                    if failed:
-                        with self.assertRaises(FreeIPARepresentativeSyncError) as raised:
-                            change()
-                        self.assertEqual(set(raised.exception.failure_details), failed)
-                    else:
-                        change()
-
+                self.assertEqual(set(failure_details), failed)
                 self.assertEqual(groups, after)
                 organization.refresh_from_db()
                 self.assertEqual(organization.representative, "bob" if failed else new_representative)
+
+    def _change_representative(
+        self,
+        organization: Organization,
+        new_representative: str,
+        *,
+        before: dict[str, set[str]],
+        refused: tuple[tuple[str, str, str], ...],
+        vanishing: tuple[str, ...],
+    ) -> tuple[dict[str, set[str]], dict[str, str]]:
+        """Change the representative against FreeIPA stand-ins holding *before*.
+
+        Returns the groups held afterwards and, per group, why the change failed.
+        """
+        groups = {username: set(held) for username, held in before.items()}
+        seen: set[str] = set()
+
+        def get_user(username: str, **_kwargs: object) -> FreeIPAUser | None:
+            if username not in groups or (username in vanishing and username in seen):
+                return None
+            seen.add(username)
+            return make_freeipa_user(username, groups=sorted(groups[username]))
+
+        def add(user: FreeIPAUser, group_name: str) -> None:
+            if ("add", user.username, group_name) in refused:
+                raise RuntimeError("refused")
+            groups[user.username].add(group_name)
+
+        def remove(user: FreeIPAUser, group_name: str) -> None:
+            if ("remove", user.username, group_name) in refused:
+                raise RuntimeError("refused")
+            groups[user.username].remove(group_name)
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True, side_effect=add),
+            patch.object(FreeIPAUser, "remove_from_group", autospec=True, side_effect=remove),
+        ):
+            try:
+                apply_organization_representative_transition(
+                    organization_id=organization.pk,
+                    new_representative=new_representative,
+                    caller_label="test",
+                    actor_username="committee",
+                    persist_changes=lambda locked: locked.save(),
+                )
+            except FreeIPARepresentativeSyncError as exc:
+                return groups, exc.failure_details
+        return groups, {}
 
     def test_noop_transition_skips_freeipa_sync_and_still_runs_persistence(self) -> None:
         MembershipType.objects.update_or_create(

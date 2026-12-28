@@ -392,7 +392,7 @@ class MirrorMembershipValidationTests(TestCase):
                 schedule_mirror_membership_validation(membership_request=membership_request)
                 answers = iter(fetches * 3)
 
-                def pinned(*_args: object, **_kwargs: object) -> _FakeResponse:
+                def pinned(*_args: object, answers: Iterator[object] = answers, **_kwargs: object) -> _FakeResponse:
                     outcome = next(answers)
                     if isinstance(outcome, Exception):
                         raise outcome

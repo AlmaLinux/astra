@@ -1,4 +1,5 @@
 from datetime import timedelta
+from itertools import pairwise
 from typing import Literal, NotRequired, TypedDict
 
 from django.conf import settings
@@ -207,7 +208,7 @@ def _request_resubmitted_new_snapshots_by_note_id(
     snapshots_by_note_id: dict[int, list[dict[str, str]]] = {}
     for membership_request_id, request_notes in notes_by_request_id.items():
         # The answers after a resubmission are the ones the next one replaced, or else the current ones.
-        for note, next_note in zip(request_notes, request_notes[1:]):
+        for note, next_note in pairwise(request_notes):
             snapshots_by_note_id[int(note.pk)] = _old_responses_snapshot_from_action(next_note.action)
         snapshots_by_note_id[int(request_notes[-1].pk)] = current_responses_by_request_id.get(membership_request_id, [])
 

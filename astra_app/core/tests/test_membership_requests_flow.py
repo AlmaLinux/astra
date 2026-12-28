@@ -1,5 +1,6 @@
 
 import datetime
+from functools import partial
 from unittest.mock import MagicMock, patch
 from urllib.parse import quote_plus
 
@@ -2730,7 +2731,7 @@ class MembershipApprovalFailureTests(TestCase):
                         membership_request=req,
                         actor_username="reviewer",
                         send_approved_email=True,
-                        on_group_sync_failed=lambda: failed.append(True),
+                        on_group_sync_failed=partial(failed.append, True),
                     )
                 self.broken_lookups = broken
                 self.users["alice"] = user_data
