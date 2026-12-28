@@ -59,8 +59,8 @@ from core.views_utils import get_username, json_error, json_get_only, json_post_
 logger = logging.getLogger(__name__)
 
 
-# Stored as dicts; v1 held JSON strings, so stale v1 entries are left unread.
-_CSV_SESSION_KEY = "send_mail_csv_payload_v2"
+# The version changes with the stored shape, so an older entry is left unread.
+_CSV_SESSION_KEY = "send_mail_csv_payload_v3"
 _PREVIEW_CONTEXT_SESSION_KEY = "send_mail_preview_first_context_v2"
 # The variables every user-derived recipient context (users, group, manual) provides.
 _USER_VAR_NAMES = ["username", "first_name", "last_name", "email", "full_name"]
@@ -126,17 +126,17 @@ def _normalize_identifier(value: str) -> str:
 
 
 def _unique_identifiers(names: Iterable[str]) -> list[str]:
-    out: list[str] = []
-    seen: dict[str, int] = {}
+    # A dict for its order; a numbered name can be taken already by a column called just that.
+    out: dict[str, None] = {}
+    last_number: dict[str, int] = {}
     for raw in names:
         base = _normalize_identifier(raw)
-        n = seen.get(base, 0)
-        if n == 0:
-            out.append(base)
-        else:
-            out.append(f"{base}_{n + 1}")
-        seen[base] = n + 1
-    return out
+        candidate = base
+        while candidate in out:
+            last_number[base] = last_number.get(base, 1) + 1
+            candidate = f"{base}_{last_number[base]}"
+        out[candidate] = None
+    return list(out)
 
 
 def _extra_context_from_query(query: QueryDict) -> dict[str, str]:
@@ -164,19 +164,8 @@ def _extra_context_from_query(query: QueryDict) -> dict[str, str]:
             continue
         raw_items.append((skey, joined))
 
-    extra: dict[str, str] = {}
-    used: set[str] = set()
-    for key, value in raw_items:
-        base = _normalize_identifier(key)
-        candidate = base
-        n = 2
-        while candidate in used:
-            candidate = f"{base}_{n}"
-            n += 1
-        used.add(candidate)
-        extra[candidate] = value
-
-    return extra
+    names = _unique_identifiers(key for key, _value in raw_items)
+    return dict(zip(names, (value for _key, value in raw_items), strict=True))
 
 
 def _apply_extra_context(
@@ -222,56 +211,50 @@ def _apply_extra_context(
     )
 
 
-def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]], dict[str, str]]:
+def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]], list[str]]:
+    """The preview, the recipients and the variable name of each column."""
     raw = file_obj.read()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("utf-8", errors="replace")
 
-    sio = io.StringIO(text, newline="")
-    dict_reader = csv.DictReader(sio)
-
-    if not dict_reader.fieldnames:
+    # By position, not DictReader: columns may share a header.
+    reader = csv.reader(io.StringIO(text, newline=""))
+    headers = [header.strip() for header in next(reader, [])]
+    if not headers:
         raise ValueError("CSV is empty.")
-
-    headers = [normalize_str(h) for h in dict_reader.fieldnames]
     if not any(headers):
         raise ValueError("CSV header row is missing.")
 
     var_names = _unique_identifiers(headers)
-    header_to_var = {h: v for h, v in zip(headers, var_names, strict=False)}
-
     if "email" not in var_names:
         raise ValueError("CSV must contain an Email column.")
 
     recipients: list[dict[str, str]] = []
-    for row_number, row in enumerate(dict_reader, start=1):
+    skipped_count = 0
+    for row_number, row in enumerate(filter(None, reader), start=1):
         if row_number > settings.SEND_MAIL_CSV_MAX_ROWS:
             raise ValueError(f"The CSV has too many rows: the limit is {settings.SEND_MAIL_CSV_MAX_ROWS}.")
-        ctx: dict[str, str] = {}
-        for header, value in row.items():
-            # DictReader collects the cells beyond the last header under None.
-            if header is None:
-                continue
-            ctx[header_to_var[header.strip()]] = normalize_str(value)
+        # A short row lacks its last cells, and cells beyond the last header have no name.
+        cells = (cell.strip() for cell in row)
+        ctx = dict.fromkeys(var_names, "") | dict(zip(var_names, cells, strict=False))
+        if ctx["email"]:
+            recipients.append(ctx)
+        elif any(ctx.values()):
+            skipped_count += 1
 
-        if not ctx.get("email", "").strip():
-            continue
-        recipients.append(ctx)
-
-    preview = _preview_from_recipients(recipients=recipients, var_names=var_names)
-    return preview, recipients, header_to_var
+    preview = _preview_from_recipients(recipients=recipients, var_names=var_names, skipped_count=skipped_count)
+    return preview, recipients, var_names
 
 
 def _preview_from_csv_session_payload(payload: dict[str, Any]) -> tuple[RecipientPreview, list[dict[str, str]]]:
     """The preview of a CSV upload kept in the session by _recipients_for_mode."""
     recipients: list[dict[str, str]] = payload["recipients"]
-    if not recipients:
-        return RecipientPreview(variables=[], recipient_count=0, first_context={}), recipients
-    # The CSV's column order; header_to_var values are already unique identifiers.
-    var_names = list(payload["header_to_var"].values())
-    return _preview_from_recipients(recipients=recipients, var_names=var_names), recipients
+    preview = _preview_from_recipients(
+        recipients=recipients, var_names=payload["var_names"], skipped_count=payload["skipped_count"]
+    )
+    return preview, recipients
 
 
 def _group_select_choices() -> list[tuple[str, str]]:
@@ -593,8 +576,12 @@ def _recipients_for_mode(
         preview = _preview_from_recipients(recipients=recipients, var_names=_USER_VAR_NAMES)
     elif recipient_mode == SendMailForm.RECIPIENT_MODE_CSV:
         if csv_file is not None:
-            preview, recipients, header_to_var = _parse_csv_upload(csv_file)
-            request.session[_CSV_SESSION_KEY] = {"header_to_var": header_to_var, "recipients": recipients}
+            preview, recipients, var_names = _parse_csv_upload(csv_file)
+            request.session[_CSV_SESSION_KEY] = {
+                "var_names": var_names,
+                "recipients": recipients,
+                "skipped_count": preview.skipped_count,
+            }
         else:
             payload = request.session.get(_CSV_SESSION_KEY)
             if payload is None:

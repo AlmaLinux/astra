@@ -87,11 +87,11 @@ class SendMailTests(TestCase):
     def test_parse_csv_upload_supports_cr_separated_rows_with_multiline_quoted_fields(self) -> None:
         csv_file = io.BytesIO(b'Email,Display Name\ruser@example.com,"Alice\rUser"\r')
 
-        preview, recipients, header_to_var = _parse_csv_upload(csv_file)
+        preview, recipients, var_names = _parse_csv_upload(csv_file)
 
         self.assertEqual(preview.recipient_count, 1)
         self.assertEqual(recipients, [{"email": "user@example.com", "display_name": "Alice\rUser"}])
-        self.assertEqual(header_to_var, {"Email": "email", "Display Name": "display_name"})
+        self.assertEqual(var_names, ["email", "display_name"])
 
     def test_send_mail_get_renders_vue_shell_contract(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -430,19 +430,43 @@ class SendMailTests(TestCase):
                 self.assertEqual(response.json(), {"ok": False, "error": reason})
                 self.assertNotIn(_CSV_SESSION_KEY, self.client.session)
 
-    def test_csv_headers_become_distinct_variables_and_rows_without_an_email_are_left_out(self) -> None:
+    def test_csv_headers_become_distinct_variables_and_rows_without_an_email_are_counted_as_skipped(self) -> None:
         response = self._upload_csv(
             b"Email,Name,name,2nd line,###\n"
             b"alice@example.com,Alice,Al,x,y,cell without a header\n"
             b" ,Nobody,,,\n"
+            # What a spreadsheet exports for an empty row; nobody was left out here.
+            b",,,,\n"
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["recipient_preview"]["recipient_count"], 1)
         self.assertEqual(
             self.client.session[_CSV_SESSION_KEY]["recipients"],
             [{"email": "alice@example.com", "name": "Alice", "name_2": "Al", "field_2nd_line": "x", "field": "y"}],
         )
+        # The saved upload is used again without the file, and says the same.
+        for answer in (response, self._post_as_reviewer("api-send-mail-recipients", {"recipient_mode": "csv"})):
+            preview = answer.json()["recipient_preview"]
+            self.assertEqual((preview["recipient_count"], preview["skipped_count"]), (1, 1))
+
+    def test_csv_columns_with_the_same_header_are_all_kept(self) -> None:
+        for headers, values, expected in (
+            ("Email,Email", "a@example.com,b@example.com", {"email": "a@example.com", "email_2": "b@example.com"}),
+            ("Email,Name,Name", "a@example.com,Al,Bo", {"email": "a@example.com", "name": "Al", "name_2": "Bo"}),
+            (
+                "Email,name_2,name,name",
+                "a@example.com,x,y,z",
+                {"email": "a@example.com", "name_2": "x", "name": "y", "name_3": "z"},
+            ),
+        ):
+            with self.subTest(headers=headers):
+                response = self._upload_csv(f"{headers}\n{values}\n".encode())
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.client.session[_CSV_SESSION_KEY]["recipients"], [expected])
+                self.assertLessEqual(
+                    expected.items(), dict(response.json()["recipient_preview"]["first_context"]).items()
+                )
 
     def test_a_csv_that_is_not_utf8_still_loads_its_recipients(self) -> None:
         response = self._upload_csv("Email,Name\njose@example.com,Jos\u00e9\n".encode("latin-1"))
@@ -743,7 +767,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session[_CSV_SESSION_KEY] = {"header_to_var": {"Email": "email"}, "recipients": []}
+        session[_CSV_SESSION_KEY] = {"var_names": ["email"], "recipients": [], "skipped_count": 0}
         session.save()
 
         with (
@@ -1085,7 +1109,8 @@ class SendMailTests(TestCase):
 
         session = self.client.session
         session[_CSV_SESSION_KEY] = {
-            "header_to_var": {"Email": "email"},
+            "var_names": ["email"],
+            "skipped_count": 0,
             "recipients": [{"email": "alice@example.com"}],
         }
         session.save()
@@ -1117,7 +1142,8 @@ class SendMailTests(TestCase):
 
         session = self.client.session
         session[_CSV_SESSION_KEY] = {
-            "header_to_var": {"Email": "email"},
+            "var_names": ["email"],
+            "skipped_count": 0,
             "recipients": [
                 {
                     "email": "alice@example.com",
@@ -1165,10 +1191,8 @@ class SendMailTests(TestCase):
 
         session = self.client.session
         session[_CSV_SESSION_KEY] = {
-            "header_to_var": {
-                "Email": "email",
-                "Election ID": "election_id",
-            },
+            "var_names": ["email", "election_id"],
+            "skipped_count": 0,
             "recipients": [
                 {
                     "email": "alice@example.com",
