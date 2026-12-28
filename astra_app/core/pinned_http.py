@@ -148,8 +148,6 @@ def pinned_request(
     except Exception as exc:
         deadline.cancel()
         pool.close()
-        if isinstance(exc, requests.exceptions.RequestException) and not deadline.expired:
-            raise
         raise deadline.timeout_error(exc) from exc
     return BoundHTTPResponse(response=response, pool=pool, deadline=deadline)
 
@@ -221,8 +219,6 @@ def _request_target(split: SplitResult) -> str:
 
 
 def coerce_transport_exception(exc: Exception) -> requests.exceptions.RequestException:
-    if isinstance(exc, requests.exceptions.RequestException):
-        return exc
     # urllib3 makes a refused or unreachable connection a subclass of its connect timeout.
     if isinstance(exc, urllib3.exceptions.NewConnectionError):
         return requests.exceptions.ConnectionError(str(exc))
