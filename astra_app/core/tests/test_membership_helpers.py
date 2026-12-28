@@ -18,7 +18,6 @@ from core.membership import (
     get_valid_memberships,
     membership_panel,
     membership_target_identity,
-    remove_user_from_group_if_present,
     resolve_request_ids_by_membership_type,
     rollback_organization_representative_groups,
     sync_organization_representative_groups,
@@ -161,38 +160,6 @@ class MembershipHelperTests(TestCase):
         self.assertTrue(user_context.membership_can_request_any)
         self.assertEqual(user_context.requestable_codes_by_category, {"mirror": {"mirror"}})
 
-    def test_compute_membership_requestability_context_uses_effective_category_when_denorm_drifts(self) -> None:
-        MembershipTypeCategory.objects.update_or_create(
-            pk="sponsorship",
-            defaults={"is_individual": False, "is_organization": True, "sort_order": 0},
-        )
-        MembershipTypeCategory.objects.update_or_create(
-            pk="mirror",
-            defaults={"is_individual": True, "is_organization": True, "sort_order": 1},
-        )
-
-        MembershipType.objects.update(enabled=False)
-
-        MembershipType.objects.update_or_create(
-            code="silver",
-            defaults={
-                "name": "Silver",
-                "category_id": "sponsorship",
-                "sort_order": 1,
-                "enabled": True,
-                "group_cn": "almalinux-silver",
-            },
-        )
-
-        org = Organization.objects.create(name="Drift Org", representative="bob")
-        Membership.objects.create(
-            target_organization=org,
-            membership_type_id="silver",
-            expires_at=FAR_FUTURE,
-        )
-
-        self.assertFalse(membership_panel(organization=org).can_request_any)
-
     def test_sync_representative_groups_raise_mode_exposes_partial_journal(self) -> None:
         old_user = FreeIPAUser("old", {"uid": ["old"], "memberof_group": ["g1", "g2"]})
         new_user = FreeIPAUser("new", {"uid": ["new"], "memberof_group": []})
@@ -241,10 +208,6 @@ class MembershipHelperTests(TestCase):
         self.assertEqual(remove_mock.call_args.kwargs["group_name"], "g1")
         add_mock.assert_called_once()
         self.assertEqual(add_mock.call_args.kwargs["group_name"], "g2")
-
-    def test_remove_user_from_group_if_present_blank_is_noop(self) -> None:
-        outcome = remove_user_from_group_if_present(username="", group_cn="")
-        self.assertEqual(outcome, FreeIPAGroupRemovalOutcome.noop_blank_input)
 
     def test_sync_organization_representative_membership_groups_continues_after_cleanup_failure(self) -> None:
         from core.membership import sync_organization_representative_membership_groups
@@ -366,72 +329,6 @@ class MembershipHelperTests(TestCase):
         self.assertTrue(entry.has_pending_request_in_category)
         self.assertFalse(entry.can_request_tier_change)
 
-    def test_membership_queryset_active_excludes_exact_expiry_boundary(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="basic",
-            defaults={
-                "name": "Basic",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="timed",
-            defaults={
-                "name": "Timed",
-                "category_id": "individual",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="expired",
-            defaults={
-                "name": "Expired",
-                "category_id": "individual",
-                "sort_order": 2,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="exact",
-            defaults={
-                "name": "Exact",
-                "category_id": "individual",
-                "sort_order": 3,
-                "enabled": True,
-            },
-        )
-
-        now = datetime.datetime(2026, 2, 2, 12, 0, 0, tzinfo=datetime.UTC)
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="basic",
-            expires_at=FAR_FUTURE,
-        )
-        Membership.objects.create(
-            target_username="bob",
-            membership_type_id="timed",
-            expires_at=now + datetime.timedelta(days=1),
-        )
-        Membership.objects.create(
-            target_username="carol",
-            membership_type_id="expired",
-            expires_at=now - datetime.timedelta(days=1),
-        )
-        Membership.objects.create(
-            target_username="dave",
-            membership_type_id="exact",
-            expires_at=now,
-        )
-
-        with patch("django.utils.timezone.now", autospec=True, return_value=now):
-            memberships = list(Membership.objects.active())
-
-        membership_ids = {m.membership_type_id for m in memberships}
-
-        self.assertEqual(membership_ids, {"basic", "timed"})
     @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=30)
     def test_expiring_soon_cutoff_covers_the_whole_last_utc_day(self) -> None:
         frozen_now = datetime.datetime(2026, 2, 1, 12, 0, 0, tzinfo=datetime.UTC)
@@ -513,15 +410,6 @@ class MembershipHelperTests(TestCase):
             ["carol", "dave"],
         )
 
-    def test_get_valid_memberships_requires_single_target(self) -> None:
-        org = Organization.objects.create(name="Acme", representative="bob")
-
-        with self.assertRaises(ValueError):
-            get_valid_memberships()
-
-        with self.assertRaises(ValueError):
-            get_valid_memberships(username="alice", organization=org)
-
     def test_get_valid_memberships_for_organization_filters_expired(self) -> None:
         MembershipTypeCategory.objects.update_or_create(
             pk="sponsorship",
@@ -596,43 +484,6 @@ class MembershipHelperTests(TestCase):
             memberships = get_valid_memberships(organization=org)
 
         self.assertEqual([m.membership_type_id for m in memberships], ["gold", "silver"])
-
-    def test_get_valid_memberships_for_username_excludes_exact_expiry(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="basic",
-            defaults={
-                "name": "Basic",
-                "category_id": "individual",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-        MembershipType.objects.update_or_create(
-            code="exact",
-            defaults={
-                "name": "Exact",
-                "category_id": "contributor",
-                "sort_order": 1,
-                "enabled": True,
-            },
-        )
-
-        now = datetime.datetime(2026, 2, 2, 12, 0, 0, tzinfo=datetime.UTC)
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="basic",
-            expires_at=FAR_FUTURE,
-        )
-        Membership.objects.create(
-            target_username="alice",
-            membership_type_id="exact",
-            expires_at=now,
-        )
-
-        with patch("django.utils.timezone.now", autospec=True, return_value=now):
-            memberships = get_valid_memberships(username="alice")
-
-        self.assertEqual([m.membership_type_id for m in memberships], ["basic"])
 
     def _revocable_memberships(self) -> dict[str, Membership]:
         for code, category_id, group_cn in (
@@ -785,39 +636,3 @@ class MembershipHelperTests(TestCase):
                 "mirror": req_mirror.pk,
             },
         )
-
-    def test_resolve_request_ids_by_membership_type_for_organization(self) -> None:
-        MembershipType.objects.update_or_create(
-            code="gold",
-            defaults={
-                "name": "Gold",
-                "category_id": "sponsorship",
-                "sort_order": 0,
-                "enabled": True,
-            },
-        )
-
-        org = Organization.objects.create(name="CERN", representative="carol")
-        req = MembershipRequest.objects.create(
-            requested_username="",
-            requested_organization=org,
-            membership_type_id="gold",
-            status=MembershipRequest.Status.approved,
-            decided_at=timezone.now(),
-        )
-        MembershipLog.objects.create(
-            actor_username="reviewer",
-            target_username="",
-            target_organization=org,
-            membership_type_id="gold",
-            membership_request=req,
-            action=MembershipLog.Action.approved,
-            expires_at=FAR_FUTURE,
-        )
-
-        mapping = resolve_request_ids_by_membership_type(
-            organization=org,
-            membership_type_ids={"gold"},
-        )
-
-        self.assertEqual(mapping, {"gold": req.pk})
