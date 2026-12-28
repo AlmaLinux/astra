@@ -240,12 +240,11 @@ class OrganizationMembershipCSVImportResource(
             if not raw_name:
                 return None, "Organization not found"
 
-        if raw_name:
-            matches = self._organizations_by_name.get(raw_name.strip().casefold(), [])
-            if len(matches) == 1:
-                return matches[0], "Matched by organization name"
-            if len(matches) > 1:
-                return None, f"Ambiguous organization name ({len(matches)} matches)"
+        matches = self._organizations_by_name.get(raw_name.strip().casefold(), [])
+        if len(matches) == 1:
+            return matches[0], "Matched by organization name"
+        if len(matches) > 1:
+            return None, f"Ambiguous organization name ({len(matches)} matches)"
 
         return None, "Organization not found"
 

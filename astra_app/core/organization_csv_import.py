@@ -66,8 +66,6 @@ _URL_FIELD = forms.URLField(required=True)
 
 def _is_phone_value_valid(value: str) -> bool:
     raw = normalize_str(value)
-    if not raw:
-        return False
     if len(raw) > 64:
         return False
     allowed = set("0123456789+()-. xX")
