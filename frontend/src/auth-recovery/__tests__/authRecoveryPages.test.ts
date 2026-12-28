@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import AccountLinkRequestPage from "../AccountLinkRequestPage.vue";
 import BrowserApprovalPage from "../BrowserApprovalPage.vue";
+import OtpSyncPage from "../OtpSyncPage.vue";
 import PasswordExpiredPage from "../PasswordExpiredPage.vue";
 import PasswordResetConfirmPage from "../PasswordResetConfirmPage.vue";
 import type {
@@ -206,6 +207,57 @@ describe("auth recovery pages", () => {
       confirm_new_password: "new-secret",
     });
     expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  const syncForm = () => apiForm(
+    field("username", "text"),
+    field("password", "password"),
+    field("first_code", "text"),
+    field("second_code", "text"),
+    { ...field("token", "text"), required: false },
+  );
+  const syncBootstrap = { ...formBootstrap, apiUrl: "/api/v1/auth/otp/sync" };
+
+  async function fillSyncForm(wrapper: ReturnType<typeof mount>): Promise<void> {
+    await wrapper.get("#id_username").setValue("alice");
+    await wrapper.get("#id_password").setValue("secret");
+    await wrapper.get("#id_first_code").setValue("111111");
+    await wrapper.get("#id_second_code").setValue("222222");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+  }
+
+  it("syncs a token with two codes, without a token ID, and goes to login", async () => {
+    const fetchMock = stubApi({ body: { form: syncForm() } }, { body: { ok: true } });
+    const assign = stubLocation();
+    const wrapper = mount(OtpSyncPage, { props: { bootstrap: syncBootstrap } });
+    await flushPromises();
+
+    await wrapper.get("form").trigger("submit");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await fillSyncForm(wrapper);
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/otp/sync");
+    expect(postedBody(fetchMock, 1)).toEqual({
+      username: "alice", password: "secret", first_code: "111111", second_code: "222222", token: "",
+    });
+    expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  it("stays on the OTP sync page when the codes are refused", async () => {
+    stubApi(
+      { body: { form: syncForm() } },
+      { body: { ok: false, errors: { __all__: ["The username, password or token codes are not correct."] } }, status: 400 },
+    );
+    const assign = stubLocation();
+    const wrapper = mount(OtpSyncPage, { props: { bootstrap: syncBootstrap } });
+    await flushPromises();
+
+    await fillSyncForm(wrapper);
+
+    expect(wrapper.text()).toContain("token codes are not correct");
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("loads the confirm form for the link's token and reissues the token after a failed attempt", async () => {

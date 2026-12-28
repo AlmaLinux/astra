@@ -659,3 +659,177 @@ describe("GroupDetailPage", () => {
   });
 
 });
+
+/**
+ * A group with a leading group, the leads "admin" (the viewer) and "alice", the member group
+ * "child" and the members "alice" and "bob".
+ */
+function stubGroupApi(
+  group: Record<string, unknown> = {},
+  answer: { body: object; status: number } = { body: { ok: true }, status: 200 },
+): ReturnType<typeof vi.fn> {
+  const pagination = { count: 2, page: 1, num_pages: 1, page_size: 30 };
+  const user = (username: string) => ({ username, full_name: "", avatar_url: "" });
+  const fetchMock = vi.fn(async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST") {
+      return new Response(JSON.stringify(answer.body), { status: answer.status });
+    }
+    if (url.includes("/info")) {
+      return new Response(JSON.stringify({ group: {
+        cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [],
+        member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [], ...group,
+      } }));
+    }
+    if (url.includes("/leaders")) {
+      return new Response(JSON.stringify({ leaders: {
+        items: [{ kind: "group", cn: "ops" }, { kind: "user", ...user("admin") }, { kind: "user", ...user("alice") }],
+        pagination,
+      } }));
+    }
+    return new Response(JSON.stringify({
+      members: {
+        q: new URL(url, "https://example.test").searchParams.get("q") ?? "",
+        items: [{ ...user("alice"), is_leader: true }, { ...user("bob"), is_leader: false }],
+        pagination: { ...pagination, page: Number(new URL(url, "https://example.test").searchParams.get("page") ?? 1) },
+      },
+      member_groups: { items: [{ cn: "child" }] },
+    }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("GroupDetailPage viewers and actions", () => {
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/group/infra/");
+    document.body.innerHTML = "<span data-group-detail-member-count></span><div data-group-detail-header-actions></div>";
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  async function mountPage() {
+    const wrapper = mount(GroupDetailPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    await flushPromises();
+    return wrapper;
+  }
+
+  const posts = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(init.body as string));
+
+  function card(wrapper: Awaited<ReturnType<typeof mountPage>>, username: string) {
+    return wrapper.findAll(".widget-user").filter((widget) => widget.text().includes(username));
+  }
+
+  it("offers no management to a viewer who is no Team Lead", async () => {
+    stubGroupApi({ is_sponsor: false });
+    const wrapper = await mountPage();
+
+    expect(wrapper.text()).toContain("child");
+    expect(wrapper.findAll("button[aria-label]").map((button) => button.attributes("aria-label")))
+      .not.toContainEqual(expect.stringMatching(/Team Lead|member/));
+    expect(wrapper.find("form[data-member-user-form]").exists()).toBe(false);
+    expect(wrapper.find("form[data-member-group-form]").exists()).toBe(false);
+    expect(wrapper.find('a[href="/group/infra/edit/"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Stop being a Team Lead");
+  });
+
+  it("does not offer a Team Lead their own demotion", async () => {
+    stubGroupApi();
+    const wrapper = await mountPage();
+
+    const [adminCard] = card(wrapper, "admin");
+    const [aliceCard] = card(wrapper, "alice");
+    expect(adminCard.find('button[aria-label="Remove Team Lead"]').exists()).toBe(false);
+    expect(aliceCard.find('button[aria-label="Remove Team Lead"]').exists()).toBe(true);
+  });
+
+  const button = (label: string) => `button[aria-label="${label}"]`;
+
+  it.each([
+    ["leaving", () => headerButton(), "Leave group?", "Are you sure you want to leave this group?", { action: "leave" }],
+    ["stopping as Team Lead", 'button[title="Remove your Team Lead role in this group"]', "Stop being a Team Lead?",
+      "Are you sure you want to stop being a Team Lead for this group?", { action: "stop_sponsoring" }],
+    ["removing a member", button("Remove member"), "Remove member?", "Remove alice from this group?",
+      { action: "remove_member", username: "alice" }],
+    ["promoting a member", button("Promote to Team Lead"), "Promote member to Team Lead?",
+      "Promote bob to Team Lead for this group?", { action: "promote_member", username: "bob" }],
+    ["demoting a Team Lead", '.widget-user button[aria-label="Remove Team Lead"]', "Demote Team Lead?",
+      "Remove Team Lead access for alice?", { action: "demote_sponsor", username: "alice" }],
+  ])("asks before %s, naming whom it affects", async (_name, target, title, question, body) => {
+    const fetchMock = stubGroupApi();
+    const wrapper = await mountPage();
+    const click = async () => {
+      if (typeof target === "string") {
+        await wrapper.get(target).trigger("click");
+      } else {
+        target().click();
+        await flushPromises();
+      }
+    };
+
+    await click();
+    expect(wrapper.get(".modal-title").text()).toBe(title);
+    expect(wrapper.get(".modal-body").text()).toBe(question);
+
+    await wrapper.findAll(".modal-footer button").find((item) => item.text() === "Cancel")!.trigger("click");
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(posts(fetchMock)).toEqual([]);
+
+    await click();
+    await wrapper.findAll(".modal-footer button").find((item) => item.text() === "Confirm")!.trigger("click");
+    await flushPromises();
+    expect(posts(fetchMock)).toEqual([body]);
+    expect(wrapper.find(".modal").exists()).toBe(false);
+  });
+
+  function headerButton(): HTMLButtonElement {
+    return document.querySelector<HTMLButtonElement>("[data-group-detail-header-actions] button")!;
+  }
+
+  it("shows why an action was refused and lets the viewer try again", async () => {
+    const fetchMock = stubGroupApi({}, { body: { ok: false, error: "bob is already a Team Lead of this group." }, status: 400 });
+    const wrapper = await mountPage();
+    const loads = fetchMock.mock.calls.length;
+
+    await wrapper.get('button[aria-label="Promote to Team Lead"]').trigger("click");
+    await wrapper.findAll(".modal-footer button").find((item) => item.text() === "Confirm")!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("bob is already a Team Lead of this group.");
+    expect(wrapper.get('button[aria-label="Promote to Team Lead"]').attributes("disabled")).toBeUndefined();
+    // Nothing changed, so nothing is reloaded.
+    expect(fetchMock).toHaveBeenCalledTimes(loads + 1);
+  });
+
+  it("marks unsigned agreements and the people who have not signed", async () => {
+    stubGroupApi({
+      required_agreements: [{ cn: "FPCA", signed: true }, { cn: "NDA 2", signed: false }],
+      unsigned_usernames: ["alice"],
+    });
+    const wrapper = await mountPage();
+
+    expect(wrapper.text()).toContain("FPCA (Signed)");
+    expect(wrapper.get('a[href="/settings/?tab=agreements&agreement=NDA%202"]').text()).toBe("NDA 2 (Unsigned)");
+    expect(wrapper.text()).not.toContain("FPCA (Unsigned)");
+    expect(card(wrapper, "alice").map((widget) => widget.text().includes("Unsigned"))).toEqual([true, true]);
+    expect(card(wrapper, "bob")[0].text()).not.toContain("Unsigned");
+  });
+
+  it("searches members from the first page", async () => {
+    window.history.replaceState({}, "", "/group/infra/?page=2");
+    const fetchMock = stubGroupApi();
+    const wrapper = await mountPage();
+
+    await wrapper.get('input[name="q"]').setValue("bo");
+    await wrapper.get('input[name="q"]').element.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/v1/groups/infra/members?q=bo");
+    expect(window.location.search).toBe("?q=bo");
+  });
+});
