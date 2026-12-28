@@ -252,18 +252,76 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Failed to load statistics");
+    expect(wrapper.find("[data-chart-loading]").exists()).toBe(false);
   });
 
-  it("formats approval time hours correctly", async () => {
+  it("shows approval times as hours, days or weeks depending on their length", async () => {
+    const summaryPayload = {
+      ...SUMMARY_PAYLOAD,
+      summary: {
+        ...SUMMARY_PAYLOAD.summary,
+        approval_time: { ...SUMMARY_PAYLOAD.summary.approval_time, mean_hours: 5, median_hours: 48, p90_hours: 200 },
+      },
+    };
+    vi.stubGlobal("fetch", makeSuccessfulFetch({ summaryPayload }));
+
+    const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
+    await flushPromises();
+
+    expect(wrapper.get('[data-stat-key="approval_time_mean_hours"]').text()).toBe("5h 0m");
+    expect(wrapper.get('[data-stat-key="approval_time_median_hours"]').text()).toBe("2.0 days");
+    expect(wrapper.get('[data-stat-key="approval_time_p90_hours"]').text()).toBe("1.2 weeks");
+  });
+
+  it("totals each renewal outcome over all cohorts", async () => {
+    const [cohort] = RETENTION_PAYLOAD.charts.retention_cohorts_12m;
+    const retentionPayload = {
+      ...RETENTION_PAYLOAD,
+      charts: {
+        retention_cohorts_12m: [
+          cohort,
+          { ...cohort, cohort_month: "2025-02", period_start_ms: 1738368000000, retained: 10, lapsed_then_renewed: 4, lapsed_not_renewed: 3 },
+        ],
+      },
+    };
+    vi.stubGlobal("fetch", makeSuccessfulFetch({ retentionPayload }));
+
+    const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
+    await flushPromises();
+
+    expect(wrapper.get('[data-stat-key="retention_retained_count"]').text()).toBe("15");
+    expect(wrapper.get('[data-stat-key="retention_lapsed_then_renewed_count"]').text()).toBe("6");
+    expect(wrapper.get('[data-stat-key="retention_lapsed_not_renewed_count"]').text()).toBe("4");
+  });
+
+  it("labels the figures as all time once that range is selected", async () => {
+    const fetchMock = makeSuccessfulFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("Last 365 days");
+
+    await wrapper.findAll("button").find((button) => button.text() === "All time")!.trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain(`${BOOTSTRAP.apiSummaryUrl}?days=all`);
+    expect(wrapper.text()).not.toContain("Last ");
+    expect(wrapper.findAll(".card-tools .badge").map((badge) => badge.text())).toEqual(["All time", "All time", "All time"]);
+  });
+
+  it("still draws the other charts when one of them fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    chartCtor.mockImplementationOnce(function () {
+      throw new Error("bad chart");
+    });
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
     const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
-
-    await flushPromises();
     await flushPromises();
 
-    // Legacy formatter renders 48h as 2.0 days
-    expect(wrapper.text()).toContain("2.0 days");
+    expect(chartCtor.mock.calls.length).toBeGreaterThanOrEqual(8);
+    expect(wrapper.find("[data-chart-loading]").exists()).toBe(false);
+    expect(warn).toHaveBeenCalledWith("[membership-stats] chart render failed:", "membershipTypes", expect.any(Error));
   });
 
   it("renders N/A approval durations when sample_size is zero", async () => {
@@ -505,7 +563,10 @@ describe("MembershipStatsPage", () => {
     const expirationsConfig = chartCtor.mock.calls.findLast(
       (call) => call[1]?.data?.datasets?.[0]?.label === "Upcoming Expirations",
     )?.[1];
-    expect(expirationsConfig?.options?.plugins?.tooltip?.callbacks?.title([{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }])).toBe("Jan 15, 2026");
+    const title = expirationsConfig?.options?.plugins?.tooltip?.callbacks?.title;
+    expect(title([{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }])).toBe("Jan 15, 2026");
+    // A stacked point's own timestamp wins over the position Chart.js parsed for it.
+    expect(title([{ raw: { x: Date.UTC(2026, 1, 3, 12), y: 5 }, parsed: { x: 0 } }])).toBe("Feb 3, 2026");
   });
 
   it("keeps Decision Outcomes, Upcoming Expirations, and Member Renewal by Join Month on the supported timestamp-aware bar scale path", async () => {
