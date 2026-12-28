@@ -13,12 +13,55 @@ from django.urls import reverse
 from core import views_users, views_utils
 from core.agreements import AgreementForUser
 from core.freeipa.agreement import FreeIPAFASAgreement
+from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.exceptions import FreeIPAOperationFailed
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import make_freeipa_user, patch_freeipa_users, request_with_session
+from core.tests.fake_freeipa_client import fake_freeipa_client
+from core.tests.utils_test_data import (
+    login_as_freeipa,
+    make_freeipa_user,
+    patch_freeipa_users,
+    request_with_session,
+)
 from core.views_settings.agreements import settings_agreement_sign_api
 from core.views_settings.shell import settings_detail_api
+
+
+class AgreementSigningFreeIPATests(TestCase):
+    """The signing API against a fake FreeIPA client, so the real wrappers and their caches run."""
+
+    @override
+    def setUp(self) -> None:
+        context = fake_freeipa_client()
+        self.freeipa = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        self.freeipa.add_user("alice")
+        self.freeipa.add_agreement("coc")
+        login_as_freeipa(self.client, "alice")
+
+    def _sign(self) -> HttpResponse:
+        return self.client.post(reverse("api-settings-agreement-sign"), {"cn": "coc"})
+
+    def test_a_signature_the_cached_listing_has_not_seen_is_not_added_again(self) -> None:
+        FreeIPAFASAgreement.all()
+        self.freeipa.agreements["coc"]["memberuser_user"] = ["alice"]
+
+        response = self._sign()
+
+        self.assertEqual(response.json(), {"ok": True, "already_signed": True})
+        self.assertEqual(self.freeipa.writes, [])
+
+    def test_nothing_is_signed_while_freeipa_is_known_to_be_down(self) -> None:
+        # The listing is cached, as it is when FreeIPA goes down under a page in use.
+        FreeIPAFASAgreement.all()
+        freeipa_breaker.open()
+        self.addCleanup(freeipa_breaker.reset)
+
+        response = self._sign()
+
+        self.assertEqual(response.status_code, 503, response.content)
+        self.assertEqual(self.freeipa.writes, [])
 
 
 class AgreementsSelfServiceTests(TestCase):

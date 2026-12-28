@@ -141,10 +141,14 @@ class AgreementWrapperTests(_FakeClientTestCase):
         self.assertEqual(FreeIPAFASAgreement.all(), [])
 
         self.freeipa.failures = {}
-        self.freeipa.add_agreement("coc")
-        self.freeipa.agreements["junk"] = {"description": ["no name"]}
+        rows = ["junk", {"description": ["no name"]}, {"cn": ["coc"], "ipaenabledflag": ["?"]}]
+        self.freeipa._request = lambda *_args, **_kwargs: {"result": rows}
 
-        self.assertEqual([agreement.cn for agreement in FreeIPAFASAgreement.all()], ["coc"])
+        (agreement,) = FreeIPAFASAgreement.all()
+
+        self.assertEqual(agreement.cn, "coc")
+        # An unreadable flag must not stop the agreement from gating memberships.
+        self.assertTrue(agreement.enabled)
 
     def test_a_failed_lookup_is_not_remembered_as_missing(self) -> None:
         self.freeipa.add_agreement("coc")

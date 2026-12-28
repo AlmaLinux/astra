@@ -372,6 +372,23 @@ class AdminRefusedWriteTests(_AdminTestCase):
 
                 self.assertEqual(self.freeipa.agreements["coc"]["ipaenabledflag"], [flag])
 
+    def test_an_agreement_with_links_is_unlinked_then_deleted(self) -> None:
+        self.freeipa.add_agreement("coc", users=["bob"], groups=["sig"])
+
+        self.client.post(reverse("admin:core_ipafasagreement_delete", args=["coc"]), {"post": "yes"})
+
+        self.assertNotIn("coc", self.freeipa.agreements)
+
+    def test_an_agreement_freeipa_still_refuses_to_delete_after_unlinking_is_reported(self) -> None:
+        self.freeipa.add_agreement("coc", groups=["sig"])
+        refusal = exceptions.Denied(message="Not allowed to delete User Agreement with linked groups", code=2100)
+        self.freeipa.failures = {("fasagreement_del", "coc"): refusal}
+
+        response = self.client.post(reverse("admin:core_ipafasagreement_delete", args=["coc"]), {"post": "yes"})
+
+        self.assertIn("coc", self.freeipa.agreements)
+        self.assertIn("linked groups", self._messages(response))
+
     def test_an_agreement_whose_groups_cannot_be_unlinked_is_not_deleted(self) -> None:
         self.freeipa.add_agreement("coc", groups=["sig"])
         self.freeipa.failures = {("fasagreement_remove_group", "sig"): "Insufficient access"}
