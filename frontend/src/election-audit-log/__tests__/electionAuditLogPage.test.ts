@@ -62,6 +62,186 @@ describe("ElectionAuditLogPage", () => {
     vi.restoreAllMocks();
   });
 
+  const emptySummary = {
+    ballots_cast: 0, votes_cast: 0, quota: null, empty_seats: 0, tally_elected_users: [],
+    sankey_flows: [], sankey_elected_nodes: [], sankey_eliminated_nodes: [], candidates: [],
+  };
+
+  async function mountTimeline(items: unknown[], { summary = emptySummary, numPages = 1 } = {}) {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).includes("audit-summary")) {
+        return new Response(JSON.stringify({ summary }));
+      }
+      const page = Number(new URLSearchParams(String(url).split("?")[1]).get("page") || 1);
+      return new Response(JSON.stringify({
+        audit_log: { items, pagination: { count: items.length, page, num_pages: numPages, page_size: 60 } },
+      }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(ElectionAuditLogPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    await flushPromises();
+    return { wrapper, fetchMock };
+  }
+
+  function event(event_type: string, payload: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+    return { timestamp: "2026-04-10T10:00:00+00:00", event_type, payload, ...extra };
+  }
+
+  it("shows why the audit log could not be loaded, and no timeline", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Election not found." }), { status: 404 })));
+
+    const wrapper = mount(ElectionAuditLogPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Unable to load the election audit log right now.");
+    expect(wrapper.text()).not.toContain("Timeline");
+  });
+
+  it("still shows the timeline when the summary cannot be loaded", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => (String(url).includes("audit-summary")
+      ? new Response("", { status: 500 })
+      : new Response(JSON.stringify({ audit_log: { items: [event("tally_completed")], pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 } } })))));
+
+    const wrapper = mount(ElectionAuditLogPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Tally completed");
+    expect(wrapper.find(".alert-danger").exists()).toBe(false);
+    expect(wrapper.find("pre").exists()).toBe(false);
+  });
+
+  it("pages through the timeline without fetching the summary again", async () => {
+    const { wrapper, fetchMock } = await mountTimeline([event("tally_completed")], { numPages: 2 });
+    const urls = () => fetchMock.mock.calls.map(([url]) => String(url)).slice(2);
+    // The links above and below the timeline both work.
+    const older = () => wrapper.findAll('a[title="Load older timeline events"]');
+    const newer = () => wrapper.findAll('a[title="Show newer timeline events"]');
+
+    await older()[0]!.trigger("click");
+    await flushPromises();
+    expect(window.location.search).toBe("?page=2");
+    await newer()[0]!.trigger("click");
+    await flushPromises();
+    await older()[1]!.trigger("click");
+    await flushPromises();
+    await newer()[1]!.trigger("click");
+    await flushPromises();
+
+    const page2 = `${bootstrap.apiUrl}?page=2`;
+    expect(urls()).toEqual([page2, bootstrap.apiUrl, page2, bootstrap.apiUrl]);
+    wrapper.unmount();
+  });
+
+  it("jumps back to the top of the timeline", async () => {
+    const { wrapper } = await mountTimeline([]);
+    const scrollIntoView = vi.fn();
+    (wrapper.get("#timeline-top").element as HTMLElement).scrollIntoView = scrollIntoView;
+
+    await wrapper.get('a[href="#timeline-top"]').trigger("click");
+
+    expect(window.location.hash).toBe("#timeline-top");
+    expect(scrollIntoView).toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("copies the whole hash, and nothing for a close recorded without one", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const hash = (letter: string) => letter.repeat(64);
+    const { wrapper } = await mountTimeline([
+      event("election_started", { genesis_chain_hash: hash("a"), config_manifest_sha256: hash("b") }),
+      event("chain_head_checkpoint", { chain_head: hash("c") }),
+      event("election_closed", { chain_head: hash("d") }),
+      event("election_closed"),
+    ]);
+
+    for (const button of wrapper.findAll("button.js-copy-hash")) {
+      await button.trigger("click");
+    }
+
+    expect(writeText.mock.calls).toEqual([[hash("a")], [hash("b")], [hash("c")], [hash("d")]]);
+    expect(wrapper.find(".alert-warning").exists()).toBe(false);
+  });
+
+  it("shows the turnout a quorum entry recorded", async () => {
+    const { wrapper } = await mountTimeline([event("quorum_reached", {
+      quorum_percent: 20,
+      required_participating_voter_count: 3,
+      required_participating_vote_weight_total: 4,
+      participating_voter_count: 5,
+      participating_vote_weight_total: 6,
+      eligible_voter_count: 12,
+    })]);
+
+    expect(wrapper.get(".timeline-body dl").findAll("dt, dd").map((cell) => cell.text())).toEqual([
+      "Quorum percent", "20%",
+      "Voters required", "3",
+      "Vote weight required", "4",
+      "Voters participated", "5",
+      "Vote weight participated", "6",
+      "Eligible voters", "12",
+    ]);
+  });
+
+  it.each([
+    [{ credentials_affected: true, emails_scrubbed: false }, ["Credentials anonymized: true", "Emails scrubbed: false"]],
+    [{}, []],
+  ])("says what a close did to voter data: %j", async (payload, lines) => {
+    const { wrapper } = await mountTimeline([event("election_closed", payload)]);
+
+    expect(wrapper.findAll(".timeline-body p").map((line) => line.text()).filter((text) => !text.startsWith("Final chain head"))).toEqual(lines);
+  });
+
+  it.each([
+    [{ credentials_affected: 7, emails_scrubbed: 9, scrub_anomaly: true }, ["7", "9", "true"]],
+    [{ credentials_affected: 0, scrub_anomaly: false }, ["0", "0"]],
+  ])("counts what an anonymization changed: %j", async (payload, values) => {
+    const { wrapper } = await mountTimeline([event("election_anonymized", payload)]);
+
+    expect(wrapper.findAll(".timeline-body dd").map((cell) => cell.text())).toEqual(values);
+  });
+
+  it("tells continuing candidates from eliminated ones, and names a deleted one by number", async () => {
+    const row = { retained_total: "1", retention_factor: "1", is_elected: false, is_eliminated: false };
+    const { wrapper } = await mountTimeline([event("tally_round", { round: 1 }, {
+      round_rows: [
+        { ...row, candidate_id: 41, candidate_username: "" },
+        { ...row, candidate_id: 42, candidate_username: "bob", is_eliminated: true },
+      ],
+    })]);
+
+    expect(wrapper.findAll("tbody tr").map((tr) => [tr.findAll("td")[0]!.text(), tr.findAll("td")[3]!.text()])).toEqual([
+      ["41", "continuing"],
+      ["bob", "eliminated"],
+    ]);
+  });
+
+  it("gives the Rekor entry number without a link when the log's address is unknown", async () => {
+    const { wrapper } = await mountTimeline([
+      event("chain_head_checkpoint", { chain_head: "a".repeat(64) }, { rekor: { is_recorded: true, log_id: "uuid-1", endpoint: "", log_index: 77, integrated_time: null } }),
+    ]);
+
+    expect(wrapper.get("[data-rekor-status]").text()).toBe("Recorded in Rekor, entry 77.");
+    expect(wrapper.find("[data-rekor-status] a").exists()).toBe(false);
+  });
+
+  it("stops trying to draw the vote flow when the browser has no canvas", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request) => new Response(JSON.stringify(String(url).includes("audit-summary")
+      ? { summary: { ...emptySummary, sankey_flows: [{ from: "Voters", to: "alice", flow: 1 }] } }
+      : { audit_log: { items: [event("tally_completed")], pagination: { count: 1, page: 1, num_pages: 1, page_size: 60 } } }))));
+
+    mount(ElectionAuditLogPage, { props: { bootstrap }, attachTo: document.body });
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(chartMock).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("loads and renders summary and timeline events", async () => {
     vi.stubGlobal(
       "fetch",
