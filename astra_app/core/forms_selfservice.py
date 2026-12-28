@@ -147,8 +147,6 @@ def _is_valid_locale_code(value: str) -> bool:
     # Use Python's locale alias registry. This is not the same as "installed locales",
     # but it is an official reference source and avoids hardcoding.
     v = normalize_str(value)
-    if not v:
-        return True
 
     # Normalize common inputs like en_US.UTF-8 -> en_US.utf8.
     # Accept BCP47-ish inputs like en-US by treating '-' as '_'.
@@ -177,26 +175,18 @@ class FasProfileCleanMixin:
 
     @classmethod
     def _validate_multivalued_maxlen(cls, value: str, *, field_label: str, maxlen: int) -> str:
-        normalized: list[str] = []
-        for item in (i.strip() for i in split_list_field(value)):
-            if not item:
-                continue
-            if len(item) > maxlen:
-                raise forms.ValidationError(f"Invalid {field_label}: each value must be at most {maxlen} characters")
-            normalized.append(item)
-        return "\n".join(normalized)
+        items = split_list_field(value)
+        if any(len(item) > maxlen for item in items):
+            raise forms.ValidationError(f"Invalid {field_label}: each value must be at most {maxlen} characters")
+        return "\n".join(items)
 
     @classmethod
     def _validate_gpg_key_ids(cls, value: str) -> str:
         # Matches baseruserfas: Str("fasgpgkeyid*", minlength=16, maxlength=40)
-        normalized: list[str] = []
-        for item in (i.strip() for i in split_list_field(value)):
-            if not item:
-                continue
-            if len(item) < 16 or len(item) > 40:
-                raise forms.ValidationError("Invalid GPG Key IDs: each value must be 16 to 40 characters")
-            normalized.append(item)
-        return "\n".join(normalized)
+        items = split_list_field(value)
+        if any(len(item) < 16 or len(item) > 40 for item in items):
+            raise forms.ValidationError("Invalid GPG Key IDs: each value must be 16 to 40 characters")
+        return "\n".join(items)
 
     def clean_fasWebsiteUrl(self) -> str:
         return validate_http_urls(self.cleaned_data.get("fasWebsiteUrl", ""), field_label="Website URL")
