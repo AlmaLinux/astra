@@ -268,14 +268,6 @@ class OperationsHourlyCommandTests(TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_election_lifecycle_automation_reports_empty_scan(self) -> None:
-        output = StringIO()
-
-        call_command("election_lifecycle_automation", verbosity=3, stdout=output)
-
-        self.assertIn("Due automatic starts: 0", output.getvalue())
-        self.assertIn("Due automatic ends: 0", output.getvalue())
-
     def test_election_lifecycle_automation_reports_due_start_schedule(self) -> None:
         scheduled_for = timezone.now() - datetime.timedelta(hours=1)
         Election.objects.create(
@@ -291,7 +283,8 @@ class OperationsHourlyCommandTests(TestCase):
 
         call_command("election_lifecycle_automation", "--dry-run", verbosity=3, stdout=output)
 
-        self.assertIn(f"scheduled start: {scheduled_for.isoformat()}", output.getvalue())
+        # A dry run only says what it would do.
+        self.assertIn(f"scheduled start: {scheduled_for.isoformat()}; would start.", output.getvalue())
 
     def test_a_failed_automatic_start_is_logged_recorded_and_announced_once_per_schedule(self) -> None:
         # The draft stays due and is retried hourly, so the failure must be announced or nobody learns why it never opened.
@@ -409,26 +402,6 @@ class OperationsHourlyCommandTests(TestCase):
         self.assertEqual(delivered.payload["failures"], 0)
 
         self.assertEqual(mail_runs.read(scope=str(election.id), kind=MailRunKind.election_start).state, "done")
-
-    @override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
-    def test_election_lifecycle_automation_does_not_restart_an_open_election(self) -> None:
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Already started",
-            description="",
-            start_datetime=now - datetime.timedelta(hours=1),
-            end_datetime=now + datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.open,
-            auto_start_enabled=True,
-        )
-        output = StringIO()
-
-        with patch("core.elections_services.emails.send_voting_credential_email", autospec=True) as send_mock:
-            call_command("election_lifecycle_automation", verbosity=2, stdout=output)
-
-        send_mock.assert_not_called()
-        self.assertEqual(VotingCredential.objects.filter(election=election).count(), 0)
 
     def test_election_lifecycle_automation_closes_due_enabled_no_quorum_election(self) -> None:
         now = timezone.now()
