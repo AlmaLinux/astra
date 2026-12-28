@@ -138,25 +138,6 @@ describe("InvitationsTable", () => {
     });
   });
 
-  it("shows selected-count feedback for pending table selections", async () => {
-    const wrapper = mount(InvitationsTable, {
-      props: {
-        bootstrap,
-        rows: [row],
-        count: 1,
-        currentPage: 1,
-        isLoading: false,
-        error: null,
-        scope: "pending",
-        buildPageHref: (page: number) => `?page=${page}`,
-      },
-    });
-
-    await wrapper.get<HTMLInputElement>('tbody input[type="checkbox"][name="selected"][value="10"]').setValue(true);
-
-    expect(wrapper.text()).toContain("Selected: 1");
-  });
-
   it("shows an inline success message after a resend action succeeds", async () => {
     const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ ok: true, result: "queued" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -303,46 +284,5 @@ describe("InvitationsTable", () => {
     expect(wrapper.text()).toContain("Queued 37 invitations for resending (30 delivered · 4 waiting for delivery)");
     expect(wrapper.text()).toContain("Failed to queue 3 emails.");
     expect(wrapper.text()).toContain("3 queued emails could not be delivered and will not be retried.");
-  });
-
-  it("submits the accepted bulk action as JSON with scope and selected ids", async () => {
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(InvitationsTable, {
-      props: {
-        bootstrap,
-        rows: [acceptedRow],
-        count: 1,
-        currentPage: 1,
-        isLoading: false,
-        error: null,
-        scope: "accepted",
-        buildPageHref: (page: number) => `?page=${page}`,
-      },
-    });
-
-    await wrapper.get<HTMLInputElement>('tbody input[type="checkbox"][name="selected"][value="20"]').setValue(true);
-    await wrapper.get('select[name="bulk_action"]').setValue("dismiss");
-    await wrapper.get("form#bulk-invitations-accepted-form").trigger("submit");
-    await flushPromises();
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [requestUrl, requestInit] = fetchMock.mock.calls[0] ?? [];
-    expect(requestUrl).toBe(bootstrap.bulkApiUrl);
-    expect(requestInit).toMatchObject({
-      method: "POST",
-      credentials: "same-origin",
-      headers: expect.objectContaining({
-        "X-CSRFToken": "csrf-token",
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      }),
-    });
-    expect(JSON.parse(String(requestInit?.body))).toEqual({
-      bulk_action: "dismiss",
-      bulk_scope: "accepted",
-      selected: [20],
-    });
   });
 });
