@@ -293,6 +293,19 @@ describe("MembershipRequestActionModal", () => {
     expect(Object.fromEntries((init.body as FormData).entries())).toEqual({ custom_email: "1" });
   });
 
+  it("asks for the bare question or reason only where the text goes into an email", () => {
+    const hintFor = (actionKind: MembershipRequestActionIntent["actionKind"]) => {
+      const wrapper = mount(MembershipRequestActionModal, { props: { action: { ...rejectAction, actionKind } } });
+      const hintId = wrapper.get("#membership-request-action-text").attributes("aria-describedby");
+      return hintId ? wrapper.get(`#${hintId}`).text() : "";
+    };
+
+    expect(hintFor("rfi")).toMatch(/^Write only the question\..*already has a greeting.*signature/);
+    expect(hintFor("reject")).toMatch(/^Write only the reason\..*already has a greeting.*signature/);
+    // An override's justification stays in the audit trail.
+    expect(hintFor("approve_on_hold")).toBe("");
+  });
+
   it("offers no custom email without a Send Mail URL or for bulk actions", () => {
     for (const action of [rejectAction, { ...rejectAction, sendMailUrl: "/email-tools/send-mail/", bulkRequestIds: [1, 2, 3] }]) {
       const wrapper = mount(MembershipRequestActionModal, { props: { action } });

@@ -205,15 +205,20 @@ const helpText = computed(() => {
   if (props.action.actionKind === "approve_on_hold") {
     return "Required for this committee override approval. This note is stored in the membership request audit trail.";
   }
-  if (props.action.actionKind === "reject") {
-    return "If filled in, this text will be sent in the rejection email.";
-  }
   if (props.action.actionKind === "rfi") {
     return props.action.sendMailUrl
-      ? "This text will be sent by email, and the request will be put on hold. Optional with a custom email, which you write next."
-      : "This text will be sent by email, and the request will be put on hold.";
+      ? "Sending it puts the request on hold. Optional with a custom email, which you write next."
+      : "Sending it puts the request on hold.";
   }
   return "";
+});
+
+// Shown above the box, to be read before writing: a whole email would arrive inside another one.
+const emailHint = computed(() => {
+  const written = { rfi: "question", reject: "reason" }[props.action?.actionKind as string];
+  return written
+    ? `Write only the ${written}. It is inserted into an email that already has a greeting, an introduction and a signature, so don't add your own.`
+    : "";
 });
 
 const requiresMessage = computed(() => {
@@ -443,12 +448,14 @@ async function submitAction(): Promise<void> {
         </select>
       </FormField>
 
+      <p v-if="emailHint" id="membership-request-action-email-hint" class="mb-2">{{ emailHint }}</p>
       <FormField class="mb-0" :label="fieldLabel" input-id="membership-request-action-text" :required="requiresMessage">
         <textarea
           id="membership-request-action-text"
           v-model="message"
           class="form-control"
           rows="4"
+          :aria-describedby="emailHint ? 'membership-request-action-email-hint' : undefined"
           :required="requiresMessage"
         />
       </FormField>
