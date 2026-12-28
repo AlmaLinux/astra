@@ -212,6 +212,44 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertJSONEqual(response.content, {"ok": False, "error": "Sign the CoC first."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
 
+    def test_form_detail_api_says_so_when_the_profile_cannot_be_read(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": []})
+
+        # The request is authenticated; the lookup the view makes afterwards finds nobody.
+        with patch("core.freeipa.user.FreeIPAUser.get", side_effect=[alice, None, None]):
+            response = self.client.get(reverse("api-membership-request-form-detail"))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "Unable to load your FreeIPA profile.")
+
+    def test_an_unknown_type_is_neither_prefilled_nor_accepted_and_dropped_questions_are_not_prefilled(self) -> None:
+        MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            status=MembershipRequest.Status.rejected,
+            responses=[{"A question nobody asks any more": "x"}, {"Contributions": "Packaging."}],
+        )
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+        login_as_freeipa(self.client, "alice")
+        url = reverse("api-membership-request-form-detail")
+
+        with (
+            patch_freeipa_users(alice),
+            patch("core.views_membership.user.block_action_without_coc", return_value=None),
+            patch("core.views_membership.user.block_action_without_country_code", return_value=None),
+        ):
+            unknown = self.client.get(url, {"membership_type": "nope"}).json()
+            renewal = self.client.get(url, {"membership_type": "individual"}).json()
+            submitted = self.client.post(reverse("api-membership-request-submit"), {"membership_type": "nope"})
+
+        self.assertIsNone(unknown["prefill_type_unavailable_name"])
+        values = {field["name"]: field.get("value") for field in renewal["form"]["fields"]}
+        self.assertEqual(values["q_contributions"], "Packaging.")
+        self.assertEqual(submitted.status_code, 400)
+        self.assertIn("membership_type", submitted.json()["errors"])
+        self.assertEqual(MembershipRequest.objects.count(), 1)
+
     def test_organization_membership_request_form_detail_api_returns_json_not_found_for_non_representative(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="bob")
         alice = FreeIPAUser(

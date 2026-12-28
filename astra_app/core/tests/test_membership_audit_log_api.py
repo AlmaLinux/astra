@@ -301,7 +301,14 @@ class MembershipAuditLogApiTests(TestCase):
         membership_request = MembershipRequest.objects.create(
             requested_organization=organization,
             membership_type_id="mirror",
-            responses=[{"Domain": "ftp://mirror.example.org"}, {"Pull request": "github.com/AlmaLinux/mirrors/pull/1"}],
+            # Imported rows can repeat a question, name none or not be a question at all.
+            responses=[
+                {"Domain": "old.example.org"},
+                "junk",
+                {" ": "unnamed"},
+                {"Domain": "ftp://mirror.example.org"},
+                {"Pull request": "github.com/AlmaLinux/mirrors/pull/1"},
+            ],
         )
         MembershipLog.objects.create(
             actor_username="bob",

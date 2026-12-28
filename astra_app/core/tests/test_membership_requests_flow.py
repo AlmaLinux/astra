@@ -314,6 +314,16 @@ class MembershipRequestsFlowTests(TestCase):
         self.assertEqual(second.status_code, 429)
         self.assertEqual(MembershipRequest.objects.count(), 1)
 
+    @override_settings(MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT=1, MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS=600)
+    def test_a_rescind_over_the_shared_budget_is_refused_and_leaves_the_request_open(self) -> None:
+        request_id = self._alice_submits_individual_request().json()["id"]
+
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            response = self.client.post(reverse("api-membership-request-rescind", args=[request_id]))
+
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(MembershipRequest.objects.get().status, MembershipRequest.Status.pending)
+
     def test_a_concurrent_duplicate_that_passed_the_first_check_is_still_a_409(self) -> None:
         # Two submits both pass the unlocked pre-check; the one that gets the lock second sees the first's row.
         from core.views_membership import user as user_views
