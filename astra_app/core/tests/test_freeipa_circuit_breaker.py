@@ -346,7 +346,7 @@ class FreeIPAElectionsGroupLookupTests(TestCase):
             with self.subTest(case=case):
                 find = self.freeipa.group_find
                 if answer is not None:
-                    self.freeipa.group_find = lambda **_options: answer
+                    self.freeipa.group_find = lambda answer=answer, **_options: answer
 
                 with self.assertRaises(FreeIPAMisconfiguredError):
                     get_freeipa_group_for_elections(cn=cn, require_fresh=True)

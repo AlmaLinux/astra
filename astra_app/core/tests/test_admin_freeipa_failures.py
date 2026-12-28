@@ -17,6 +17,7 @@ from post_office.models import Email
 from python_freeipa import exceptions
 
 from core.admin.freeipa import IPAFASAgreementAdmin, IPAGroupAdmin, IPAUserAdmin
+from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
 from core.models import IPAFASAgreement, IPAGroup, IPAUser, Membership, MembershipLog, Organization
 from core.tests.fake_freeipa_client import fake_freeipa_client
@@ -372,12 +373,26 @@ class AdminRefusedWriteTests(_AdminTestCase):
 
                 self.assertEqual(self.freeipa.agreements["coc"]["ipaenabledflag"], [flag])
 
-    def test_an_agreement_with_links_is_unlinked_then_deleted(self) -> None:
-        self.freeipa.add_agreement("coc", users=["bob"], groups=["sig"])
+    def test_an_agreement_is_deleted_after_unlinking_whatever_it_has(self) -> None:
+        for links in ({}, {"users": ["bob"], "groups": ["sig"]}):
+            with self.subTest(links=links):
+                self.freeipa.add_agreement("coc", **links)
+                cache.clear()
 
-        self.client.post(reverse("admin:core_ipafasagreement_delete", args=["coc"]), {"post": "yes"})
+                self.client.post(reverse("admin:core_ipafasagreement_delete", args=["coc"]), {"post": "yes"})
 
-        self.assertNotIn("coc", self.freeipa.agreements)
+                self.assertNotIn("coc", self.freeipa.agreements)
+                self.assertIsNone(FreeIPAFASAgreement.get("coc"))
+
+    def test_an_agreement_the_service_account_may_not_delete_is_reported(self) -> None:
+        self.freeipa.add_agreement("coc", groups=["sig"])
+        self.freeipa.failures = {("fasagreement_del", "coc"): exceptions.Denied(message="Insufficient access", code=2100)}
+
+        response = self.client.post(reverse("admin:core_ipafasagreement_delete", args=["coc"]), {"post": "yes"})
+
+        self.assertIn("Insufficient access", self._messages(response))
+        # Only a refusal over links unlinks: any other leaves the agreement as it was.
+        self.assertEqual(self.freeipa.agreements["coc"]["member_group"], ["sig"])
 
     def test_an_agreement_freeipa_still_refuses_to_delete_after_unlinking_is_reported(self) -> None:
         self.freeipa.add_agreement("coc", groups=["sig"])

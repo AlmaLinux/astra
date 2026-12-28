@@ -167,7 +167,9 @@ class AgreementWrapperTests(_FakeClientTestCase):
                 agreement = FreeIPAFASAgreement.get("coc")
                 request = self.freeipa._request
 
-                def delete_after_change(method: str, args: list[str], params: dict[str, object], request=request):
+                def delete_after_change(
+                    method: str, args: list[str], params: dict[str, object], request=request, change=change
+                ):
                     result = request(method, args, params)
                     if method == f"fasagreement_{change}":
                         del self.freeipa.agreements["coc"]
