@@ -679,7 +679,21 @@ def activate_api(request: HttpRequest) -> HttpResponse:
             invalidate_users_list_cache()
 
             # Set password as a privileged client.
-            client.user_mod(username, o_userpassword=password)
+            try:
+                client.user_mod(username, o_userpassword=password)
+            except Exception as e:
+                # Activating again cannot work, as the stage user is gone; a password reset does.
+                logger.exception(
+                    "Activation succeeded but the password could not be set username=%s",
+                    username,
+                    extra=exception_log_fields(e),
+                )
+                messages.warning(
+                    request,
+                    "Your account has been created, but your password could not be set. "
+                    'Use "Forgot password?" to choose one.',
+                )
+                return JsonResponse({"ok": True})
 
             # Try to un-expire it by changing it "as the user".
             try:

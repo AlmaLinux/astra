@@ -1780,6 +1780,23 @@ class RegistrationFailureTests(TestCase):
                 [message] = [str(m) for m in get_messages(response.wsgi_request)]
                 self.assertIn(expected, message)
 
+    def test_an_activated_account_left_without_a_password_is_sent_to_the_password_reset(self) -> None:
+        for error in (exceptions.FreeIPAError("ldap secret detail"), RuntimeError("ldap secret detail")):
+            with self.subTest(error=type(error).__name__):
+                self.client = Client()
+
+                response = self._activate(self._ipa_client(user_mod=Mock(side_effect=error)))
+
+                # Trying again cannot work: the stage user is gone and the username is taken.
+                self.assertEqual(response.json(), {"ok": True})
+                self.assertEqual(
+                    [str(m) for m in get_messages(response.wsgi_request)],
+                    [
+                        "Your account has been created, but your password could not be set. "
+                        'Use "Forgot password?" to choose one.'
+                    ],
+                )
+
     def test_activation_with_an_invitation_that_is_gone_reports_no_problem(self) -> None:
         response = self._activate(
             self._ipa_client(),
