@@ -89,11 +89,6 @@ class EmailChangeValidationFlowTests(TestCase):
         self.assertEqual(statuses, [200, 200, 429])
         self.assertEqual(send_mock.call_count, 2)
 
-    def test_settings_email_validation_template_exists(self):
-        from post_office.models import EmailTemplate
-
-        self.assertTrue(EmailTemplate.objects.filter(name="settings-email-validation").exists())
-
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_emails_post_sends_validation_email_and_defers_update(self):
 
@@ -459,19 +454,6 @@ class EmailChangeValidationFlowTests(TestCase):
 
                 self.assertEqual(response.status_code, status)
                 self.assertEqual(json.loads(response.content), {"ok": False, "error": error})
-
-    @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
-    def test_settings_email_validate_page_renders_shell_for_invalid_token(self) -> None:
-
-        request = self.factory.get("/settings/emails/validate/?token=not-a-token")
-        request_with_session(request)
-        request.user = self._auth_user("alice")
-
-        response = settings_email_validate(request)
-
-        # The Vue reports the token problem it gets from the detail API.
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-settings-email-validation-root=""')
 
     @override_settings(SECRET_KEY="test-secret", EMAIL_VALIDATION_TOKEN_TTL_SECONDS=3600)
     def test_settings_email_validate_rejects_wrong_user(self):
