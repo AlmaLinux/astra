@@ -98,52 +98,6 @@ class AgreementsSelfServiceTests(TestCase):
         payload = json.loads(resp.content)
         self.assertEqual(payload["groups"]["agreements"], ["cla"])
 
-    def test_user_profile_detail_shows_missing_required_agreements_for_member_group(self):
-        factory = RequestFactory()
-        request = factory.get(reverse("api-user-profile-detail", args=["alice"]))
-        request.user = self._auth_user("alice")
-
-        fu = FreeIPAUser(
-            "alice",
-            {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "memberof_group": ["packagers"]},
-        )
-
-        # This agreement gates the 'packagers' group and the user has not signed it.
-        agreement_data = {
-            "cn": ["cla"],
-            "ipaenabledflag": ["TRUE"],
-            "member_group": ["packagers"],
-            "description": ["CLA text"],
-        }
-        agreement_summary = FreeIPAFASAgreement("cla", agreement_data)
-        agreement_full = FreeIPAFASAgreement("cla", agreement_data)
-
-        fas_group = FreeIPAGroup("packagers", {"objectclass": ["fasgroup"]})
-
-        with (
-            patch_freeipa_users(fu),
-            patch("core.views_users.FreeIPAGroup.all", autospec=True, return_value=[fas_group]),
-            patch("core.agreements.FreeIPAFASAgreement.all", autospec=True, return_value=[agreement_summary]),
-            patch("core.agreements.FreeIPAFASAgreement.get", autospec=True, return_value=agreement_full),
-            patch(
-                "core.views_users.membership_review_permissions",
-                autospec=True,
-                return_value={
-                    "membership_can_view": False,
-                    "membership_can_add": False,
-                    "membership_can_change": False,
-                    "membership_can_delete": False,
-                },
-            ),
-        ):
-            resp = views_users.user_profile_detail_api(request, "alice")
-
-        self.assertEqual(resp.status_code, 200)
-        payload = json.loads(resp.content)
-        missing = payload["groups"]["missing_agreements"]
-        self.assertEqual(len(missing), 1)
-        self.assertEqual(missing[0], {"cn": "cla", "required_by": ["packagers"]})
-
     def _missing_agreements_seen_by(self, viewer: str, *, sponsor_of: list[str] = (), reviewer: bool = False):
         """What `viewer` is told alice has not signed (alice is in "packagers", which gates "cla")."""
         request = RequestFactory().get(reverse("api-user-profile-detail", args=["alice"]))
@@ -224,56 +178,6 @@ class AgreementsSelfServiceTests(TestCase):
             return agreements_all.call_count
 
         self.assertEqual(agreement_list_reads(10), agreement_list_reads(1))
-
-    def test_settings_agreements_lists_enabled_agreements(self):
-        self._packagers_is_a_fas_group()
-        request = self._settings_detail_request("?tab=agreements")
-
-        fu = SimpleNamespace(
-            username="alice",
-            is_authenticated=True,
-            get_username=lambda: "alice",
-            groups_list=[],
-            full_name="alice",
-            _user_data={"uid": ["alice"]},
-        )
-
-        agreements = [
-            FreeIPAFASAgreement(
-                "cla",
-                {
-                    "cn": ["cla"],
-                    "ipaenabledflag": ["TRUE"],
-                    "member_group": ["packagers"],
-                    "memberuser_user": [],
-                    "description": ["CLA text"],
-                },
-            )
-        ]
-        agreement_detail = FreeIPAFASAgreement(
-            "cla",
-            {
-                "cn": ["cla"],
-                "ipaenabledflag": ["TRUE"],
-                # The user isn't in this group yet, but they still must be able to
-                # sign agreements ahead of joining.
-                "member_group": ["packagers"],
-                "memberuser_user": [],
-                "description": ["CLA text"],
-            },
-        )
-
-        with patch_freeipa_users(fu):
-            with patch("core.freeipa.agreement.FreeIPAFASAgreement.all", autospec=True, return_value=agreements):
-                with patch(
-                    "core.freeipa.agreement.FreeIPAFASAgreement.get",
-                    autospec=True,
-                    return_value=agreement_detail,
-                ):
-                    resp = settings_detail_api(request)
-
-        payload = self._settings_payload(resp)
-        self.assertEqual([agreement["cn"] for agreement in payload["agreements"]["agreements"]], ["cla"])
 
     def _settings_agreements_of_a_user_without_groups(
         self, *agreements: tuple[str, dict[str, list[str]]], open_cn: str = ""
@@ -616,19 +520,23 @@ class AgreementsSelfServiceTests(TestCase):
             "cla",
             {"cn": ["cla"], "ipaenabledflag": ["FALSE"], "memberuser_user": [], "description": ["CLA text"]},
         )
+        # The list can still offer an agreement that has just been disabled.
+        still_listed = AgreementForUser(
+            cn="cla", description="CLA text", signed=False, applicable=True, enabled=True, groups=()
+        )
         cases = [
-            ("agreements disabled", False, None),
-            ("unknown agreement", True, None),
-            ("disabled agreement", True, disabled),
+            ("agreements disabled", False, None, None),
+            ("unknown agreement", True, None, None),
+            ("disabled agreement", True, still_listed, disabled),
         ]
-        for label, agreements_enabled, fetched in cases:
+        for label, agreements_enabled, listed, fetched in cases:
             with self.subTest(label):
                 request = factory.post(reverse("api-settings-agreement-sign"), data={"cn": "cla"})
                 request.user = self._auth_user("alice")
                 with (
                     patch_freeipa_users(fu),
                     patch("core.views_settings.agreements.has_enabled_agreements", autospec=True, return_value=agreements_enabled),
-                    patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=None),
+                    patch("core.views_settings.agreements.get_agreement_for_user", autospec=True, return_value=listed),
                     patch("core.freeipa.agreement.FreeIPAFASAgreement.get", autospec=True, return_value=fetched),
                 ):
                     resp = settings_agreement_sign_api(request)
