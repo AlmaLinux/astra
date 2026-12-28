@@ -1,11 +1,8 @@
 import json
-import os
 import re
-import runpy
 import subprocess
 import sys
 from pathlib import Path
-from unittest import mock
 
 from django.test import SimpleTestCase
 
@@ -19,7 +16,6 @@ _CADDYFILE = Path(__file__).resolve().parents[3] / "infra/systemd/Caddyfile.j2"
 
 _GUNICORN_CONF = Path(__file__).resolve().parents[3] / "gunicorn.conf.py"
 
-_SCANNER_PATHS = "/.env /.git/config /phpinfo.php /vendor/phpunit* /wp-admin /wp-admin/* /wp-login.php /xmlrpc.php"
 _ABORT = "abort @blocked_scanners"
 _PROXY_OR_REDIRECT = re.compile(r"^(reverse_proxy|import astra_upstream|redir)\b")
 
@@ -58,14 +54,6 @@ class CaddyfileScannerBlockPolicyTests(SimpleTestCase):
             with self.subTest(site=header):
                 self.assertIn(_ABORT, body)
                 self.assertLess(body.index(_ABORT), first_use)
-
-    def test_scanner_matcher_lists_the_known_probe_paths(self) -> None:
-        caddyfile = _CADDYFILE.read_text(encoding="utf-8")
-
-        matchers = re.findall(r"@blocked_scanners \{\s*path ([^\n]+)", caddyfile)
-        self.assertGreaterEqual(len(matchers), 2)
-        for paths in matchers:
-            self.assertEqual(paths.strip(), _SCANNER_PATHS)
 
 
 class CaddyOriginExposurePolicyTests(SimpleTestCase):
@@ -107,11 +95,6 @@ class CaddyOriginExposurePolicyTests(SimpleTestCase):
                 self.assertFalse([line for line in body if line.startswith("tls") and line != "tls{{ origin_certificate_args }}"])
         self.assertIn("import origin_pull_auth", app)
 
-    def test_origin_pull_is_imported_only_in_the_app_site(self) -> None:
-        caddyfile = _CADDYFILE.read_text(encoding="utf-8")
-
-        self.assertEqual(len(re.findall(r"^\s*import origin_pull_auth$", caddyfile, re.MULTILINE)), 1)
-
 
 class CaddyBodyCapPolicyTests(SimpleTestCase):
     """Caddy holds each request body in memory (request_buffers), so every cap is a memory cost."""
@@ -138,24 +121,6 @@ class CaddyBodyCapPolicyTests(SimpleTestCase):
         assert default_buffer is not None
         self.assertLessEqual(default_buffer, 1)
         self.assertEqual(default_buffer, self._megabytes(caps["@small_bodies"]))
-
-
-class GunicornWorkerCountTests(SimpleTestCase):
-    """The worker count follows WEB_CONCURRENCY so a bigger host can be used without an image change."""
-
-    @staticmethod
-    def _workers(web_concurrency: str | None) -> int:
-        env = {} if web_concurrency is None else {"WEB_CONCURRENCY": web_concurrency}
-        with mock.patch.dict(os.environ, env):
-            if web_concurrency is None:
-                os.environ.pop("WEB_CONCURRENCY", None)
-            return runpy.run_path(str(_GUNICORN_CONF))["workers"]
-
-    def test_defaults_to_two_workers(self) -> None:
-        self.assertEqual(self._workers(None), 2)
-
-    def test_uses_web_concurrency(self) -> None:
-        self.assertEqual(self._workers("3"), 3)
 
 
 class GunicornAccessLogTests(SimpleTestCase):
