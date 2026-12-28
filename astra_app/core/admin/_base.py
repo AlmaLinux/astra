@@ -75,36 +75,8 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
         term = search_term.lower()
 
         def matches(obj: Any) -> bool:
-            for raw_field in self.search_fields:
-                if not raw_field:
-                    continue
-
-                lookup = raw_field[0]
-                if lookup in {"^", "=", "@"}:
-                    field = raw_field[1:]
-                else:
-                    lookup = ""
-                    field = raw_field
-
-                try:
-                    value = getattr(obj, field, "")
-                except Exception:  # noqa: BLE001, S112  a computed field that raises just does not match
-                    continue
-                if value is None:
-                    continue
-
-                text = str(value).lower()
-                if lookup == "=":
-                    if text == term:
-                        return True
-                elif lookup == "^":
-                    if text.startswith(term):
-                        return True
-                else:
-                    # Default to case-insensitive substring match.
-                    if term in text:
-                        return True
-            return False
+            # getattr: the field names come from each admin's search_fields, all plain substrings.
+            return any(term in str(getattr(obj, field) or "").lower() for field in self.search_fields)
 
         return _ListBackedQuerySet(self.model, [o for o in queryset if matches(o)]), False
 
@@ -113,11 +85,6 @@ class FreeIPAModelAdmin(admin.ModelAdmin):
         freeipa_obj = self.freeipa_backend.get(self._object_key(obj), **self.freeipa_load_options)
         if freeipa_obj:
             freeipa_obj.delete()
-
-    @override
-    def delete_queryset(self, request, queryset) -> None:
-        for obj in list(queryset):
-            self.delete_model(request, obj)
 
     @property
     def _changelist_url(self) -> str:

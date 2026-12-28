@@ -1,3 +1,4 @@
+from avatar.models import Avatar
 from django.contrib import admin
 from django.contrib.auth.models import Group as DjangoGroup
 from django.contrib.auth.models import User as DjangoUser
@@ -20,30 +21,16 @@ from core.admin import permission_grants  # noqa: F401
 from core.admin import email_rules  # noqa: F401
 # isort: on
 
-# Replace DB-backed auth models in admin with FreeIPA-backed listings.
-try:
-    admin.site.unregister(DjangoUser)
-except admin.sites.NotRegistered:
-    pass
-
-try:
-    admin.site.unregister(DjangoGroup)
-except admin.sites.NotRegistered:
-    pass
+# Replace DB-backed auth models in admin with FreeIPA-backed listings. Their apps come before core
+# in INSTALLED_APPS, so both are registered by now.
+admin.site.unregister(DjangoUser)
+admin.site.unregister(DjangoGroup)
 
 # django-avatar registers an Avatar admin that depends on Django's User admin
 # being registered (it uses autocomplete_fields=['user']). This project
 # intentionally unregisters the DB-backed User/Group admin in favor of FreeIPA
 # listings, so we also remove the django-avatar admin integration.
-try:
-    from avatar.models import Avatar
-
-    try:
-        admin.site.unregister(Avatar)
-    except admin.sites.NotRegistered:
-        pass
-except ImportError:
-    pass
+admin.site.unregister(Avatar)
 
 
 # Keep the traditional admin URLs working.
