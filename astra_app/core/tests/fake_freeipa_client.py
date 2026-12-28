@@ -19,6 +19,7 @@ class FakeFreeIPAClient:
         self.users: dict[str, dict[str, object]] = {}
         self.groups: dict[str, dict[str, object]] = {}
         self.agreements: dict[str, dict[str, object]] = {}
+        self.otp_tokens: dict[str, list[object]] = {}
         # Writes FreeIPA was asked for, as (command, entry name, options).
         self.writes: list[tuple[str, str, dict[str, object]]] = []
         # What goes wrong, keyed by (command, name). The name is the member for member changes and the
@@ -75,6 +76,37 @@ class FakeFreeIPAClient:
         self._check("user_find", o_uid or "*")
         rows = [self._user_row(name) for name in self.users if o_uid is None or name == o_uid]
         return {"count": len(rows), "result": rows}
+
+    def user_add(self, username: str, givenname: str, sn: str, cn: str, **options: object) -> dict[str, object]:
+        self.writes.append(("user_add", username, options))
+        self._check("user_add", username)
+        self.add_user(username, givenname=[givenname], sn=[sn], cn=[cn])
+        if "o_mail" in options:
+            self.users[username]["mail"] = [options["o_mail"]]
+        return {"result": self._user_row(username)}
+
+    def user_mod(self, username: str, **options: object) -> dict[str, object]:
+        self.writes.append(("user_mod", username, options))
+        self._check("user_mod", username)
+        return {"result": self._user_row(username)}
+
+    def user_del(self, username: str) -> dict[str, object]:
+        self.writes.append(("user_del", username, {}))
+        self._check("user_del", username)
+        if username not in self.users:
+            raise exceptions.NotFound(message=f"{username}: user not found", code=4001)
+        del self.users[username]
+        return {"result": {"failed": []}}
+
+    def otptoken_find(self, o_ipatokenowner: str, **_options: object) -> dict[str, object]:
+        self._check("otptoken_find", o_ipatokenowner)
+        rows = self.otp_tokens.get(o_ipatokenowner, [])
+        return {"count": len(rows), "result": rows}
+
+    def otptoken_mod(self, a_ipatokenuniqueid: str, **options: object) -> dict[str, object]:
+        self.writes.append(("otptoken_mod", a_ipatokenuniqueid, options))
+        self._check("otptoken_mod", a_ipatokenuniqueid)
+        return {"result": {}}
 
     def group_find(self, o_cn: str | None = None, **_options: object) -> dict[str, object]:
         self._check("group_find", o_cn or "*")
