@@ -228,6 +228,30 @@ describe("OrganizationFormPage", () => {
     expect(wrapper.get('button[type="submit"]').attributes("disabled")).toBeUndefined();
   });
 
+  it("marks a required field as soon as it is left empty", async () => {
+    stubApi(detailPayload());
+    const wrapper = await mountPage(createBootstrap);
+    const name = wrapper.get("#id_name");
+
+    await name.setValue("");
+    await name.trigger("focusout");
+
+    expect(name.classes()).toContain("is-invalid");
+  });
+
+  it("shows the contact tab that is clicked", async () => {
+    stubApi(detailPayload({ representative: "bob" }));
+    const wrapper = await mountPage(editBootstrap);
+    const shownPane = () => wrapper.findAll("[data-contact-pane].active").map((pane) => pane.attributes("data-contact-pane"));
+
+    await wrapper.get('[data-contact-tab="technical"]').trigger("click");
+    expect(shownPane()).toEqual(["technical"]);
+    expect(wrapper.get('[data-contact-tab="technical"]').attributes("aria-selected")).toBe("true");
+
+    await wrapper.get('[data-contact-tab="representative"]').trigger("click");
+    expect(shownPane()).toEqual(["representative"]);
+  });
+
   it("opens the tab holding the first field the browser rejects instead of submitting", async () => {
     const { fetchMock } = stubApi(detailPayload());
     const wrapper = await mountPage(createBootstrap);
