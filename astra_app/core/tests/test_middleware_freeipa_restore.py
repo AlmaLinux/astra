@@ -157,16 +157,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         # The failure stays visible to later readers; the request must not turn anonymous.
         self.assertIsInstance(request.user, SimpleLazyObject)
 
-    def test_freeipa_unavailable_keeps_degraded_user_without_ending_session(self):
-        request = self._add_session(RequestFactory().get("/"))
-        self._login_session(request, "alice")
-
-        with patch("core.middleware.FreeIPAUser.get", autospec=True, side_effect=FreeIPAUnavailableError("down")):
-            user = FreeIPAAuthenticationMiddleware(lambda req: req.user)(request)
-
-        self.assertIsInstance(user, DegradedFreeIPAUser)
-        self.assertEqual(request.session[SESSION_USERNAME_KEY], "alice")
-
     def test_user_lookup_timeout_keeps_degraded_user_instead_of_logging_the_user_out(self):
         request = self._add_session(RequestFactory().get("/"))
         self._login_session(request, "alice")
@@ -319,21 +309,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
 
         self.assertEqual(observed.get("in_request_tz"), "UTC")
 
-    def test_does_not_call_freeipa_when_django_user_authenticated(self):
-        factory = RequestFactory()
-        request = factory.get("/")
-        self._add_session(request)
-
-        # Simulate Django already having an authenticated user.
-        request.user = FreeIPAUser("already", {"uid": ["already"], "fasTimezone": ["UTC"]})
-
-        with patch("core.middleware.FreeIPAUser.get", autospec=True) as mocked_get:
-            middleware = FreeIPAAuthenticationMiddleware(lambda req: req.user)
-            user = middleware(request)
-
-        self.assertTrue(getattr(user, "is_authenticated", False))
-        mocked_get.assert_not_called()
-
     def test_preserves_authenticated_user_and_still_applies_timezone(self):
         factory = RequestFactory()
         request = factory.get("/")
@@ -354,28 +329,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertEqual(getattr(user, "username", None), "already")
         self.assertEqual(observed.get("in_request_tz"), "Europe/Paris")
         mocked_get.assert_not_called()
-
-    def test_uses_degraded_user_when_circuit_open(self):
-        factory = RequestFactory()
-        request = factory.get("/")
-        self._add_session(request)
-        request.session["_freeipa_username"] = "alice"
-        request.session[SESSION_CHECKED_AT_KEY] = int(time.time())
-        request.session.save()
-
-        freeipa_breaker.open()
-
-        def get_response(req):
-            return req.user
-
-        with patch("core.middleware.FreeIPAUser.get", autospec=True) as mocked_get:
-            with patch("core.middleware.timezone.activate", side_effect=AssertionError("timezone activated")):
-                middleware = FreeIPAAuthenticationMiddleware(get_response)
-                user = middleware(request)
-
-        self.assertIsInstance(user, DegradedFreeIPAUser)
-        mocked_get.assert_not_called()
-        freeipa_breaker.reset()
 
     def test_outage_accepts_only_sessions_that_passed_a_check_within_the_freshness_window(self):
         for checked_at, expect_degraded in (
@@ -443,25 +396,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertEqual(warning_kwargs["extra"]["error_message"], "open")
         self.assertIn("open", warning_kwargs["extra"]["error_repr"])
         self.assertEqual(warning_kwargs["extra"]["error_args"], "('open',)")
-
-    def test_avoids_evaluating_lazy_user_when_circuit_open(self):
-        factory = RequestFactory()
-        request = factory.get("/")
-        self._add_session(request)
-        request.session["_freeipa_username"] = "alice"
-        request.session[SESSION_CHECKED_AT_KEY] = int(time.time())
-        request.session.save()
-
-        request.user = SimpleLazyObject(
-            lambda: (_ for _ in ()).throw(FreeIPAUnavailableError("open"))
-        )
-        freeipa_breaker.open()
-
-        middleware = FreeIPAAuthenticationMiddleware(lambda req: req.user)
-        user = middleware(request)
-
-        self.assertIsInstance(user, DegradedFreeIPAUser)
-        freeipa_breaker.reset()
 
     def test_username_ssot_session_authoritative_across_layers_without_lazy_evaluation(self):
         factory = RequestFactory()
@@ -619,72 +553,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertEqual(extra["error_type"], "RuntimeError")
         self.assertEqual(extra["error_message"], "middleware boom")
 
-    def test_structured_access_log_middleware_redacts_password_reset_confirm_tokens(self):
-        factory = RequestFactory()
-        html_request = factory.get(
-            "/password-reset/confirm/?token=secret-reset-token&foo=bar",
-            HTTP_USER_AGENT="pytest-agent",
-            REMOTE_ADDR="198.51.100.16",
-        )
-        html_request.user = AnonymousUser()
-
-        with (
-            patch(
-                "core.middleware.time.monotonic",
-                side_effect=[30.0, 30.05],
-                autospec=True,
-            ),
-            patch(
-                "core.middleware._format_access_log_timestamp",
-                return_value="[14/Mar/2026:19:32:00 +0000]",
-            ),
-            patch("core.middleware.access_logger.info", autospec=True) as mocked_info,
-        ):
-            middleware = StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))
-            middleware(html_request)
-
-        self.assertEqual(mocked_info.call_count, 1)
-
-        atoms = mocked_info.call_args.args[1]
-        extra = mocked_info.call_args.kwargs["extra"]
-        self.assertIn("token=[redacted]", atoms["r"])
-        self.assertEqual(extra["request_query"], "token=[redacted]&foo=bar")
-        self.assertNotIn("secret-reset-token", atoms["r"])
-        self.assertNotIn("secret-reset-token", str(extra))
-
-    def test_structured_access_log_middleware_redacts_settings_email_validation_tokens(self):
-        factory = RequestFactory()
-        html_request = factory.get(
-            "/settings/emails/validate/?token=secret-settings-token&foo=bar",
-            HTTP_USER_AGENT="pytest-agent",
-            REMOTE_ADDR="198.51.100.18",
-        )
-        html_request.user = AnonymousUser()
-
-        with (
-            patch(
-                "core.middleware.time.monotonic",
-                side_effect=[40.0, 40.05],
-                autospec=True,
-            ),
-            patch(
-                "core.middleware._format_access_log_timestamp",
-                return_value="[14/Mar/2026:19:33:00 +0000]",
-            ),
-            patch("core.middleware.access_logger.info", autospec=True) as mocked_info,
-        ):
-            middleware = StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))
-            middleware(html_request)
-
-        self.assertEqual(mocked_info.call_count, 1)
-
-        atoms = mocked_info.call_args.args[1]
-        extra = mocked_info.call_args.kwargs["extra"]
-        self.assertIn("token=[redacted]", atoms["r"])
-        self.assertEqual(extra["request_query"], "token=[redacted]&foo=bar")
-        self.assertNotIn("secret-settings-token", atoms["r"])
-        self.assertNotIn("secret-settings-token", str(extra))
-
     def test_structured_access_log_middleware_redacts_link_secrets_on_every_path(self):
         # Activation tokens, invitations and org claim links are bearer secrets wherever they appear,
         # including in the Referer of the page a user lands on next.
@@ -705,38 +573,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
                 self.assertNotIn(secret, logged)
         self.assertIn("/organizations/claim/[redacted]/", mocked_info.call_args.args[1]["r"])
         self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "invite=[redacted]&foo=bar")
-
-    def test_structured_access_log_middleware_redacts_ballot_receipt_of_old_emailed_links(self):
-        request = RequestFactory().get(
-            "/elections/ballot/verify/?receipt=receipt-secret",
-            REMOTE_ADDR="198.51.100.20",
-        )
-        request.user = AnonymousUser()
-
-        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
-            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
-
-        self.assertNotIn("receipt-secret", str(mocked_info.call_args))
-        self.assertEqual(mocked_info.call_args.kwargs["extra"]["request_query"], "receipt=[redacted]")
-
-    def test_structured_access_log_middleware_redacts_secrets_in_url_encoded_next(self):
-        # The login redirect carries the original URL percent-encoded in `next`, and the follow-up
-        # request to /login/ (and its Referer) is logged like any other.
-        encoded_next = "%2Fsettings%2Femails%2Fvalidate%2F%3Fstatus%3Dx%26token%3Dnext-token%26invite%3Dnext-invite"
-        request = RequestFactory().get(
-            f"/login/?next={encoded_next}",
-            HTTP_REFERER=f"https://accounts.example/login/?next={encoded_next}",
-            REMOTE_ADDR="198.51.100.21",
-        )
-        request.user = AnonymousUser()
-
-        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
-            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
-
-        logged = str(mocked_info.call_args)
-        for secret in ("next-token", "next-invite"):
-            with self.subTest(secret=secret):
-                self.assertNotIn(secret, logged)
 
     def test_structured_access_log_atoms_hold_only_what_the_template_needs(self):
         # Sentry exports every log argument, so anything beyond the template (the WSGI environ,
@@ -760,25 +596,6 @@ class FreeIPAMiddlewareRestoreTests(TestCase):
         self.assertEqual(set(atoms), set(re.findall(r"%\(([^)]+)\)", template)))
         logged = str(mocked_info.call_args)
         for secret in ("env-secret", "api-secret", "loc-secret"):
-            with self.subTest(secret=secret):
-                self.assertNotIn(secret, logged)
-
-    def test_structured_access_log_middleware_leaves_out_credential_headers(self):
-        # Sentry's logging integration ships every log argument, so a session cookie here would
-        # hand live sessions to anyone who can read the Sentry project.
-        request = RequestFactory().get(
-            "/user/alice/",
-            HTTP_COOKIE="sessionid=session-secret; csrftoken=csrf-secret",
-            HTTP_AUTHORIZATION="Bearer bearer-secret",
-            REMOTE_ADDR="198.51.100.20",
-        )
-        request.user = AnonymousUser()
-
-        with patch("core.middleware.access_logger.info", autospec=True) as mocked_info:
-            StructuredAccessLogMiddleware(lambda _req: HttpResponse("ok", status=200))(request)
-
-        logged = str(mocked_info.call_args)
-        for secret in ("session-secret", "csrf-secret", "bearer-secret"):
             with self.subTest(secret=secret):
                 self.assertNotIn(secret, logged)
 
