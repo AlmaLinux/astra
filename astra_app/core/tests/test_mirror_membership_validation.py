@@ -1180,7 +1180,10 @@ class MirrorMembershipValidationTests(TestCase):
                 send_submitted_email=False,
             )
 
-        with patch("core.mirror_membership_validation._bound_http_get", side_effect=self._bound_http_get, autospec=True):
+        with (
+            patch("core.mirror_membership_validation._bound_http_get", side_effect=self._bound_http_get, autospec=True),
+            patch("core.mirror_membership_validation.requests.get", side_effect=self._requests_get, autospec=True),
+        ):
             call_command("membership_mirror_validation")
 
         validation = MirrorMembershipValidation.objects.get(membership_request=membership_request)
