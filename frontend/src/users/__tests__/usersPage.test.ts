@@ -22,6 +22,29 @@ describe("UsersPage", () => {
     vi.restoreAllMocks();
   });
 
+  it("turns the page in place, keeping the search", async () => {
+    window.history.replaceState(null, "", "/users/?q=ali");
+    const fetchMock = vi.fn(async (input: string) => {
+      const page = Number(new URL(input, "http://localhost").searchParams.get("page") || 1);
+      return new Response(JSON.stringify({
+        users: [{ username: `ali${page}`, full_name: "", avatar_url: "" }],
+        pagination: { count: 56, page, num_pages: 2, page_size: 28 },
+      }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(UsersPage, { props: { bootstrap: { usersApiUrl: "/api/v1/users" } } });
+    await flushPromises();
+
+    const next = wrapper.get('a.page-link[aria-label="Next"]');
+    expect(next.attributes("href")).toBe("/users/?q=ali&page=2");
+    await next.trigger("click");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe("/api/v1/users?q=ali&page=2");
+    expect(wrapper.text()).toContain("ali2");
+    expect(`${window.location.pathname}${window.location.search}`).toBe("/users/?q=ali&page=2");
+  });
+
   it("searches in place from the search box, starting from the query in the URL", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL) => usersResponse());
     vi.stubGlobal("fetch", fetchMock);
