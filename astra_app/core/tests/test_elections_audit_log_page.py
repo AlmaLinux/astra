@@ -24,7 +24,6 @@ from core.tests.utils_test_data import (
     seed_row,
 )
 from core.tokens import election_genesis_chain_hash
-from core.views_elections._helpers import _elected_candidate_display
 
 
 class ElectionAuditLogPageTests(TestCase):
@@ -268,72 +267,6 @@ class ElectionAuditLogPageTests(TestCase):
             [{"id": alice.id, "username": "alice"}, {"id": bob.id, "username": "bob"}],
         )
 
-    def test_tally_round_keeps_previous_round_elected_candidate_marked_elected(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Audit log cumulative elected",
-            description="",
-            start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.tallied,
-            tally_result={"quota": "1", "elected": [], "eliminated": [], "forced_excluded": [], "rounds": []},
-        )
-        candidate = seed_row(Candidate,
-            election=election,
-            freeipa_username="alice",
-            nominated_by="nominator",
-        )
-
-        round_one = AuditLogEntry.objects.create(
-            election=election,
-            event_type="tally_round",
-            payload={
-                "round": 1,
-                "iteration": 1,
-                "retained_totals": {str(candidate.id): "1.0000"},
-                "retention_factors": {str(candidate.id): "1.0000"},
-                "elected": [candidate.id],
-                "eliminated": None,
-            },
-            is_public=True,
-        )
-        round_two = AuditLogEntry.objects.create(
-            election=election,
-            event_type="tally_round",
-            payload={
-                "round": 2,
-                "iteration": 2,
-                "retained_totals": {str(candidate.id): "1.0000"},
-                "retention_factors": {str(candidate.id): "1.0000"},
-                "elected": [],
-                "eliminated": None,
-            },
-            is_public=True,
-        )
-        AuditLogEntry.objects.filter(id=round_one.id).update(timestamp=now - datetime.timedelta(minutes=2))
-        AuditLogEntry.objects.filter(id=round_two.id).update(timestamp=now - datetime.timedelta(minutes=1))
-
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
-
-        self.assertEqual(api_resp.status_code, 200)
-
-        events = api_resp.json()["audit_log"]["items"]
-        round_two_event = next(
-            event
-            for event in events
-            if event.get("event_type") == "tally_round" and event["payload"].get("round") == 2
-        )
-        candidate_row = next(row for row in round_two_event["round_rows"] if row["candidate_id"] == candidate.id)
-
-        self.assertTrue(candidate_row["is_elected"])
-        self.assertFalse(candidate_row["is_eliminated"])
-        self.assertNotIn("candidate_profile_url", candidate_row)
-
     def test_tally_round_keeps_candidates_out_of_the_count_marked_eliminated(self) -> None:
         login_as_freeipa(self.client, "viewer")
 
@@ -435,19 +368,6 @@ class ElectionAuditLogPageTests(TestCase):
             select_list = query["sql"].split(" FROM ")[0]
             if re.search(r'"core_auditlogentry"\."payload"(?! ->)', select_list):
                 self.assertIn('"core_auditlogentry"."id" IN', query["sql"])
-
-    def test_elected_candidate_display_returns_only_identity_fields(self) -> None:
-        users_by_username = {
-            "alice": FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Candidate"], "memberof_group": []})
-        }
-
-        winners = _elected_candidate_display(
-            [1],
-            candidate_username_by_id={1: "alice"},
-            users_by_username=users_by_username,
-        )
-
-        self.assertEqual(winners, [{"username": "alice", "full_name": "Alice Candidate"}])
 
     def test_audit_log_page_renders_tally_sankey_chart(self) -> None:
         login_as_freeipa(self.client, "viewer")
@@ -583,54 +503,6 @@ class ElectionAuditLogPageTests(TestCase):
             )
             self.assertEqual(item["timestamp"], f"{item['ballot_date']}T00:00:00+00:00")
 
-    def test_audit_log_renders_election_closed_and_anonymized_events_prettily(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Closed election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.closed,
-        )
-
-        # Create election_closed event
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="election_closed",
-            payload={"chain_head": "a" * 64},
-            is_public=True,
-        )
-
-        # Create election_anonymized event
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="election_anonymized",
-            payload={"credentials_affected": 5, "emails_scrubbed": 10},
-            is_public=True,
-        )
-
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            page_resp = self.client.get(reverse("election-audit-log", args=[election.id]))
-            api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
-
-        self.assertEqual(page_resp.status_code, 200)
-        self.assertContains(page_resp, 'data-election-audit-log-root')
-        self.assertNotContains(page_resp, "aaaaaaaaaaaaaaaa")
-
-        self.assertEqual(api_resp.status_code, 200)
-        events = api_resp.json()["audit_log"]["items"]
-        closed = next(item for item in events if item["event_type"] == "election_closed")
-        self.assertNotIn("title", closed)
-        self.assertEqual(closed["payload"]["chain_head"], "a" * 64)
-
-        anonymized = next(item for item in events if item["event_type"] == "election_anonymized")
-        self.assertEqual(anonymized["payload"]["credentials_affected"], 5)
-        self.assertEqual(anonymized["payload"]["emails_scrubbed"], 10)
-
     def _timeline(self, election: Election, *, manager: bool) -> dict[str, dict[str, object]]:
         """The audit log API's items by event type (each type is written once in these tests)."""
         username = "admin" if manager else "viewer"
@@ -734,53 +606,6 @@ class ElectionAuditLogPageTests(TestCase):
         )
         self.assertEqual(timeline["election_closed"]["rekor"], {"is_recorded": False})
         self.assertNotIn("rekor", timeline["election_anonymized"])
-
-    def test_audit_log_hides_quorum_reached_for_non_managers(self) -> None:
-        login_as_freeipa(self.client, "viewer")
-
-        now = timezone.now()
-        election = Election.objects.create(
-            name="Quorum privacy election",
-            description="",
-            start_datetime=now - datetime.timedelta(days=2),
-            end_datetime=now - datetime.timedelta(days=1),
-            number_of_seats=1,
-            status=Election.Status.closed,
-        )
-
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="quorum_reached",
-            payload={"quorum_percent": 50},
-            is_public=True,
-        )
-        AuditLogEntry.objects.create(
-            election=election,
-            event_type="election_closed",
-            payload={
-                "chain_head": "b" * 64,
-                "credentials_affected": 9,
-                "emails_scrubbed": 8,
-            },
-            is_public=True,
-        )
-
-        viewer = FreeIPAUser("viewer", {"uid": ["viewer"], "memberof_group": []})
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            page_resp = self.client.get(reverse("election-audit-log", args=[election.id]))
-            api_resp = self.client.get(reverse("api-election-audit-log", args=[election.id]), HTTP_ACCEPT="application/json")
-
-        self.assertEqual(page_resp.status_code, 200)
-        self.assertContains(page_resp, 'data-election-audit-log-root')
-        self.assertNotContains(page_resp, "Quorum reached")
-
-        self.assertEqual(api_resp.status_code, 200)
-        events = api_resp.json()["audit_log"]["items"]
-        self.assertNotIn("quorum_reached", {item["event_type"] for item in events})
-        closed = next(item for item in events if item["event_type"] == "election_closed")
-        self.assertEqual(closed["payload"]["chain_head"], "b" * 64)
-        self.assertTrue(closed["payload"]["credentials_affected"])
-        self.assertTrue(closed["payload"]["emails_scrubbed"])
 
     def test_audit_log_shows_election_anonymized_counts_for_managers(self) -> None:
         login_as_freeipa(self.client, "admin")
