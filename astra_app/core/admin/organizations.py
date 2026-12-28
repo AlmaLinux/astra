@@ -288,10 +288,6 @@ class OrganizationAdmin(admin.ModelAdmin):
 
     @override
     def save_formset(self, request, form, formset, change) -> None:
-        if formset.model is not Membership:
-            super().save_formset(request, form, formset, change)
-            return
-
         # Rows go through the same logged paths as the Membership admin and the committee,
         # so every change reaches the membership log, the notes and FreeIPA.
         actor_username = get_username(request)
