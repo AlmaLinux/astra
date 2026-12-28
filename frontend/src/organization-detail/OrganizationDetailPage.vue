@@ -87,10 +87,6 @@ function sendMailUrl(email: string): string {
   return fillUrlTemplate(props.bootstrap.sendMailUrlTemplate, "__email__", email);
 }
 
-function membershipTypeCode(membership: OrganizationDetailMembership): string {
-  return membership.membership_type.code || "";
-}
-
 function renewalUrl(membership: OrganizationDetailMembership): string {
   if (!membership.can_renew) {
     return "";
@@ -106,12 +102,11 @@ function tierChangeUrl(membership: OrganizationDetailMembership): string {
 }
 
 function management(membership: OrganizationDetailMembership): MembershipEntryManagement | null {
-  const code = membershipTypeCode(membership);
-  if (!membership.can_manage || !code) {
+  if (!membership.can_manage) {
     return null;
   }
   return {
-    modalId: `sponsorship-expiry-modal-${code}`,
+    modalId: `sponsorship-expiry-modal-${membership.membership_type.code}`,
     targetName: organizationName(),
     targetNoun: "organization name",
     duesUsd: membership.dues_usd,
@@ -137,7 +132,7 @@ function duesLabel(membershipType: MembershipTypeData, dues: number | null): str
 }
 
 function invoiceModalId(membership: OrganizationDetailMembership): string {
-  return `sponsorship-invoice-modal-${membershipTypeCode(membership)}`;
+  return `sponsorship-invoice-modal-${membership.membership_type.code}`;
 }
 
 function invoiceActionLabel(membership: OrganizationDetailMembership): string {
@@ -145,7 +140,7 @@ function invoiceActionLabel(membership: OrganizationDetailMembership): string {
 }
 
 function invoiceRegenerateActionUrl(membership: OrganizationDetailMembership): string {
-  return fillUrlTemplate(props.bootstrap.sponsorshipInvoiceRegenerateUrlTemplate, "__membership_type_code__", membershipTypeCode(membership));
+  return fillUrlTemplate(props.bootstrap.sponsorshipInvoiceRegenerateUrlTemplate, "__membership_type_code__", membership.membership_type.code);
 }
 
 function organizationName(): string {
@@ -343,7 +338,7 @@ onMounted(async () => {
               @membership-changed="onMembershipChanged"
             >
               <template #details>
-                <div v-if="duesLabel(membership.membership_type, membership.dues_usd)" class="small" :data-membership-dues="membershipTypeCode(membership)">
+                <div v-if="duesLabel(membership.membership_type, membership.dues_usd)" class="small" :data-membership-dues="membership.membership_type.code">
                   <i class="fas fa-hand-holding-dollar me-1" />{{ duesLabel(membership.membership_type, membership.dues_usd) }}
                 </div>
                 <div v-if="membership.invoice?.available && membership.invoice.organization_id !== null" class="small">
