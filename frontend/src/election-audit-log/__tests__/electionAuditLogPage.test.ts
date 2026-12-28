@@ -166,6 +166,30 @@ describe("ElectionAuditLogPage", () => {
     expect(wrapper.find(".alert-warning").exists()).toBe(false);
   });
 
+  it.each([
+    [
+      "election_credentials_delivered", { eligible_voters: 12, emailed: 10, skipped: 1, failures: 1 },
+      "Credential emails delivered", "12 eligible voters, 10 emailed, 1 skipped, 1 failed.",
+    ],
+    ["election_auto_start_failed", { reason: "No candidates." }, "Automatic start refused", "No candidates."],
+    [
+      "election_auto_end_deferred_quorum", { quorum_percent: 20 },
+      "Automatic end deferred: quorum not met", "The scheduled end passed, but the quorum of 20% was not met, so voting stays open.",
+    ],
+    ["election_close_failed", { error: "Ballot chain is broken." }, "Close failed", "Ballot chain is broken."],
+    ["tally_failed", { error: "Weights do not add up." }, "Tally failed", "Weights do not add up."],
+    // Entries are kept for good, so one may be of a type or shape this page does not list.
+    ["some_later_event", {}, "some later event", ""],
+    ["tally_round", { round: 3 }, "Tally round 3", ""],
+    ["tally_round", { iteration: 4 }, "Tally iteration 4", ""],
+  ])("titles a %s entry (%o) and says what happened", async (eventType, payload, title, sentence) => {
+    const { wrapper } = await mountTimeline([event(eventType, payload)]);
+
+    expect(wrapper.text()).toContain(title);
+    expect(wrapper.text()).toContain(sentence);
+    wrapper.unmount();
+  });
+
   it("shows the turnout a quorum entry recorded", async () => {
     const { wrapper } = await mountTimeline([event("quorum_reached", {
       quorum_percent: 20,
