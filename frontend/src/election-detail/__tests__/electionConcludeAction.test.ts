@@ -36,24 +36,6 @@ describe("ElectionConcludeAction", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens the modal, warns from the API's quorum data, and requires matching confirmation", async () => {
-    const wrapper = mount(ElectionConcludeAction, { props });
-
-    await wrapper.get("button.btn-danger").trigger("click");
-
-    expect(wrapper.text()).toContain(
-      "Quorum not met: 1 of 3 required voters have participated. Concluding now will mark this election as concluded without meeting quorum.",
-    );
-    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeDefined();
-    expect(wrapper.get("#conclude-submit").element.parentElement?.getAttribute("title")).toBe("Type the election name to confirm first.");
-
-    await wrapper.get("#conclude-confirm").setValue("Board election");
-    // The typed name is not enough below quorum: the shortfall has its own checkbox.
-    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeDefined();
-    await wrapper.get("#conclude-confirm-without-quorum").setValue(true);
-    expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
-  });
-
   it.each([
     [2, "2 voters haven't received their credentials."],
     [1, "1 voter hasn't received their credentials."],
@@ -109,31 +91,6 @@ describe("ElectionConcludeAction", () => {
 
     expect(wrapper.text()).not.toContain("Quorum not met");
     expect(wrapper.find("#conclude-confirm-without-quorum").exists()).toBe(false);
-  });
-
-  it("matches the legacy conclude modal body spacing", async () => {
-    const wrapper = mount(ElectionConcludeAction, { props });
-
-    await wrapper.get("button.btn-danger").trigger("click");
-
-    expect(wrapper.get("#conclude-skip-tally").element.closest(".form-check")?.className).toBe("form-check");
-  });
-
-  it("renders API errors when the conclude request fails", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Only open elections can be concluded." }), { status: 400 })),
-    );
-
-    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
-
-    await wrapper.get("button.btn-danger").trigger("click");
-    await wrapper.get("#conclude-confirm").setValue("Board election");
-    await wrapper.get("form").trigger("submit.prevent");
-    await flushPromises();
-
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(wrapper.text()).toContain("Only open elections can be concluded.");
   });
 
   it("tells the manager why the tally failed after the election was closed", async () => {

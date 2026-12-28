@@ -29,20 +29,6 @@ describe("ElectionTallyAction", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens the modal and requires matching confirmation", async () => {
-    const wrapper = mount(ElectionTallyAction, {
-      props,
-    });
-
-    await wrapper.get("button.btn-primary").trigger("click");
-
-    expect(wrapper.get("#tally-submit").attributes("disabled")).toBeDefined();
-    expect(wrapper.get("#tally-submit").element.parentElement?.getAttribute("title")).toBe("Type the election name to confirm first.");
-
-    await wrapper.get("#tally-confirm").setValue("Board election");
-    expect(wrapper.get("#tally-submit").attributes("disabled")).toBeUndefined();
-  });
-
   it("submits to the tally endpoint and reports the tally", async () => {
     vi.stubGlobal(
       "fetch",

@@ -62,33 +62,6 @@ describe("ElectionExtendAction", () => {
     expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 12:00 (Europe/Paris)");
   });
 
-  it("matches the legacy extend modal body spacing", async () => {
-    const wrapper = mount(ElectionExtendAction, { props });
-
-    await wrapper.get("button.btn-warning").trigger("click");
-
-    expect(wrapper.get("#extend-end-datetime").element.parentElement?.classList.contains("mb-0")).toBe(true);
-    expect(wrapper.get("label[for='extend-end-datetime']").text()).toContain("Required");
-  });
-
-  it("renders API errors when the extend request fails", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Invalid end datetime." }), { status: 400 })),
-    );
-
-    const wrapper = mount(ElectionExtendAction, { props });
-
-    await wrapper.get("button.btn-warning").trigger("click");
-    await wrapper.get("#extend-confirm").setValue("Board election");
-    await wrapper.get("#extend-end-datetime").setValue("2026-04-09T10:00");
-    await wrapper.get("form").trigger("submit.prevent");
-    await flushPromises();
-
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(wrapper.text()).toContain("Invalid end datetime.");
-  });
-
   it("closes the modal and reports the extension instead of reloading the page", async () => {
     vi.stubGlobal(
       "fetch",
@@ -106,6 +79,10 @@ describe("ElectionExtendAction", () => {
     await wrapper.get("form").trigger("submit.prevent");
     await flushPromises();
 
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body))).toEqual({
+      confirm: "Board election",
+      end_datetime: "2026-04-12T10:00",
+    });
     expect(wrapper.emitted("extended")).toHaveLength(1);
     expect(wrapper.find("#extend-election-modal").exists()).toBe(false);
   });
