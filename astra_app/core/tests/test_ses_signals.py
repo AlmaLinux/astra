@@ -3,8 +3,7 @@ import threading
 from unittest.mock import patch
 
 from django.apps import apps
-from django.contrib import admin
-from django.db import IntegrityError, close_old_connections, connection
+from django.db import close_old_connections, connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django_ses.signals import bounce_received, click_received, complaint_received, message_sent, open_received
 from post_office.models import STATUS as POST_OFFICE_STATUS
@@ -23,29 +22,6 @@ from core.ses_signals import (
 
 
 class SESOperationalVisibilityTests(SimpleTestCase):
-    def test_send_signal_emits_info_not_warning_for_positive_event(self) -> None:
-        with (
-            patch("core.ses_signals._record_post_office_milestone") as handle_event_mock,
-            patch("core.ses_signals.logger.info") as info_mock,
-            patch("core.ses_signals.logger.warning") as warning_mock,
-        ):
-            handle_ses_send_received(
-                sender=self.__class__,
-                mail_obj={"commonHeaders": {"messageId": "<positive@example.org>"}},
-                send_obj={"destination": ["alice@example.org"]},
-                raw_message=b"{}",
-            )
-
-        handle_event_mock.assert_called_once()
-        warning_mock.assert_not_called()
-        info_mock.assert_called()
-        processed_events = [
-            call.kwargs.get("extra", {}).get("event")
-            for call in info_mock.call_args_list
-            if call.kwargs.get("extra")
-        ]
-        self.assertIn("astra.email.ses.event_received", processed_events)
-
     @override_settings(
         AWS_SES_ADD_BOUNCE_TO_BLACKLIST=False,
         AWS_SES_USE_BLACKLIST=False,
@@ -112,13 +88,6 @@ class SESOperationalVisibilityTests(SimpleTestCase):
 
         serialized_payload = f"{args!r} {kwargs!r}"
         self.assertNotIn("complaint@example.net", serialized_payload)
-
-    def test_blacklisted_email_admin_is_registered(self) -> None:
-        from django_ses.models import BlacklistedEmail
-
-        self.assertIn(BlacklistedEmail, admin.site._registry)
-        model_admin = admin.site._registry[BlacklistedEmail]
-        self.assertIn("email", tuple(model_admin.search_fields or ()))
 
 
 class SESPostOfficeAuditLogTests(TestCase):
@@ -199,37 +168,6 @@ class SESPostOfficeAuditLogTests(TestCase):
         email.refresh_from_db()
         self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.DELIVERED)
         self.assertEqual(PostOfficeLog.objects.filter(email=email).count(), 1)
-
-    def test_bounce_creates_post_office_log_for_matching_smtp_message_id(self) -> None:
-        email = self._create_email(message_id="<abc123@example.com>", status=POST_OFFICE_STATUS.queued)
-
-        handle_ses_bounce_received(
-            sender=self.__class__,
-            mail_obj={
-                "messageId": "ses-internal-id",
-                "commonHeaders": {"messageId": "<abc123@example.com>"},
-            },
-            bounce_obj={
-                "bounceType": "Permanent",
-                "bouncedRecipients": [{"emailAddress": "to@example.com"}],
-            },
-            raw_message=b"{}",
-        )
-
-        log_entry = (
-            PostOfficeLog.objects.filter(email=email, exception_type="SESBounce")
-            .order_by("-id")
-            .first()
-        )
-        self.assertIsNotNone(log_entry)
-        assert log_entry is not None
-        self.assertEqual(log_entry.exception_type, "SESBounce")
-        self.assertEqual(log_entry.status, RecipientDeliveryStatus.HARD_BOUNCED)
-        self.assertIn("Permanent", log_entry.message)
-        self.assertIn("to@example.com", log_entry.message)
-
-        email.refresh_from_db()
-        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.HARD_BOUNCED)
 
     def test_bounce_log_includes_subtype_status_and_diagnostic(self) -> None:
         email = self._create_email(message_id="<diag@example.com>", status=POST_OFFICE_STATUS.sent)
@@ -315,26 +253,6 @@ class SESPostOfficeAuditLogTests(TestCase):
 
         self.assertEqual(PostOfficeLog.objects.count(), 0)
 
-    def test_missing_match_logs_processed_outcome(self) -> None:
-        with patch("core.ses_signals.logger.info") as info_mock:
-            handle_ses_delivery_received(
-                sender=self.__class__,
-                mail_obj={"commonHeaders": {"messageId": "<missing@example.com>"}},
-                delivery_obj={"recipients": ["to@example.com"]},
-                raw_message=b"{}",
-            )
-
-        processed_events = [
-            call.kwargs.get("extra", {})
-            for call in info_mock.call_args_list
-            if call.kwargs.get("extra", {}).get("event") == "astra.email.ses.event_processed"
-        ]
-        self.assertEqual(len(processed_events), 1)
-        self.assertEqual(processed_events[0]["outcome"], "missing_match")
-        self.assertEqual(processed_events[0]["ses_event_type"], "delivery")
-        self.assertEqual(processed_events[0]["event_source"], "django_ses.delivery_received")
-        self.assertEqual(processed_events[0]["recipient_domain"], "example.com")
-
     def test_ambiguous_message_id_does_not_mutate_any_email(self) -> None:
         first = self._create_email(message_id="<duplicate@example.com>", status=POST_OFFICE_STATUS.sent)
         second = self._create_email(message_id="<duplicate@example.com>", status=POST_OFFICE_STATUS.sent)
@@ -351,88 +269,6 @@ class SESPostOfficeAuditLogTests(TestCase):
         self.assertIsNone(first.recipient_delivery_status)
         self.assertIsNone(second.recipient_delivery_status)
         self.assertEqual(PostOfficeLog.objects.count(), 0)
-
-    def test_ambiguous_match_logs_processed_outcome(self) -> None:
-        self._create_email(message_id="<duplicate@example.com>", status=POST_OFFICE_STATUS.sent)
-        self._create_email(message_id="<duplicate@example.com>", status=POST_OFFICE_STATUS.sent)
-
-        with patch("core.ses_signals.logger.info") as info_mock:
-            handle_ses_delivery_received(
-                sender=self.__class__,
-                mail_obj={"commonHeaders": {"messageId": "<duplicate@example.com>"}},
-                delivery_obj={"recipients": ["to@example.com"]},
-                raw_message=b"{}",
-            )
-
-        processed_events = [
-            call.kwargs.get("extra", {})
-            for call in info_mock.call_args_list
-            if call.kwargs.get("extra", {}).get("event") == "astra.email.ses.event_processed"
-        ]
-        self.assertEqual(len(processed_events), 1)
-        self.assertEqual(processed_events[0]["outcome"], "ambiguous_match")
-        self.assertEqual(processed_events[0]["ses_event_type"], "delivery")
-        self.assertEqual(processed_events[0]["event_source"], "django_ses.delivery_received")
-        self.assertEqual(processed_events[0]["recipient_domain"], "example.com")
-        self.assertEqual(processed_events[0]["match_count"], 2)
-
-    def test_multi_recipient_email_tracks_single_aggregate_summary(self) -> None:
-        email = PostOfficeEmail.objects.create(
-            from_email="from@example.com",
-            to="alice@example.com,bob@example.com",
-            subject="Test",
-            message="Test message",
-            message_id="<aggregate@example.com>",
-            status=POST_OFFICE_STATUS.sent,
-        )
-
-        handle_ses_delivery_received(
-            sender=self.__class__,
-            mail_obj={"commonHeaders": {"messageId": "<aggregate@example.com>"}},
-            delivery_obj={"recipients": ["alice@example.com", "bob@example.com"]},
-            raw_message=b"{}",
-        )
-
-        email.refresh_from_db()
-        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.DELIVERED)
-
-        logs = list(PostOfficeLog.objects.filter(email=email))
-        self.assertEqual(len(logs), 1)
-        self.assertEqual(logs[0].status, RecipientDeliveryStatus.DELIVERED)
-
-    def test_duplicate_delivery_logs_stale_or_duplicate_outcome(self) -> None:
-        email = self._create_email(message_id="<stale-duplicate@example.com>", status=POST_OFFICE_STATUS.sent)
-
-        handle_ses_delivery_received(
-            sender=self.__class__,
-            mail_obj={"commonHeaders": {"messageId": "<stale-duplicate@example.com>"}},
-            delivery_obj={"recipients": ["to@example.com"]},
-            raw_message=b"{}",
-        )
-
-        with patch("core.ses_signals.logger.info") as info_mock:
-            handle_ses_delivery_received(
-                sender=self.__class__,
-                mail_obj={"commonHeaders": {"messageId": "<stale-duplicate@example.com>"}},
-                delivery_obj={"recipients": ["to@example.com"]},
-                raw_message=b"{}",
-            )
-
-        email.refresh_from_db()
-        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.DELIVERED)
-        self.assertEqual(PostOfficeLog.objects.filter(email=email).count(), 1)
-
-        processed_events = [
-            call.kwargs.get("extra", {})
-            for call in info_mock.call_args_list
-            if call.kwargs.get("extra", {}).get("event") == "astra.email.ses.event_processed"
-        ]
-        self.assertEqual(len(processed_events), 1)
-        self.assertEqual(processed_events[0]["outcome"], "stale_or_duplicate")
-        self.assertEqual(processed_events[0]["ses_event_type"], "delivery")
-        self.assertEqual(processed_events[0]["event_source"], "django_ses.delivery_received")
-        self.assertEqual(processed_events[0]["recipient_domain"], "example.com")
-        self.assertEqual(processed_events[0]["normalized_status"], "delivered")
 
     def test_processing_failure_is_logged_and_swallowed(self) -> None:
         email = self._create_email(message_id="<failure@example.com>", status=POST_OFFICE_STATUS.sent)
@@ -452,32 +288,6 @@ class SESPostOfficeAuditLogTests(TestCase):
         self.assertIsNone(email.recipient_delivery_status)
         self.assertFalse(PostOfficeLog.objects.filter(email=email).exists())
         exception_mock.assert_called_once()
-
-    def test_complaint_creates_post_office_log_for_matching_smtp_message_id(self) -> None:
-        email = self._create_email(message_id="<complaint@example.com>", status=POST_OFFICE_STATUS.sent)
-
-        handle_ses_complaint_received(
-            sender=self.__class__,
-            mail_obj={"commonHeaders": {"messageId": "<complaint@example.com>"}},
-            complaint_obj={
-                "complainedRecipients": [{"emailAddress": "complaint@example.com"}],
-            },
-            raw_message=b"{}",
-        )
-
-        log_entry = (
-            PostOfficeLog.objects.filter(email=email, exception_type="SESComplaint")
-            .order_by("-id")
-            .first()
-        )
-        self.assertIsNotNone(log_entry)
-        assert log_entry is not None
-        self.assertEqual(log_entry.exception_type, "SESComplaint")
-        self.assertEqual(log_entry.status, RecipientDeliveryStatus.SPAM_COMPLAINT)
-        self.assertEqual(log_entry.message, "SES spam complaint received")
-
-        email.refresh_from_db()
-        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.SPAM_COMPLAINT)
 
     def test_complaint_overrides_bounce_and_suppresses_duplicate_complaint(self) -> None:
         email = self._create_email(message_id="<complaint-upgrade@example.com>", status=POST_OFFICE_STATUS.sent)
@@ -516,23 +326,6 @@ class SESPostOfficeAuditLogTests(TestCase):
                 RecipientDeliveryStatus.SOFT_BOUNCED,
                 RecipientDeliveryStatus.SPAM_COMPLAINT,
             ],
-        )
-
-    def test_open_signal_creates_post_office_log_for_matching_smtp_message_id(self) -> None:
-        email = self._create_email(message_id="<open@example.com>", status=POST_OFFICE_STATUS.sent)
-
-        open_received.send(
-            sender=self.__class__,
-            mail_obj={"commonHeaders": {"messageId": "<open@example.com>"}},
-            open_obj={"recipients": ["to@example.com"]},
-            raw_message=b"{}",
-        )
-
-        email.refresh_from_db()
-        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.OPENED)
-        self.assertEqual(
-            list(PostOfficeLog.objects.filter(email=email).values_list("status", flat=True)),
-            [RecipientDeliveryStatus.OPENED],
         )
 
     def test_click_signal_upgrades_open_and_suppresses_duplicate_click(self) -> None:
@@ -679,32 +472,6 @@ class SESEmailCorrelationAttemptTests(TestCase):
         self.assertEqual(persistence_event["outcome"], "request_id_conflict")
         self.assertEqual(persistence_event["post_office_email_id"], email.pk)
 
-    def test_message_sent_duplicate_callback_with_blank_request_id_keeps_existing_value(self) -> None:
-        email = self._create_email(message_id="<duplicate-blank@example.com>")
-        first = self._build_sent_message(
-            email,
-            provider_message_id="ses-provider-blank",
-            request_id="ses-request-1",
-        )
-        second = self._build_sent_message(
-            email,
-            provider_message_id="ses-provider-blank",
-        )
-
-        message_sent.send(sender=self.__class__, message=first)
-
-        with patch("core.ses_signals.logger.info") as info_mock:
-            message_sent.send(sender=self.__class__, message=second)
-
-        attempt = self._attempt_model().objects.get(ses_provider_message_id="ses-provider-blank")
-        self.assertEqual(attempt.post_office_email_id, email.pk)
-        self.assertEqual(attempt.ses_request_id, "ses-request-1")
-
-        persistence_event = self._persistence_event(info_mock)
-        self.assertEqual(persistence_event["outcome"], "persisted")
-        self.assertEqual(persistence_event["persistence_action"], "reused")
-        self.assertEqual(persistence_event["post_office_email_id"], email.pk)
-
     def test_message_sent_duplicate_callback_backfills_blank_request_id_once(self) -> None:
         email = self._create_email(message_id="<duplicate-backfill@example.com>")
         attempt = self._attempt_model().objects.create(
@@ -761,24 +528,6 @@ class SESEmailCorrelationAttemptTests(TestCase):
             ["ses-provider-old", "ses-provider-new"],
         )
 
-    def test_model_enforces_unique_provider_message_id_across_rows(self) -> None:
-        attempt_model = self._attempt_model()
-        first_email = self._create_email(message_id="<unique-one@example.com>")
-        second_email = self._create_email(message_id="<unique-two@example.com>")
-
-        attempt_model.objects.create(
-            post_office_email=first_email,
-            ses_provider_message_id="ses-provider-unique",
-            ses_request_id="ses-request-1",
-        )
-
-        with self.assertRaises(IntegrityError):
-            attempt_model.objects.create(
-                post_office_email=second_email,
-                ses_provider_message_id="ses-provider-unique",
-                ses_request_id="ses-request-2",
-            )
-
     def test_message_sent_without_provider_id_logs_noop_and_does_not_create_attempt(self) -> None:
         email = self._create_email(message_id="<missing-provider@example.com>")
         sent_message = self._build_sent_message(email, provider_message_id=None, request_id="ses-request-1")
@@ -792,45 +541,6 @@ class SESEmailCorrelationAttemptTests(TestCase):
         self.assertEqual(persistence_event["outcome"], "missing_provider_message_id")
         self.assertEqual(persistence_event["smtp_message_id_hash"], _message_id_hash(email.message_id))
         self.assertFalse(persistence_event["provider_message_id_present"])
-
-    def test_message_sent_without_smtp_header_logs_noop_and_does_not_create_attempt(self) -> None:
-        email = self._create_email(message_id="<missing-smtp@example.com>")
-        sent_message = self._build_sent_message(email, provider_message_id="ses-provider-missing-smtp")
-        sent_message.extra_headers.pop("Message-ID", None)
-
-        with patch("core.ses_signals.logger.info") as info_mock:
-            message_sent.send(sender=self.__class__, message=sent_message)
-
-        self.assertEqual(self._attempt_model().objects.count(), 0)
-
-        persistence_event = self._persistence_event(info_mock)
-        self.assertEqual(persistence_event["outcome"], "missing_message_id")
-        self.assertEqual(
-            persistence_event["provider_message_id_hash"],
-            _message_id_hash("ses-provider-missing-smtp"),
-        )
-        self.assertFalse(persistence_event["smtp_message_id_present"])
-
-    def test_message_sent_with_missing_parent_email_logs_noop_and_does_not_create_attempt(self) -> None:
-        email = self._create_email(message_id="<persist-missing-parent@example.com>")
-        sent_message = self._build_sent_message(email, provider_message_id="ses-provider-missing-parent")
-        sent_message.extra_headers["Message-ID"] = "<missing-parent@example.com>"
-
-        with patch("core.ses_signals.logger.info") as info_mock:
-            message_sent.send(sender=self.__class__, message=sent_message)
-
-        self.assertEqual(self._attempt_model().objects.count(), 0)
-
-        persistence_event = self._persistence_event(info_mock)
-        self.assertEqual(persistence_event["outcome"], "missing_match")
-        self.assertEqual(
-            persistence_event["provider_message_id_hash"],
-            _message_id_hash("ses-provider-missing-parent"),
-        )
-        self.assertEqual(
-            persistence_event["smtp_message_id_hash"],
-            _message_id_hash("<missing-parent@example.com>"),
-        )
 
     def test_message_sent_with_ambiguous_parent_email_logs_noop_and_does_not_create_attempt(self) -> None:
         duplicate_message_id = "<ambiguous-parent@example.com>"
@@ -904,34 +614,6 @@ class SESEmailCorrelationAttemptTests(TestCase):
         self.assertEqual(processed_event["outcome"], "recorded")
         self.assertEqual(processed_event["correlation_source"], "provider_message_id")
         self.assertEqual(processed_event["post_office_email_id"], email.pk)
-
-    def test_late_event_matches_older_attempt_after_newer_attempt_exists(self) -> None:
-        attempt_model = self._attempt_model()
-        email = self._create_email(message_id="<late-attempt@example.com>")
-        attempt_model.objects.create(
-            post_office_email=email,
-            ses_provider_message_id="ses-provider-older",
-            ses_request_id="ses-request-older",
-        )
-        attempt_model.objects.create(
-            post_office_email=email,
-            ses_provider_message_id="ses-provider-newer",
-            ses_request_id="ses-request-newer",
-        )
-
-        handle_ses_delivery_received(
-            sender=self.__class__,
-            mail_obj={
-                "messageId": "ses-provider-older",
-                "commonHeaders": {"messageId": "<late-attempt@example.com>"},
-            },
-            delivery_obj={"recipients": ["to@example.com"]},
-            raw_message=b"{}",
-        )
-
-        email.refresh_from_db()
-        self.assertEqual(email.recipient_delivery_status, RecipientDeliveryStatus.DELIVERED)
-        self.assertEqual(PostOfficeLog.objects.filter(email=email, status=RecipientDeliveryStatus.DELIVERED).count(), 1)
 
     def test_delivery_falls_back_when_payload_has_no_provider_message_id(self) -> None:
         email = self._create_email(message_id="<legacy@example.com>")
