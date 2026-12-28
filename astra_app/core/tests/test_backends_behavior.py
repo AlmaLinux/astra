@@ -1,4 +1,5 @@
 
+import logging
 from unittest.mock import patch
 
 import requests
@@ -6,7 +7,7 @@ from django.http import HttpResponse
 from django.test import Client, TestCase
 from python_freeipa import exceptions
 
-from core.freeipa.auth_backend import SESSION_CREDENTIAL_FINGERPRINT_KEY
+from core.freeipa.auth_backend import INVALID_CREDENTIALS_MESSAGE, SESSION_CREDENTIAL_FINGERPRINT_KEY
 from core.freeipa.client import _FreeIPATimeoutSession, build_freeipa_client
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -86,6 +87,28 @@ class FreeIPABackendBehaviorTests(TestCase):
             "Please enter a correct username and password. Note that both fields may be case-sensitive.",
             errors,
         )
+
+    def test_login_failures_say_no_more_than_needed_and_never_log_the_password(self) -> None:
+        password = "s3cret-Passw0rd"
+        for case, freeipa_login, message in (
+            ("unauthorized", exceptions.Unauthorized("kerberos detail", 401), INVALID_CREDENTIALS_MESSAGE),
+            ("bad request", exceptions.BadRequest("ldap detail", 400), "Login failed due to a FreeIPA error."),
+            ("unexpected", RuntimeError("socket detail"), "Login failed due to an internal error."),
+            # FreeIPA took the password but did not return the user's record.
+            ("no record", None, INVALID_CREDENTIALS_MESSAGE),
+        ):
+            with (
+                self.subTest(case=case),
+                patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True, side_effect=freeipa_login),
+                patch("core.freeipa.user.FreeIPAUser._fetch_full_user", autospec=True, return_value=None),
+                self.assertLogs("core", level="DEBUG") as captured,
+            ):
+                response = Client().post("/login/", data={"username": "alice", "password": password})
+
+                self.assertEqual(response.context["form"].non_field_errors(), [message])
+                self.assertNotIn("_freeipa_username", response.wsgi_request.session)
+                logged = "\n".join(logging.Formatter().format(record) for record in captured.records)
+                self.assertNotIn(password, logged)
 
     def test_login_invalid_credentials_emits_warning_with_username(self) -> None:
         client = Client()
