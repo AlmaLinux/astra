@@ -7,7 +7,8 @@ from django.utils import timezone
 
 from core import elections_eligibility
 from core.elections_eligibility import EligibilityFacts
-from core.models import Election, MembershipTypeCategory
+from core.models import Election, Membership, MembershipType, MembershipTypeCategory
+from core.tests.utils_test_data import FAR_FUTURE
 
 
 class ElectionEligibilityFactsCacheTests(TestCase):
@@ -103,6 +104,33 @@ class ElectionEligibilityFactsCacheTests(TestCase):
         self.assertEqual(compute_mock.call_count, 2)
         self.assertIsNone(cache.get(draft_key))
         self.assertIsNotNone(cache.get(open_key))
+
+    def test_a_finished_election_is_never_served_from_the_cache(self) -> None:
+        now = timezone.make_aware(datetime.datetime(2026, 3, 1, 12, 0, 0), datetime.UTC)
+        election = Election.objects.create(
+            name="Closed election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=200),
+            end_datetime=now - datetime.timedelta(days=190),
+            number_of_seats=1,
+            status=Election.Status.closed,
+        )
+        voter_type = MembershipType.objects.create(
+            code="voter", name="Voter", votes=1, category_id="individual", enabled=True
+        )
+        membership = Membership.objects.create(
+            target_username="alice",
+            membership_type=voter_type,
+            created_at=election.start_datetime - datetime.timedelta(days=200),
+            expires_at=FAR_FUTURE,
+        )
+        self.assertEqual(
+            [v.username for v in elections_eligibility.eligible_voters_from_memberships(election=election)], ["alice"]
+        )
+
+        membership.delete()
+
+        self.assertEqual(elections_eligibility.eligible_voters_from_memberships(election=election), [])
 
     def test_eligibility_facts_cache_does_not_leak_across_elections(self) -> None:
         now = timezone.make_aware(datetime.datetime(2026, 3, 1, 12, 0, 0), datetime.UTC)

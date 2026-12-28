@@ -205,12 +205,19 @@ class BallotVerificationPageTests(TestCase):
         ballot2.superseded_by = None
         ballot2.save(update_fields=["superseded_by"])
 
-        resp = self._verify(ballot1.ballot_hash)
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertTrue(payload["is_superseded"])
-        # Must not leak the replacement receipt.
-        self.assertNotIn(ballot2.ballot_hash, str(payload))
+        # Told as soon as voting is over, before and after the tally.
+        for status in (Election.Status.closed, Election.Status.tallied):
+            with self.subTest(status=status):
+                Election.objects.filter(pk=election.pk).update(status=status)
+
+                resp = self._verify(ballot1.ballot_hash)
+
+                self.assertEqual(resp.status_code, 200)
+                payload = resp.json()
+                self.assertIs(payload["is_superseded"], True)
+                self.assertIs(self._verify(ballot2.ballot_hash).json()["is_superseded"], False)
+                # Must not leak the replacement receipt.
+                self.assertNotIn(ballot2.ballot_hash, str(payload))
 
     def test_open_election_does_not_reveal_that_a_ballot_was_replaced(self) -> None:
         """Whoever holds the first receipt must not learn during voting that the voter voted again."""

@@ -63,6 +63,14 @@ class ElectionCommitteeDisqualificationUnitTests(_CoreCategoriesTestCase):
 
         self.assertIn("committee", str(exc.exception).lower())
 
+        # No committee configured: nobody can be cleared, so it must not pass as "no conflicts".
+        with override_settings(FREEIPA_ELECTION_COMMITTEE_GROUP=""):
+            with self.assertRaises(ElectionEligibilityError) as exc:
+                election_committee_disqualification(candidate_usernames=["alice"], nominator_usernames=["bob"])
+
+        self.assertEqual(exc.exception.status_code, 400)
+        self.assertIn("committee", str(exc.exception).lower())
+
     def test_disqualification_is_case_insensitive(self) -> None:
         committee_group = FreeIPAGroup(
             settings.FREEIPA_ELECTION_COMMITTEE_GROUP,
