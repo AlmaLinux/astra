@@ -9,6 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
+from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import FAR_FUTURE, ensure_core_categories, login_as_freeipa, patch_freeipa_users
 
 
@@ -221,6 +222,8 @@ class AdminOrganizationCRUDTests(TestCase):
         old_rep = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": ["almalinux-gold"]})
         new_rep = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": []})
 
+        # As a browser posts it: the existing row's type is disabled, so it is not sent, and an
+        # extra row that was added but left empty is.
         payload = self._organization_change_payload(
             organization=organization,
             representative="carol",
@@ -228,13 +231,15 @@ class AdminOrganizationCRUDTests(TestCase):
                 {
                     "id": str(membership.pk),
                     "target_organization": str(organization.pk),
-                    "membership_type": "gold",
                     # AdminSplitDateTime posts the date and time separately; this is FAR_FUTURE.
                     "expires_at_0": "2099-01-01",
                     "expires_at_1": "00:00:00",
-                }
+                },
+                {"id": "", "target_organization": str(organization.pk), "membership_type": ""},
             ],
         )
+        payload["memberships-INITIAL_FORMS"] = "1"
+        payload["name"] = "Admin Renamed Org"
 
         with (
             patch_freeipa_users(admin_user, old_rep, new_rep),
@@ -251,6 +256,8 @@ class AdminOrganizationCRUDTests(TestCase):
         self.assertEqual(response.status_code, 302)
         organization.refresh_from_db()
         self.assertEqual(organization.representative, "carol")
+        # The other fields of the same save are stored as well as the representative.
+        self.assertEqual(organization.name, "Admin Renamed Org")
         remove_mock.assert_called_once()
         _, remove_kwargs = remove_mock.call_args
         self.assertEqual(remove_kwargs["group_name"], "almalinux-gold")
@@ -476,17 +483,27 @@ class AdminOrganizationCRUDTests(TestCase):
         remove_mock.assert_not_called()
         add_mock.assert_not_called()
 
-    def _post_inline(self, organization, inline_rows: list[dict[str, str]], *, initial_forms: int) -> object:
+    def _post_inline(
+        self,
+        organization,
+        inline_rows: list[dict[str, str]],
+        *,
+        initial_forms: int,
+        representative: str | None = None,
+    ) -> object:
         admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
         rep = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": []})
+        new_rep = FreeIPAUser("carol", {"uid": ["carol"], "memberof_group": []})
         payload = self._organization_change_payload(
-            organization=organization, representative=organization.representative, inline_rows=inline_rows,
+            organization=organization,
+            representative=organization.representative if representative is None else representative,
+            inline_rows=inline_rows,
         )
         payload["memberships-INITIAL_FORMS"] = str(initial_forms)
         login_as_freeipa(self.client, "alice")
         with (
-            patch_freeipa_users(admin_user, rep),
-            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, rep]),
+            patch_freeipa_users(admin_user, rep, new_rep),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, rep, new_rep]),
             self.captureOnCommitCallbacks(execute=True),
         ):
             return self.client.post(reverse("admin:core_organization_change", args=[organization.pk]), data=payload)
@@ -617,3 +634,151 @@ class AdminOrganizationCRUDTests(TestCase):
 
         self.assertEqual(Membership.objects.get(pk=membership.pk).membership_type_id, "gold")
         self.assertFalse(MembershipLog.objects.exists())
+
+    def test_representative_change_is_refused_with_any_other_sponsorship_edit(self) -> None:
+        from core.models import Membership, MembershipLog, MembershipType
+
+        organization, _gold, membership = self._inline_org()
+        MembershipType.objects.update_or_create(
+            code="silver",
+            defaults={"name": "Silver Sponsor Member", "category_id": "sponsorship", "enabled": True, "group_cn": "almalinux-silver"},
+        )
+        row = self._inline_row(membership_id=str(membership.pk), organization=organization, membership_type="gold", expires_on="2099-01-01")
+        del row["membership_type"]  # Disabled for an existing row, so a browser does not post it.
+        cases = {
+            "terminate": [{**row, "DELETE": "on"}],
+            "new expiry": [{**row, "expires_at_0": "2099-06-01"}],
+            "unreadable expiry": [{**row, "expires_at_0": "soon"}],
+            "new sponsorship": [
+                row,
+                self._inline_row(membership_id="", organization=organization, membership_type="silver", expires_on="2099-01-01"),
+            ],
+            # The row was removed (expiry cleanup, another admin) after the page was loaded.
+            "stale row": [{**row, "id": str(membership.pk + 1000), "membership_type": "gold"}],
+        }
+
+        for label, rows in cases.items():
+            with self.subTest(label):
+                response = self._post_inline(organization, rows, initial_forms=1, representative="carol")
+
+                self.assertEqual(response.status_code, 200)
+                if label != "stale row":
+                    self.assertContains(response, "Change the representative and sponsorship memberships in separate saves.")
+                organization.refresh_from_db()
+                self.assertEqual(organization.representative, "bob")
+                self.assertEqual(Membership.objects.get().expires_at, FAR_FUTURE)
+                self.assertFalse(MembershipLog.objects.exists())
+
+    def test_inline_refuses_an_individual_membership_type(self) -> None:
+        from core.models import Membership, MembershipType
+
+        organization, _gold, membership = self._inline_org()
+        MembershipType.objects.update_or_create(
+            code="individual",
+            defaults={"name": "Individual", "category_id": "contributor", "enabled": True, "group_cn": ""},
+        )
+
+        response = self._post_inline(
+            organization,
+            [
+                self._inline_row(membership_id=str(membership.pk), organization=organization, membership_type="gold", expires_on="2099-01-01"),
+                self._inline_row(membership_id="", organization=organization, membership_type="individual", expires_on="2099-06-01"),
+            ],
+            initial_forms=1,
+        )
+
+        self.assertContains(response, "This membership type cannot be assigned to organizations.")
+        self.assertEqual(list(Membership.objects.values_list("membership_type_id", flat=True)), ["gold"])
+
+    def _change_representative_through_fake_freeipa(self, *, refuse: str = "", race: bool = False) -> tuple[object, ...]:
+        from core.models import Organization
+
+        organization, _gold, _membership = self._inline_org()
+        row = self._inline_row(membership_id=str(_membership.pk), organization=organization, membership_type="gold", expires_on="2099-01-01")
+        del row["membership_type"]
+        payload = self._organization_change_payload(organization=organization, representative="carol", inline_rows=[row])
+        login_as_freeipa(self.client, "alice")
+        with fake_freeipa_client() as freeipa:
+            freeipa.add_user("alice")
+            freeipa.add_user("bob")
+            freeipa.add_user("carol")
+            freeipa.add_group("admins", members=["alice"])
+            freeipa.add_group("almalinux-gold", members=["bob"])
+            if refuse:
+                freeipa.failures[("group_add_member", refuse)] = "Insufficient access"
+            if race:
+                # Someone else makes carol a representative while FreeIPA is being updated.
+                add_member = freeipa.group_add_member
+
+                def add_member_after_competing_save(cn: str, **kwargs: object) -> object:
+                    Organization.objects.create(name="Competing Org", representative="carol")
+                    return add_member(cn, **kwargs)
+
+                freeipa.group_add_member = add_member_after_competing_save
+            response = self.client.post(
+                reverse("admin:core_organization_change", args=[organization.pk]), data=payload, follow=True,
+            )
+            members = list(freeipa.groups["almalinux-gold"]["member_user"])
+        organization.refresh_from_db()
+        return response, organization, members
+
+    def test_representative_change_that_freeipa_refuses_changes_nothing(self) -> None:
+        response, organization, members = self._change_representative_through_fake_freeipa(refuse="carol")
+
+        self.assertEqual(
+            [str(message) for message in response.context["messages"]],
+            ["Failed to update FreeIPA group membership for the representative."],
+        )
+        self.assertEqual(organization.representative, "bob")
+        self.assertEqual(members, ["bob"])
+
+    def test_representative_taken_during_the_save_is_reported_and_the_groups_restored(self) -> None:
+        response, organization, members = self._change_representative_through_fake_freeipa(race=True)
+
+        self.assertEqual(
+            [str(message) for message in response.context["messages"]],
+            ["That user is already the representative of another organization."],
+        )
+        self.assertEqual(organization.representative, "bob")
+        self.assertEqual(members, ["bob"])
+
+    def test_change_page_keeps_a_representative_freeipa_no_longer_lists(self) -> None:
+        organization, _gold, _membership = self._inline_org()
+        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, "alice")
+
+        with patch_freeipa_users(admin_user), patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user]):
+            response = self.client.get(reverse("admin:core_organization_change", args=[organization.pk]))
+
+        # Without the option the select would show "no representative" and saving would unclaim.
+        self.assertContains(response, '<option value="bob" selected>bob</option>', html=True)
+
+    def test_claim_url_action_gives_no_link_to_a_claimed_organization(self) -> None:
+        from core.models import Organization
+
+        claimed = Organization.objects.create(name="Claimed Org", representative="bob")
+        unclaimed = Organization.objects.create(name="Free Org")
+        admin_user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, "alice")
+        cases = {
+            "mixed": ([claimed, unclaimed], ["Skipped 1 organization(s) because they are already claimed."], 1),
+            "claimed only": (
+                [claimed],
+                ["Skipped 1 organization(s) because they are already claimed.", "No unclaimed organizations selected."],
+                0,
+            ),
+        }
+
+        for label, (selected, warnings, links) in cases.items():
+            with self.subTest(label), patch_freeipa_users(admin_user):
+                response = self.client.post(
+                    reverse("admin:core_organization_changelist"),
+                    data={"action": "generate_claim_url", "_selected_action": [str(org.pk) for org in selected]},
+                    follow=True,
+                )
+
+                messages = [str(message) for message in response.context["messages"]]
+                self.assertEqual([m for m in messages if "/organizations/claim/" not in m], warnings)
+                claim_links = [m for m in messages if "/organizations/claim/" in m]
+                self.assertEqual(len(claim_links), links)
+                self.assertTrue(all(m.startswith("Free Org: ") for m in claim_links))
