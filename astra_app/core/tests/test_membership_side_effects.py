@@ -216,6 +216,11 @@ class MembershipSideEffectsTests(TestCase):
                         membership_request=renewal, **target,
                     )
                     apply_membership_log_side_effects(log=log)
+                # A term change in between neither starts nor ends the term.
+                self._log(
+                    target, at=self._day(390), action=MembershipLog.Action.expiry_changed,
+                    membership_type_id=membership_type_id, expires_at=self._day(745),
+                )
                 Membership.objects.filter(**target).delete()
 
                 self._log(
@@ -224,6 +229,18 @@ class MembershipSideEffectsTests(TestCase):
                 )
 
                 self.assertEqual(Membership.objects.get(**target).created_at, self._day(0))
+
+    def test_the_history_of_a_deleted_organization_changes_no_membership(self) -> None:
+        self._log(
+            {"target_organization": self.organization}, at=self.start, action=MembershipLog.Action.approved,
+            membership_type_id="silver", expires_at=self._day(365),
+        )
+        self.organization.delete()
+        log = MembershipLog.objects.get()
+
+        apply_membership_log_side_effects(log=log)
+
+        self.assertFalse(Membership.objects.exists())
 
     def test_only_an_approval_grants_or_changes_a_membership_type(self) -> None:
         for name, target, held_type_id, other_type_id in self.targets:

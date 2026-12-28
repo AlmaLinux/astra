@@ -55,6 +55,16 @@ class MembershipNotesModelTests(TestCase):
             action={"type": "vote", "value": "disapprove"},
         )
 
+        # Nothing but a named reviewer's approve or disapprove is a vote.
+        for username, action in (
+            ("reviewer3", None),
+            ("reviewer3", {"type": "contacted"}),
+            ("reviewer3", {"type": "vote", "value": 1}),
+            ("reviewer3", {"type": "vote", "value": "abstain"}),
+            ("", {"type": "vote", "value": "approve"}),
+        ):
+            Note.objects.create(membership_request=req, username=username, content="x", action=action)
+
         self.assertEqual(
             last_votes(Note.objects.filter(membership_request=req)),
             {"reviewer1": "disapprove", "reviewer2": "approve"},

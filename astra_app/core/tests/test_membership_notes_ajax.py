@@ -734,6 +734,43 @@ class MembershipNotesAjaxTests(TestCase):
             ],
         )
 
+    def test_notes_api_shows_no_diff_for_a_resubmission_whose_old_answers_were_not_kept(self) -> None:
+        req = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual", responses=[{"Contributions": "Now"}]
+        )
+        self.assertEqual(self._fetch_request_notes_detail_payload(req.pk)["groups"], [])
+
+        # (stored action, expected rows)
+        cases = (
+            ({}, []),
+            ({"old_responses": "lost"}, [("Contributions", "", "Now")]),
+            (
+                {"old_responses": ["lost", {}, {" ": "x"}, {"Contributions": None}]},
+                [("Contributions", "", "Now")],
+            ),
+        )
+        for stored, expected in cases:
+            with self.subTest(stored=stored):
+                Note.objects.all().delete()
+                Note.objects.create(
+                    membership_request=req,
+                    username="alice",
+                    content="First.\n\nSecond.",
+                    action={"type": "request_resubmitted"} | stored,
+                )
+
+                [group] = self._fetch_request_notes_detail_payload(req.pk)["groups"]
+
+                action, message = group["entries"]
+                self.assertEqual(
+                    [
+                        (row["question"], row["old_value"], row["new_value"])
+                        for row in action.get("request_resubmitted_diff_rows", [])
+                    ],
+                    expected,
+                )
+                self.assertEqual(message["rendered_html"], "<p>First.</p>\n<p>Second.</p>")
+
     @override_settings(MEMBERSHIP_NOTES_RESUBMITTED_DIFFS_ENABLED=False)
     def test_request_resubmitted_diff_can_be_disabled_without_hiding_notes(self) -> None:
         req = MembershipRequest.objects.create(

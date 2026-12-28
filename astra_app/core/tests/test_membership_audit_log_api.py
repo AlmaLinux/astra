@@ -284,15 +284,56 @@ class MembershipAuditLogApiTests(TestCase):
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(
-                reverse("api-membership-audit-log-detail"),
-                data={**self._page_query(), "unexpected": "1"},
-                HTTP_ACCEPT="application/json",
-            )
+        for query in ({"unexpected": "1"}, {"organization": "acme"}):
+            with self.subTest(query=query), patch_freeipa_users(reviewer):
+                response = self.client.get(
+                    reverse("api-membership-audit-log-detail"),
+                    data={**self._page_query(), **query},
+                    HTTP_ACCEPT="application/json",
+                )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["error"], "Invalid query parameters.")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"], "Invalid query parameters.")
+
+    def test_history_outlives_a_deleted_organization_and_links_only_usable_web_addresses(self) -> None:
+        ensure_membership_type("mirror")
+        organization = Organization.objects.create(name="Gone Org", representative="bob")
+        membership_request = MembershipRequest.objects.create(
+            requested_organization=organization,
+            membership_type_id="mirror",
+            responses=[{"Domain": "ftp://mirror.example.org"}, {"Pull request": "github.com/AlmaLinux/mirrors/pull/1"}],
+        )
+        MembershipLog.objects.create(
+            actor_username="bob",
+            target_organization=organization,
+            membership_type_id="mirror",
+            membership_request=membership_request,
+            action=MembershipLog.Action.requested,
+        )
+        organization.delete()
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+
+        with patch_freeipa_users(reviewer):
+            response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._page_query())
+
+        [row] = response.json()["data"]
+        self.assertEqual(
+            row["target"], {"kind": "organization", "id": None, "name": "Gone Org", "deleted": True}
+        )
+        self.assertEqual(
+            [item["segments"] for item in row["request"]["responses"]],
+            [
+                [{"kind": "text", "text": "ftp://mirror.example.org"}],
+                [
+                    {
+                        "kind": "link",
+                        "text": "github.com/AlmaLinux/mirrors/pull/1",
+                        "url": "https://github.com/AlmaLinux/mirrors/pull/1",
+                    }
+                ],
+            ],
+        )
 
     def test_membership_audit_log_detail_api_links_generated_invoices(self) -> None:
 
@@ -405,3 +446,9 @@ class MembershipAuditLogApiTests(TestCase):
         self.assertContains(response, 'data-membership-audit-log-page-size="50"')
         self.assertContains(response, 'data-membership-audit-log-initial-q="alice"')
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/membershipAuditLog.ts"')
+
+        for query, label in (({"username": "alice"}, "alice"), ({"organization": "7"}, "org:7")):
+            with self.subTest(query=query), patch_freeipa_users(reviewer):
+                response = self.client.get(reverse("membership-audit-log"), query)
+
+                self.assertEqual(response.context["filter_label"], label)
