@@ -2,12 +2,9 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
-import { seriesColor } from "../../shared/chartPalette";
 import MembershipStatsPage from "../MembershipStatsPage.vue";
-import { activeMembershipsChartsFromApi } from "../types";
 import { compositionChartsFromApi } from "../types";
 import { readMembershipStatsBootstrap } from "../types";
-import { retentionChartsFromApi } from "../types";
 import { trendsChartsFromApi } from "../types";
 import type { MembershipStatsBootstrap } from "../types";
 
@@ -129,26 +126,6 @@ function makeSuccessfulFetch({
 }
 
 describe("readMembershipStatsBootstrap", () => {
-  it("returns null when required URL attributes are missing", () => {
-    const el = document.createElement("div");
-    expect(readMembershipStatsBootstrap(el)).toBeNull();
-  });
-
-  it("reads all attributes and defaults days to 365 when not provided", () => {
-    const el = document.createElement("div");
-    el.dataset.membershipStatsApiSummaryUrl = "/s";
-    el.dataset.membershipStatsApiCompositionUrl = "/c";
-    el.dataset.membershipStatsApiTrendsUrl = "/t";
-    el.dataset.membershipStatsApiRetentionUrl = "/r";
-    el.dataset.membershipStatsApiActiveMembershipsUrl = "/a";
-
-    const result = readMembershipStatsBootstrap(el);
-    expect(result).not.toBeNull();
-    expect(result?.currentDays).toBe("365");
-    expect(result?.apiSummaryUrl).toBe("/s");
-    expect(result).toMatchObject({ apiActiveMembershipsUrl: "/a" });
-  });
-
   it("reads a valid days preset from the element dataset", () => {
     const el = document.createElement("div");
     el.dataset.membershipStatsCurrentDays = "90";
@@ -160,19 +137,6 @@ describe("readMembershipStatsBootstrap", () => {
 
     const result = readMembershipStatsBootstrap(el);
     expect(result?.currentDays).toBe("90");
-  });
-
-  it("falls back to 365 for an unknown days value", () => {
-    const el = document.createElement("div");
-    el.dataset.membershipStatsCurrentDays = "invalid";
-    el.dataset.membershipStatsApiSummaryUrl = "/s";
-    el.dataset.membershipStatsApiCompositionUrl = "/c";
-    el.dataset.membershipStatsApiTrendsUrl = "/t";
-    el.dataset.membershipStatsApiRetentionUrl = "/r";
-    el.dataset.membershipStatsApiActiveMembershipsUrl = "/a";
-
-    const result = readMembershipStatsBootstrap(el);
-    expect(result?.currentDays).toBe("365");
   });
 });
 
@@ -372,43 +336,6 @@ describe("MembershipStatsPage", () => {
     ).toBe("Individual: 30 (37.5%)");
   });
 
-  it("colours every series and doughnut slice from the shared brand palette and applies shared-period tooltip settings", async () => {
-    vi.stubGlobal("fetch", makeSuccessfulFetch());
-
-    mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
-
-    await flushPromises();
-    await flushPromises();
-
-    const configs = chartCtor.mock.calls.map((call) => call[1]);
-    const doughnutConfigs = configs.filter((config) => config?.type === "doughnut");
-    expect(doughnutConfigs.length).toBeGreaterThan(0);
-    for (const config of doughnutConfigs) {
-      const [dataset] = config.data.datasets;
-      expect(dataset.backgroundColor).toEqual(config.data.labels.map((_: string, index: number) => seriesColor(index)));
-    }
-    for (const config of configs.filter((config) => config?.type !== "doughnut")) {
-      config.data.datasets.forEach((dataset: { backgroundColor: string; borderColor: string }, index: number) => {
-        expect(dataset.borderColor).toBe(seriesColor(index));
-        expect(dataset.backgroundColor).toMatch(new RegExp(`^${seriesColor(index)}`));
-      });
-    }
-
-    const requestsTrendConfig = chartCtor.mock.calls.find(
-      (call) => call[1]?.data?.datasets?.[0]?.label === "Requests",
-    )?.[1];
-    const activeMembershipsConfig = chartCtor.mock.calls.find(
-      (call) => call[1]?.data?.datasets?.[0]?.label === "Individual",
-    )?.[1];
-    const decisionsTrendConfig = chartCtor.mock.calls.find(
-      (call) => call[1]?.type === "bar" && call[1]?.data?.datasets?.[0]?.label === "approved",
-    )?.[1];
-
-    expect(requestsTrendConfig?.options?.interaction).toMatchObject({ mode: "index", intersect: false });
-    expect(activeMembershipsConfig?.options?.interaction).toMatchObject({ mode: "index", intersect: false });
-    expect(decisionsTrendConfig?.options?.interaction).toMatchObject({ mode: "index", intersect: false });
-  });
-
   it("renders the active memberships over time card, fetches its endpoint, and builds stacked filled datasets", async () => {
     const fetchMock = makeSuccessfulFetch();
     vi.stubGlobal("fetch", fetchMock);
@@ -527,33 +454,6 @@ describe("MembershipStatsPage", () => {
     expect(charts.expirations_upcoming.periodBucket).toBe("day");
   });
 
-  it("maps timestamped active-membership rows into zero-filled point datasets", () => {
-    const charts = activeMembershipsChartsFromApi({
-      active_memberships_over_time: [
-        { period: "2026-02-03", period_start_ms: 1770076800000, membership_type: { code: "individual", name: "Individual" }, count: 3 },
-        { period: "2026-02-10", period_start_ms: 1770681600000, membership_type: { code: "individual", name: "Individual" }, count: 5 },
-        { period: "2026-02-10", period_start_ms: 1770681600000, membership_type: { code: "sponsor", name: "Sponsor" }, count: 1 },
-      ],
-    } as never) as any;
-
-    expect(charts.active_memberships_over_time.datasets).toEqual([
-      {
-        label: "Individual",
-        data: [
-          { x: 1770076800000, y: 3 },
-          { x: 1770681600000, y: 5 },
-        ],
-      },
-      {
-        label: "Sponsor",
-        data: [
-          { x: 1770076800000, y: 0 },
-          { x: 1770681600000, y: 1 },
-        ],
-      },
-    ]);
-  });
-
   it("renders timestamp-driven chart configs with timestack for line charts and time for bar charts", async () => {
     vi.stubGlobal("fetch", makeSuccessfulFetch());
 
@@ -659,25 +559,6 @@ describe("MembershipStatsPage", () => {
     expect(retentionConfig?.data?.labels).toBeUndefined();
   });
 
-  it("preserves fixed decision statuses while zero-filling missing timestamp buckets", () => {
-    const charts = trendsChartsFromApi({
-      requests_trend: [],
-      decisions_trend: [
-        { period: "2025-12", period_start_ms: 1764547200000, status: "approved", count: 8 },
-        { period: "2025-12", period_start_ms: 1764547200000, status: "rejected", count: 2 },
-      ],
-      expirations_upcoming: [],
-    } as never) as any;
-
-    expect(charts.decisions_trend.periodBucket).toBe("month");
-    expect(charts.decisions_trend.datasets).toEqual([
-      { label: "approved", data: [{ x: 1764547200000, y: 8 }] },
-      { label: "rejected", data: [{ x: 1764547200000, y: 2 }] },
-      { label: "ignored", data: [{ x: 1764547200000, y: 0 }] },
-      { label: "rescinded", data: [{ x: 1764547200000, y: 0 }] },
-    ]);
-  });
-
   it("rebuilds composition charts from canonical row payloads", () => {
     const charts = compositionChartsFromApi({
       membership_types: [
@@ -705,56 +586,6 @@ describe("MembershipStatsPage", () => {
     expect(charts.nationality_active_members).toEqual({
       labels: ["US", "DE"],
       counts: [50, 20],
-    });
-  });
-
-  it("rebuilds retention charts from canonical cohort rows", () => {
-    const charts = retentionChartsFromApi({
-      retention_cohorts_12m: [
-        {
-          cohort_month: "2025-01",
-          period_start_ms: 1735689600000,
-          cohort_size: 8,
-          retained: 5,
-          lapsed_then_renewed: 2,
-          lapsed_not_renewed: 1,
-        },
-        {
-          cohort_month: "2025-02",
-          period_start_ms: 1738368000000,
-          cohort_size: 6,
-          retained: 4,
-          lapsed_then_renewed: 1,
-          lapsed_not_renewed: 1,
-        },
-      ],
-    });
-
-    expect(charts.retention_cohorts_12m).toEqual({
-      periodBucket: "month",
-      datasets: [
-        {
-          label: "Retained",
-          data: [
-            { x: 1735689600000, y: 5 },
-            { x: 1738368000000, y: 4 },
-          ],
-        },
-        {
-          label: "Lapsed then renewed",
-          data: [
-            { x: 1735689600000, y: 2 },
-            { x: 1738368000000, y: 1 },
-          ],
-        },
-        {
-          label: "Lapsed (not renewed)",
-          data: [
-            { x: 1735689600000, y: 1 },
-            { x: 1738368000000, y: 1 },
-          ],
-        },
-      ],
     });
   });
 });

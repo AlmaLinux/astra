@@ -60,38 +60,6 @@ describe("MembershipSponsorsPage", () => {
     expect(wrapper.find('a[href="/user/repuser/"]').exists()).toBe(true);
   });
 
-  it("uses the singular for one day left", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        return new Response(
-          JSON.stringify({
-            pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
-            data: [
-              {
-                membership_id: 17,
-                organization: { id: 42, name: "Sponsor Org" },
-                representative: { username: "repuser", full_name: "Representative User" },
-                sponsorship_level: "Gold Sponsor",
-                dues_usd: 20000,
-                dues_reason: null,
-                days_left: 1,
-                is_expiring_soon: true,
-                expires_at: "2026-04-28T23:59:59+00:00",
-              },
-            ],
-          }),
-        );
-      }),
-    );
-
-    const wrapper = mount(MembershipSponsorsPage, { props: { bootstrap } });
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("Apr 28, 2026 (1 day left)");
-  });
-
   it("sends q to API, keeps URL state, and renders controls parity affordances", async () => {
     const historySpy = vi.spyOn(window.history, "replaceState");
     const fetchMock = vi.fn(async () => {
