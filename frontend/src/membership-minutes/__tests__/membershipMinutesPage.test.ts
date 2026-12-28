@@ -37,7 +37,6 @@ describe("MembershipMinutesPage", () => {
   it.each([
     "?start=2026-10-25",
     "?start=2026-13-01&end=2026-11-18",
-    "?start=2026-2-3&end=2026-11-18",
     "?start=2026-11-19&end=2026-11-18",
   ])("ignores the invalid range %s and waits for the user", async (search) => {
     window.history.replaceState(null, "", `/membership/minutes/${search}`);

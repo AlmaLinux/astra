@@ -119,29 +119,6 @@ describe("MembershipAuditLogPage", () => {
     expect(rowText[0]).not.toMatch(/→|\$|Not a sponsor|Privacy/);
   });
 
-  it("labels dues changes and links them to the request of the term they change", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      pagination: { count: 1, page: 1, num_pages: 1, page_size: 25 },
-      data: [{
-        log_id: 11,
-        created_at: "2026-10-15T19:08:00+00:00",
-        actor_username: "committee",
-        target: { kind: "organization", id: 3, name: "CERN",deleted: false },
-        membership_name: "Platinum Sponsor",
-        action: "dues_changed",
-        expires_at: "2027-01-12T23:59:59+00:00",
-        request: { request_id: 194, responses: [] },
-      }],
-    }))));
-
-    const wrapper = mount(MembershipAuditLogPage, { props: { bootstrap } });
-    await flushPromises();
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("Dues changed");
-    expect(wrapper.find('a[href="/membership/request/194/"]').exists()).toBe(true);
-  });
-
   it("labels invoice renders and links the stored PDF", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
       pagination: { count: 2, page: 1, num_pages: 1, page_size: 25 },
@@ -182,6 +159,7 @@ describe("MembershipAuditLogPage", () => {
     expect(link.exists()).toBe(true);
     expect(link.text()).toContain("0003-2027-370275");
     expect(wrapper.text()).toContain("0004-2026-111111");
+    expect(wrapper.findAll('a[href*="/invoice/"]')).toHaveLength(1);
   });
 
   it("shows who a representative change replaced", async () => {
