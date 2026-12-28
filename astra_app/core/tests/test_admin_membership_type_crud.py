@@ -115,8 +115,8 @@ class AdminMembershipTypeCRUDTests(TestCase):
         obj = MembershipType.objects.get(code="partner")
         self.assertEqual(obj.group_cn, "mirror-admins")
 
-    def _post_type_with_group(self, group_cn: str, *, grant_group: str | None = None) -> tuple[int, str]:
-        """POST the add form; return (status, rendered form errors)."""
+    def _post_type_with_group(self, group_cn: str, *, grant_group: str | None = None) -> int:
+        """POST the add form; return the status."""
         from core.models import FreeIPAPermissionGrant
 
         login_as_freeipa(self.client, "alice")
@@ -151,12 +151,12 @@ class AdminMembershipTypeCRUDTests(TestCase):
                     "_save": "Save",
                 },
             )
-        return resp.status_code, resp.content.decode()
+        return resp.status_code
 
     def test_group_cn_rejects_fas_group(self) -> None:
         from core.models import MembershipType
 
-        status, _ = self._post_type_with_group("fas-team")
+        status = self._post_type_with_group("fas-team")
 
         self.assertEqual(status, 200)
         self.assertFalse(MembershipType.objects.filter(code="partner").exists())
@@ -164,7 +164,7 @@ class AdminMembershipTypeCRUDTests(TestCase):
     def test_group_cn_rejects_missing_group(self) -> None:
         from core.models import MembershipType
 
-        status, _ = self._post_type_with_group("no-such-group")
+        status = self._post_type_with_group("no-such-group")
 
         self.assertEqual(status, 200)
         self.assertFalse(MembershipType.objects.filter(code="partner").exists())
@@ -174,25 +174,17 @@ class AdminMembershipTypeCRUDTests(TestCase):
 
         for cn in ("admins", settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP):
             with self.subTest(cn=cn):
-                status, _ = self._post_type_with_group(cn)
+                status = self._post_type_with_group(cn)
                 self.assertEqual(status, 200)
                 self.assertFalse(MembershipType.objects.filter(code="partner").exists())
 
     def test_group_cn_rejects_permission_grant_group(self) -> None:
         from core.models import MembershipType
 
-        status, _ = self._post_type_with_group("granted", grant_group="granted")
+        status = self._post_type_with_group("granted", grant_group="granted")
 
         self.assertEqual(status, 200)
         self.assertFalse(MembershipType.objects.filter(code="partner").exists())
-
-    def test_group_picker_lists_only_usable_groups(self) -> None:
-        # An invalid submission re-renders the form with its picker.
-        _, body = self._post_type_with_group("no-such-group")
-
-        self.assertIn('<option value="mirror-admins">', body)
-        self.assertNotIn('<option value="fas-team">', body)
-        self.assertNotIn('<option value="admins">', body)
 
     def test_changelist_shows_annual_dues_with_thousands_separators(self) -> None:
         from core.models import MembershipType

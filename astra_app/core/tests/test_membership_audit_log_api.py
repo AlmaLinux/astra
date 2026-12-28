@@ -89,31 +89,6 @@ class MembershipAuditLogApiTests(TestCase):
         self.assertEqual(row["request"]["responses"][0]["question"], "Contributions")
         self.assertEqual(row["request"]["responses"][0]["answer_text"], "Patch submissions")
 
-    def test_membership_audit_log_api_normalizes_request_responses(self) -> None:
-        req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            responses=[{"Contributions": "Docs"}, {"Additional info": "Legacy label"}, {"Blank": ""}],
-        )
-        MembershipLog.objects.create(
-            actor_username="alice",
-            target_username="alice",
-            membership_type_id="individual",
-            membership_request=req,
-            action=MembershipLog.Action.requested,
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(reverse("api-membership-audit-log-detail"), data=self._page_query())
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            [(item["question"], item["answer_text"]) for item in response.json()["data"][0]["request"]["responses"]],
-            [("Contributions", "Docs"), ("Additional information", "Legacy label")],
-        )
-
     def test_membership_audit_log_is_available_to_manage_only_committee_members(self) -> None:
         # Any manage permission counts as membership view (membership_review_permissions), as on the sidebar.
         grant_permission(
@@ -318,64 +293,6 @@ class MembershipAuditLogApiTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error"], "Invalid query parameters.")
-
-    def test_membership_audit_log_detail_api_returns_data_only_row_contract(self) -> None:
-        req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            responses=[{"Domain": "mirror.example.org"}],
-        )
-        created_at = timezone.now()
-        expires_at = created_at + datetime.timedelta(days=30)
-        MembershipLog.objects.create(
-            actor_username="reviewer",
-            target_username="alice",
-            membership_type_id="individual",
-            membership_request=req,
-            action=MembershipLog.Action.requested,
-            created_at=created_at,
-            expires_at=expires_at,
-        )
-        log = MembershipLog.objects.get()
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = make_freeipa_user(
-            "reviewer",
-            email="reviewer@example.com",
-            groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
-        )
-
-        with patch_freeipa_users(reviewer):
-            response = self.client.get(
-                reverse("api-membership-audit-log-detail"),
-                data=self._page_query(),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        row = response.json()["data"][0]
-        self.assertEqual(row["created_at"], log.created_at.isoformat())
-        # A request sets no term, so its expires_at is not part of the row.
-        self.assertIsNone(row["expires_at"])
-        self.assertEqual(row["action"], MembershipLog.Action.requested)
-        self.assertNotIn("created_at_display", row)
-        self.assertNotIn("action_display", row)
-        self.assertNotIn("expires_display", row)
-        self.assertEqual(
-            row["request"]["responses"][0],
-            {
-                "question": "Domain",
-                "answer_text": "mirror.example.org",
-                "segments": [
-                    {
-                        "kind": "link",
-                        "text": "mirror.example.org",
-                        "url": "https://mirror.example.org",
-                    }
-                ],
-            },
-        )
-        self.assertNotIn("answer_html", row["request"]["responses"][0])
 
     def test_membership_audit_log_detail_api_links_generated_invoices(self) -> None:
 

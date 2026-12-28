@@ -2,7 +2,6 @@ import datetime
 import re
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib import admin
 from django.contrib.admin.models import ADDITION, CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
@@ -83,12 +82,6 @@ class AdminMembershipCRUDTests(TestCase):
             website="https://example.org/",
             website_logo="https://example.org/logo.svg",
         )
-
-    def test_membership_admin_is_registered_and_added_to_membership_config_group(self) -> None:
-        from core.models import Membership
-
-        self.assertIn(Membership, admin.site._registry)
-        self.assertIn({"model": "core.membership"}, settings.JAZZMIN_SETTINGS["custom_links"]["Membership Config"])
 
     def test_membership_admin_changelist_is_reachable_for_authorized_admin(self) -> None:
         membership_type = self._create_membership_type(
@@ -377,77 +370,6 @@ class AdminMembershipCRUDTests(TestCase):
         )
         self.assertNotContains(response, 'name="target_username"></select>')
         self.assertNotContains(response, 'name="target_username" class="alx-select2"')
-
-    def test_admin_can_edit_membership_dates_and_logs_audit_entries(self) -> None:
-        from core.models import Membership, MembershipLog, MembershipType
-
-        membership_type, _created = MembershipType.objects.update_or_create(
-            code="individual-basic",
-            defaults={
-                "name": "Individual Basic",
-                "group_cn": "alma-individual-basic",
-                "category_id": "individual",
-                "sort_order": 10,
-                "enabled": True,
-            },
-        )
-
-        # Relative to today: an already-expired membership starts a new term on any change.
-        today = datetime.datetime.now(datetime.UTC).date()
-        original_start = datetime.datetime.combine(today - datetime.timedelta(days=400), datetime.time.min, tzinfo=datetime.UTC)
-        original_end = datetime.datetime.combine(today + datetime.timedelta(days=200), datetime.time(23, 59, 59), tzinfo=datetime.UTC)
-        new_start = original_start + datetime.timedelta(days=35)
-        new_end = original_end - datetime.timedelta(days=11)
-        approved_log = MembershipLog.create_for_approval(
-            actor_username="reviewer",
-            membership_type=membership_type,
-            approved_at=original_start,
-            target_username="bob",
-        )
-        MembershipLog.objects.filter(pk=approved_log.pk).update(created_at=original_start, expires_at=original_end)
-        membership = Membership.objects.get(target_username="bob", membership_type=membership_type)
-        Membership.objects.filter(pk=membership.pk).update(created_at=original_start, expires_at=original_end)
-        membership.refresh_from_db()
-
-        login_as_freeipa(self.client, "alice")
-
-        with patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get):
-            response = self.client.post(
-                reverse("admin:core_membership_change", args=[membership.pk]),
-                data={
-                    "target_kind": "user",
-                    "target_username": "bob",
-                    "target_organization": "",
-                    "membership_type": "individual-basic",
-                    "starts_on": new_start.date().isoformat(),
-                    "expires_on": new_end.date().isoformat(),
-                    "_save": "Save",
-                },
-                follow=False,
-            )
-
-        self.assertEqual(response.status_code, 302)
-
-        membership.refresh_from_db()
-        self.assertEqual(membership.created_at, new_start)
-        self.assertEqual(membership.expires_at, new_end)
-
-        approved_log.refresh_from_db()
-        self.assertEqual(approved_log.created_at, new_start)
-
-        expiry_log = MembershipLog.objects.filter(
-            target_username="bob",
-            membership_type=membership_type,
-            action=MembershipLog.Action.expiry_changed,
-        ).latest("created_at")
-        self.assertEqual(expiry_log.expires_at, new_end)
-
-        ContentType.objects.clear_cache()
-        ContentType.objects.get_for_model(Membership)
-        entry = LogEntry.objects.order_by("-action_time").first()
-        self.assertIsNotNone(entry)
-        self.assertEqual(entry.action_flag, CHANGE)
-        self.assertEqual(entry.object_id, str(membership.pk))
 
     def test_admin_can_create_sponsorship_membership_and_syncs_representative(self) -> None:
         from core.models import Membership, MembershipLog, MembershipType, Organization

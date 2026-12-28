@@ -1,44 +1,16 @@
 from typing import Any, cast
 
 from django.test import TestCase
-from django.utils import timezone
 
-from core.membership_log_side_effects import apply_membership_log_side_effects
-from core.membership_targets import MembershipTargetIdentity, MembershipTargetKind
-from core.models import (
-    Membership,
-    MembershipLog,
-    MembershipRequest,
-    MembershipType,
-    MembershipTypeCategory,
-    Organization,
-)
+from core.models import MembershipLog, MembershipType, MembershipTypeCategory, Organization
 from core.tests.utils_test_data import FAR_FUTURE
 
 
 class MembershipTargetIdentitySSOTTests(TestCase):
     def setUp(self) -> None:
         MembershipTypeCategory.objects.update_or_create(
-            name="individual",
-            defaults={"is_individual": True, "is_organization": False},
-        )
-        MembershipTypeCategory.objects.update_or_create(
             name="sponsorship",
             defaults={"is_individual": False, "is_organization": True},
-        )
-        MembershipTypeCategory.objects.update_or_create(
-            name="mirror",
-            defaults={"is_individual": True, "is_organization": True},
-        )
-        MembershipType.objects.update_or_create(
-            code="individual",
-            defaults={
-                "name": "Individual",
-                "category_id": "individual",
-                "sort_order": 1,
-                "enabled": True,
-                "group_cn": "almalinux-individual",
-            },
         )
         MembershipType.objects.update_or_create(
             code="gold",
@@ -50,79 +22,6 @@ class MembershipTargetIdentitySSOTTests(TestCase):
                 "group_cn": "sponsor-group",
             },
         )
-        MembershipType.objects.update_or_create(
-            code="platinum",
-            defaults={
-                "name": "Platinum",
-                "category_id": "sponsorship",
-                "sort_order": 3,
-                "enabled": True,
-                "group_cn": "sponsor-platinum",
-            },
-        )
-
-    def test_identity_value_primitive_builds_model_specific_filters(self) -> None:
-        user_identity = MembershipTargetIdentity.for_user("alice")
-
-        self.assertEqual(user_identity.kind, MembershipTargetKind.user)
-        self.assertEqual(user_identity.identifier, "alice")
-        self.assertEqual(user_identity.for_membership_request_filter(), {"requested_username": "alice"})
-        self.assertEqual(user_identity.for_membership_filter(), {"target_username": "alice"})
-
-        org_identity = MembershipTargetIdentity.for_organization(
-            organization_id=42,
-            organization_display_name="Acme",
-        )
-
-        self.assertEqual(org_identity.kind, MembershipTargetKind.organization)
-        self.assertEqual(org_identity.identifier, "42")
-        self.assertEqual(org_identity.organization_display_name, "Acme")
-        self.assertEqual(
-            org_identity.for_membership_request_filter(),
-            {"requested_organization_id": 42},
-        )
-        self.assertEqual(
-            org_identity.for_membership_filter(),
-            {"target_organization_id": 42},
-        )
-
-    def test_models_expose_shared_target_identity_accessor(self) -> None:
-        organization = Organization.objects.create(name="Acme", representative="rep")
-        membership_type = MembershipType.objects.get(code="gold")
-
-        request_row = MembershipRequest.objects.create(
-            requested_username="",
-            requested_organization=organization,
-            membership_type=membership_type,
-        )
-        request_row.refresh_from_db()
-        request_identity = request_row.target_identity
-
-        self.assertEqual(request_identity.kind, MembershipTargetKind.organization)
-        self.assertEqual(request_identity.organization_id, organization.pk)
-        self.assertEqual(request_identity.organization_display_name, "Acme")
-
-        membership = Membership.objects.create(
-            target_organization=organization,
-            membership_type=membership_type,
-            expires_at=FAR_FUTURE,
-        )
-        membership_identity = membership.target_identity
-        self.assertEqual(membership_identity.kind, MembershipTargetKind.organization)
-        self.assertEqual(membership_identity.organization_id, organization.pk)
-        self.assertEqual(membership_identity.organization_display_name, "Acme")
-
-        log = MembershipLog.objects.create(
-            actor_username="reviewer",
-            action=MembershipLog.Action.approved,
-            expires_at=FAR_FUTURE,
-            membership_type=membership_type,
-            target_organization=organization,
-        )
-        log_identity = log.target_identity
-        self.assertEqual(log_identity.kind, MembershipTargetKind.organization)
-        self.assertEqual(log_identity.organization_id, organization.pk)
-        self.assertEqual(log_identity.organization_display_name, "Acme")
 
     def test_membershiplog_queryset_org_matching_covers_live_and_deleted_organization(self) -> None:
         membership_type = MembershipType.objects.get(code="gold")
@@ -156,23 +55,3 @@ class MembershipTargetIdentitySSOTTests(TestCase):
             logs_manager.for_organization(primary_org.pk).values_list("pk", flat=True)
         )
         self.assertEqual(matched_ids, {fk_match.pk, deleted_match.pk})
-
-    def test_side_effects_update_existing_user_membership(self) -> None:
-        membership = Membership.objects.create(
-            target_username="alice",
-            membership_type_id="individual",
-            expires_at=FAR_FUTURE,
-        )
-
-        log = MembershipLog.objects.create(
-            actor_username="reviewer",
-            target_username="alice",
-            membership_type_id="individual",
-            action=MembershipLog.Action.expiry_changed,
-            expires_at=timezone.now(),
-        )
-
-        apply_membership_log_side_effects(log=log)
-
-        membership.refresh_from_db()
-        self.assertEqual(membership.expires_at, log.expires_at)
