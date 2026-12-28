@@ -208,16 +208,12 @@ class Command(BaseCommand):
         freeipa_users_by_username: dict[str, FreeIPAUser | None] = {}
 
         def get_freeipa_user(username: str) -> FreeIPAUser | None:
-            if not username:
-                return None
             if username not in freeipa_users_by_username:
                 freeipa_users_by_username[username] = FreeIPAUser.get(username)
             return freeipa_users_by_username[username]
 
         for membership_type in membership_types.order_by("code"):
             group_cn = membership_type.group_cn
-            if not group_cn:
-                continue
 
             # Source of truth: whoever holds an active Membership row of this type.
             expected: set[str] = {
