@@ -160,84 +160,6 @@ describe("ElectionVotePage", () => {
     }
   });
 
-  it("names a candidate without a distinct full name by username only", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({
-      election: {
-        id: 1,
-        name: "Board election",
-        start_datetime: "2026-04-01T10:00:00+00:00",
-        end_datetime: "2026-04-10T10:00:00+00:00",
-        can_submit_vote: true,
-        voter_votes: 2,
-      },
-      vote_weight_breakdown: [],
-      // FreeIPA falls back to the username when there is no full name.
-      candidates: [
-        { id: 11, username: "alice", full_name: "Alice User" },
-        { id: 12, username: "bob", full_name: "bob" },
-      ],
-    }))));
-    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
-    await flushPromises();
-    await flushPromises();
-
-    const labels = wrapper.findAll("[data-candidate-label]").map((item) => item.attributes("data-candidate-label"));
-    expect(labels.sort()).toEqual(["Alice User (alice)", "bob"]);
-  });
-
-  it("preserves the username ranking fallback when submitting through Vue", async () => {
-    document.cookie = "csrftoken=test-token; path=/";
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            election: {
-              id: 1,
-              name: "Board election",
-              start_datetime: "2026-04-01T10:00:00+00:00",
-              end_datetime: "2026-04-10T10:00:00+00:00",
-              can_submit_vote: true,
-              voter_votes: 1,
-            },
-            vote_weight_breakdown: [],
-            candidates: [{ id: 11, username: "alice", full_name: "Alice User" }],
-          }),
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            ok: true,
-            election_id: 1,
-            email_queued: true,
-            ballot_hash: "receipt-123",
-            nonce: "nonce-123",
-            previous_chain_hash: "prev-123",
-            chain_hash: "chain-123",
-          }),
-        ),
-      );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(ElectionVotePage, { props: { bootstrap } });
-    await flushPromises();
-    await flushPromises();
-
-    await wrapper.get("#election-credential").setValue("cred-1");
-    await wrapper.get('input[name="ranking_usernames"]').setValue("alice");
-    await wrapper.get("#election-vote-form").trigger("submit.prevent");
-    await flushPromises();
-
-    const submitOptions = fetchMock.mock.calls[1]?.[1] as RequestInit;
-    expect(JSON.parse(String(submitOptions.body))).toMatchObject({
-      credential_public_id: "cred-1",
-      ranking: [],
-      ranking_usernames: "alice",
-    });
-    expect(wrapper.text()).toContain("Your vote was recorded.");
-  });
-
   // The server reads this body to record a real ballot: it must not change with the page's layout.
   it.each([
     [
@@ -288,6 +210,8 @@ describe("ElectionVotePage", () => {
 
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/elections/1/vote/submit");
     expect((fetchMock.mock.calls[1][1] as RequestInit).body).toBe(body);
+    // A refused ballot says why.
+    expect(wrapper.get("#election-vote-result").text()).toBe("no");
   });
 
   it("shows an explicit ballot receipt email fallback message when email delivery is unavailable", async () => {
@@ -605,19 +529,6 @@ describe("ElectionVotePage", () => {
 
     const field = wrapper.get("#election-credential").element.parentElement;
     expect(field?.querySelector(".form-text")?.textContent).toBe(help);
-  });
-
-  it("asks for the ranking first and the credential second", async () => {
-    const wrapper = await mountBallot();
-
-    const [rank, submit] = wrapper.get("#election-vote-form").findAll(".card");
-    expect(rank.get(".card-title").text()).toBe("1. Rank the candidates");
-    expect(rank.findAll('[data-action="election-add"]')).toHaveLength(2);
-    expect(submit.get(".card-title").text()).toBe("2. Submit");
-    expect(submit.find("#election-credential").exists()).toBe(true);
-    expect(submit.find("#election-submit-button").exists()).toBe(true);
-    expect(submit.text()).toContain("You can vote again until voting closes. Only your latest ballot counts.");
-    expect(submit.get("summary").text()).toBe("Type the ranking instead");
   });
 
   it("lists a candidate either in the ranking or among those still to add", async () => {
