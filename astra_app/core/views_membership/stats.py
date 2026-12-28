@@ -100,7 +100,6 @@ def _stats_period_start_local(
     value: datetime.datetime,
     bucket: MembershipStatsTimeBucket,
     local_tz: datetime.tzinfo,
-    anchor_local: datetime.datetime | None = None,
 ) -> datetime.datetime:
     local_value = timezone.localtime(value, local_tz).replace(hour=0, minute=0, second=0, microsecond=0)
     if bucket == MembershipStatsTimeBucket.day:
@@ -125,9 +124,7 @@ def _stats_next_period_start_local(
     return value.replace(month=value.month + 1, day=1)
 
 
-def _format_stats_period_label(*, value: datetime.datetime | None, bucket: MembershipStatsTimeBucket) -> str | None:
-    if value is None:
-        return None
+def _format_stats_period_label(*, value: datetime.datetime, bucket: MembershipStatsTimeBucket) -> str:
     local_value = timezone.localtime(value)
     if bucket == MembershipStatsTimeBucket.month:
         return local_value.strftime("%Y-%m")
@@ -151,10 +148,7 @@ def _compute_retention_cohort_12m(
 
     events_by_username: dict[str, list[MembershipLog]] = defaultdict(list)
     for event in events:
-        username = event.target_username
-        if not username:
-            continue
-        events_by_username[username].append(event)
+        events_by_username[event.target_username].append(event)
 
     now_utc = now.astimezone(datetime.UTC)
     cohorts: dict[str, dict[str, int]] = {}
@@ -471,9 +465,6 @@ def _build_membership_stats_trends_payloads(
         MembershipRequest.Status.rescinded,
     ]
 
-    def period_label(value: datetime.datetime | None) -> str | None:
-        return _format_stats_period_label(value=value, bucket=bucket)
-
     requests_period = TruncMonth("requested_at")
     decisions_period = TruncMonth("decided_at")
     if bucket == MembershipStatsTimeBucket.day:
@@ -491,7 +482,7 @@ def _build_membership_stats_trends_payloads(
     )
     requests_rows = [
         {
-            "period": label,
+            "period": _format_stats_period_label(value=row["period"], bucket=bucket),
             "period_start_ms": _stats_bucket_start_ms(
                 value=row["period"],
                 bucket=bucket,
@@ -500,8 +491,6 @@ def _build_membership_stats_trends_payloads(
             "count": int(row["count"]),
         }
         for row in request_rows
-        for label in [period_label(row["period"])]
-        if label is not None
     ]
 
     decisions_qs = MembershipRequest.objects.filter(decided_at__isnull=False).filter(status__in=decision_statuses)
@@ -515,7 +504,7 @@ def _build_membership_stats_trends_payloads(
     )
     decisions_rows = [
         {
-            "period": label,
+            "period": _format_stats_period_label(value=row["period"], bucket=bucket),
             "period_start_ms": _stats_bucket_start_ms(
                 value=row["period"],
                 bucket=bucket,
@@ -525,8 +514,6 @@ def _build_membership_stats_trends_payloads(
             "count": int(row["count"]),
         }
         for row in decision_rows
-        for label in [period_label(row["period"])]
-        if label is not None
     ]
 
     exp_rows = (
@@ -539,13 +526,6 @@ def _build_membership_stats_trends_payloads(
         .annotate(count=Count("id"))
         .order_by("period")
     )
-
-    def next_month(period: datetime.datetime) -> datetime.datetime:
-        year = period.year
-        month = period.month
-        if month == 12:
-            return period.replace(year=year + 1, month=1, day=1)
-        return period.replace(month=month + 1, day=1)
 
     exp_index = {row["period"]: int(row["count"]) for row in exp_rows if row["period"]}
     exp_periods = sorted(exp_index)
@@ -561,7 +541,7 @@ def _build_membership_stats_trends_payloads(
                     "count": exp_index.get(current, 0),
                 }
             )
-            current = next_month(current)
+            current = _stats_next_period_start_local(value=current, bucket=MembershipStatsTimeBucket.month)
 
     generated_at = timezone.localtime(now).isoformat()
     return {
@@ -619,20 +599,17 @@ def _build_membership_stats_active_memberships_chart_payloads(
                 bucket=bucket,
                 local_tz=local_tz,
             )
-        period_anchor_local = current_period
 
         current_bucket = _stats_period_start_local(
             value=now,
             bucket=bucket,
             local_tz=local_tz,
-            anchor_local=period_anchor_local,
         )
         while current_period <= current_bucket:
             next_period = _stats_next_period_start_local(value=current_period, bucket=bucket)
             snapshot_at = now_utc if current_period == current_bucket else next_period.astimezone(datetime.UTC)
             label = _format_stats_period_label(value=current_period, bucket=bucket)
-            if label is not None:
-                checkpoints.append((label, snapshot_at, current_period))
+            checkpoints.append((label, snapshot_at, current_period))
             current_period = next_period
 
         checkpoints_at = [snapshot_at for _label, snapshot_at, _period_start in checkpoints]

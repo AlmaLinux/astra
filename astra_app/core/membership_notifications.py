@@ -36,12 +36,11 @@ def membership_requests_url() -> str:
     return build_public_absolute_url(path=reverse("membership-requests"), on_missing="relative")
 
 
-def organization_membership_request_url(*, organization_id: int, membership_type_code: str | None = None) -> str:
+def organization_membership_request_url(*, organization_id: int, membership_type_code: str) -> str:
     path = reverse("organization-membership-request", kwargs={"organization_id": organization_id})
-    if membership_type_code:
-        path = f"{path}?{urlencode({'membership_type': membership_type_code})}"
-
-    return build_public_absolute_url(path=path, on_missing="relative")
+    return build_public_absolute_url(
+        path=f"{path}?{urlencode({'membership_type': membership_type_code})}", on_missing="relative"
+    )
 
 
 def organization_notification_recipient(organization: Organization) -> tuple[str, FreeIPAUser | None]:
@@ -116,10 +115,6 @@ def would_queue_membership_notification(
     if force:
         return True
 
-    address = str(recipient_email or "").strip()
-    if not address:
-        return False
-
     extra_filters: dict[str, object] = {
         "context__membership_type_code": membership_type.code,
     }
@@ -128,7 +123,7 @@ def would_queue_membership_notification(
 
     return not already_sent_today(
         template_name=template_name,
-        recipient_email=address,
+        recipient_email=recipient_email.strip(),
         extra_filters=extra_filters,
         today=today,
     )
