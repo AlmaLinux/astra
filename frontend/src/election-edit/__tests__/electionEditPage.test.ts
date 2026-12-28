@@ -328,9 +328,27 @@ describe("ElectionEditPage", () => {
         status: 400,
         body: {
           ok: false,
-          errors: { name: ["This field is required."] },
-          candidate_errors: [{ freeipa_username: ["User is not eligible."] }],
-          group_errors: [{ name: ["Group name taken."] }],
+          errors: {
+            name: ["This field is required."],
+            description: ["Bad description."],
+            url: ["Bad election URL."],
+            number_of_seats: ["Too many seats."],
+            quorum: ["Bad quorum."],
+            __all__: ["End must be after start."],
+          },
+          candidate_errors: [{
+            freeipa_username: ["User is not eligible."],
+            nominated_by: ["Unknown nominator."],
+            description: ["Blurb too long."],
+            url: ["Bad candidate URL."],
+            __all__: ["Candidate listed twice."],
+          }],
+          group_errors: [{
+            name: ["Group name taken."],
+            max_elected: ["At least one."],
+            candidate_usernames: ["Pick two or more."],
+            __all__: ["Duplicate group."],
+          }],
         },
       }
       : undefined));
@@ -341,9 +359,15 @@ describe("ElectionEditPage", () => {
 
     expect(wrapper.get(".alert-danger").text()).toBe("Please correct the errors below.");
     expect(wrapper.get("#id_name").classes()).toContain("is-invalid");
-    expect(wrapper.text()).toContain("This field is required.");
-    expect(wrapper.get("#candidates-formset-body").text()).toContain("User is not eligible.");
-    expect(wrapper.get("#groups-formset-body").text()).toContain("Group name taken.");
+    for (const message of ["This field is required.", "Bad description.", "Bad election URL.", "Too many seats.", "Bad quorum.", "End must be after start."]) {
+      expect(wrapper.text()).toContain(message);
+    }
+    for (const message of ["User is not eligible.", "Unknown nominator.", "Blurb too long.", "Bad candidate URL.", "Candidate listed twice."]) {
+      expect(wrapper.get("#candidates-formset-body").text()).toContain(message);
+    }
+    for (const message of ["Group name taken.", "At least one.", "Pick two or more.", "Duplicate group."]) {
+      expect(wrapper.get("#groups-formset-body").text()).toContain(message);
+    }
     // Rejected groups are shown even if the operator never opened the section.
     expect(wrapper.get("#exclusion-groups-collapse").classes()).toContain("show");
   });
@@ -384,6 +408,161 @@ describe("ElectionEditPage", () => {
 
     expect(wrapper.find("#edit-template-changed-modal").exists()).toBe(false);
     expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("keep_existing");
+  });
+
+  function savingRoute(url: string, init?: RequestInit) {
+    return url === editBootstrap.saveApiUrl && init?.method === "POST" ? { body: { ok: true, election: { id: 5 } } } : undefined;
+  }
+
+  function saveCalls(fetchMock: ReturnType<typeof stubFetch>) {
+    return fetchMock.mock.calls.filter(([input]) => String(input) === editBootstrap.saveApiUrl);
+  }
+
+  it("saves the newly selected template when the operator says so, and nothing when the question is dismissed", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload(), savingRoute);
+    wrapper = await mountPage(editBootstrap);
+    await wrapper.get('select[name="email_template_id"]').setValue("2");
+    const form = wrapper.get("form#election-edit-form");
+
+    for (const dismiss of ["#edit-template-changed-modal .btn-secondary", "#edit-template-changed-modal .btn-close"]) {
+      await form.trigger("submit");
+      await wrapper.get(dismiss).trigger("click");
+      expect(wrapper.find("#edit-template-changed-modal").exists()).toBe(false);
+    }
+    expect(saveCalls(fetchMock)).toHaveLength(0);
+
+    await form.trigger("submit");
+    await wrapper.get("#edit-save-email-btn").trigger("click");
+    await flushPromises();
+    expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("save");
+  });
+
+  it("saves without the template question when the draft has no template", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.emailTemplateApiUrl
+      ? { body: { ...emailPayload, selected_template_id: null } }
+      : savingRoute(url, init)));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.find("#edit-template-changed-modal").exists()).toBe(false);
+    expect(saveCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("posts the draft once however often it is submitted while saving", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload(), savingRoute);
+    wrapper = await mountPage(editBootstrap);
+    const form = wrapper.get("form#election-edit-form");
+
+    await form.trigger("submit");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(saveCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("shows the load error when the saved draft cannot be reloaded", async () => {
+    let saved = false;
+    stubFetch(editBootstrap, editPayload(), (url, init) => {
+      if (savingRoute(url, init)) {
+        saved = true;
+        return savingRoute(url, init);
+      }
+      return saved && url === editBootstrap.apiUrl ? { status: 500, body: { ok: false, error: "Editor unavailable." } } : undefined;
+    });
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get(".alert-danger").text()).toBe("Editor unavailable.");
+    expect(wrapper.text()).not.toContain("Draft saved.");
+  });
+
+  it("warns when eligible members cannot be counted", async () => {
+    stubFetch(editBootstrap, editPayload(), (url) => (url.includes("count_only=1")
+      ? { status: 503, body: { ok: false, error: "FreeIPA is unavailable." } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    expect(wrapper.get(".alert-warning").text()).toBe("FreeIPA is unavailable.");
+  });
+
+  it.each([
+    ["the search still lists them", { body: { users: [{ username: "alice", full_name: "Alice A" }] } }],
+    ["the search fails", { status: 500, body: { ok: false, error: "no" } }],
+  ])("keeps a candidate after the eligible group changes when %s", async (_case, answer) => {
+    stubFetch(editBootstrap, editPayload(), (url) => (url.includes("q=alice") ? answer : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await pickOption(wrapper.get("#id_eligible_group_cn").element as HTMLSelectElement, "board", "board");
+
+    expect((wrapper.get('select[name="candidates-0-freeipa_username"]').element as HTMLSelectElement).value).toBe("alice");
+  });
+
+  it("drops a cleared candidate from exclusion groups", async () => {
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+
+    await pickOption(wrapper.get('select[name="candidates-0-freeipa_username"]').element as HTMLSelectElement, "", "");
+
+    expect(formData(wrapper).getAll("groups-0-candidate_usernames")).toEqual([]);
+  });
+
+  it("flags a removed saved exclusion group for deletion and drops a new one", async () => {
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+    const toggle = wrapper.get("#exclusion-groups-toggle");
+    await toggle.trigger("click");
+    expect(wrapper.get("#exclusion-groups-collapse").classes()).toContain("show");
+    expect(toggle.attributes("aria-expanded")).toBe("true");
+
+    await wrapper.get("#groups-add-row").trigger("click");
+    const removeButtons = wrapper.findAll("#groups-formset-body .election-edit-remove-row");
+    await removeButtons[1]!.trigger("click");
+    await removeButtons[0]!.trigger("click");
+
+    const data = formData(wrapper);
+    expect(data.get("groups-TOTAL_FORMS")).toBe("1");
+    expect(data.get("groups-0-DELETE")).toBe("on");
+  });
+
+  it("names nominators by person or organization, falling back to the identifier of an unknown one", async () => {
+    const [candidate] = editPayload().candidates;
+    stubFetch(editBootstrap, editPayload({
+      candidates: [
+        { ...candidate!, nominated_by: "bob", nominator_kind: "user", nominator_name: "Bob B" },
+        { ...candidate!, id: 12, freeipa_username: "carol", nominator_name: "" },
+      ],
+    }));
+    wrapper = await mountPage(editBootstrap);
+
+    const label = (index: number) => (wrapper!.get(`select[name="candidates-${index}-nominated_by"]`).element as HTMLSelectElement).selectedOptions[0]?.textContent;
+    expect(label(0)).toBe("Bob B (bob)");
+    expect(label(1)).toBe("org:3 (organization)");
+  });
+
+  it("searches candidates within the eligible group, and nominators beyond it, organizations included", async () => {
+    type Ajax = { data: (params: { term: string }) => Record<string, string>; processResults: (payload: unknown) => { results: unknown[] } };
+    const searches = new Map<string, Ajax>();
+    const jquery = Object.assign(
+      (element: Element) => ({ select2: (options?: { ajax: Ajax }) => options?.ajax && searches.set(element.getAttribute("name")!, options.ajax) }),
+      { fn: { select2: () => undefined } },
+    );
+    vi.stubGlobal("jQuery", jquery);
+    stubFetch(editBootstrap, editPayload({ election: { ...editPayload().election, eligible_group_cn: "board" } }));
+    wrapper = await mountPage(editBootstrap);
+
+    expect(searches.get("candidates-0-freeipa_username")!.data({ term: "al" })).toEqual({
+      q: "al", start_datetime: "2026-06-04T15:42", eligible_group_cn: "board",
+    });
+    const nominators = searches.get("candidates-0-nominated_by")!;
+    expect(nominators.data({ term: "al" })).toEqual({ q: "al", start_datetime: "2026-06-04T15:42" });
+    expect(nominators.processResults({
+      users: [{ username: "bob", full_name: "Bob B" }],
+      organizations: [{ id: "org:3", name: "Acme" }],
+    }).results).toEqual([{ id: "bob", text: "Bob B (bob)" }, { id: "org:3", text: "Acme (organization)" }]);
   });
 
   it("keeps the compose card's Save as dialog out of the election form", async () => {
