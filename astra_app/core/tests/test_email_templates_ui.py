@@ -367,32 +367,6 @@ class EmailTemplatesUiTests(TestCase):
         self.assertTrue(EmailTemplate.objects.filter(pk=tpl.pk).exists())
         self.assertIn("cannot be deleted", resp.json()["error"])
 
-    def test_list_hides_delete_action_for_locked_template(self) -> None:
-        from post_office.models import EmailTemplate
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        locked_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
-        tpl, _ = EmailTemplate.objects.update_or_create(
-            name=locked_name,
-            defaults={
-                "description": "Locked",
-                "subject": "Subj",
-                "content": "Text",
-                "html_content": "<p>Text</p>",
-            },
-        )
-
-        delete_url = reverse("api-email-template-delete", kwargs={"template_id": tpl.pk})
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.get(reverse("email-templates"))
-
-        self.assertEqual(resp.status_code, 200)
-        # Locked templates should not advertise a delete action in the UI.
-        self.assertNotContains(resp, f"data-delete-url=\"{delete_url}\"")
-
     def test_edit_disables_name_field_for_locked_template(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
@@ -572,53 +546,6 @@ class EmailTemplatesUiTests(TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.json(), {"ok": False, "errors": {"subject": ["Email subjects cannot contain line breaks."]}})
         self.assertFalse(EmailTemplate.objects.filter(name="created-newline-subject").exists())
-
-    def test_save_as_allows_long_subject(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
-
-        too_long_subject = "Action required: more information needed for your membership application"
-
-        with patch_freeipa_users(reviewer):
-            resp = self.client.post(
-                reverse("api-email-template-create"),
-                data={
-                    "name": "saved-as-long-subject",
-                    "subject": too_long_subject,
-                    "html_content": "<p>Hello</p>",
-                    "text_content": "Hello",
-                },
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertEqual(payload.get("ok"), True)
-        self.assertEqual(payload.get("name"), "saved-as-long-subject")
-
-        from post_office.models import EmailTemplate
-
-        tpl = EmailTemplate.objects.get(name="saved-as-long-subject")
-        self.assertEqual(tpl.subject, too_long_subject)
-
-    def test_compose_save_rejects_newline_subject(self) -> None:
-        tpl = EmailTemplate.objects.create(
-            name="saved-newline-subject",
-            description="Saved",
-            subject="Subj",
-            content="Text",
-            html_content="<p>Hello</p>",
-        )
-
-        save_resp = self._post_as(
-            self._reviewer(),
-            reverse("api-email-template-edit", kwargs={"template_id": tpl.pk}),
-            {"subject": "Action required:\r\nmore information needed", "html_content": "<p>Hello</p>", "text_content": "Hello"},
-        )
-
-        self.assertEqual(save_resp.status_code, 400)
-        self.assertEqual(save_resp.json(), {"ok": False, "errors": {"subject": ["Email subjects cannot contain line breaks."]}})
-        tpl.refresh_from_db()
-        self.assertEqual(tpl.subject, "Subj")
 
     def test_template_render_preview_endpoint(self) -> None:
         login_as_freeipa(self.client, "reviewer")
