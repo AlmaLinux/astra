@@ -5,7 +5,7 @@ import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import MembershipResponseAnswer from "../shared/components/MembershipResponseAnswer.vue";
 import { applyFieldErrors, getJson, postForm } from "../shared/http";
-import { formatMembershipTimestamp } from "../shared/dateFormatting";
+import { formatUtcDateTime } from "../shared/dateFormatting";
 import { organizationDetailUrl, userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import MembershipNotesCard from "../membership-requests/components/MembershipNotesCard.vue";
@@ -207,7 +207,7 @@ onMounted(async () => {
             <dd class="col-sm-9">{{ statusDisplay }}</dd>
 
             <dt class="col-sm-3">Requested at</dt>
-            <dd class="col-sm-9">{{ formatMembershipTimestamp(payload.request.requested_at) }}</dd>
+            <dd class="col-sm-9">{{ formatUtcDateTime(payload.request.requested_at) }}</dd>
 
             <template v-if="payload.request.requested_by.show">
               <dt class="col-sm-3">Requested by</dt>

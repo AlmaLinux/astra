@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import SearchInput from "../shared/components/SearchInput.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { formatUtcDate } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import WidgetGrid from "../shared/components/WidgetGrid.vue";
@@ -330,10 +331,11 @@ onMounted(async () => {
 
       <dl class="row mb-0">
         <dt class="col-sm-5">Membership start</dt>
-        <dd class="col-sm-7 js-ineligible-term-start">{{ selectedIneligibleDetails ? selectedIneligibleDetails.term_start_date : "" }}</dd>
+        <!-- The API says "Unknown" when there is no membership to date. -->
+        <dd class="col-sm-7 js-ineligible-term-start">{{ formatUtcDate(selectedIneligibleDetails?.term_start_date) || selectedIneligibleDetails?.term_start_date }}</dd>
 
         <dt class="col-sm-5">Election start</dt>
-        <dd class="col-sm-7 js-ineligible-election-start">{{ selectedIneligibleDetails ? selectedIneligibleDetails.election_start_date : "" }}</dd>
+        <dd class="col-sm-7 js-ineligible-election-start">{{ formatUtcDate(selectedIneligibleDetails?.election_start_date) }}</dd>
 
         <dt class="col-sm-5">Days of membership at election start</dt>
         <dd class="col-sm-7 js-ineligible-days-at-start">{{ selectedIneligibleDetails ? detailValue(selectedIneligibleDetails.days_at_start) : "" }}</dd>

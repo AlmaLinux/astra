@@ -155,7 +155,7 @@ describe("ElectionVotePage", () => {
     const notice = wrapper.find("[data-election-deadline-passed]");
     expect(notice.exists()).toBe(shown);
     if (shown) {
-      expect(notice.text()).toContain("Voting was scheduled to end at 2026-04-10 10:00 UTC");
+      expect(notice.text()).toContain("Voting was scheduled to end at Apr 10, 2026, 10:00 UTC");
       expect(notice.text()).toContain("is still open");
     }
   });

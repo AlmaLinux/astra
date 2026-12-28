@@ -215,12 +215,6 @@ export function viewerDateTime(value: string, timezoneName: string): { day: stri
   };
 }
 
-/** "2026-04-10 12:00 Europe/Paris", or "" when unparseable. */
-export function formatElectionDateTime(value: string, timezoneName: string): string {
-  const shown = viewerDateTime(value, timezoneName);
-  return shown === null ? "" : `${shown.day} ${shown.time} ${shown.timezone}`;
-}
-
 function readElectionManageUrls(root: HTMLElement): ElectionManageUrls | null {
   const requiredUrls = {
     extendApiUrl: readDatasetString(root.dataset.electionExtendApiUrl),

@@ -59,7 +59,7 @@ describe("ElectionExtendAction", () => {
     const input = wrapper.get<HTMLInputElement>("#extend-end-datetime");
     expect(input.element.value).toBe("2026-04-10T12:00");
     expect(input.attributes("min")).toBe("2026-04-10T12:00");
-    expect(wrapper.text()).toContain("Current end: 2026-04-10 12:00 Europe/Paris");
+    expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 12:00 (Europe/Paris)");
   });
 
   it("matches the legacy extend modal body spacing", async () => {

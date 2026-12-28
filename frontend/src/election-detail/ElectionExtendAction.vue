@@ -2,8 +2,9 @@
 import { computed, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
+import { formatPreciseDateTime } from "../shared/dateFormatting";
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
-import { formatElectionDateTime, viewerDateTime } from "./types";
+import { viewerDateTime } from "./types";
 
 const props = defineProps<{
   electionName: string;
@@ -16,10 +17,16 @@ const emit = defineEmits<{
   (event: "extended"): void;
 }>();
 
+const currentEnd = computed(() => viewerDateTime(props.endDatetime, props.viewerTimezone));
+
 // The datetime-local value of the current end; the server reads the new one in the same timezone.
 const currentEndValue = computed(() => {
-  const shown = viewerDateTime(props.endDatetime, props.viewerTimezone);
-  return shown === null ? "" : `${shown.day}T${shown.time}`;
+  return currentEnd.value === null ? "" : `${currentEnd.value.day}T${currentEnd.value.time}`;
+});
+
+// In the input's timezone, not UTC, so the two can be compared.
+const currentEndLabel = computed(() => {
+  return currentEnd.value === null ? "" : formatPreciseDateTime(props.endDatetime, currentEnd.value.timezone);
 });
 
 const isOpen = ref(false);
@@ -76,7 +83,7 @@ function onExtended(): void {
           :min="currentEndValue"
           required
         >
-        <template #help>Current end: {{ formatElectionDateTime(endDatetime, viewerTimezone) }}</template>
+        <template #help>Current end: {{ currentEndLabel }}</template>
       </FormField>
 
       <hr>

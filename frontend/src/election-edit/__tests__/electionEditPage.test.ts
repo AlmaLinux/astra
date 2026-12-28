@@ -152,7 +152,7 @@ describe("ElectionEditPage", () => {
     // Worded as in the elections list.
     expect(wrapper.get(".card-header .badge").text()).toBe("Draft");
     expect((wrapper.get("#id_start_datetime").element as HTMLInputElement).value).toBe("2026-06-04T15:42");
-    expect(wrapper.get("[data-election-edit-start-cutoff-help]").text()).toBe("Eligibility cutoff date: 2026-06-03 00:00 UTC.");
+    expect(wrapper.get("[data-election-edit-start-cutoff-help]").text()).toBe("Eligibility cutoff date: Jun 3, 2026, 00:00 UTC.");
 
     const candidate = wrapper.get('select[name="candidates-0-freeipa_username"]').element as HTMLSelectElement;
     expect(candidate.value).toBe("alice");

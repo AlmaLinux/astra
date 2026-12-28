@@ -5,7 +5,7 @@ import { copyToClipboard } from "../../shared/clipboard";
 import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
 import { csvLine } from "../../shared/csv";
-import { formatDateInputValue } from "../../shared/dateFormatting";
+import { formatDateInputValue, formatUtcDate } from "../../shared/dateFormatting";
 import { formatUsd } from "../../shared/membershipPresentation";
 import { plural } from "../../shared/plural";
 import { organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
@@ -66,8 +66,9 @@ function asRow(row: unknown): SponsorRow {
   return row as SponsorRow;
 }
 
-function expiresText(row: SponsorRow): string {
-  return `${formatDateInputValue(row.expires_at)} (${row.days_left} ${plural(row.days_left, "day")} left)`;
+// The page and the CSV differ only in the date: spreadsheets sort and parse the ISO day.
+function expiresText(row: SponsorRow, formatDate: (value: string) => string): string {
+  return `${formatDate(row.expires_at)} (${row.days_left} ${plural(row.days_left, "day")} left)`;
 }
 
 function representativeHref(row: SponsorRow): string {
@@ -111,7 +112,7 @@ function buildCsv(rows: SponsorRow[]): string {
       if (column.key === "dues") {
         return [row.dues_usd, row.dues_reason ?? ""];
       }
-      return [expiresText(row)];
+      return [expiresText(row, formatDateInputValue)];
     });
     return csvLine(values);
   });
@@ -251,8 +252,8 @@ defineSlots<{
         class="text-nowrap"
         style="width: 1%;"
       >
-        <span v-if="asRow(row).is_expiring_soon" class="text-danger">{{ expiresText(asRow(row)) }}</span>
-        <template v-else>{{ expiresText(asRow(row)) }}</template>
+        <span v-if="asRow(row).is_expiring_soon" class="text-danger">{{ expiresText(asRow(row), formatUtcDate) }}</span>
+        <template v-else>{{ expiresText(asRow(row), formatUtcDate) }}</template>
       </td>
     </template>
   </TableBase>

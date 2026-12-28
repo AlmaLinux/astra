@@ -5,7 +5,7 @@ import "./membershipNotes.css";
 
 import GuardedButton from "../../shared/components/GuardedButton.vue";
 import RepresentativeChange from "../../shared/components/RepresentativeChange.vue";
-import { formatMembershipTimestamp } from "../../shared/dateFormatting";
+import { formatUtcDateTime } from "../../shared/dateFormatting";
 import { membershipRequestDetailUrl, siteLogoUrl } from "../../shared/urlTemplates";
 import { useMembershipNotes } from "../composables/useMembershipNotes";
 import { ACTION_BUBBLE_BACKGROUND, noteActionIcon, noteActionLabel, noteBubbleBackground } from "../noteActions";
@@ -241,7 +241,7 @@ function membershipRequestHref(group: NoteGroup): string {
                 <template v-if="group.is_self">
                   <span class="direct-chat-name float-end">{{ groupName(group) }}</span>
                   <span class="direct-chat-timestamp float-start">
-                    {{ formatMembershipTimestamp(group.timestamp) }}
+                    {{ formatUtcDateTime(group.timestamp) }}
                     <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted ms-1">(req. #{{ group.membership_request_id }})</a>
                   </span>
                 </template>
@@ -249,7 +249,7 @@ function membershipRequestHref(group: NoteGroup): string {
                   <span class="direct-chat-name float-start">{{ groupName(group) }}</span>
                   <span class="direct-chat-timestamp float-end">
                     <a v-if="group.membership_request_id && membershipRequestHref(group)" :href="membershipRequestHref(group)" class="text-muted me-1">(req. #{{ group.membership_request_id }})</a>
-                    {{ formatMembershipTimestamp(group.timestamp) }}
+                    {{ formatUtcDateTime(group.timestamp) }}
                   </span>
                 </template>
               </div>

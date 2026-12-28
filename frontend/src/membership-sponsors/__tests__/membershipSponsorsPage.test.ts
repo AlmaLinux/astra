@@ -55,7 +55,7 @@ describe("MembershipSponsorsPage", () => {
     expect(wrapper.text()).toContain("Sponsor Org");
     expect(wrapper.text()).toContain("Representative User (repuser)");
     expect(wrapper.text()).toContain("Gold Sponsor");
-    expect(wrapper.text()).toContain("2026-04-28 (5 days left)");
+    expect(wrapper.text()).toContain("Apr 28, 2026 (5 days left)");
     expect(wrapper.find('a[href="/organization/42/"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/user/repuser/"]').exists()).toBe(true);
   });
@@ -89,7 +89,7 @@ describe("MembershipSponsorsPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("2026-04-28 (1 day left)");
+    expect(wrapper.text()).toContain("Apr 28, 2026 (1 day left)");
   });
 
   it("sends q to API, keeps URL state, and renders controls parity affordances", async () => {
@@ -201,6 +201,8 @@ describe("MembershipSponsorsPage", () => {
     expect(discounted.get("[data-sponsor-dues-reason]").text()).toBe('Hosting "in-kind"');
     expect(fullPrice.text()).toBe("$20,000");
     expect(fullPrice.find("[data-sponsor-dues-reason]").exists()).toBe(false);
+    // The page writes the date in the UI's style; the file below keeps the ISO day.
+    expect(wrapper.get("tbody tr").text()).toContain("Apr 28, 2026 (5 days left)");
 
     await wrapper.get("[data-export-copy]").trigger("click");
     await flushPromises();

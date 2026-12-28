@@ -72,7 +72,7 @@ describe("ElectionActionCard", () => {
 
     expect(wrapper.text()).toContain("Vote");
     expect(wrapper.text()).toContain("viewer@example.com");
-    expect(wrapper.text()).toContain("Voting credential issued: 2026-04-01 12:30 UTC");
+    expect(wrapper.text()).toContain("Voting credential issued: Apr 1, 2026, 12:30 UTC");
   });
 
   it("renders the open ineligible state with membership request link", () => {

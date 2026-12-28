@@ -1,7 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { expectedLocalTimestamp } from "../../__tests__/helpers";
 import MembershipAuditLogPage from "../MembershipAuditLogPage.vue";
 import type { MembershipAuditLogBootstrap } from "../types";
 
@@ -67,7 +66,7 @@ describe("MembershipAuditLogPage", () => {
     expect(wrapper.text()).toContain("alice");
     expect(wrapper.text()).toContain("Individual");
     expect(wrapper.text()).toContain("Requested");
-    expect(wrapper.text()).toContain(expectedLocalTimestamp(createdAt));
+    expect(wrapper.text()).toContain("Apr 23, 2026, 12:00 UTC");
     expect(wrapper.text()).not.toContain("Thu, 23 Apr 2026 12:00:00 +0000");
     expect(wrapper.text()).toContain("Request responses");
     expect(wrapper.text()).toContain("Contributions");

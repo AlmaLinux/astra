@@ -63,7 +63,7 @@ describe("MailImagesPage", () => {
     expect(wrapper.text()).toContain("mail-images/");
     expect(wrapper.text()).toContain("logo.png");
     expect(wrapper.text()).toContain("123 bytes");
-    expect(wrapper.text()).toContain("2026-01-01 00:00:00 UTC");
+    expect(wrapper.text()).toContain("Jan 1, 2026, 00:00:00 UTC");
     expect(wrapper.find('a[href="https://cdn.example/mail-images/logo.png"]').exists()).toBe(true);
   });
 

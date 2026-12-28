@@ -2,7 +2,7 @@
 import { computed } from "vue";
 
 import VueModal from "../../shared/components/VueModal.vue";
-import { formatMembershipTimestamp } from "../../shared/dateFormatting";
+import { formatUtcDateTime } from "../../shared/dateFormatting";
 import type { ContactedEmail } from "../types";
 
 const props = defineProps<{
@@ -108,7 +108,7 @@ function logStatusLabel(status: number): string {
       </thead>
       <tbody>
         <tr v-for="log in contactedEmail.logs" :key="`${log.date}-${log.status}-${log.message}`">
-          <td>{{ formatMembershipTimestamp(log.date) }}</td>
+          <td>{{ formatUtcDateTime(log.date) }}</td>
           <td>{{ logStatusLabel(log.status) }}</td>
           <td>
             {{ log.message }}

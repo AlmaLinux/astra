@@ -183,5 +183,7 @@ describe("EligibleVotersGrid", () => {
 
     expect(wrapper.text()).toContain("Membership or sponsorship is active, but too new at the reference date.");
     expect(wrapper.text()).toContain("30");
+    expect(wrapper.get(".js-ineligible-term-start").text()).toBe("Feb 10, 2026");
+    expect(wrapper.get(".js-ineligible-election-start").text()).toBe("Feb 10, 2026");
   });
 });

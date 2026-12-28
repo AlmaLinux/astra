@@ -581,13 +581,31 @@ describe("MembershipStatsPage", () => {
     expect(decisionsTrendConfig?.options?.scales?.x?.type).toBe("time");
     expect(expirationsConfig?.options?.scales?.x?.type).toBe("time");
     expect(retentionConfig?.options?.scales?.x?.type).toBe("time");
-    // Tooltips title a point with its bucket's luxon-formatted date.
-    expect(requestsTrendConfig?.options?.plugins?.tooltip?.callbacks?.title([{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }])).toBe("2026-01");
+    // Tooltips title a point with its bucket: a month, or a day in the UI's date style.
+    const point = [{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }];
+    expect(requestsTrendConfig?.options?.plugins?.tooltip?.callbacks?.title(point)).toBe("Jan 2026");
     expect(requestsTrendConfig?.data?.labels).toBeUndefined();
     expect(activeMembershipsConfig?.data?.labels).toBeUndefined();
     expect(decisionsTrendConfig?.data?.labels).toBeUndefined();
     expect(expirationsConfig?.data?.labels).toBeUndefined();
     expect(retentionConfig?.data?.labels).toBeUndefined();
+  });
+
+  it("titles a daily point with the day in the UI's date style", async () => {
+    const trendsPayload = {
+      ...TRENDS_PAYLOAD,
+      chart_period_buckets: { ...TRENDS_PAYLOAD.chart_period_buckets, expirations_upcoming: "day" },
+    };
+    vi.stubGlobal("fetch", makeSuccessfulFetch({ trendsPayload }));
+
+    mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
+    await flushPromises();
+    await flushPromises();
+
+    const expirationsConfig = chartCtor.mock.calls.findLast(
+      (call) => call[1]?.data?.datasets?.[0]?.label === "Upcoming Expirations",
+    )?.[1];
+    expect(expirationsConfig?.options?.plugins?.tooltip?.callbacks?.title([{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }])).toBe("Jan 15, 2026");
   });
 
   it("keeps Decision Outcomes, Upcoming Expirations, and Member Renewal by Join Month on the supported timestamp-aware bar scale path", async () => {

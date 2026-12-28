@@ -9,6 +9,7 @@ import { useComposeCard } from "../email-tools/useComposeCard";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { formatUtcDateTime } from "../shared/dateFormatting";
 import RemoteSelect, { type SelectChoice } from "../shared/components/RemoteSelect.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
@@ -127,7 +128,7 @@ const startBootstrap = computed<ElectionStartAutomationBootstrap | null>(() => {
 
 const cutoffHelp = computed(() => {
   const cutoff = eligibilityCutoffDate(details.start_datetime, minMembershipAgeDays.value);
-  return cutoff ? `Eligibility cutoff date: ${cutoff} 00:00 UTC.` : "";
+  return cutoff ? `Eligibility cutoff date: ${formatUtcDateTime(cutoff)}.` : "";
 });
 
 const groupCandidateChoices = computed<SelectChoice[]>(() => {

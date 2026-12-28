@@ -1,40 +1,43 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { expectedLocalTimestamp } from "../../__tests__/helpers";
 import {
-  formatMembershipTimestamp,
   formatPreciseDateTime,
   formatRelativeAgo,
   formatUtcDate,
   formatUtcDateTime,
-  formatUtcDateTime12h,
   shiftIsoDay,
 } from "../dateFormatting";
 
 describe("formatUtcDateTime", () => {
-  it("converts any offset to UTC before labelling the time UTC", () => {
-    expect(formatUtcDateTime("2026-04-01T01:30:00+02:00")).toBe("2026-03-31 23:30 UTC");
-    expect(formatUtcDateTime("2026-04-01T12:30:00Z")).toBe("2026-04-01 12:30 UTC");
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("uses the shared date style with a 24-hour time and the zone", () => {
+    expect(formatUtcDateTime("2026-12-27T12:28:59Z")).toBe("Dec 27, 2026, 12:28 UTC");
+    expect(formatUtcDateTime("2026-03-06T14:05:00Z")).toBe("Mar 6, 2026, 14:05 UTC");
+    expect(formatUtcDateTime("2026-03-06T00:00:00Z")).toBe("Mar 6, 2026, 00:00 UTC");
+    expect(formatUtcDateTime("2026-03-06T12:00:00Z")).toBe("Mar 6, 2026, 12:00 UTC");
+  });
+
+  it("shows the UTC day and time, whatever the browser's zone", () => {
+    // UTC+14: the browser is already on April 2.
+    vi.stubEnv("TZ", "Pacific/Kiritimati");
+    expect(new Date("2026-04-01T12:30:00Z").getDate()).toBe(2);
+
+    expect(formatUtcDateTime("2026-04-01T12:30:00Z")).toBe("Apr 1, 2026, 12:30 UTC");
+    expect(formatUtcDateTime("2026-04-01T01:30:00+02:00")).toBe("Mar 31, 2026, 23:30 UTC");
   });
 
   it("includes seconds on request", () => {
-    expect(formatUtcDateTime("2026-04-01T12:30:45.123-05:00", { seconds: true })).toBe("2026-04-01 17:30:45 UTC");
+    expect(formatUtcDateTime("2026-04-01T12:30:45.123-05:00", { seconds: true })).toBe("Apr 1, 2026, 17:30:45 UTC");
   });
 
   it("returns an empty string for missing or invalid values", () => {
     expect(formatUtcDateTime("not-a-date")).toBe("");
+    expect(formatUtcDateTime("")).toBe("");
     expect(formatUtcDateTime(null)).toBe("");
-  });
-});
-
-describe("formatMembershipTimestamp", () => {
-  it("matches the membership request timestamp format with an explicit UTC offset", () => {
-    expect(formatMembershipTimestamp("2026-04-26T10:00:00+00:00")).toBe(expectedLocalTimestamp("2026-04-26T10:00:00+00:00"));
-  });
-
-  it("returns an empty string for invalid values", () => {
-    expect(formatMembershipTimestamp("not-a-date")).toBe("");
-    expect(formatMembershipTimestamp(null)).toBe("");
+    expect(formatUtcDateTime(undefined)).toBe("");
   });
 });
 
@@ -53,16 +56,7 @@ describe("formatUtcDate", () => {
 
 describe("formatPreciseDateTime", () => {
   it("uses the shared date style in the viewer's timezone", () => {
-    expect(formatPreciseDateTime("2026-03-06T23:30:00Z", "Europe/Paris")).toBe("Mar 7, 2026 00:30 (Europe/Paris)");
-  });
-});
-
-describe("formatUtcDateTime12h", () => {
-  it("uses the shared date style with a 12-hour UTC time", () => {
-    expect(formatUtcDateTime12h("2026-03-06T14:05:00Z")).toBe("Mar 6, 2026, 2:05 p.m.");
-    expect(formatUtcDateTime12h("2026-03-06T00:00:00Z")).toBe("Mar 6, 2026, midnight");
-    expect(formatUtcDateTime12h("2026-03-06T12:00:00Z")).toBe("Mar 6, 2026, noon");
-    expect(formatUtcDateTime12h(null)).toBe("");
+    expect(formatPreciseDateTime("2026-03-06T23:30:00Z", "Europe/Paris")).toBe("Mar 7, 2026, 00:30 (Europe/Paris)");
   });
 });
 

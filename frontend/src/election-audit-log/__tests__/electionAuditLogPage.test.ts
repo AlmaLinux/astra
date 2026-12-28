@@ -288,6 +288,14 @@ describe("ElectionAuditLogPage", () => {
                   event_type: "election_closed",
                   payload: { chain_head: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
                 },
+                {
+                  timestamp: "2026-04-10T08:00:00+00:00",
+                  event_type: "election_end_extended",
+                  payload: {
+                    previous_end_datetime: "2026-04-09T10:00:00+00:00",
+                    new_end_datetime: "2026-04-10T12:00:00+02:00",
+                  },
+                },
               ],
               pagination: {
                 count: 150,
@@ -309,7 +317,9 @@ describe("ElectionAuditLogPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-10 10:00 UTC");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 10, 2026, 10:00 UTC");
+    expect(wrapper.text()).toContain("Previous endApr 9, 2026, 10:00 UTC");
+    expect(wrapper.text()).toContain("New endApr 10, 2026, 10:00 UTC");
     expect(wrapper.find('a[href="/elections/algorithm/1.0/"]').exists()).toBe(true);
     expect(wrapper.text()).toContain("No elected list was recorded.");
     expect(wrapper.find('a[href="/elections/1/audit/"]').text()).toBe("Newer");

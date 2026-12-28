@@ -38,23 +38,14 @@ function dateLabel(value: Date, timezoneName: string): string {
   }).format(value);
 }
 
-function formatUtcOffset(value: Date): string {
-  const timezoneOffsetMinutes = -value.getTimezoneOffset();
-  const offsetSign = timezoneOffsetMinutes >= 0 ? "+" : "-";
-  const absoluteOffsetMinutes = Math.abs(timezoneOffsetMinutes);
-  const offsetHours = String(Math.floor(absoluteOffsetMinutes / 60)).padStart(2, "0");
-  const offsetMinutes = String(absoluteOffsetMinutes % 60).padStart(2, "0");
-
-  return `UTC${offsetSign}${offsetHours}:${offsetMinutes}`;
-}
-
-/** "2026-04-01 12:30 UTC", or "2026-04-01 12:30:45 UTC" with seconds; the instant is converted to UTC first. */
+/** "Mar 6, 2026, 14:05 UTC", or "Mar 6, 2026, 14:05:09 UTC" with seconds: where the hour matters. */
 export function formatUtcDateTime(value: string | null | undefined, options: { seconds?: boolean } = {}): string {
   const parsed = parseDate(value);
   if (parsed === null) {
     return "";
   }
-  return `${parsed.toISOString().replace("T", " ").slice(0, options.seconds ? 19 : 16)} UTC`;
+  const time = parsed.toISOString().slice(11, options.seconds ? 19 : 16);
+  return `${dateLabel(parsed, "UTC")}, ${time} UTC`;
 }
 
 /** "Mar 6, 2026", the UTC calendar date (an ISO day such as "2026-03-06" is that day). */
@@ -63,7 +54,7 @@ export function formatUtcDate(value: string | null | undefined): string {
   return parsed ? dateLabel(parsed, "UTC") : "";
 }
 
-/** "Mar 6, 2026 14:05 (Europe/Paris)", in the viewer's timezone. */
+/** "Mar 6, 2026, 14:05 (Europe/Paris)", in the viewer's timezone. */
 export function formatPreciseDateTime(value: string | null, timezoneName: string): string {
   const parsed = parseDate(value);
   if (!parsed) {
@@ -71,7 +62,7 @@ export function formatPreciseDateTime(value: string | null, timezoneName: string
   }
 
   const parts = dateTimeParts(parsed, timezoneName, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return `${dateLabel(parsed, timezoneName)} ${partValue(parts, "hour")}:${partValue(parts, "minute")} (${safeTimeZone(timezoneName)})`;
+  return `${dateLabel(parsed, timezoneName)}, ${partValue(parts, "hour")}:${partValue(parts, "minute")} (${safeTimeZone(timezoneName)})`;
 }
 
 /** The ISO day ("2026-03-06") `days` days after `day`; "" unless `day` is a real ISO day. */
@@ -107,22 +98,6 @@ export function formatRelativeAgo(value: string | null, nowMs: number = Date.now
   return `${shown} ${plural(shown, unit)} ago`;
 }
 
-/** "2026-04-26 12:00 UTC+02:00", in the browser's timezone with its offset. */
-export function formatMembershipTimestamp(value: string | null): string {
-  const parsed = parseDate(value);
-  if (!parsed) {
-    return "";
-  }
-
-  const year = String(parsed.getFullYear());
-  const month = String(parsed.getMonth() + 1).padStart(2, "0");
-  const day = String(parsed.getDate()).padStart(2, "0");
-  const hour = String(parsed.getHours()).padStart(2, "0");
-  const minute = String(parsed.getMinutes()).padStart(2, "0");
-
-  return `${year}-${month}-${day} ${hour}:${minute} ${formatUtcOffset(parsed)}`;
-}
-
 /** "Monday 14:05:09", the current time in the given timezone. */
 export function formatFixedCurrentTime(date: Date, timezoneName: string): string {
   const parts = dateTimeParts(date, timezoneName, {
@@ -144,29 +119,4 @@ export function formatDateInputValue(value: string | null): string {
   }
 
   return parsed.toISOString().slice(0, 10);
-}
-
-/** "Mar 6, 2026, 2:05 p.m." in UTC, with "midnight" and "noon" (Django's time style). */
-export function formatUtcDateTime12h(value: string | null): string {
-  const parsed = parseDate(value);
-  if (!parsed) {
-    return "";
-  }
-
-  const hour24 = parsed.getUTCHours();
-  const minute = parsed.getUTCMinutes();
-
-  let timeLabel = "";
-  if (hour24 === 0 && minute === 0) {
-    timeLabel = "midnight";
-  } else if (hour24 === 12 && minute === 0) {
-    timeLabel = "noon";
-  } else {
-    const hour12 = hour24 % 12 || 12;
-    const minuteLabel = minute === 0 ? "" : `:${String(minute).padStart(2, "0")}`;
-    const period = hour24 < 12 ? "a.m." : "p.m.";
-    timeLabel = `${hour12}${minuteLabel} ${period}`;
-  }
-
-  return `${dateLabel(parsed, "UTC")}, ${timeLabel}`;
 }

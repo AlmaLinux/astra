@@ -5,6 +5,7 @@ import type { BallotVerifyBootstrap, BallotVerifyResponse } from "./types";
 import FormField from "../shared/components/FormField.vue";
 import { buildVerificationSnippet } from "../shared/electionVerification";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { formatUtcDate } from "../shared/dateFormatting";
 import { postJson } from "../shared/http";
 import { readRouteParams } from "../shared/routeQuery";
 import { electionAlgorithmUrl, electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
@@ -170,7 +171,7 @@ function hasPublicVerification(electionStatus: string): boolean {
                   <ul>
                     <li><strong>Election:</strong> <a v-if="result.election" :href="electionDetailUrl(result.election.id)">{{ result.election.name }}</a></li>
                     <li><strong>Election status:</strong> {{ result.election_status }}</li>
-                    <li><strong>Submission date:</strong> {{ result.submitted_date }}</li>
+                    <li><strong>Submission date:</strong> {{ formatUtcDate(result.submitted_date) }}</li>
                     <li v-if="result.is_superseded !== null">
                       <strong>Ballot status:</strong>
                       {{ result.is_superseded ? 'Superseded (replaced by a later submission)' : 'Final ballot submission' }}

@@ -394,7 +394,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain("Status");
     expect(wrapper.text()).toContain("Tallied");
-    expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-10 10:00 UTC");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 10, 2026, 10:00 UTC");
     const pageText = document.body.textContent ?? "";
     expect(pageText).toContain("Results");
     expect(pageText).toContain("Alice Example");
@@ -432,16 +432,16 @@ describe("ElectionDetailSummaryPage", () => {
       expect.objectContaining({
         data: expect.objectContaining({
           labels: [
-            "2026-04-01",
-            "2026-04-02",
-            "2026-04-03",
-            "2026-04-04",
-            "2026-04-05",
-            "2026-04-06",
-            "2026-04-07",
-            "2026-04-08",
-            "2026-04-09",
-            "2026-04-10",
+            "Apr 1, 2026",
+            "Apr 2, 2026",
+            "Apr 3, 2026",
+            "Apr 4, 2026",
+            "Apr 5, 2026",
+            "Apr 6, 2026",
+            "Apr 7, 2026",
+            "Apr 8, 2026",
+            "Apr 9, 2026",
+            "Apr 10, 2026",
           ],
           datasets: [
             expect.objectContaining({
@@ -539,7 +539,7 @@ describe("ElectionDetailSummaryPage", () => {
       expect.anything(),
       expect.objectContaining({
         data: expect.objectContaining({
-          labels: ["2026-04-01", "2026-04-02", "2026-04-03"],
+          labels: ["Apr 1, 2026", "Apr 2, 2026", "Apr 3, 2026"],
           datasets: [
             expect.objectContaining({
               data: [0, 0, 0],
@@ -615,7 +615,7 @@ describe("ElectionDetailSummaryPage", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    mount(ElectionDetailSummaryPage, {
+    const wrapper = mount(ElectionDetailSummaryPage, {
       props: { bootstrap },
     });
 
@@ -623,12 +623,14 @@ describe("ElectionDetailSummaryPage", () => {
     await Promise.resolve();
     await vi.advanceTimersByTimeAsync(0);
 
+    // The window is in UTC even for a viewer in another zone.
+    expect(wrapper.text()).toContain("Apr 2, 2026, 12:00 UTC → Apr 10, 2026, 12:00 UTC");
     expect(chartMock).toHaveBeenCalledOnce();
     expect(chartMock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         data: expect.objectContaining({
-          labels: ["2026-04-02", "2026-04-03", "2026-04-04"],
+          labels: ["Apr 2, 2026", "Apr 3, 2026", "Apr 4, 2026"],
           datasets: [
             expect.objectContaining({
               data: [0, 0, 0],
@@ -719,7 +721,7 @@ describe("ElectionDetailSummaryPage", () => {
     });
     await flushPromises();
     await flushPromises();
-    expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-10 10:00 UTC");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 10, 2026, 10:00 UTC");
 
     const actions = document.querySelector<HTMLElement>("[data-election-detail-actions]");
     const extendButton = [...(actions?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Extend Election");
@@ -738,6 +740,6 @@ describe("ElectionDetailSummaryPage", () => {
     await flushPromises();
 
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl)).toHaveLength(2);
-    expect(wrapper.text()).toContain("2026-04-01 10:00 UTC → 2026-04-12 10:00 UTC");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 12, 2026, 10:00 UTC");
   });
 });

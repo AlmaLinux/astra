@@ -7,7 +7,7 @@ import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { useRouteState } from "../shared/composables/useRoutedList";
-import { shiftIsoDay } from "../shared/dateFormatting";
+import { formatUtcDate, formatUtcDateTime, shiftIsoDay } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import { buildRouteUrl, readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
@@ -17,7 +17,6 @@ import ElectionActionCard from "./ElectionActionCard.vue";
 import ElectionTurnoutSummary from "./ElectionTurnoutSummary.vue";
 import EligibleVotersGrid from "./EligibleVotersGrid.vue";
 import {
-  formatElectionDateTime,
   viewerDateTime,
   type ElectionExclusionGroup,
   type ElectionCandidateItem,
@@ -77,15 +76,11 @@ function turnoutChartPayload(payload: ElectionInfoPayload | null): TurnoutChartP
   const labels: string[] = [];
   const counts: number[] = [];
   for (let cursor = startDay; cursor && cursor <= endDay; cursor = shiftIsoDay(cursor, 1)) {
-    labels.push(cursor);
+    labels.push(formatUtcDate(cursor));
     counts.push(countsByDay.get(cursor) ?? 0);
   }
 
   return { labels, counts };
-}
-
-function formatVotingWindow(payload: ElectionInfoPayload): string {
-  return `${formatElectionDateTime(payload.start_datetime, payload.viewer_timezone)} → ${formatElectionDateTime(payload.end_datetime, payload.viewer_timezone)}`;
 }
 
 function naturalJoin(items: string[]): string {
@@ -226,7 +221,7 @@ onBeforeUnmount(() => {
               <dd class="col-sm-8">{{ electionStatusLabel(election.status) }}</dd>
               <dt class="col-sm-4">Voting window</dt>
               <dd class="col-sm-8">
-                {{ formatVotingWindow(election) }}
+                {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
                 <i
                   v-if="election.status === 'open'"
                   class="fas fa-info-circle text-muted"

@@ -5,7 +5,7 @@ import MembershipResponseAnswer from "../../shared/components/MembershipResponse
 import RepresentativeChange from "../../shared/components/RepresentativeChange.vue";
 import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
-import { formatMembershipTimestamp, formatUtcDate } from "../../shared/dateFormatting";
+import { formatUtcDate, formatUtcDateTime } from "../../shared/dateFormatting";
 import { formatUsd, membershipLogActionLabel, terminationReasonLabel } from "../../shared/membershipPresentation";
 import { membershipRequestDetailUrl, organizationDetailUrl, organizationInvoiceUrl, userProfileUrl } from "../../shared/urlTemplates";
 import type { AuditLogRow } from "../types";
@@ -115,7 +115,7 @@ function requestHref(row: AuditLogRow): string {
         <div v-if="asRow(row).request">
           <a :href="requestHref(asRow(row))">Request #{{ asRow(row).request?.request_id }}</a>
         </div>
-        <div>{{ formatMembershipTimestamp(asRow(row).created_at) }}</div>
+        <div>{{ formatUtcDateTime(asRow(row).created_at) }}</div>
       </td>
       <td>
         <a v-if="!SYSTEM_ACTORS.has(asRow(row).actor_username)" :href="userProfileUrl(asRow(row).actor_username)">{{ asRow(row).actor_username }}</a>

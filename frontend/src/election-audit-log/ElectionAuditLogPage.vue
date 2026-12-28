@@ -372,8 +372,8 @@ onBeforeUnmount(() => {
                       <template v-else-if="item.event_type === 'election_end_extended'">
                         <p class="mb-2"><strong>Election end was extended</strong></p>
                         <dl class="row mb-2">
-                          <template v-if="payloadValue(item, 'previous_end_datetime')"><dt class="col-sm-5">Previous end</dt><dd class="col-sm-7">{{ payloadValue(item, "previous_end_datetime") }}</dd></template>
-                          <template v-if="payloadValue(item, 'new_end_datetime')"><dt class="col-sm-5">New end</dt><dd class="col-sm-7">{{ payloadValue(item, "new_end_datetime") }}</dd></template>
+                          <template v-if="payloadValue(item, 'previous_end_datetime')"><dt class="col-sm-5">Previous end</dt><dd class="col-sm-7">{{ formatUtcDateTime(payloadValue(item, "previous_end_datetime")) }}</dd></template>
+                          <template v-if="payloadValue(item, 'new_end_datetime')"><dt class="col-sm-5">New end</dt><dd class="col-sm-7">{{ formatUtcDateTime(payloadValue(item, "new_end_datetime")) }}</dd></template>
                         </dl>
                       </template>
 

@@ -6,6 +6,7 @@ import { nextTick, onMounted, ref, watch } from "vue";
 import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import "../shared/chartTime";
+import { formatUtcDate } from "../shared/dateFormatting";
 import { useMembershipStats } from "./composables/useMembershipStats";
 import type { DaysPreset } from "./types";
 import { DAYS_PRESETS } from "./types";
@@ -184,8 +185,10 @@ function formatDoughnutTooltipLabel(context: {
   return `${label}: ${value} (${percentage.toFixed(1)}%)`;
 }
 
+// The point's day or month in the browser's timezone, where the time axis places it.
 function formatTimestampForBucket(timestamp: number, bucket: PeriodBucket): string {
-  return DateTime.fromMillis(timestamp).toFormat(bucket === "month" ? "yyyy-LL" : "yyyy-LL-dd");
+  const moment = DateTime.fromMillis(timestamp);
+  return bucket === "month" ? moment.toFormat("LLL yyyy", { locale: "en-US" }) : formatUtcDate(moment.toISODate());
 }
 
 function tooltipTitleForBucket(bucket: PeriodBucket) {

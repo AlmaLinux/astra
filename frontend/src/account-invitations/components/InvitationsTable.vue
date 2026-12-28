@@ -5,7 +5,7 @@ import MailProgressModal from "../../mail-progress/MailProgressModal.vue";
 import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../../mail-progress/types";
 import { useMailProgress } from "../../mail-progress/useMailProgress";
 import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
-import { formatUtcDateTime12h } from "../../shared/dateFormatting";
+import { formatUtcDateTime } from "../../shared/dateFormatting";
 import { postJson } from "../../shared/http";
 import { plural } from "../../shared/plural";
 import { fillUrlTemplate, organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
@@ -251,8 +251,8 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
 
       <template v-if="scope === 'pending'">
         <td>{{ invitationRow(row).invited_by_username }}</td>
-        <td>{{ formatUtcDateTime12h(invitationRow(row).invited_at) }}</td>
-        <td>{{ invitationRow(row).last_sent_at ? formatUtcDateTime12h(invitationRow(row).last_sent_at || null) : "-" }}</td>
+        <td>{{ formatUtcDateTime(invitationRow(row).invited_at) }}</td>
+        <td>{{ formatUtcDateTime(invitationRow(row).last_sent_at) || "-" }}</td>
         <td>{{ invitationRow(row).send_count }}</td>
       </template>
 
@@ -276,7 +276,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
             </div>
           </template>
         </td>
-        <td>{{ formatUtcDateTime12h(invitationRow(row).accepted_at || null) }}</td>
+        <td>{{ formatUtcDateTime(invitationRow(row).accepted_at) }}</td>
       </template>
 
       <td class="text-end">

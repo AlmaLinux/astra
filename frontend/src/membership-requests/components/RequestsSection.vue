@@ -7,7 +7,7 @@ import BulkActionForm from "../../shared/components/BulkActionForm.vue";
 import MembershipResponseAnswer from "../../shared/components/MembershipResponseAnswer.vue";
 import PaginationNav from "../../shared/components/PaginationNav.vue";
 import { useBulkSelection } from "../../shared/composables/useBulkSelection";
-import { formatMembershipTimestamp, formatRelativeAgo, formatUtcDate } from "../../shared/dateFormatting";
+import { formatRelativeAgo, formatUtcDate, formatUtcDateTime } from "../../shared/dateFormatting";
 import { postJson } from "../../shared/http";
 import {
   fillUrlTemplate,
@@ -207,7 +207,7 @@ function hasDetails(row: MembershipRequestRow): boolean {
               >In-kind</span>
               <span class="small text-muted">
                 <a :href="membershipRequestDetailUrl(row.request_id)" :aria-label="`Request #${row.request_id}`">#{{ row.request_id }}</a>,
-                <span :title="formatMembershipTimestamp(row.requested_at)">{{ formatUtcDate(row.requested_at) }}</span>
+                <span :title="formatUtcDateTime(row.requested_at)">{{ formatUtcDate(row.requested_at) }}</span>
               </span>
             </div>
             <div v-if="row.requested_by.show" class="small text-muted">
@@ -222,7 +222,7 @@ function hasDetails(row: MembershipRequestRow): boolean {
           <div v-if="hasDetails(row)" class="small" data-membership-request-answers>
             <div v-if="row.on_hold_since" class="mb-2">
               <div class="text-muted">On hold since</div>
-              <div :title="formatMembershipTimestamp(row.on_hold_since)">{{ formatUtcDate(row.on_hold_since) }} ({{ formatRelativeAgo(row.on_hold_since) }})</div>
+              <div :title="formatUtcDateTime(row.on_hold_since)">{{ formatUtcDate(row.on_hold_since) }} ({{ formatRelativeAgo(row.on_hold_since) }})</div>
             </div>
             <div v-for="response in row.responses" :key="response.question" class="mb-2">
               <div class="text-muted">{{ response.question }}</div>

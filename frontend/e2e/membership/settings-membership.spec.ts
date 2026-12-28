@@ -12,12 +12,7 @@ function formatDate(value: string | null): string {
 }
 
 function formatDateTime(value: string): string {
-  const match = value.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?(?:\.\d+)?([+-]\d{2}:\d{2}|Z)?$/);
-  if (!match) {
-    return value;
-  }
-  const zone = !match[3] || match[3] === "Z" ? "UTC" : `UTC${match[3]}`;
-  return `${match[1]} ${match[2]} ${zone}`;
+  return `${formatDate(value)}, ${new Date(value).toISOString().slice(11, 16)} UTC`;
 }
 
 function leaveDialog(page: Page, membershipTypeName: string) {

@@ -1,7 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { expectedLocalTimestamp } from "../../__tests__/helpers";
 import MembershipNotesCard from "../components/MembershipNotesCard.vue";
 import { noteBubbleBackground } from "../noteActions";
 
@@ -390,9 +389,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find(".direct-chat-messages").attributes("style")).toContain("max-height: 260px");
     const [custosGroup, bobGroup] = wrapper.findAll(".direct-chat-msg");
     expect(custosGroup?.find(".direct-chat-infos .direct-chat-name.float-start").text()).toBe("Astra Custodia");
-    expect(custosGroup?.find(".direct-chat-infos .direct-chat-timestamp.float-end").text()).toContain(
-      expectedLocalTimestamp("2026-04-21T12:00:00+00:00"),
-    );
+    expect(custosGroup?.find(".direct-chat-infos .direct-chat-timestamp.float-end").text()).toContain("Apr 21, 2026, 12:00 UTC");
     expect(custosGroup?.find('.direct-chat-infos a[href="/membership/request/123/"]').text()).toContain("(req. #123)");
     expect(custosGroup?.find(".direct-chat-img").attributes("src")).toBe("/static/core/images/almalinux-logo.svg");
     const custosBubbles = custosGroup?.findAll(".membership-notes-bubbles .direct-chat-text") ?? [];
@@ -497,7 +494,7 @@ describe("MembershipNotesCard", () => {
     expect(modal.text()).toContain("Delivered");
     expect(modal.text()).toContain("Single rolled-up status across all recipients.");
     const logCells = modal.findAll("tbody td").map((cell) => cell.text());
-    const expectedTimestamp = expectedLocalTimestamp("2026-04-21T13:45:00+00:00");
+    const expectedTimestamp = "Apr 21, 2026, 13:45 UTC";
     expect(logCells[0]).toBe(expectedTimestamp);
     expect(logCells[1]).toBe("sent");
     expect(logCells[2]).toContain("accepted by relay");
