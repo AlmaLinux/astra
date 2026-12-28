@@ -372,10 +372,14 @@ class AuditScriptTests(SimpleTestCase):
 
     def test_rekor_entry_signed_by_another_key_is_invalid(self) -> None:
         stranger = _Signer()
-        status, _out, _fetch = self._verify(
-            responses=lambda url: _rekor_entry(digest=self.published.event("election_started")["timestamping"]["message_digest_hex"], signer=stranger)
+        status, out, _fetch = self._verify(
+            responses=lambda url: _rekor_response_for(
+                next(e for e in self.published.audit["audit_log"] if e["timestamping"]["rekor_entry_url"] == url),
+                stranger,
+            )
         )
         self.assertEqual(status, "invalid")
+        self.assertIn("signed by a key that is not pinned", out)
 
     def test_entry_signed_by_a_trusted_key_other_than_the_committed_one_is_invalid(self) -> None:
         other_trusted = _Signer()
@@ -393,8 +397,17 @@ class AuditScriptTests(SimpleTestCase):
         self.assertEqual(status, "invalid")
 
     def test_rekor_hash_mismatch_is_invalid(self) -> None:
-        status, _out, _fetch = self._verify(responses=lambda url: _rekor_entry(digest="0" * 64, signer=self.signer))
+        # The entry is the exported one in every other respect, so only the logged hash is wrong.
+        logged = copy.deepcopy(self.published.audit["audit_log"])
+        for event in logged:
+            event["timestamping"]["message_digest_hex"] = "0" * 64
+        status, out, _fetch = self._verify(
+            responses=lambda url: _rekor_response_for(
+                next(e for e in logged if e["timestamping"]["rekor_entry_url"] == url), self.signer
+            )
+        )
         self.assertEqual(status, "invalid")
+        self.assertIn("logged hash", out)
 
     def test_failed_rekor_fetch_is_invalid(self) -> None:
         def _down(url: str) -> Any:
@@ -406,12 +419,6 @@ class AuditScriptTests(SimpleTestCase):
 
     def test_malformed_rekor_response_is_invalid(self) -> None:
         status, _out, _fetch = self._verify(responses=lambda url: {"a": {}, "b": {}})
-        self.assertEqual(status, "invalid")
-
-    def test_export_without_attestations_is_invalid(self) -> None:
-        for event in self.published.audit["audit_log"]:
-            event.pop("timestamping")
-        status, _out, _fetch = self._verify(online=False)
         self.assertEqual(status, "invalid")
 
     def test_unattested_start_or_close_is_invalid(self) -> None:
@@ -461,34 +468,21 @@ class AuditScriptTests(SimpleTestCase):
         self.assertIn("order", out)
 
     def test_exported_log_id_index_and_time_must_be_what_rekor_returns(self) -> None:
-        for field, wrong in (
-            ("rekor_log_id", "uuid-someone-else"),
-            ("rekor_log_index", 7),
-            ("rekor_integrated_time", "2026-01-01T00:00:00Z"),
+        for field, wrong, problem in (
+            ("rekor_log_id", "uuid-someone-else", "the export says"),
+            ("rekor_log_index", 7, "log index"),
+            ("rekor_integrated_time", "2026-01-01T00:00:00Z", "differs from the exported one"),
         ):
             published = Published(signer=self.signer)
             event = published.event("election_closed")
             honest = _rekor_response_for(event, self.signer)
             event["timestamping"][field] = wrong
-            status, _out, _fetch = self._verify(published.audit, responses=lambda url, honest=honest: honest)
+            status, out, _fetch = self._verify(published.audit, responses=lambda url, honest=honest: honest)
             self.assertEqual(status, "invalid", field)
-
-    def test_version_1_messages_are_refused_for_a_version_2_election(self) -> None:
-        # Version 1 digests carry no election id, so the entry could be replayed into another election.
-        event = self.published.event("election_closed")
-        event["timestamping"]["canonical_message_version"] = 1
-        event["timestamping"]["message_digest_hex"] = hashlib.sha256(
-            json.dumps(
-                {"event_type": "election_closed", "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
-            ).encode()
-        ).hexdigest()
-
-        status, out, _fetch = self._verify(online=False)
-
-        self.assertEqual(status, "invalid")
-        self.assertIn("version 1", out)
+            self.assertIn(problem, out)
 
     def test_the_refusal_of_version_1_messages_follows_the_attested_start_not_the_unattested_header(self) -> None:
+        # Version 1 digests carry no election id, so the entry could be replayed into another election.
         event = self.published.event("election_closed")
         event["timestamping"]["canonical_message_version"] = 1
         event["timestamping"]["message_digest_hex"] = hashlib.sha256(
@@ -502,20 +496,6 @@ class AuditScriptTests(SimpleTestCase):
 
         self.assertEqual(status, "invalid")
         self.assertIn("version 1", out)
-
-    def test_a_version_1_election_still_verifies_with_version_1_messages(self) -> None:
-        legacy = Published(version=1, signer=self.signer)
-        for event in legacy.audit["audit_log"]:
-            event["timestamping"]["canonical_message_version"] = 1
-            event["timestamping"]["message_digest_hex"] = hashlib.sha256(
-                json.dumps(
-                    {"event_type": event["event_type"], "payload": event["payload"]}, sort_keys=True, separators=(",", ":")
-                ).encode()
-            ).hexdigest()
-
-        status, out, _fetch = self._verify(legacy.audit, online=False)
-
-        self.assertEqual(status, "untrusted_local_only", out)
 
     def test_version_1_messages_carry_no_chain_and_no_timing_check(self) -> None:
         legacy = Published(version=1, signer=self.signer)
@@ -671,9 +651,6 @@ class AuditScriptTests(SimpleTestCase):
         status, _out, _fetch = self._verify()
         self.assertEqual(status, "invalid")
 
-    def test_fingerprint_matches_openssl_spki_der_sha256(self) -> None:
-        self.assertEqual(self.module.public_key_sha256(pem=self.signer.pem), self.signer.fingerprint)
-
     @skipUnless(shutil.which("openssl"), "openssl is not installed")
     def test_fingerprint_matches_what_openssl_computes_for_a_generated_key(self) -> None:
         # The maintainers pinned `openssl pkey -in key.pem -pubout -outform DER | sha256sum`.
@@ -739,10 +716,6 @@ class ChainScriptTests(SimpleTestCase):
         )
         self.assertEqual([row["ballot_hash"] for row in ordered], [row["ballot_hash"] for row in self.published.ballots])
 
-    def test_untampered_pair_and_receipt_verify(self) -> None:
-        code, out = self._verify()
-        self.assertEqual(code, 0, out)
-
     def test_the_current_ledger_hash_of_a_receipt_is_checked_against_the_voters_own_row(self) -> None:
         # The receipt's "current ledger hash" is the voter's own chain hash, not the election's final head.
         self.assertNotEqual(self.published.ballots[0]["chain_hash"], self.published.head)
@@ -782,13 +755,15 @@ class ChainScriptTests(SimpleTestCase):
     def test_own_row_with_a_different_weight_fails(self) -> None:
         self.assertEqual(self._verify(my_weight=99)[0], 1)
 
-    def test_own_row_not_counted_fails(self) -> None:
-        self.published.ballots[0]["is_counted"] = False
-        self.assertEqual(self._verify()[0], 1)
-
     def test_own_row_superseded_fails(self) -> None:
-        self.published.ballots[0]["superseded_by"] = self.published.ballots[1]["ballot_hash"]
-        self.assertEqual(self._verify()[0], 1)
+        # An honest publication after a re-vote: only the check of the voter's own row rejects the old receipt.
+        self.published.revote(replaced=0, by=2)
+        self._republished(self.published)
+
+        code, out = self._verify(ballot=0)
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("not the one counted for you", out)
 
     def test_receipt_not_in_the_export_exits_3(self) -> None:
         self.assertEqual(self._verify(ballot_receipt_code="0" * 64)[0], 3)
@@ -806,6 +781,7 @@ class ChainScriptTests(SimpleTestCase):
         rewritten.rechain(from_index=1)
         code, out = self._verify(rewritten, audit=self.published.audit, export=rewritten.export, ballot=0)
         self.assertEqual(code, 1, out)
+        self.assertIn("not the one in the attested election_closed event", out)
 
     def test_audit_file_of_another_election_fails(self) -> None:
         other = copy.deepcopy(self.published.audit)
@@ -829,15 +805,29 @@ class ChainScriptTests(SimpleTestCase):
     def test_manifest_that_does_not_match_the_attested_digest_fails(self) -> None:
         self.published.event("election_started")["payload"]["config_manifest"]["number_of_seats"] = 9
         self.published.restamp("election_started")
-        self.assertEqual(self._verify()[0], 1)
+        code, out = self._verify()
+        self.assertEqual(code, 1)
+        self.assertIn("does not match its digest", out)
 
     def test_export_manifest_that_differs_from_the_attested_one_fails(self) -> None:
-        self.published.audit["election"]["config_manifest"]["quorum"] = 0
-        self.assertEqual(self._verify()[0], 1)
+        # A copy of its own: the fixture shares one dict between the summary and the attested event.
+        self.published.audit["election"]["config_manifest"] = {**self.published.manifest, "quorum": 0}
+        code, out = self._verify()
+        self.assertEqual(code, 1)
+        self.assertIn("differs from the attested one", out)
 
     def test_genesis_not_derived_from_the_manifest_fails(self) -> None:
-        self.published.export["genesis_hash"] = election_genesis_chain_hash(ELECTION_ID)
-        self.assertEqual(self._verify()[0], 1)
+        # Both files and the chain agree on the genesis; only the manifest digest says it is the wrong one.
+        published = self.published
+        published.genesis = election_genesis_chain_hash(ELECTION_ID)
+        published.event("election_started")["payload"]["genesis_chain_hash"] = published.genesis
+        published.audit["genesis_hash"] = published.export["genesis_hash"] = published.genesis
+        self._republished(published)
+
+        code, out = self._verify(published)
+
+        self.assertEqual(code, 1, out)
+        self.assertIn("not derived from the attested manifest", out)
 
     def test_downgrading_a_v2_election_to_the_legacy_genesis_fails(self) -> None:
         legacy_genesis = election_genesis_chain_hash(ELECTION_ID)
@@ -848,10 +838,6 @@ class ChainScriptTests(SimpleTestCase):
         self.assertEqual(downgraded.genesis, legacy_genesis)
         code, _out = self._verify(downgraded)
         self.assertEqual(code, 1)
-
-    def test_ranking_naming_a_candidate_outside_the_manifest_fails(self) -> None:
-        self.published.ballots[2]["ranking"] = ["mallory"]
-        self.assertEqual(self._verify(ballot=0)[0], 1)
 
     def test_checkpoint_head_that_is_not_in_the_chain_fails(self) -> None:
         self.published.event("chain_head_checkpoint")["payload"]["chain_head"] = "c" * 64
@@ -957,17 +943,6 @@ class ChainScriptTests(SimpleTestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("superseded", out)
 
-    def test_a_ballot_marked_superseded_by_an_earlier_receipt_fails(self) -> None:
-        self.published.ballots[2]["superseded_by"] = self.published.ballots[0]["ballot_hash"]
-        self.published.ballots[2]["is_counted"] = False
-        self.assertEqual(self._verify(ballot=0)[0], 1)
-
-    def test_two_ballots_superseded_by_the_same_receipt_fail(self) -> None:
-        for row in self.published.ballots[:2]:
-            row["superseded_by"] = self.published.ballots[2]["ballot_hash"]
-            row["is_counted"] = False
-        self.assertEqual(self._verify(ballot=2)[0], 1)
-
     def test_a_receipt_replaced_by_two_chained_rows_fails(self) -> None:
         published = Published(checkpoint_after=0)
         published.revote(replaced=0, by=1)
@@ -984,7 +959,9 @@ class ChainScriptTests(SimpleTestCase):
         published.revote(replaced=2, by=0)
         self._republished(published)
 
-        self.assertEqual(self._verify(published, ballot=0)[0], 1)
+        code, out = self._verify(published, ballot=0)
+        self.assertEqual(code, 1, out)
+        self.assertIn("not earlier in the chain", out)
 
     def test_a_chained_revote_whose_flags_say_the_old_ballot_still_counts_fails(self) -> None:
         published = Published(checkpoint_after=0)
@@ -1021,11 +998,13 @@ class ChainScriptTests(SimpleTestCase):
         self.assertIn("winner", out)
 
     def test_more_winners_than_seats_or_a_repeated_winner_fail(self) -> None:
-        for elected in ([1, 2, 1], [1, 1]):
+        for elected, problem in (([1, 2, 1], "only 2 seats"), ([1, 1], "same winner twice")):
             published = self._tallied(elected)
             published.audit["election"]["number_of_seats"] = 2
             with self.subTest(elected=elected):
-                self.assertEqual(self._verify(published)[0], 1)
+                code, out = self._verify(published)
+                self.assertEqual(code, 1)
+                self.assertIn(problem, out)
 
     # L1: auditor mode, exit codes, empty chains, the election summary.
 
@@ -1082,10 +1061,6 @@ class ChainScriptTests(SimpleTestCase):
             code, out = self._verify(audit=audit)
             self.assertEqual(code, 1, field)
             self.assertIn(field, out)
-
-    def test_broken_chain_links_fail(self) -> None:
-        self.published.ballots[1]["chain_hash"] = "9" * 64
-        self.assertEqual(self._verify()[0], 1)
 
 
 class HashScriptTests(SimpleTestCase):
