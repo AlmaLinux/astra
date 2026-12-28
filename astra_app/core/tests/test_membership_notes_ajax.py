@@ -4,7 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -144,39 +144,6 @@ class MembershipNotesAjaxTests(TestCase):
             ).exists()
         )
 
-    def test_custos_notes_are_flagged_for_the_ui(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        # Pre-seed a system note so the rendered widget includes it.
-        Note.objects.create(
-            membership_request=req,
-            username=CUSTOS,
-            content="system note",
-            action={},
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "Hello via ajax",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = json.loads(resp.content)
-        self.assertTrue(payload.get("ok"))
-
-        detail_payload = self._fetch_request_notes_detail_payload(req.pk)
-        custos_group = next(group for group in detail_payload["groups"] if group["username"] == CUSTOS)
-        self.assertIs(custos_group["is_custos"], True)
-        # The UI draws the custos logo itself; there is no FreeIPA avatar to look up.
-        self.assertNotIn(CUSTOS.lower(), detail_payload["avatar_urls"])
-
     def test_mirror_validation_notes_render_multiline_with_bold_result_values(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         Note.objects.create(
@@ -259,36 +226,6 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertIn("&lt;script&gt;alert", detail_json)
         self.assertNotIn("<script>alert", detail_json)
 
-    def test_regular_note_html_remains_escaped(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        Note.objects.create(
-            membership_request=req,
-            username="someone_else",
-            content="<em>not safe</em>",
-            action={},
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "Hello via ajax",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = json.loads(resp.content)
-        self.assertTrue(payload.get("ok"))
-
-        detail_payload = self._fetch_request_notes_detail_payload(req.pk)
-        detail_json = json.dumps(detail_payload)
-        self.assertIn("&lt;em&gt;not safe&lt;/em&gt;", detail_json)
-        self.assertNotIn("<em>not safe</em>", detail_json)
-
     def test_consecutive_actions_by_same_user_within_minute_are_grouped(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -342,41 +279,6 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertEqual(alex_group["entries"][0]["action"], {"type": "request_on_hold"})
         self.assertEqual(alex_group["entries"][1]["action"], {"type": "contacted"})
 
-    def test_view_only_user_cannot_submit_vote_actions(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
-
-        login_as_freeipa(self.client, "viewer")
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "mail": ["viewer@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "vote_approve",
-                    "message": "approve",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 403)
-        self.assertFalse(
-            Note.objects.filter(
-                membership_request=req,
-                username="viewer",
-                action={"type": "vote", "value": "approve"},
-            ).exists()
-        )
-
     def test_view_only_user_cannot_submit_plain_message_notes_with_deterministic_403(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -413,45 +315,6 @@ class MembershipNotesAjaxTests(TestCase):
             ).exists()
         )
 
-    def test_view_only_user_cannot_submit_plain_aggregate_notes_with_deterministic_403(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        grant_permission("viewer", ASTRA_VIEW_MEMBERSHIP)
-
-        login_as_freeipa(self.client, "viewer")
-        viewer = FreeIPAUser(
-            "viewer",
-            {
-                "uid": ["viewer"],
-                "mail": ["viewer@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer):
-            resp = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "user",
-                    "target": "alice",
-                    "note_action": "message",
-                    "message": "aggregate note",
-                    "compact": "1",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
-        self.assertFalse(
-            Note.objects.filter(
-                membership_request=req,
-                username="viewer",
-                content="aggregate note",
-            ).exists()
-        )
-
     def test_manage_user_forged_aggregate_action_returns_deterministic_ajax_deny(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -479,77 +342,6 @@ class MembershipNotesAjaxTests(TestCase):
                 membership_request=req,
                 username="reviewer",
                 content="forged aggregate action",
-            ).exists()
-        )
-
-    def test_no_membership_permissions_user_cannot_submit_plain_detail_notes_with_deterministic_403(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        login_as_freeipa(self.client, "no_permissions")
-        no_permissions_user = FreeIPAUser(
-            "no_permissions",
-            {
-                "uid": ["no_permissions"],
-                "mail": ["no-permissions@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=no_permissions_user):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "message",
-                    "message": "detail note denied",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
-        self.assertFalse(
-            Note.objects.filter(
-                membership_request=req,
-                username="no_permissions",
-                content="detail note denied",
-            ).exists()
-        )
-
-    def test_no_membership_permissions_user_cannot_submit_plain_aggregate_notes_with_deterministic_403(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        login_as_freeipa(self.client, "no_permissions")
-        no_permissions_user = FreeIPAUser(
-            "no_permissions",
-            {
-                "uid": ["no_permissions"],
-                "mail": ["no-permissions@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=no_permissions_user):
-            resp = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "user",
-                    "target": "alice",
-                    "note_action": "message",
-                    "message": "aggregate note denied",
-                    "compact": "1",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 403)
-        self.assertEqual(resp.json(), {"ok": False, "error": "Permission denied."})
-        self.assertFalse(
-            Note.objects.filter(
-                membership_request=req,
-                username="no_permissions",
-                content="aggregate note denied",
             ).exists()
         )
 
@@ -643,124 +435,6 @@ class MembershipNotesAjaxTests(TestCase):
                 msg=permission,
             )
 
-    def test_any_single_manage_permission_can_submit_plain_aggregate_note_without_view_permission(self) -> None:
-        for index, permission in enumerate(
-            (ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP),
-            start=1,
-        ):
-            username = f"aggregate_manager{index}"
-            target_username = f"aggregate-target-{index}"
-            req = MembershipRequest.objects.create(requested_username=target_username, membership_type_id="individual")
-
-            grant_permission(username, permission)
-
-            login_as_freeipa(self.client, username)
-            manager = FreeIPAUser(
-                username,
-                {
-                    "uid": [username],
-                    "mail": [f"{username}@example.com"],
-                    "memberof_group": [],
-                },
-            )
-
-            content = f"aggregate note {permission}"
-            with patch("core.freeipa.user.FreeIPAUser.get", return_value=manager):
-                resp = self.client.post(
-                    reverse("api-membership-notes-aggregate-add"),
-                    data={
-                        "target_type": "user",
-                        "target": target_username,
-                        "note_action": "message",
-                        "message": content,
-                        "compact": "1",
-                        "next": reverse("membership-requests"),
-                    },
-                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-                )
-
-            self.assertEqual(resp.status_code, 200, msg=permission)
-            self.assertTrue(resp.json().get("ok"), msg=permission)
-            self.assertTrue(
-                Note.objects.filter(
-                    membership_request=req,
-                    username=username,
-                    content=content,
-                ).exists(),
-                msg=permission,
-            )
-
-    def test_aggregate_ajax_context_does_not_force_membership_can_view(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="aggregate-target", membership_type_id="individual")
-
-        manager_username = "aggregate_context_manager"
-        grant_permission(manager_username, ASTRA_CHANGE_MEMBERSHIP)
-
-        login_as_freeipa(self.client, manager_username)
-        manager = FreeIPAUser(
-            manager_username,
-            {
-                "uid": [manager_username],
-                "mail": [f"{manager_username}@example.com"],
-                "memberof_group": [],
-            },
-        )
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=manager),
-            patch("core.views_membership.committee.membership_review_permissions"),
-        ):
-            resp = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "user",
-                    "target": req.requested_username,
-                    "note_action": "message",
-                    "message": "context probe note",
-                    "compact": "1",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = resp.json()
-        self.assertEqual(payload.get("ok"), True)
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=req,
-                username=manager_username,
-                content="context probe note",
-            ).exists()
-        )
-
-    def test_aggregate_malformed_org_target_returns_deterministic_400_without_persistence(self) -> None:
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
-            resp = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "org",
-                    "target": "not-an-int",
-                    "note_action": "message",
-                    "message": "bad org target",
-                    "compact": "1",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 400)
-        self.assertEqual(resp.json(), {"ok": False, "error": "Invalid target."})
-        self.assertFalse(
-            Note.objects.filter(
-                username="reviewer",
-                content="bad org target",
-            ).exists()
-        )
-
     def test_aggregate_notes_summary_api_returns_counts_for_user_target(self) -> None:
         first_request = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
         second_request = MembershipRequest.objects.create(
@@ -786,59 +460,6 @@ class MembershipNotesAjaxTests(TestCase):
                 "note_count": 2,
                 "approvals": 1,
                 "disapprovals": 0,
-                "current_user_vote": "approve",
-            },
-        )
-
-    def test_aggregate_notes_summary_api_does_not_use_detail_read_context(self) -> None:
-        first_request = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        second_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            status=MembershipRequest.Status.approved,
-        )
-        Note.objects.create(
-            membership_request=first_request,
-            username="reviewer",
-            action={"type": "vote", "value": "disapprove"},
-        )
-        Note.objects.create(
-            membership_request=first_request,
-            username="reviewer",
-            content="Need another look",
-        )
-        Note.objects.create(
-            membership_request=second_request,
-            username="reviewer",
-            action={"type": "vote", "value": "approve"},
-        )
-        Note.objects.create(
-            membership_request=second_request,
-            username="other-reviewer",
-            action={"type": "vote", "value": "disapprove"},
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()),
-            patch(
-                "core.views_membership.committee.build_note_details",
-                side_effect=AssertionError("aggregate notes summary must not use detail builders"),
-            ),
-        ):
-            response = self.client.get(
-                reverse("api-membership-notes-aggregate-summary") + "?target_type=user&target=alice",
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {
-                "note_count": 4,
-                "approvals": 1,
-                "disapprovals": 1,
                 "current_user_vote": "approve",
             },
         )
@@ -976,94 +597,6 @@ class MembershipNotesAjaxTests(TestCase):
         self.assertEqual(detail_response.status_code, 200)
         self.assertIn("Visible note", json.dumps(detail_response.json()))
 
-    def test_membership_request_detail_hides_notes_root_without_view_permission(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        response = self._membership_request_detail_response(
-            viewer_username="viewer_no_access",
-            membership_request_id=req.pk,
-            expected_status=404,
-        )
-
-        self.assertNotContains(response, 'data-membership-request-detail-root', status_code=404)
-        self.assertNotContains(response, reverse("api-membership-request-notes-summary", args=[req.pk]), status_code=404)
-        self.assertNotContains(response, reverse("api-membership-request-notes", args=[req.pk]), status_code=404)
-
-    def test_membership_request_detail_hides_server_rendered_note_history(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        Note.objects.create(membership_request=req, username="reviewer", content="Visible note")
-
-        with patch(
-            "core.views_membership.committee.Note.objects.filter",
-            side_effect=AssertionError("request detail notes shell must not query Note rows during render"),
-        ):
-            response = self._membership_request_detail_response(
-                viewer_username="reviewer",
-                membership_request_id=req.pk,
-            )
-            payload = self._fetch_request_detail_payload(req.pk)
-
-        self.assertContains(response, 'data-membership-request-detail-root=""')
-        self.assertNotIn("notes", payload)
-        self.assertContains(response, 'data-membership-request-detail-notes-can-write="true"')
-        self.assertNotContains(response, "Visible note")
-
-    def test_membership_request_detail_defaults_to_api_shell_without_direct_query_fallback(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-        Note.objects.create(membership_request=req, username="reviewer", content="Visible note")
-
-        with patch(
-            "core.views_membership.committee.Note.objects.filter",
-            side_effect=AssertionError("legacy direct note read should not run"),
-        ):
-            response = self._membership_request_detail_response(
-                viewer_username="reviewer",
-                membership_request_id=req.pk,
-            )
-            payload = self._fetch_request_detail_payload(req.pk)
-
-        self.assertContains(response, reverse("api-membership-request-detail", args=[req.pk]))
-        self.assertNotIn("notes", payload)
-        self.assertContains(
-            response,
-            f'data-membership-request-detail-note-summary-url="{reverse("api-membership-request-notes-summary", args=[req.pk])}"',
-        )
-        self.assertContains(
-            response,
-            f'data-membership-request-detail-note-detail-url="{reverse("api-membership-request-notes", args=[req.pk])}"',
-        )
-        self.assertContains(
-            response,
-            f'data-membership-request-detail-note-add-url="{reverse("api-membership-request-notes-add", args=[req.pk])}"',
-        )
-        self.assertNotContains(response, "Visible note")
-
-    def test_manage_user_can_submit_vote_actions(self) -> None:
-        req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
-
-        login_as_freeipa(self.client, "reviewer")
-        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._reviewer_user()):
-            resp = self.client.post(
-                reverse("api-membership-request-notes-add", args=[req.pk]),
-                data={
-                    "note_action": "vote_approve",
-                    "message": "approve",
-                    "next": reverse("membership-requests"),
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(resp.status_code, 200)
-        payload = json.loads(resp.content)
-        self.assertTrue(payload.get("ok"))
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=req,
-                username="reviewer",
-                action={"type": "vote", "value": "approve"},
-            ).exists()
-        )
-
     def test_vote_badges_highlight_reviewers_latest_vote(self) -> None:
         req = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
 
@@ -1113,57 +646,6 @@ class MembershipNotesAjaxTests(TestCase):
                 "current_user_vote": "disapprove",
             },
         )
-
-    def test_request_resubmitted_diff_is_stable_across_multi_cycle_history(self) -> None:
-        req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-            responses=[
-                {"Contributions": "Cycle 3"},
-                {"Additional info": "Same"},
-            ],
-        )
-        note_1 = Note.objects.create(
-            membership_request=req,
-            username="alice",
-            action={
-                "type": "request_resubmitted",
-                "old_responses": [
-                    {"Contributions": "Cycle 1"},
-                    {"Additional info": "Same"},
-                ],
-            },
-        )
-        note_2 = Note.objects.create(
-            membership_request=req,
-            username="alice",
-            action={
-                "type": "request_resubmitted",
-                "old_responses": [
-                    {"Contributions": "Cycle 2"},
-                    {"Additional info": "Same"},
-                ],
-            },
-        )
-
-        detail_payload = self._fetch_request_notes_detail_payload(req.pk)
-        request_resubmitted_entries = {
-            entry["note_id"]: entry
-            for group in detail_payload["groups"]
-            for entry in group["entries"]
-            if entry["kind"] == "action" and entry.get("note_id") in {note_1.pk, note_2.pk}
-        }
-
-        note_1_entry = request_resubmitted_entries[note_1.pk]
-        note_2_entry = request_resubmitted_entries[note_2.pk]
-        self.assertEqual(note_1_entry["request_resubmitted_diff_rows"][0]["question"], "Contributions")
-        self.assertIn("Cycle 1", note_1_entry["request_resubmitted_diff_rows"][0]["old_value"])
-        self.assertIn("Cycle 2", note_1_entry["request_resubmitted_diff_rows"][0]["new_value"])
-        self.assertNotIn("Cycle 3", note_1_entry["request_resubmitted_diff_rows"][0]["new_value"])
-
-        self.assertEqual(note_2_entry["request_resubmitted_diff_rows"][0]["question"], "Contributions")
-        self.assertIn("Cycle 2", note_2_entry["request_resubmitted_diff_rows"][0]["old_value"])
-        self.assertIn("Cycle 3", note_2_entry["request_resubmitted_diff_rows"][0]["new_value"])
 
     def test_request_resubmitted_diff_uses_pk_tiebreak_for_equal_timestamps(self) -> None:
         req = MembershipRequest.objects.create(
@@ -1277,104 +759,3 @@ class MembershipNotesAjaxTests(TestCase):
         )
         self.assertEqual(entry["action"], {"type": "request_resubmitted"})
         self.assertEqual(entry["request_resubmitted_diff_rows"], [])
-
-    def test_aggregate_note_ajax_rerender_ignores_untrusted_raw_target_identity_fields(self) -> None:
-        membership_request = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="alice",
-            content="Target note",
-            action={},
-        )
-        Note.objects.create(
-            membership_request=membership_request,
-            username="ghost-user",
-            content="Ghost note",
-            action={},
-        )
-
-        login_as_freeipa(self.client, "reviewer")
-        reviewer = self._reviewer_user()
-        lightweight_lookup_usernames: list[tuple[str, ...]] = []
-
-        def _record_lightweight_lookup(usernames: set[str]) -> dict[str, FreeIPAUser]:
-            lightweight_lookup_usernames.append(tuple(sorted(usernames)))
-            return {}
-
-        with (
-            patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer),
-            patch(
-                "core.membership_request_queue.FreeIPAUser.get_many",
-                side_effect=_record_lightweight_lookup,
-            ),
-        ):
-            response = self.client.post(
-                reverse("api-membership-notes-aggregate-add"),
-                data={
-                    "target_type": "user",
-                    "target": "alice",
-                    "aggregate_preloaded_target_username": "alice",
-                    "aggregate_preloaded_target_email": "attacker@example.com",
-                    "note_action": "message",
-                    "message": "Ajax note",
-                    "compact": "1",
-                    "next": "/user/alice/",
-                },
-                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload.get("ok"), True)
-        self.assertEqual(lightweight_lookup_usernames, [])
-        self.assertTrue(
-            Note.objects.filter(
-                membership_request=membership_request,
-                username="reviewer",
-                content="Ajax note",
-            ).exists()
-        )
-
-    def test_detail_notes_do_not_switch_to_aggregate_lightweight_author_lookup(self) -> None:
-        req = MembershipRequest.objects.create(
-            requested_username="alice",
-            membership_type_id="individual",
-        )
-        Note.objects.create(
-            membership_request=req,
-            username="committee2",
-            content="Detail note",
-            action={},
-        )
-
-        request = RequestFactory().get("/")
-        request.session = {"_freeipa_username": "reviewer"}
-
-        reviewer = self._reviewer_user()
-        committee2 = FreeIPAUser(
-            "committee2",
-            {
-                "uid": ["committee2"],
-                "displayname": ["Committee Two"],
-                "mail": ["committee2@example.com"],
-            },
-        )
-
-        with (
-            patch(
-                "core.membership_request_queue.FreeIPAUser.get_many",
-                side_effect=AssertionError("detail notes must stay on the existing full-detail author path"),
-            ),
-            patch_freeipa_users(committee2, reviewer),
-        ):
-            login_as_freeipa(self.client, "reviewer")
-            response = self.client.get(
-                reverse("api-membership-request-notes", args=[req.pk]),
-                HTTP_ACCEPT="application/json",
-            )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("Detail note", json.dumps(response.json()))

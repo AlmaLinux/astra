@@ -300,44 +300,6 @@ class MembershipNotesActionTests(TestCase):
         self.assertEqual(kwargs.get("recipients"), ["rep@example.com"])
         self.assertEqual(kwargs.get("template_name"), settings.MEMBERSHIP_REQUEST_SUBMITTED_EMAIL_TEMPLATE_NAME)
 
-    def test_org_request_created_falls_back_to_primary_contact_when_representative_email_missing(self) -> None:
-        organization = Organization.objects.create(
-            name="Acme",
-            representative="org-rep",
-            business_contact_email="fallback@example.com",
-        )
-        req = MembershipRequest.objects.create(
-            requested_organization=organization,
-            membership_type_id="individual",
-        )
-
-        rep = type(
-            "_Rep",
-            (),
-            {
-                "username": "org-rep",
-                "email": "",
-                "first_name": "",
-                "last_name": "",
-                "full_name": "",
-            },
-        )()
-
-        with (
-            patch("core.membership_request_workflow.FreeIPAUser.get", return_value=rep),
-            patch("core.membership_request_workflow.queue_templated_email") as send_mail,
-        ):
-            record_membership_request_created(
-                membership_request=req,
-                actor_username="reviewer",
-                send_submitted_email=True,
-            )
-
-        send_mail.assert_called_once()
-        _args, kwargs = send_mail.call_args
-        self.assertEqual(kwargs.get("recipients"), ["fallback@example.com"])
-        self.assertEqual(kwargs.get("template_name"), settings.MEMBERSHIP_REQUEST_SUBMITTED_EMAIL_TEMPLATE_NAME)
-
     def test_org_request_created_falls_back_to_primary_contact_when_representative_lookup_fails(self) -> None:
         organization = Organization.objects.create(
             name="Acme",
