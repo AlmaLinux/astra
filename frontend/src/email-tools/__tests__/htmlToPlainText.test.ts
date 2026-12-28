@@ -48,6 +48,21 @@ describe("htmlToPlainText", () => {
     expect(text).toContain("- One\n- Two");
   });
 
+  it.each([
+    ["drops HTML comments, between blocks and inside them", "<!-- a --><p>Hi<!-- b --> there</p>", "Hi there"],
+    ["breaks a line at <br>, in a paragraph and between blocks", "<div><p>One</p><br><span>Two<br>Three</span></div>", "One Two Three"],
+    ["keeps a link without an address as its text", "<p><a>Here</a> and <a href=' '>there</a></p>", "Here and there"],
+    ["does not repeat an address that is its own text", "<p><a href='https://e.org'>https://e.org</a></p>", "https://e.org"],
+    ["shows the address of a link with no text", "<p><a href='https://e.org'><img src='x.png'></a></p>", "https://e.org"],
+    ["reads <b> and <i> like <strong> and <em>", "<p><b>Bold</b> <i>italic</i></p>", "**Bold** *italic*"],
+    ["puts no markers round nothing", "<p>a<strong></strong><em></em><u></u>b</p>", "ab"],
+    ["leaves no blank entries for empty blocks", "<p> </p><blockquote> </blockquote><ul><li> </li></ul><pre> </pre><p>Text</p>", "Text"],
+    ["keeps text and inline elements that sit outside any paragraph", "Dear <strong>Ada</strong>", "Dear **Ada**"],
+    ["keeps a blank line inside a quote unprefixed", "<blockquote><p>One</p><p>Two</p></blockquote>", "> One\n\n> Two"],
+  ])("%s", (_rule, html, text) => {
+    expect(htmlToPlainText(html)).toBe(text);
+  });
+
   it("keeps preformatted text as written", () => {
     expect(htmlToPlainText("<pre>line1\n  line2\n</pre>")).toBe("line1\n  line2");
   });
