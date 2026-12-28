@@ -230,9 +230,9 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("success")?.[0]?.[0]).toMatchObject({ actionKind });
   });
 
-  it.each([
+  it.each<[string, Partial<MembershipRequestActionIntent>]>([
     ["one request", {}],
-    ["a bulk approval", { actionKind: "approve_on_hold", bulkRequestIds: [7, 9] } as const],
+    ["a bulk approval", { actionKind: "approve_on_hold", bulkRequestIds: [7, 9] }],
   ])("stays open with the server's reason when %s is refused", async (_name, overrides) => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Already decided." }), { status: 400 })));
     const wrapper = mount(MembershipRequestActionModal, { props: { action: { ...rejectAction, ...overrides } } });
