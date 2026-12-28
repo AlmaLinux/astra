@@ -71,13 +71,6 @@ function expiresText(row: SponsorRow, formatDate: (value: string) => string): st
   return `${formatDate(row.expires_at)} (${row.days_left} ${plural(row.days_left, "day")} left)`;
 }
 
-function representativeHref(row: SponsorRow): string {
-  if (!row.representative.username) {
-    return "";
-  }
-  return userProfileUrl(row.representative.username);
-}
-
 function submitSearch(): void {
   emit("search", searchText.value.trim());
 }
@@ -236,7 +229,7 @@ defineSlots<{
       </td>
       <td v-if="columnState.find((item) => item.key === 'representative')?.visible">
         <template v-if="asRow(row).representative.username">
-          <a :href="representativeHref(asRow(row))">{{ userLabel(asRow(row).representative.username, asRow(row).representative.full_name) }}</a>
+          <a :href="userProfileUrl(asRow(row).representative.username)">{{ userLabel(asRow(row).representative.username, asRow(row).representative.full_name) }}</a>
         </template>
         <template v-else>-</template>
       </td>
