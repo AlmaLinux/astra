@@ -577,7 +577,6 @@ def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonRespons
         template_name=_resolve_approval_template_name(
             membership_type=membership_type,
             is_organization_target=req.is_organization_target,
-            override=None,
             previous_expires_at=previous_expires_at,
         ),
         extra_context=approve_extras,
@@ -820,17 +819,12 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
     if not reqs_all:
         return json_error("No matching requests were found.", status=404)
 
-    target_status = None
-    if action == "approve":
-        target_status = MembershipRequest.Status.approved
-    elif action == "reject":
-        target_status = MembershipRequest.Status.rejected
-    elif action == "ignore":
-        target_status = MembershipRequest.Status.ignored
-
-    already_in_target = []
-    if target_status is not None:
-        already_in_target = [req for req in reqs_all if req.status == target_status]
+    target_status = {
+        "approve": MembershipRequest.Status.approved,
+        "reject": MembershipRequest.Status.rejected,
+        "ignore": MembershipRequest.Status.ignored,
+    }[action]
+    already_in_target = [req for req in reqs_all if req.status == target_status]
 
     reqs = [req for req in reqs_all if req.status in allowed_statuses]
     # Requests already in the target status are answered like any other bulk run (nothing done,

@@ -147,7 +147,6 @@ def _resolve_approval_template_name(
     *,
     membership_type: MembershipType,
     is_organization_target: bool,
-    override: str | None,
     previous_expires_at: datetime.datetime | None,
 ) -> str:
     """Resolve the email template for an approval notification."""
@@ -156,8 +155,6 @@ def _resolve_approval_template_name(
         if is_organization_target:
             return settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME
         return settings.MEMBERSHIP_REQUEST_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME
-    if override:
-        return override
     if membership_type.acceptance_template_id is not None:
         return membership_type.acceptance_template.name
     return settings.MEMBERSHIP_REQUEST_APPROVED_EMAIL_TEMPLATE_NAME
@@ -221,16 +218,13 @@ def _send_membership_request_notification(
     membership_type: MembershipType,
     template_name: str,
     extra_context: dict[str, object] | None = None,
-    log_context: dict[str, object] | None = None,
+    log_context: dict[str, object],
     invoice_membership: Membership | None = None,
     invoice_actor_username: str = "",
 ) -> object | None:
     if not target.email:
-        request_id = None
-        action = "unknown"
-        if log_context:
-            request_id = log_context.get("request_id")
-            action = str(log_context.get("action") or action)
+        request_id = log_context["request_id"]
+        action = log_context["action"]
         warning_extra = {
             "event": "astra.membership.email.skipped_missing_recipient",
             "component": "membership",
@@ -240,8 +234,7 @@ def _send_membership_request_notification(
             "target_username": target.target_username,
             "target_organization_id": target.target_organization.pk if target.target_organization is not None else None,
         }
-        if log_context:
-            warning_extra.update(log_context)
+        warning_extra.update(log_context)
         logger.warning(
             "Membership email skipped because recipient email is missing request_id=%s action=%s target_kind=%s target_username=%s target_organization_id=%s template_name=%s",
             request_id,
@@ -398,7 +391,7 @@ def _execute_membership_grant(
     dues_usd: int | None | Literal["carry"] = "carry",
     target_username: str = "",
     target_organization: Organization | None = None,
-    membership_request: MembershipRequest | None = None,
+    membership_request: MembershipRequest,
     on_group_add_success: Callable[[], None] | None = None,
     on_group_sync_failed: Callable[[], None] | None = None,
     import_batch_id: uuid.UUID | None = None,
@@ -412,7 +405,7 @@ def _execute_membership_grant(
     if (not target_username) == (target_organization is None):
         raise ValueError("Provide exactly one of target_username or target_organization")
 
-    request_id = membership_request.pk if membership_request is not None else None
+    request_id = membership_request.pk
     group_add_payload: tuple[str, str] | None = None
     representative_sync_payload: tuple[str, tuple[str, ...], str | None] | None = None
 
@@ -434,13 +427,12 @@ def _execute_membership_grant(
             old_group_cn_for_cleanup = old_group_cn
 
     def report_group_sync_failure(group_cn: str) -> None:
-        if membership_request is not None:
-            _try_add_note(
-                membership_request=membership_request,
-                username=actor_username,
-                action={"type": "freeipa_group_add_failed", "group_cn": group_cn},
-                log_prefix=log_prefix,
-            )
+        _try_add_note(
+            membership_request=membership_request,
+            username=actor_username,
+            action={"type": "freeipa_group_add_failed", "group_cn": group_cn},
+            log_prefix=log_prefix,
+        )
         if on_group_sync_failed is not None:
             on_group_sync_failed()
 
@@ -590,8 +582,6 @@ def _execute_membership_grant(
                     )
 
         transaction.on_commit(_on_commit_add_user_to_group)
-    elif on_group_add_success is not None:
-        on_group_add_success()
 
     if representative_sync_payload is not None:
         representative_username, group_cns, old_group_cn_to_remove = representative_sync_payload
@@ -839,7 +829,6 @@ def approve_membership_request(
     send_approved_email: bool,
     allow_on_hold_override: bool = False,
     on_hold_override_justification: str = "",
-    approved_email_template_name: str | None = None,
     decided_at: datetime.datetime | None = None,
     on_group_add_success: Callable[[], None] | None = None,
     on_group_sync_failed: Callable[[], None] | None = None,
@@ -919,7 +908,6 @@ def approve_membership_request(
         template_name = _resolve_approval_template_name(
             membership_type=membership_type,
             is_organization_target=membership_request.is_organization_target,
-            override=approved_email_template_name,
             previous_expires_at=previous_expires_at,
         )
         target = _build_membership_target(membership_request)

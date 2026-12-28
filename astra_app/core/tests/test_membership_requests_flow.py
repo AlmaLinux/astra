@@ -2307,7 +2307,6 @@ class OrgApprovalTransactionTests(TransactionTestCase):
                 membership_request=req,
                 actor_username="reviewer",
                 send_approved_email=False,
-                approved_email_template_name=None,
             )
 
 
