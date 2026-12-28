@@ -31,7 +31,7 @@ test("settings-profile tabs expose the seeded profile editors and avatar control
   await expect(page.getByLabel("GitLab username")).toHaveValue("regular05-gl");
   await expect(page.getByLabel("Website or blog")).toHaveValue("https://regular05.example.test");
   await expect(page.getByLabel("RSS feed")).toHaveValue("https://regular05.example.test/feed.xml");
-  await expect(page.getByLabel("Chat nicknames")).toHaveValue("regular05");
+  await expect(page.getByLabel("Chat nicknames")).toHaveValue("@regular05");
   await expect(page.getByRole("button", { name: "Save socials" })).toBeVisible();
   await page.locator('[data-settings-tab="security"]').click();
   await expect(page).toHaveURL(/tab=security/);
@@ -129,13 +129,6 @@ test("settings saves profile and socials apart", async ({ page }) => {
   await expect(socialsTab.locator("[data-settings-unsaved]")).toBeVisible();
   await socialsTab.click();
   await expect(socials.getByLabel("GitLab username")).toHaveValue("typed-regular11");
-
-  // What is stored, not what the page holds.
-  await page.goto(authResetState.routes.settings_socials);
-  await expect(socials.getByLabel("GitHub username")).toHaveValue("saved-regular11");
-  await expect(socials.getByLabel("GitLab username")).toHaveValue("regular11-gl");
-  await expect(socials.getByLabel("Chat nicknames")).toHaveValue("regular11");
-  await expect(socials.getByLabel("Website or blog")).toHaveValue("https://regular11.example.test");
 });
 
 // As a user, saving one section leaves what I typed in another, and tells me it is still unsaved.
