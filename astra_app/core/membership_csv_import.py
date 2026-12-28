@@ -63,14 +63,7 @@ _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _membership_type_matches(value: str, membership_type: MembershipType) -> bool:
-    candidate = normalize_str(value).lower()
-    if not candidate:
-        return True
-
-    if candidate == membership_type.code.strip().lower():
-        return True
-
-    return candidate == membership_type.name.strip().lower()
+    return value.lower() in {membership_type.code.strip().lower(), membership_type.name.strip().lower()}
 
 
 class MembershipCSVImportForm(CSVColumnImportForm):
@@ -264,10 +257,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         self._unmatched = []
         self._cached_decision = None
 
-        try:
-            self._csv_total_records = len(dataset)
-        except TypeError:
-            self._csv_total_records = 0
+        self._csv_total_records = len(dataset)
         self._matched_by_email = 0
         self._matched_by_name = 0
 
@@ -320,15 +310,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 "Membership CSV import: no Active/Status column detected; all rows are treated as active"
             )
 
-    def _usernames_for_name(self, name: str) -> set[str]:
-        if not self._enable_name_matching:
-            return set()
-
-        key = normalize_csv_name(name)
-        if not key:
-            return set()
-        return set(self._name_to_usernames.get(key, set()))
-
     def _match_username_for_row(self, row: Any) -> tuple[str, str, str]:
         """Return (username, method, reason).
 
@@ -349,7 +330,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         if not name:
             return ("", "", "No FreeIPA user with this email")
 
-        usernames = self._usernames_for_name(name)
+        usernames = self._name_to_usernames.get(normalize_csv_name(name), set())
         if not usernames:
             return ("", "", "No FreeIPA user with this email or name")
         if len(usernames) > 1:
@@ -804,11 +785,8 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 actor_username=self._actor_username,
                 send_approved_email=send_approved_email,
                 decided_at=decided_at,
-                on_group_add_success=(
-                    _record_import_note
-                    if import_note_content and instance.is_user_target
-                    else None
-                ),
+                # Recorded only once the group add succeeds, so a failed approval leaves no "[Import]" note.
+                on_group_add_success=_record_import_note if import_note_content else None,
             )
 
             # requested_at is auto_now_add, so Django overwrites it on create.
@@ -829,12 +807,6 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             )
 
             _tag_import_batch_logs()
-
-            # Only record the import note after a fully successful apply. This
-            # avoids leaving misleading "[Import]" notes behind when approval
-            # fails (e.g. FreeIPA group add failure).
-            if import_note_content and not instance.is_user_target:
-                _record_import_note()
         except Exception:
             # A request left pending by a failed approval must stay recognisable as import-made.
             _tag_import_batch_logs()
