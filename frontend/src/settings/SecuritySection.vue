@@ -247,8 +247,8 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
               </div>
               <div class="col-auto">
                 <template v-if="token.uniqueId !== lastEnabledTokenId">
-                  <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" @click="askOtpTokenAction('disable', token)">Disable</button>
-                  <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" @click="askOtpTokenAction('enable', token)">Enable</button>
+                  <button v-if="!token.disabled" type="button" class="btn btn-sm btn-outline-secondary" title="Disable this token" :aria-label="`Disable token ${token.description || token.uniqueId}`" @click="askOtpTokenAction('disable', token)">Disable</button>
+                  <button v-else type="button" class="btn btn-sm btn-outline-secondary" title="Enable this token" :aria-label="`Enable token ${token.description || token.uniqueId}`" @click="askOtpTokenAction('enable', token)">Enable</button>
                   <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Delete this token" :aria-label="`Delete token ${token.description || token.uniqueId}`" @click="askOtpTokenAction('delete', token)"><i class="fa fa-trash" aria-hidden="true"></i></button>
                 </template>
                 <small v-else class="text-muted">Your only active token can't be disabled or deleted.</small>

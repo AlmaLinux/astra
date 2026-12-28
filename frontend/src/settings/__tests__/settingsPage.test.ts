@@ -533,11 +533,15 @@ describe("SettingsTabs", () => {
         otpTokens: [
           { description: "Laptop", uniqueId: "token-1", disabled: false },
           { description: "", uniqueId: "token-2", disabled: false },
+          { description: "Old phone", uniqueId: "token-3", disabled: true },
         ],
       },
     });
-    const names = wrapper.findAll("[data-settings-tab-pane=security] .list-group button[aria-label]").map((b) => b.attributes("aria-label"));
-    expect(names).toEqual(["Rename token Laptop", "Delete token Laptop", "Rename token token-2", "Delete token token-2"]);
+    const names = wrapper.findAll("[data-settings-tab-pane=security] .list-group button").map((b) => b.attributes("aria-label"));
+    expect(names).toEqual(
+      [["Disable", "Laptop"], ["Disable", "token-2"], ["Enable", "Old phone"]].flatMap(([action, name]) =>
+        ["Rename", action, "Delete"].map((verb) => `${verb} token ${name}`)),
+    );
 
     await wrapper.get('button[aria-label="Delete token Laptop"]').trigger("click");
     expect(wrapper.findAll("#otp-token-action-modal form button").map((b) => b.text())).toEqual(["Cancel", "Delete"]);
@@ -1502,6 +1506,8 @@ describe("Account deletion and leaving a membership", () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     await fillDialog(wrapper, id);
+    await flushPromises();
+    expect(wrapper.findAll(`${id} .invalid-feedback, ${id} [aria-invalid]`)).toHaveLength(0);
     await wrapper.get(`${id} form`).trigger("submit");
     await flushPromises();
     expect(fetchMock).toHaveBeenCalled();

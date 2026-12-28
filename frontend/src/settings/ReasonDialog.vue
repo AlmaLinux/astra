@@ -41,12 +41,21 @@ function submit(event: Event): void {
   applyFieldErrors(props.form.fields, Object.fromEntries(missing.map((field) => [field.name, ["This field is required."]])));
   emit("submit", event);
 }
+
+/** An edit answers its field's error, unless it leaves the field empty. */
+function clearError(event: Event): void {
+  const control = event.target as HTMLInputElement;
+  const field = props.form.fields.find(({ name }) => name === control.name);
+  if (field && !control.validity.valueMissing) {
+    field.errors = [];
+  }
+}
 </script>
 
 <template>
   <VueModal :id="id" :title="title" footer-class="justify-content-between" :dismissible="!busy" @close="emit('close')">
     <slot name="intro" />
-    <form :id="formId" novalidate @submit.prevent="submit">
+    <form :id="formId" novalidate @submit.prevent="submit" @input="clearError" @change="clearError">
       <FormAlerts :form="form" />
       <FormField v-if="fields.reason_category" :field="fields.reason_category" :label="reasonLabel">
         <select :id="fields.reason_category.id" v-model="fields.reason_category.value" name="reason_category" :class="invalidFieldClass(fields.reason_category, 'form-select')" :required="fields.reason_category.required">
