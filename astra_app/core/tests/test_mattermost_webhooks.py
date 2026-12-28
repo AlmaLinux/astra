@@ -375,6 +375,81 @@ class MattermostWebhookTemplateAndPayloadTests(SimpleTestCase):
         )
 
 
+class MattermostDefaultMessageTests(SimpleTestCase):
+    def _payload(self, event_key: str, kwargs: dict[str, object], **endpoint: object) -> dict[str, object]:
+        hook = MattermostWebhookEndpoint(label="Ops", url="https://hooks.example.invalid/abc", **endpoint)
+        return _build_payload(hook, event_key, kwargs)
+
+    def _fields(self, payload: dict[str, object]) -> dict[str, str]:
+        return {field["title"]: field["value"] for field in payload["attachments"][0]["fields"]}
+
+    def test_election_messages_say_what_changed_and_why(self) -> None:
+        election = Election(pk=7, name="Board 2026", tally_result={})
+        old = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
+
+        extended = self._payload(
+            "election_deadline_extended",
+            {"election": election, "previous_end_datetime": old, "new_end_datetime": old + datetime.timedelta(days=2)},
+        )
+        failed = self._payload("election_auto_start_failed", {"election": election, "reason": "No candidates."})
+
+        self.assertEqual(
+            (self._fields(extended)["Previous deadline"], self._fields(extended)["New deadline"]),
+            ("2026-05-01T12:00:00+00:00", "2026-05-03T12:00:00+00:00"),
+        )
+        self.assertEqual(self._fields(failed)["Reason"], "No candidates.")
+
+    def test_a_batch_of_expired_memberships_says_how_many(self) -> None:
+        payload = self._payload("membership_expired", {"count": 3})
+
+        self.assertEqual(self._fields(payload)["Count"], "3")
+
+    def test_an_invitation_outside_any_organization_is_still_announced(self) -> None:
+        invitation = AccountInvitation(pk=4, email="new@example.com")
+
+        payload = self._payload("account_invitation_accepted", {"account_invitation": invitation})
+
+        self.assertEqual(self._fields(payload), {"Invitation ID": "4", "Email": "new@example.com", "Actor": "system"})
+
+    def test_a_membership_request_keeps_its_link_when_an_override_leaves_no_attachment(self) -> None:
+        membership_request = MembershipRequest(
+            pk=42,
+            requested_username="carol",
+            membership_type=MembershipType(code="sponsorship", name="Sponsorship"),
+        )
+
+        for attachments in ([], ["just text"]):
+            with self.subTest(attachments=attachments):
+                payload = self._payload(
+                    "membership_request_submitted",
+                    {"membership_request": membership_request},
+                    attachments=attachments,
+                )
+
+                [attachment] = payload["attachments"]
+                self.assertTrue(attachment["title_link"].endswith(reverse("membership-request-detail", args=[42])))
+
+    def test_saved_overrides_that_must_not_run_fall_back_to_the_default_message(self) -> None:
+        # Saved before the checks existed: a loop costing too much, and attachments that are not a list.
+        names = "account_invitation_matched_usernames"
+        nested_loop = (
+            f"{{% for a in {names} %}}{{% for b in {names} %}}{{% for c in {names} %}}x{{% endfor %}}"
+            "{% endfor %}{% endfor %}"
+        )
+        invitation = AccountInvitation(pk=4, email="new@example.com", freeipa_matched_usernames=["a", "b"])
+
+        with self.assertLogs("core.mattermost_webhooks", level="ERROR"):
+            payload = self._payload(
+                "account_invitation_accepted",
+                {"account_invitation": invitation},
+                text=nested_loop,
+                attachments={"text": "x"},
+            )
+
+        self.assertEqual(payload["text"], "Account invitation accepted")
+        self.assertEqual(payload["attachments"][0]["title"], "Account invitation new@example.com")
+
+
 class SponsorshipMattermostPayloadTests(SimpleTestCase):
     endpoint = MattermostWebhookEndpoint(label="Sponsors", url="https://hooks.example.invalid/sponsors")
 
@@ -700,13 +775,15 @@ class MattermostWebhookConditionValidationTests(TestCase):
         return errors[0]
 
     def test_valid_condition_has_no_errors(self) -> None:
-        self.assertEqual(
-            condition_errors(
-                'membership_type_category == "sponsorship" and membership_type_code != "gold" and not sponsor_notified',
-                self.sponsorship_events,
-            ),
-            [],
-        )
+        for condition in (
+            'membership_type_category == "sponsorship" and membership_type_code != "gold" and not sponsor_notified',
+            # Only a plain variable compared with a plain constant can be checked against the known values.
+            'membership_type_code|upper == "GOLD"',
+            'membership_type_code == "GOLD"|lower',
+            "membership_type_code == membership_type_name",
+        ):
+            with self.subTest(condition=condition):
+                self.assertEqual(condition_errors(condition, self.sponsorship_events), [])
 
     def test_reports_syntax_errors(self) -> None:
         error = self._single_error("membership_type_code ==", self.sponsorship_events)
@@ -866,6 +943,15 @@ class MattermostWebhookPostTests(SimpleTestCase):
             "https://accounts.example.org/core/static/core/images/almalinux_astra_small.png",
         )
 
+        # An absolute icon URL is sent as configured.
+        with (
+            override_settings(MATTERMOST_WEBHOOK_DEFAULT_ICON_URL="https://cdn.example.org/i.png"),
+            patch("core.mattermost_webhooks.pinned_post_json", return_value=response) as post_mock,
+        ):
+            _post_to_endpoint(self._endpoint(), {"text": "hello"})
+
+        self.assertEqual(post_mock.call_args.kwargs["json"]["icon_url"], "https://cdn.example.org/i.png")
+
     @override_settings(
         MATTERMOST_WEBHOOK_TIMEOUT_SECONDS=3,
         MATTERMOST_WEBHOOK_DEFAULT_USERNAME="AlmaLinux Astra",
@@ -907,6 +993,38 @@ class MattermostWebhookPostTests(SimpleTestCase):
         for record in captured.records:
             for val in record.__dict__.values():
                 self.assertNotIn(secret_url, str(val), f"URL leaked in log record field: {val!r}")
+
+
+class MattermostWebhookFailureReportTests(SimpleTestCase):
+    """What a failed delivery tells the log and the admin, which must not include the URL: it is the credential."""
+
+    endpoint = MattermostWebhookEndpoint(label="Ops", url="https://hooks.example.invalid/secret-token")
+
+    def test_transport_errors_are_named_without_their_text(self) -> None:
+        for error, category in (
+            (requests.exceptions.ConnectTimeout, "timeout"),
+            (requests.exceptions.TooManyRedirects, "too_many_redirects"),
+            (requests.exceptions.InvalidHeader, "request_error"),
+            (UnicodeError, "unexpected_error"),
+        ):
+            with (
+                self.subTest(error=error.__name__),
+                patch("core.mattermost_webhooks.pinned_post_json", side_effect=error(self.endpoint.url)),
+            ):
+                result = post_mattermost_payload(self.endpoint, {"text": "x"})
+
+                self.assertEqual(result, (False, None, category, error.__name__, None))
+
+    def test_the_quoted_response_is_short_and_has_no_urls(self) -> None:
+        for body, excerpt in (
+            ("", "(empty response body)"),
+            (f"at {self.endpoint.url}\n" + "x" * 500, "at [redacted-url] " + "x" * 262 + "..."),
+        ):
+            with (
+                self.subTest(length=len(body)),
+                patch("core.mattermost_webhooks.pinned_post_json", return_value=Mock(status_code=500, text=body)),
+            ):
+                self.assertEqual(post_mattermost_payload(self.endpoint, {"text": "x"})[4], excerpt)
 
 
 class MattermostDispatchPoolTests(TestCase):
@@ -1089,6 +1207,8 @@ class MattermostWebhookDispatchTests(TestCase):
             self.assertLogs("core.mattermost_webhooks", level="WARNING") as captured,
         ):
             dispatch_mattermost_event("election_opened", actor="alice")
+            # Nor is an event this release does not know posted to an endpoint still asking for it.
+            dispatch_mattermost_event("event_from_future_registry", actor="alice")
 
         post_mock.assert_not_called()
         self.assertTrue(captured.records)
@@ -1523,6 +1643,96 @@ class MattermostWebhookAdminTests(TestCase):
             for value in record.__dict__.values():
                 self.assertNotIn(endpoint.url, str(value))
 
+    def test_test_notification_view_reports_an_unexpected_error_without_the_url(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        endpoint = self._endpoint()
+
+        with (
+            patch_freeipa_users(self._admin_user()),
+            patch("core.mattermost_webhooks.resolve_public_ip_addresses", side_effect=RuntimeError(endpoint.url)),
+            self.assertLogs("core.mattermost_webhooks", level="ERROR"),
+        ):
+            url = reverse("admin:core_mattermostwebhookendpoint_test", args=[endpoint.pk])
+            result = self.client.post(url, follow=True)
+
+        [message] = [str(message) for message in result.context["messages"]]
+        self.assertIn("Test failed: unexpected_error.", message)
+        self.assertNotIn(endpoint.url, message)
+
+    def test_test_notification_view_for_a_deleted_endpoint_is_not_found(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        with patch_freeipa_users(self._admin_user()):
+            result = self.client.post(reverse("admin:core_mattermostwebhookendpoint_test", args=[999]))
+
+        self.assertEqual(result.status_code, 404)
+
+    def test_editing_keeps_stored_events_and_priority_this_release_does_not_know(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        endpoint = self._endpoint()
+        endpoint.events = ["election_opened", "event_from_future_registry"]
+        endpoint.priority = {"priority": "critical"}
+        endpoint.save()
+
+        with patch_freeipa_users(self._admin_user()):
+            change_url = reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk])
+            form = self.client.get(change_url).context["adminform"].form
+            unchanged = {
+                "label": endpoint.label,
+                "url": endpoint.url,
+                "events": form["events"].value(),
+                "priority_level": form["priority_level"].value(),
+            }
+            with self.assertWarnsMessage(UserWarning, "event_from_future_registry"):
+                saved = self.client.post(change_url, data=unchanged)
+
+        self.assertEqual(saved.status_code, 302)
+        self.assertIn(("event_from_future_registry", "event_from_future_registry (unknown)"), form.fields["events"].choices)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.events, ["election_opened", "event_from_future_registry"])
+        self.assertEqual(endpoint.priority, {"priority": "critical"})
+
+    def test_an_endpoint_with_a_malformed_events_field_can_still_be_opened_and_fixed(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        endpoint = self._endpoint()
+        MattermostWebhookEndpoint.objects.filter(pk=endpoint.pk).update(events="election_opened")
+
+        with patch_freeipa_users(self._admin_user()):
+            change_url = reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk])
+            opened = self.client.get(change_url)
+            saved = self.client.post(
+                change_url, data={"label": endpoint.label, "url": endpoint.url, "events": ["election_closed"]}
+            )
+
+        self.assertEqual((opened.status_code, saved.status_code), (200, 302))
+        # The text must not be taken apart into one unknown event per character.
+        choices = opened.context["adminform"].form.fields["events"].choices
+        self.assertEqual(len(choices), len(CANONICAL_SIGNALS))
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.events, ["election_closed"])
+
+    def test_priority_options_need_a_priority(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        endpoint = self._endpoint()
+        data = {"label": endpoint.label, "url": endpoint.url, "events": ["election_opened"]}
+
+        with patch_freeipa_users(self._admin_user()):
+            change_url = reverse("admin:core_mattermostwebhookendpoint_change", args=[endpoint.pk])
+            without_priority = self.client.post(
+                change_url,
+                data={**data, "priority_requested_ack": "on", "priority_persistent_notifications": "on"},
+            )
+            urgent = self.client.post(
+                change_url,
+                data={**data, "priority_level": "urgent", "priority_persistent_notifications": "on"},
+            )
+
+        self.assertContains(without_priority, "Set priority to Important or Urgent to request acknowledgement.")
+        self.assertContains(without_priority, "Set priority to Urgent to enable persistent notifications.")
+        self.assertEqual(urgent.status_code, 302)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.priority, {"priority": "urgent", "persistent_notifications": True})
+
     def test_test_notification_view_get_redirects_with_warning(self) -> None:
         login_as_freeipa(self.client, "alice")
         endpoint = self._endpoint()
@@ -1914,7 +2124,7 @@ class MattermostWebhookSaveTimeTemplateValidationTests(TestCase):
     def test_loop_variables_and_documented_expressions_are_accepted(self) -> None:
         result = self._save(
             text="{% for w in actor %}{{ w }}{% endfor %}{{ election.name }} "
-            "{{ election_end_datetime|date:'c' }}{% if actor == 'x' %}{{ forloop }}{% endif %}"
+            "{{ election_end_datetime|date:'c' }}{% if actor == 'x' %}{{ forloop }}{% else %}{{ actor }}{% endif %}"
             "{% with n=election_name %}{{ n }}{% endwith %}"
         )
 
