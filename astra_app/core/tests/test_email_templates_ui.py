@@ -344,8 +344,10 @@ class EmailTemplatesUiTests(TestCase):
 
         edit_resp = self._post_as(self._reviewer(), reverse("api-email-template-edit", kwargs={"template_id": 987654}), data)
         delete_resp = self._post_as(self._reviewer(), reverse("api-email-template-delete", kwargs={"template_id": 987654}))
+        with patch_freeipa_users(self._reviewer()):
+            editor_resp = self.client.get(reverse("api-email-template-editor", kwargs={"template_id": 987654}))
 
-        for resp in (edit_resp, delete_resp):
+        for resp in (edit_resp, delete_resp, editor_resp):
             self.assertEqual(resp.status_code, 404)
             self.assertEqual(resp.json(), {"ok": False, "error": "Template not found."})
 

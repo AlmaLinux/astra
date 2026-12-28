@@ -27,6 +27,76 @@ class TemplatedEmailInlineImagesTests(TestCase):
 
         self.assertEqual(key, "mail-images/logo.svg")
 
+    @override_settings(AWS_STORAGE_BUCKET_NAME="astra-media", AWS_S3_CUSTOM_DOMAIN="https://cdn.example/assets")
+    def test_every_way_of_pasting_an_image_address_reads_the_same_file(self) -> None:
+        from core.templated_email import queue_composed_email
+
+        def send(image: str) -> None:
+            queue_composed_email(
+                recipients=["alice@example.com"],
+                sender="noreply@example.com",
+                subject_source="S",
+                text_source="T",
+                html_source=f"<img src=\"{{% inline_image '{image}' %}}\" />",
+                context={},
+                strict_inline_images=True,
+            )
+
+        for image in (
+            "mail-images/logo.png",
+            "/mail-images/logo.png",
+            "astra-media/mail-images/logo.png",
+            "https://s3.example/astra-media/mail-images/logo.png",
+            "https://astra-media.s3.example/mail-images/logo.png",
+            "https://cdn.example/assets/mail-images/logo.png",
+        ):
+            with (
+                self.subTest(image=image),
+                patch("core.templated_email.default_storage.open", return_value=io.BytesIO(_PNG_BYTES)) as open_mock,
+                patch("post_office.models.Email.dispatch"),
+            ):
+                send(image)
+                open_mock.assert_called_once_with("mail-images/logo.png", "rb")
+
+        # Neither another site nor another part of the configured domain is the image library.
+        for image in ("https://example.com/mail-images/logo.png", "https://cdn.example/other/mail-images/logo.png"):
+            with self.subTest(image=image), patch("core.templated_email.default_storage.open") as open_mock:
+                with self.assertRaisesRegex(ValueError, "configured storage bucket"):
+                    send(image)
+                open_mock.assert_not_called()
+
+    def test_images_that_cannot_be_sent_as_asked_stop_the_email(self) -> None:
+        from post_office.models import Email
+
+        from core.templated_email import queue_composed_email, validate_email_template_sources
+
+        tag = "{% inline_image 'mail-images/logo.png' %}"
+
+        def send() -> None:
+            queue_composed_email(
+                recipients=["alice@example.com"],
+                sender="noreply@example.com",
+                subject_source="S",
+                text_source="T",
+                html_source=tag,
+                context={},
+                strict_inline_images=True,
+            )
+
+        for stored, error in (
+            ({"side_effect": FileNotFoundError}, "No such file in storage"),
+            ({"return_value": io.BytesIO(b"x" * (10 * 1024 * 1024 + 1))}, "too large"),
+        ):
+            with self.subTest(error=error), patch("core.templated_email.default_storage.open", **stored):
+                with self.assertRaisesRegex(Exception, error):
+                    send()
+
+        self.assertEqual(Email.objects.count(), 0)
+
+        # Images are HTML only; the author is told at save time.
+        with self.assertRaisesRegex(ValueError, "The plain-text version cannot use"):
+            validate_email_template_sources(name="t", subject="S", html_content="", text_content=tag)
+
     @override_settings(AWS_STORAGE_BUCKET_NAME="astra-media")
     def test_queue_templated_email_drops_missing_inline_image_in_storage(self) -> None:
         """Missing inline images must not block email queuing.

@@ -49,6 +49,9 @@ BRANCHING_HTML = (
     "{% ifchanged username %}a{% endifchanged %}",
     "{% regroup username by x as y %}",
     "{% now 'Y' as year %}{{ email|default:year }}",
+    # A comparison of a comparison still reads the value.
+    '{% if username == "alice" == True %}a{% endif %}',
+    '{% if True == not username %}a{% endif %}',
     # The receipt's own values differ per voter too.
     '{% if chain_hash|slice:":1" == "a" %}<img src="https://t.example/a">{% endif %}',
     '{% if weight == "1" %}<img src="https://t.example/a">{% endif %}',

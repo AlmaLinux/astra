@@ -189,6 +189,27 @@ class MailImagesUiTests(TestCase):
         self.assertEqual(resp.json(), {"ok": False, "errors": {"file": ["Upload one image at a time."]}})
         save.assert_not_called()
 
+    def test_upload_says_which_storage_step_failed(self) -> None:
+        cases = (
+            # the call that fails, whether the file is already there, the refusal
+            ("exists", False, "logo.png: failed to check if file exists."),
+            ("delete", True, "logo.png: failed to delete existing file."),
+            ("save", False, "logo.png: failed to upload."),
+        )
+        for failing, present, refusal in cases:
+            calls = {name: MagicMock(return_value=present) for name in ("exists", "delete", "save")}
+            calls[failing].side_effect = OSError("unreachable")
+            with (
+                self.subTest(failing=failing),
+                patch("core.views_mail_images.default_storage.exists", calls["exists"]),
+                patch("core.views_mail_images.default_storage.delete", calls["delete"]),
+                patch("core.views_mail_images.default_storage.save", calls["save"]),
+            ):
+                resp = self._post_upload({"overwrite": "1", "file": SimpleUploadedFile("logo.png", _image_bytes("PNG"))})
+
+                self.assertEqual(resp.status_code, 400)
+                self.assertEqual(resp.json(), {"ok": False, "errors": {"file": [refusal]}})
+
     def test_upload_overwrite_replaces_existing_file(self) -> None:
         with (
             patch("core.views_mail_images.default_storage.exists", return_value=True),

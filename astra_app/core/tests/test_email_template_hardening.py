@@ -121,6 +121,17 @@ class EmailTemplateHardeningTests(TestCase):
             defaults={"subject": "", "content": "", "html_content": "{% block content %}{% endblock %}"},
         )
         url = reverse("api-email-template-edit", kwargs={"template_id": layout.pk})
+        # A draft election whose own email no longer compiles cannot be sent, so it must not block the layout.
+        now = timezone.now()
+        Election.objects.create(
+            name="Broken draft",
+            description="",
+            start_datetime=now,
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.draft,
+            voting_email_html=f'{{% extends "{EMAIL_LAYOUT_TEMPLATE_NAME}" %}}{{% if %}}',
+        )
 
         for html_content, expected_status in (
             ('<img src="https://evil.example/pixel.png">{% block content %}{% endblock %}', 400),
@@ -327,6 +338,27 @@ class EmailTemplateHardeningTests(TestCase):
                 self.assertEqual(resp.status_code, expected_status, resp.content)
                 if expected_status == 400:
                     self.assertIn("This template would break", str(resp.json()["errors"]))
+
+    def test_a_template_an_election_sends_with_cannot_be_deleted(self) -> None:
+        template = EmailTemplate.objects.create(name="ballot-invite", subject="S", content="T", html_content="<p>H</p>")
+        now = timezone.now()
+        Election.objects.create(
+            name="Board",
+            description="",
+            start_datetime=now,
+            end_datetime=now + datetime.timedelta(days=1),
+            number_of_seats=1,
+            status=Election.Status.draft,
+            voting_email_template=template,
+        )
+
+        resp = self._post_as(self._reviewer(), reverse("api-email-template-delete", kwargs={"template_id": template.pk}))
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.json()["error"], "This template is in use and cannot be deleted.")
+        self.assertTrue(EmailTemplate.objects.filter(pk=template.pk).exists())
+        # The refused deletion is not in the audit trail either.
+        self.assertEqual(self._audit_entries(template.pk), [])
 
     def test_oversize_sources_are_rejected_without_rendering(self) -> None:
         data = {"name": "huge", "subject": "S", "text_content": "T", "html_content": "<p>" + "x" * 300_000 + "</p>"}
