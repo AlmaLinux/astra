@@ -345,6 +345,57 @@ describe("MembershipRequestFormPage", () => {
     expect(alert.get('a[href="/membership/request/5/"]').text()).toBe("View the pending request");
   });
 
+  async function fillMirrorRequest(domain: string, pullRequest: string) {
+    stubLocation();
+    const mounted = await mountPage(formPayload, {}, [200, { ok: true, id: 42 }]);
+    await mounted.wrapper.get("#id_membership_type").setValue("mirror");
+    await mounted.wrapper.get("#id_q_domain").setValue(domain);
+    await mounted.wrapper.get("#id_q_pull_request").setValue(pullRequest);
+    return mounted;
+  }
+
+  const PULL_REQUEST = "https://github.com/AlmaLinux/mirrors/pull/620";
+
+  it.each([
+    ["q_domain", "mirror.example.org", PULL_REQUEST, ""],
+    ["q_domain", "https://mirror.example.org/almalinux", PULL_REQUEST, ""],
+    ["q_domain", "ftp://mirror.example.org", PULL_REQUEST, "Enter a valid http(s) URL."],
+    ["q_domain", "https://", PULL_REQUEST, "Enter a valid http(s) URL."],
+    ["q_domain", "localhost", PULL_REQUEST, "Enter a valid domain name."],
+    ["q_domain", "mirror example.org", PULL_REQUEST, "Enter a valid domain name."],
+    ["q_pull_request", "mirror.example.org", "pull request 620", "Enter a valid http(s) URL."],
+    ["q_pull_request", "mirror.example.org", "ftp://github.com/AlmaLinux/mirrors", "Enter a valid http(s) URL."],
+  ])("checks %s before sending: %s, %s", async (field, domain, pullRequest, message) => {
+    const { wrapper, fetchMock } = await fillMirrorRequest(domain, pullRequest);
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    const input = wrapper.get<HTMLInputElement>(`#id_${field}`);
+    expect(input.element.validationMessage).toBe(message);
+    expect(input.classes().includes("is-invalid")).toBe(message !== "");
+    expect(fetchMock).toHaveBeenCalledTimes(message ? 1 : 2);
+  });
+
+  it("does not hold a hidden mirror answer against another membership type", async () => {
+    const { wrapper, fetchMock } = await fillMirrorRequest("localhost", "nonsense");
+    await wrapper.get("form").trigger("submit");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get("#id_membership_type").setValue("individual");
+    await wrapper.get("#id_q_contributions").setValue("Packaging work");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("says which held membership the link asked for", async () => {
+    const { wrapper } = await mountPage({ ...formPayload, prefillTypeUnavailableName: "Contributor" });
+
+    expect(wrapper.get(".alert-info").text()).toContain("You already hold an active Contributor membership.");
+  });
+
   it("preserves backend widget attrs on rendered controls", async () => {
     const { wrapper } = await mountPage();
 
