@@ -51,14 +51,6 @@ def note_email_id(note: Note) -> int | None:
     return email_id if isinstance(email_id, int) else None
 
 
-def _split_emails(value: object) -> list[str]:
-    if isinstance(value, list):
-        return [str(v).strip() for v in value if str(v).strip()]
-    if isinstance(value, str):
-        return [v.strip() for v in value.split(",") if v.strip()]
-    return []
-
-
 def contacted_emails_for_notes(notes: list[Note]) -> dict[int, dict[str, object]]:
     """The emails the notes record, keyed by Email pk, as the notes API sends them."""
     email_ids = {email_id for note in notes if (email_id := note_email_id(note)) is not None}
@@ -72,9 +64,9 @@ def contacted_emails_for_notes(notes: list[Note]) -> dict[int, dict[str, object]
         contacted_emails[email.id] = {
             "email_id": email.id,
             "from_email": email.from_email,
-            "to": _split_emails(email.to),
-            "cc": _split_emails(email.cc),
-            "bcc": _split_emails(email.bcc),
+            "to": email.to,
+            "cc": email.cc,
+            "bcc": email.bcc,
             "reply_to": str(headers.get("Reply-To") or "").strip(),
             "headers": [
                 [str(k), str(v)]
@@ -214,19 +206,10 @@ def _request_resubmitted_new_snapshots_by_note_id(
 
     snapshots_by_note_id: dict[int, list[dict[str, str]]] = {}
     for membership_request_id, request_notes in notes_by_request_id.items():
-        for index, note in enumerate(request_notes):
-            if note.pk is None:
-                continue
-
-            next_note = request_notes[index + 1] if index + 1 < len(request_notes) else None
-            if next_note is not None:
-                next_snapshot = _old_responses_snapshot_from_action(next_note.action)
-                if next_snapshot is None:
-                    continue
-                snapshots_by_note_id[int(note.pk)] = next_snapshot
-                continue
-
-            snapshots_by_note_id[int(note.pk)] = current_responses_by_request_id.get(membership_request_id, [])
+        # The answers after a resubmission are the ones the next one replaced, or else the current ones.
+        for note, next_note in zip(request_notes, request_notes[1:]):
+            snapshots_by_note_id[int(note.pk)] = _old_responses_snapshot_from_action(next_note.action)
+        snapshots_by_note_id[int(request_notes[-1].pk)] = current_responses_by_request_id.get(membership_request_id, [])
 
     return snapshots_by_note_id
 

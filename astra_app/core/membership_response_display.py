@@ -12,9 +12,6 @@ def _is_http_url(url: str) -> bool:
 
 def membership_response_segments(value: object, question: object) -> list[dict[str, str]]:
     raw_value = str(value or "").strip()
-    if not raw_value:
-        return []
-
     question_name = str(question or "").strip()
     spec = MembershipRequestForm._question_spec_by_name().get(question_name)
     if spec is None or spec.answer_kind.value != "url":

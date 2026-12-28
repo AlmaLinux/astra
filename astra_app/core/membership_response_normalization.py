@@ -70,7 +70,7 @@ def normalize_membership_request_responses(
             if canonical_question_name == ADDITIONAL_INFORMATION_QUESTION:
                 if raw_question_name.casefold() == ADDITIONAL_INFORMATION_QUESTION.casefold():
                     canonical_additional_information = normalized_answer
-                elif raw_question_name.casefold() in ADDITIONAL_INFORMATION_QUESTION_KEYS:
+                else:
                     legacy_additional_information = normalized_answer
                 continue
             remember_answer(canonical_question_name, normalized_answer)
