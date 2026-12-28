@@ -2,6 +2,7 @@ import datetime
 import json
 import re
 import time
+from smtplib import SMTPRecipientsRefused
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import quote, unquote
@@ -1632,3 +1633,173 @@ class RegistrationFlowTests(TestCase):
 
         messages_list = [message.message for message in get_messages(response.wsgi_request)]
         self.assertIn(REGISTRATION_ACTIVATION_FOLLOW_UP_WARNING_MESSAGE, messages_list)
+
+
+@override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com", DEBUG=False)
+class RegistrationFailureTests(TestCase):
+    """What a visitor gets when FreeIPA or the mail server fails part way through."""
+
+    _REGISTRATION = {
+        "username": "alice",
+        "first_name": "Alice",
+        "last_name": "User",
+        "email": "alice@example.com",
+        "over_16": "on",
+    }
+    _PASSWORD = {"password": "S3curePassword!", "password_confirm": "S3curePassword!"}
+
+    def setUp(self) -> None:
+        cache.clear()
+
+    def _ipa_client(self, **overrides: object) -> SimpleNamespace:
+        attrs: dict[str, object] = {
+            "user_show": no_such_user,
+            "group_show": no_such_group,
+            "stageuser_add": Mock(return_value={"result": {}}),
+            "stageuser_show": Mock(return_value={"result": {"uid": ["alice"], "mail": ["alice@example.com"]}}),
+            "stageuser_activate": Mock(),
+            "user_mod": Mock(),
+            "current_host": "ipa.test",
+        }
+        return SimpleNamespace(**(attrs | overrides))
+
+    def _activate(
+        self,
+        ipa_client: SimpleNamespace,
+        *,
+        password_error: Exception | None = None,
+        token_payload: dict[str, str] | None = None,
+    ):
+        token = make_registration_activation_token(token_payload or {"u": "alice", "e": "alice@example.com"})
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.build_freeipa_client", autospec=True) as build_client_mock,
+        ):
+            build_client_mock.return_value.change_password.side_effect = password_error
+            return self.client.post(f'{reverse("api-register-activate")}?token={token}', data=self._PASSWORD)
+
+    def test_a_failed_stage_user_creation_sends_no_mail_and_keeps_the_error_to_itself(self) -> None:
+        for error in (exceptions.FreeIPAError("ldap secret detail"), RuntimeError("ldap secret detail")):
+            with self.subTest(error=type(error).__name__):
+                ipa_client = self._ipa_client(stageuser_add=Mock(side_effect=error))
+                with (
+                    patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+                    patch("core.views_registration.queue_templated_email", autospec=True) as queue_email_mock,
+                ):
+                    response = self.client.post(reverse("api-register"), data=self._REGISTRATION)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertTrue(response.json()["errors"]["__all__"])
+                self.assertNotContains(response, "secret detail", status_code=400)
+                queue_email_mock.assert_not_called()
+
+    def test_an_account_whose_validation_mail_fails_is_told_so(self) -> None:
+        for error in (SMTPRecipientsRefused({}), RuntimeError("queue secret detail")):
+            with self.subTest(error=type(error).__name__):
+                with (
+                    patch(
+                        "core.views_registration.FreeIPAUser.get_client",
+                        autospec=True,
+                        return_value=self._ipa_client(),
+                    ),
+                    patch("core.views_registration.queue_templated_email", autospec=True, side_effect=error),
+                ):
+                    response = Client().post(reverse("api-register"), data=self._REGISTRATION)
+
+                # The stage user exists, so the visitor is sent on to the page that resends the mail.
+                self.assertEqual(response.json(), {"ok": True, "username": "alice"})
+                self.assertEqual(
+                    [str(m) for m in get_messages(response.wsgi_request)],
+                    ["We could not send you the address validation email, please retry later"],
+                )
+
+    def test_a_failed_resend_is_not_reported_as_sent(self) -> None:
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=self._ipa_client()),
+            patch(
+                "core.views_registration.queue_templated_email", autospec=True, side_effect=RuntimeError("boom")
+            ),
+        ):
+            response = self.client.post(
+                f'{reverse("api-register-confirm")}?username=alice', data={"username": "alice"}
+            )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(list(get_messages(response.wsgi_request)), [])
+
+    @override_settings(AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=1, AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=100)
+    def test_a_name_freeipa_rejects_before_anything_was_charged_refunds_nothing(self) -> None:
+        def _user_show(username: str, **kwargs: object) -> object:
+            if username == "rejected":
+                raise exceptions.ValidationError("invalid name", 3009)
+            return no_such_user(username, **kwargs)
+
+        ipa_client = self._ipa_client(user_show=_user_show)
+        with (
+            patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
+            patch("core.views_registration.queue_templated_email", autospec=True),
+        ):
+            statuses = [
+                self.client.post(
+                    reverse("api-register"),
+                    data=self._REGISTRATION | {"username": username, "email": f"{username}@example.com"},
+                ).status_code
+                for username in ("alice", "rejected", "bobby")
+            ]
+
+        # A refund here would let a stranger reopen the spent site-wide cap.
+        self.assertEqual(statuses, [200, 400, 429])
+
+    def test_a_failed_activation_sets_no_password(self) -> None:
+        for error in (exceptions.FreeIPAError("ldap secret detail"), RuntimeError("ldap secret detail")):
+            with self.subTest(error=type(error).__name__):
+                ipa_client = self._ipa_client(stageuser_activate=Mock(side_effect=error))
+
+                response = self._activate(ipa_client)
+
+                self.assertEqual(response.status_code, 400)
+                self.assertTrue(response.json()["errors"]["__all__"])
+                self.assertNotContains(response, "secret detail", status_code=400)
+                ipa_client.user_mod.assert_not_called()
+                self.assertEqual(list(get_messages(response.wsgi_request)), [])
+
+    def test_an_activated_account_whose_password_stays_expired_is_told_so(self) -> None:
+        cases = (
+            (exceptions.PWChangePolicyError("too simple"), "does not comply with policy"),
+            (RuntimeError("replica down"), "an error occurred while setting your password"),
+        )
+        for error, expected in cases:
+            with self.subTest(error=type(error).__name__):
+                self.client = Client()
+                ipa_client = self._ipa_client()
+
+                response = self._activate(ipa_client, password_error=error)
+
+                self.assertEqual(response.json(), {"ok": True})
+                ipa_client.user_mod.assert_called_once_with("alice", o_userpassword=self._PASSWORD["password"])
+                [message] = [str(m) for m in get_messages(response.wsgi_request)]
+                self.assertIn(expected, message)
+
+    def test_activation_with_an_invitation_that_is_gone_reports_no_problem(self) -> None:
+        response = self._activate(
+            self._ipa_client(),
+            token_payload={"u": "alice", "e": "alice@example.com", "i": "no-longer-there"},
+        )
+
+        self.assertEqual(response.json(), {"ok": True})
+        self.assertEqual(len(list(get_messages(response.wsgi_request))), 1)
+
+    def test_activation_reads_freeipa_answers_of_other_shapes(self) -> None:
+        token = make_registration_activation_token({"u": "alice", "e": "alice@example.com"})
+        cases = (
+            ("address not in a list", {"result": {"uid": ["alice"], "mail": "alice@example.com"}}, 200),
+            ("no entry in the answer", {"result": None}, 404),
+            ("not a mapping", [], 404),
+        )
+        for label, answer, expected_status in cases:
+            with self.subTest(label):
+                ipa_client = self._ipa_client(stageuser_show=Mock(return_value=answer))
+                with patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client):
+                    response = self.client.get(f'{reverse("api-register-activate")}?token={token}')
+
+                self.assertEqual(response.status_code, expected_status)
