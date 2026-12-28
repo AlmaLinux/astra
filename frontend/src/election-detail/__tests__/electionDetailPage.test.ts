@@ -343,6 +343,17 @@ describe("ElectionDetailSummaryPage", () => {
                 nominator_kind: "organization",
                 nominator_name: "Acme",
               },
+              {
+                id: 3,
+                username: "dave",
+                full_name: "dave",
+                avatar_url: "",
+                description: "First line\nSecond line",
+                url: "",
+                nominated_by: "org:9",
+                nominator_kind: "organization",
+                nominator_name: "",
+              },
             ],
             pagination: {
               count: 1,
@@ -398,6 +409,9 @@ describe("ElectionDetailSummaryPage", () => {
     // Organization nominators are named, without a profile link.
     expect(cardText(candidateCards[1], "[data-candidate-nominator]")).toBe("Nominated by Acme");
     expect(candidateCards[1]?.querySelector("[data-candidate-nominator] a")).toBeNull();
+    // An organization without a name (deleted since) goes by the stored identifier.
+    expect(cardText(candidateCards[2], "[data-candidate-nominator]")).toBe("Nominated by org:9");
+    expect(candidateCards[2]?.querySelectorAll("br")).toHaveLength(1);
     expect(document.querySelector("canvas")).not.toBeNull();
     expect(chartMock).toHaveBeenCalledOnce();
     expect(chartMock).toHaveBeenCalledWith(
