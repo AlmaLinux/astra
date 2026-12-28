@@ -35,15 +35,13 @@ const selectedMembershipCategory = computed(() => {
       return option.category;
     }
   }
-  if (selectedMembershipType.value === "mirror") {
-    return "mirror";
-  }
   return "";
 });
 
-const showIndividualQuestions = computed(() => selectedMembershipCategory.value === "individual" || (!selectedMembershipCategory.value && selectedMembershipType.value !== "mirror"));
+// No category means no type is selected yet.
+const showIndividualQuestions = computed(() => selectedMembershipCategory.value === "individual" || !selectedMembershipCategory.value);
 const showSponsorshipQuestions = computed(() => selectedMembershipCategory.value === "sponsorship");
-const showMirrorQuestions = computed(() => selectedMembershipCategory.value === "mirror" || selectedMembershipType.value === "mirror");
+const showMirrorQuestions = computed(() => selectedMembershipCategory.value === "mirror");
 
 // The single-textarea question groups; mirror questions render their own inputs below.
 const textQuestionSections = computed(() =>
@@ -145,19 +143,6 @@ function fieldControlAttrs(field: MembershipRequestFormField): Record<string, st
       ([name]) => passthroughFieldAttrs.has(name) || name.startsWith("aria-") || name.startsWith("data-"),
     ),
   );
-}
-
-function showField(field: MembershipRequestFormField): boolean {
-  if (field.name === "membership_type") {
-    return true;
-  }
-  if (field.name === "q_contributions") {
-    return showIndividualQuestions.value;
-  }
-  if (field.name === "q_sponsorship_details") {
-    return showSponsorshipQuestions.value;
-  }
-  return showMirrorQuestions.value;
 }
 
 async function handleSubmit(): Promise<void> {
@@ -298,7 +283,6 @@ onMounted(loadPayload);
                 <h5>Mirror Membership</h5>
                 <FormField
                   v-for="field in mirrorFields"
-                  v-show="showField(field)"
                   :key="field.name"
                   :field="field"
                   :label="field.label"
