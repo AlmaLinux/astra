@@ -105,6 +105,8 @@ class PaymentDetailsCheckCommandTests(SponsorshipInvoiceTestMixin, TestCase):
         self._run(dry_run=True)
         self.path.write_text(GOOD_DETAILS.replace("000111222", "999999999"))
         self._run(dry_run=True)
+        with override_settings(SPONSORSHIP_INVOICE_PAYMENT_DETAILS_FILE="/nonexistent/payment-details.txt"):
+            self._run(dry_run=True)
 
         self.assertEqual(self._alerts(), [])
         # The first real run only records a baseline.

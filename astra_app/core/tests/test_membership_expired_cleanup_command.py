@@ -9,7 +9,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from post_office.models import EmailTemplate
+from post_office.models import Email, EmailTemplate
 
 from core import signals as astra_signals
 from core.freeipa.user import FreeIPAUser
@@ -25,7 +25,11 @@ from core.models import (
 from core.public_urls import normalize_public_base_url
 from core.tests.utils_test_data import (
     create_membership_log_with_side_effects,
+    ensure_core_categories,
+    ensure_email_templates,
     ensure_membership_type,
+    make_freeipa_user,
+    patch_freeipa_users,
     record_template_contexts,
 )
 
@@ -771,6 +775,68 @@ class MembershipExpiredCleanupCommandTests(TestCase):
         )
 
 
+class MembershipExpiredCleanupRetryTests(TestCase):
+    """Lapsed memberships through the real FreeIPA removal and mail queue."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_email_templates()
+        ensure_membership_type("individual")
+        self.gold, _ = MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "group_cn": "almalinux-gold", "category_id": "sponsorship", "enabled": True},
+        )
+        self.organization = Organization.objects.create(name="Acme", representative="rep1")
+        lapsed = timezone.now() - datetime.timedelta(days=1)
+        Membership.objects.create(target_username="alice", membership_type_id="individual", expires_at=lapsed)
+        Membership.objects.create(target_organization=self.organization, membership_type=self.gold, expires_at=lapsed)
+
+    def test_a_failed_removal_is_finished_by_the_next_run_with_one_email_each(self) -> None:
+        alice = make_freeipa_user("alice", email="alice@example.com", groups=["almalinux-individual"])
+        rep = make_freeipa_user("rep1", email="rep1@example.com", groups=["almalinux-gold"])
+
+        with patch_freeipa_users(alice, rep):
+            with (
+                patch.object(FreeIPAUser, "remove_from_group", side_effect=RuntimeError("FreeIPA is down")),
+                self.assertRaisesMessage(CommandError, "2 cleanup(s) failed"),
+            ):
+                call_command("membership_expired_cleanup")
+            self.assertEqual(Membership.objects.count(), 2)
+            self.assertFalse(Email.objects.exists())
+
+            with patch.object(FreeIPAUser, "remove_from_group"):
+                call_command("membership_expired_cleanup")
+                call_command("membership_expired_cleanup")
+
+        self.assertFalse(Membership.objects.exists())
+        self.assertEqual(
+            sorted(address for email in Email.objects.all() for address in email.to),
+            ["alice@example.com", "rep1@example.com"],
+        )
+
+    def test_a_dry_run_with_accounts_gone_from_freeipa_reports_like_a_real_run_and_keeps_every_row(self) -> None:
+        # Neither alice nor the representative exists: a user's row would go, a sponsor's is kept for a person.
+        with patch_freeipa_users(), self.assertRaisesMessage(CommandError, "1 cleanup(s) failed"):
+            call_command("membership_expired_cleanup", "--dry-run")
+
+        self.assertEqual(Membership.objects.count(), 2)
+        self.assertFalse(MembershipLog.objects.filter(action=MembershipLog.Action.expired).exists())
+
+    def test_a_member_without_an_address_still_loses_a_lapsed_membership(self) -> None:
+        Membership.objects.filter(target_organization=self.organization).delete()
+        MembershipType.objects.filter(code="individual").update(group_cn="")
+
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            call_command("membership_expired_cleanup", "--dry-run")
+            self.assertEqual(Membership.objects.count(), 1)
+
+            call_command("membership_expired_cleanup")
+
+        self.assertFalse(Membership.objects.exists())
+        self.assertFalse(Email.objects.exists())
+
+
 class SponsorshipExpiredMattermostTests(TestCase):
     """Each expired sponsorship gets its own post naming the org, including failed cleanups."""
 
@@ -941,6 +1007,29 @@ class MembershipExpiredCleanupHoldAndRaceTests(TestCase):
         self.assertEqual(bob.expires_at, renewed_until)
         self.assertEqual(self._revoked_usernames(revoke_mock), ["alice"])
         self.assertEqual(email_mock.call_count, 1)
+
+    def test_sponsorship_renewed_after_the_snapshot_is_not_removed(self) -> None:
+        self._two_lapsed_members()
+        MembershipTypeCategory.objects.update_or_create(
+            pk="sponsorship", defaults={"is_organization": True, "sort_order": 1}
+        )
+        gold, _ = MembershipType.objects.update_or_create(
+            code="gold",
+            defaults={"name": "Gold", "group_cn": "almalinux-gold", "category_id": "sponsorship", "enabled": True},
+        )
+        organization = Organization.objects.create(name="Acme", representative="rep1")
+        sponsorship = Membership.objects.create(
+            target_organization=organization, membership_type=gold, expires_at=self.expired_at
+        )
+        renewed_until = self.frozen_now + datetime.timedelta(days=365)
+
+        revoke_mock, _ = self._run(
+            while_handling_alice=lambda: Membership.objects.filter(pk=sponsorship.pk).update(expires_at=renewed_until)
+        )
+
+        sponsorship.refresh_from_db()
+        self.assertEqual(sponsorship.expires_at, renewed_until)
+        self.assertEqual(self._revoked_usernames(revoke_mock), ["alice", "bob"])
 
     def test_request_opened_after_the_snapshot_holds_the_member(self) -> None:
         bob = self._two_lapsed_members()

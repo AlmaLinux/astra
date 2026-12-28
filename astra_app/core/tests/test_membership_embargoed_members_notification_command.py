@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
@@ -174,6 +175,42 @@ class MembershipEmbargoedMembersNotificationCommandTests(TestCase):
         self.assertEqual(len(members), 2)
         codes = {m.get("country_code") for m in members}
         self.assertEqual(codes, {"RU", "IR"})
+
+    def test_digest_lists_each_active_member_once_and_needs_configured_countries(self) -> None:
+        now = timezone.now()
+        membership_type = self._create_membership_type()
+        MembershipTypeCategory.objects.update_or_create(pk="mirror", defaults={"is_individual": True})
+        other_type = ensure_membership_type("mirror")
+        for username, held_type, days in (
+            ("twice", membership_type, 10),
+            ("twice", other_type, 10),
+            ("lapsed", membership_type, -10),
+            ("gone", membership_type, 10),
+        ):
+            Membership.objects.create(
+                target_username=username, membership_type=held_type, expires_at=now + datetime.timedelta(days=days)
+            )
+        embargoed = [
+            FreeIPAUser(name, {"uid": [name], **self._country_attr_data("RU")}) for name in ("twice", "lapsed")
+        ]
+        committee_group = FreeIPAGroup(settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP, {"member_user": ["alice"]})
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"]})
+        contexts = record_template_contexts(self)
+
+        with (
+            patch("core.freeipa.group.FreeIPAGroup.get", return_value=committee_group),
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=embargoed),
+            patch_freeipa_users(alice),
+        ):
+            with override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=[]):
+                call_command("membership_embargoed_members")
+            self.assertEqual(contexts[settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME], [])
+
+            with override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["RU"]):
+                call_command("membership_embargoed_members")
+
+        [ctx] = contexts[settings.MEMBERSHIP_COMMITTEE_EMBARGOED_MEMBERS_EMAIL_TEMPLATE_NAME]
+        self.assertEqual([member["username"] for member in ctx["embargoed_members"]], ["twice"])
 
     @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["RU"])
     def test_command_skips_when_no_embargoed_members(self) -> None:

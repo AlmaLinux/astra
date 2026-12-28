@@ -120,16 +120,22 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
         frozen_now = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
         bob = FreeIPAUser("bob", {"uid": ["bob"], "givenname": ["Bob"], "sn": ["User"], "mail": ["bob@example.com"]})
 
-        def fake_get(username: str, **_kwargs: object) -> FreeIPAUser:
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"]})
+        unreachable = True
+
+        def fake_get(username: str, **_kwargs: object) -> FreeIPAUser | None:
             if username == "alice":
-                raise requests.exceptions.Timeout("read timed out")
-            return bob
+                if unreachable:
+                    raise requests.exceptions.Timeout("read timed out")
+                return alice
+            # "abe" has no account any more, "amy" has one without an address.
+            return {"bob": bob, "amy": FreeIPAUser("amy", {"uid": ["amy"]})}.get(username)
 
         with patch("django.utils.timezone.now", return_value=frozen_now):
             expires_on_utc = timezone.now().astimezone(datetime.UTC).date() + datetime.timedelta(
                 days=settings.MEMBERSHIP_EXPIRING_SOON_DAYS // 2
             )
-            for username in ("alice", "bob"):
+            for username in ("alice", "abe", "amy", "bob"):
                 create_membership_log_with_side_effects(
                     actor_username="reviewer",
                     target_username=username,
@@ -148,10 +154,23 @@ class MembershipExpirationNotificationsCommandTests(TestCase):
 
         from post_office.models import Email
 
-        self.assertTrue(Email.objects.filter(to="bob@example.com").exists())
+        self.assertEqual([email.to for email in Email.objects.all()], [["bob@example.com"]])
         self.assertTrue(
             any("failed 1." in line for line in logs.output),
             f"Expected the failed lookup in the summary, got: {logs.output}",
+        )
+
+        # The next run sends what was missed and repeats nothing.
+        unreachable = False
+        with (
+            patch("django.utils.timezone.now", return_value=frozen_now),
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=fake_get),
+        ):
+            call_command("membership_expiration_notifications")
+
+        self.assertEqual(
+            sorted(address for email in Email.objects.all() for address in email.to),
+            ["alice@example.com", "bob@example.com"],
         )
 
     def test_dry_run_does_not_queue_expiring_soon_email(self) -> None:
@@ -948,3 +967,5 @@ class SponsorshipExpiringSoonMattermostTests(TestCase):
 
         Membership.objects.filter(target_organization=off_schedule).update(expires_at=self._expires_in(11))
         self._run("--dry-run", rep_user=self.rep_user).assert_not_called()
+        with self.assertLogs("core.membership_notifications", level="WARNING"):
+            self._run("--dry-run", rep_user=None).assert_not_called()
