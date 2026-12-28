@@ -8,11 +8,12 @@ from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from post_office.models import EmailTemplate
+from post_office.models import Email, EmailTemplate
 
 from core.elections_eligibility import VoteWeightLine
-from core.elections_services import ElectionError
+from core.elections_services import ElectionError, ElectionNotOpenError
 from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import extend_election_end_datetime
 from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_NAME, ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa.client import clear_freeipa_service_client_cache
 from core.freeipa.user import FreeIPAUser
@@ -2028,4 +2029,180 @@ class ElectionsApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("mallory@example.com", response.content.decode())
+
+
+class ElectionLifecycleApiRefusalTests(TestCase):
+    """A manager's lifecycle request that cannot be carried out changes and sends nothing."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+        self.enterContext(patch("core.freeipa.user.FreeIPAUser.warm_user_cache"))
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+        self.enterContext(
+            patch_freeipa_users(
+                make_freeipa_user("admin"),
+                make_freeipa_user("alice", email="alice@example.com"),
+                make_freeipa_user("nomail"),
+            )
+        )
+
+    def _election(self, status: str, *, voters: tuple[str, ...] = (), ends_in_days: int = 1) -> Election:
+        now = timezone.now()
+        election = Election.objects.create(
+            name=f"{status} election",
+            description="",
+            start_datetime=now - datetime.timedelta(days=10),
+            end_datetime=now + datetime.timedelta(days=ends_in_days),
+            number_of_seats=1,
+            status=status,
+        )
+        for username in voters:
+            VotingCredential.objects.create(
+                election=election, public_id=f"cred-{election.id}-{username}", freeipa_username=username, weight=1
+            )
+            ElectionRoll.objects.create(election=election, freeipa_username=username)
+        return election
+
+    def _post(self, route: str, election: Election, data: dict[str, object]):
+        return self.client.post(
+            reverse(route, args=[election.id]), data=data, content_type="application/json"
+        )
+
+    def _assert_refused(self, route: str, election: Election, data: dict[str, object], error: str) -> None:
+        def state() -> list[object]:
+            return [
+                list(Election.objects.filter(pk=election.pk).values()),
+                list(AuditLogEntry.objects.values_list("pk", flat=True)),
+                list(Email.objects.values_list("pk", flat=True)),
+                MailRun.objects.count(),
+            ]
+
+        before = state()
+        response = self._post(route, election, data)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"ok": False, "error": error})
+        self.assertEqual(state(), before)
+
+    def test_credential_mail_without_a_deliverable_recipient_is_refused(self) -> None:
+        draft = self._election(Election.Status.draft)
+        open_ = self._election(Election.Status.open, voters=("alice", "nomail"))
+        closed_without_roll = self._election(Election.Status.closed)
+
+        for election, data, error in (
+            (draft, {}, "Emails can only be sent for open, closed, or tallied elections."),
+            (open_, {"username": "mallory"}, "That user does not have a voting credential for this election."),
+            (open_, {"username": "nomail"}, "No credential recipients are available (missing email addresses?)."),
+            (closed_without_roll, {}, "No eligible voters found for this election."),
+        ):
+            with self.subTest(error=error):
+                self._assert_refused("api-election-send-mail-credentials", election, data, error)
+
+    def test_after_the_close_one_voter_is_emailed_without_a_credential(self) -> None:
+        election = self._election(Election.Status.closed, voters=("alice", "nomail"))
+        VotingCredential.objects.filter(election=election).update(freeipa_username=None)
+
+        response = self._post("api-election-send-mail-credentials", election, {"username": "alice"})
+
+        self.assertEqual(response.json()["message"], "Queued email for 1 recipient.")
+        queued = Email.objects.get()
+        self.assertEqual(queued.to, ["alice@example.com"])
+        self.assertNotIn("cred-", queued.message + queued.html_message)
+        self.assertNotIn("#credential=", queued.message + queued.html_message)
+
+    def test_a_single_email_that_cannot_be_queued_is_reported(self) -> None:
+        election = self._election(Election.Status.open, voters=("alice",))
+
+        with (
+            patch("core.views_elections.lifecycle.bulk_save_emails", side_effect=RuntimeError("database gone")),
+            self.assertLogs("core.views_elections.lifecycle", "ERROR"),
+        ):
+            self._assert_refused(
+                "api-election-send-mail-credentials", election, {"username": "alice"}, "Failed to queue 1 email."
+            )
+
+    def test_an_end_date_that_cannot_be_set_is_refused(self) -> None:
+        open_ = self._election(Election.Status.open)
+        closed = self._election(Election.Status.closed)
+        overdue = self._election(Election.Status.open, ends_in_days=-2)
+
+        def local(days: int) -> str:
+            return timezone.localtime(timezone.now() + datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M")
+
+        for election, end, error in (
+            # Extending must not reopen a closed election.
+            (closed, local(5), "Only open elections can be extended."),
+            (open_, "next week", "Enter a valid date/time."),
+            # Later than the current end, but already over.
+            (overdue, local(-1), "End datetime must be in the future."),
+        ):
+            with self.subTest(error=error):
+                self._assert_refused(
+                    "api-election-extend-end", election, {"confirm": election.name, "end_datetime": end}, error
+                )
+
+    def test_an_extension_racing_the_close_does_not_move_the_end(self) -> None:
+        election = self._election(Election.Status.open)
+        end = election.end_datetime
+        # The close lands after the request loaded the election.
+        Election.objects.filter(pk=election.pk).update(status=Election.Status.closed)
+
+        with self.assertRaises(ElectionNotOpenError):
+            extend_election_end_datetime(election=election, new_end_datetime=end + datetime.timedelta(days=1))
+
+        self.assertEqual(Election.objects.get(pk=election.pk).end_datetime, end)
+        self.assertFalse(AuditLogEntry.objects.filter(election=election).exists())
+
+    def test_tallying_needs_the_typed_confirmation(self) -> None:
+        election = self._election(Election.Status.closed)
+
+        self._assert_refused("api-election-tally", election, {"confirm": "closed"}, "Confirmation required.")
+
+    def test_automation_only_changes_in_the_state_it_acts_on(self) -> None:
+        for route, status, required in (
+            ("api-election-auto-start", Election.Status.open, "draft"),
+            ("api-election-auto-end", Election.Status.draft, "open"),
+        ):
+            with self.subTest(route=route):
+                self._assert_refused(
+                    route, self._election(status), {}, f"Automation can only be changed while the election is {required}."
+                )
+
+    def test_automatic_end_is_switched_on_and_off(self) -> None:
+        election = self._election(Election.Status.open)
+        # Elections start with automatic end on or off by the model's default; each request flips it.
+        initial = election.auto_end_enabled
+
+        for expected in (not initial, initial):
+            response = self._post("api-election-auto-end", election, {})
+
+            self.assertEqual(response.json()["election"]["auto_end_enabled"], expected)
+            election.refresh_from_db()
+            self.assertEqual(election.auto_end_enabled, expected)
+
+    def test_credential_email_editor_shows_the_template_the_election_will_send(self) -> None:
+        election = self._election(Election.Status.draft)
+        url = reverse("api-election-credential-email-template", args=[election.id])
+        chosen = EmailTemplate.objects.create(name="board-vote", subject="Board vote", content="Vote now")
+        Election.objects.filter(pk=election.pk).update(voting_email_template=chosen)
+
+        payload = self.client.get(url).json()
+
+        self.assertEqual(
+            (payload["selected_template_id"], payload["subject"], payload["text_content"]),
+            (chosen.pk, "Board vote", "Vote now"),
+        )
+
+        # No chosen template and the default one gone: an empty editor, not an error.
+        Election.objects.filter(pk=election.pk).update(voting_email_template=None)
+        EmailTemplate.objects.filter(name=settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME).delete()
+
+        payload = self.client.get(url).json()
+
+        self.assertEqual(
+            (payload["selected_template_id"], payload["subject"], payload["html_content"], payload["text_content"]),
+            (None, "", "", ""),
+        )
 
