@@ -121,9 +121,6 @@ async function startElection(): Promise<void> {
       return;
     }
     track(payload.mail_progress);
-  } catch {
-    errors.value = ["Unable to start the election."];
-    starting.value = false;
   } finally {
     busy.value = false;
   }

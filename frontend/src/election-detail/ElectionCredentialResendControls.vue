@@ -132,12 +132,9 @@ async function openModal(mode: ModalMode): Promise<void> {
     }
 
     const payload = await getJson<TemplatePayload>(apiUrl);
-    availableVariables.value = payload.variables || [];
-    compose.templateOptions.value = payload.template_options || [];
-    compose.load(
-      { subject: payload.subject || "", html: payload.html_content || "", text: payload.text_content || "" },
-      payload.selected_template_id ?? null,
-    );
+    availableVariables.value = payload.variables;
+    compose.templateOptions.value = payload.template_options;
+    compose.load({ subject: payload.subject, html: payload.html_content, text: payload.text_content }, payload.selected_template_id);
     isLoadingTemplate.value = false;
     void compose.refreshPreview();
   } catch {
