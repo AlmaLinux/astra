@@ -13,7 +13,7 @@ from core.elections_services.emails import _election_email_context, election_vot
 from core.elections_services.manifest import election_count_config
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
-from core.models import Candidate, Election, ElectionRoll, VotingCredential
+from core.models import Election, ElectionRoll, VotingCredential
 from core.user_helpers import try_get_many
 from core.views_utils import get_username
 
@@ -265,16 +265,3 @@ def _candidate_id_rows(candidate_username_by_id: Mapping[int, str]) -> list[dict
         {"id": candidate_id, "username": username}
         for candidate_id, username in sorted(candidate_username_by_id.items(), key=lambda row: row[1].lower())
     ]
-
-
-def _candidate_usernames(
-    candidates: Iterable[Candidate], *, include_nominators: bool = False,
-) -> set[str]:
-    """Collect candidate usernames, optionally including nominators."""
-    usernames: set[str] = set()
-    for candidate in candidates:
-        usernames.add(candidate.freeipa_username)
-        if include_nominators:
-            usernames.add(candidate.nominated_by)
-    usernames.discard("")
-    return usernames
