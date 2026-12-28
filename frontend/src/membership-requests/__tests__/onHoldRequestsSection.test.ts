@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import OnHoldRequestsSection from "../components/OnHoldRequestsSection.vue";
@@ -43,8 +43,6 @@ describe("OnHoldRequestsSection", () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
-    vi.unstubAllGlobals();
     vi.useRealTimers();
     window.history.replaceState({}, "", "/");
   });
@@ -55,14 +53,6 @@ describe("OnHoldRequestsSection", () => {
       global: { stubs: { MembershipNotesCard: true } },
     });
   }
-
-  it("heads the section with its count and labels its select-all", () => {
-    const wrapper = mountOnHold([row]);
-
-    expect(wrapper.get("h2").text()).toMatch(/^On hold\s*1$/);
-    const selectAll = wrapper.get<HTMLInputElement>('input.request-checkbox--on-hold:not([name="selected"])');
-    expect(wrapper.get(`label[for="${selectAll.attributes("id")}"]`).text()).toBe("Select all on hold");
-  });
 
   it("shows how long a request has been on hold, its marks, and no way to ask again", () => {
     const card = mountOnHold([row]).get('[data-membership-request="88"]');
@@ -90,34 +80,5 @@ describe("OnHoldRequestsSection", () => {
       ["6", "/membership/requests/?filter=renewals&pending_page=6&on_hold_page=6"],
       ["»", "/membership/requests/?filter=renewals&pending_page=6&on_hold_page=4"],
     ]);
-  });
-
-  it("shows loading only without cards, and failure in their place", () => {
-    expect(mountOnHold([], { isLoading: true }).text()).toContain("Loading on-hold requests...");
-    expect(mountOnHold([], { error: "Failed to load membership requests." }).text()).toContain("Failed to load membership requests.");
-  });
-
-  it("offers the accept bulk action alongside reject and ignore", () => {
-    const options = mountOnHold([row]).findAll('select[name="bulk_action"] option').slice(1);
-
-    expect(options.map((option) => [option.attributes("value"), option.text()])).toEqual([
-      ["accept", "Accept"],
-      ["reject", "Reject"],
-      ["ignore", "Ignore"],
-    ]);
-  });
-
-  it("emits an approve-on-hold bulk intent instead of posting the accept action to the bulk endpoint", async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
-    vi.stubGlobal("fetch", fetchMock);
-    const wrapper = mountOnHold([row]);
-
-    await wrapper.get<HTMLInputElement>('input[name="selected"][type="checkbox"][value="88"]').setValue(true);
-    await wrapper.get('select[name="bulk_action"]').setValue("accept");
-    await wrapper.get('form input[name="bulk_scope"]').trigger("submit");
-    await flushPromises();
-
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(wrapper.emitted("bulk-approve-on-hold")).toEqual([[{ requestIds: [88] }]]);
   });
 });

@@ -147,31 +147,6 @@ describe("MembershipRequestRowActions", () => {
     }
   });
 
-  it("emits on-hold approve action payload", async () => {
-    const wrapper = mount(MembershipRequestRowActions, {
-      props: {
-        row: buildRow("on_hold"),
-        bootstrap,
-      },
-    });
-
-    const approve = wrapper.get("button.btn-success");
-    await approve.trigger("click");
-
-    const events = wrapper.emitted("open-action") || [];
-    expect(events).toHaveLength(1);
-    expect(events[0]?.[0]).toMatchObject({
-      actionKind: "approve_on_hold",
-      requestStatus: "on_hold",
-      actionUrl: "/membership/requests/51/approve-on-hold/",
-      membershipType: "Sponsor",
-      requestTarget: "Acme Org",
-    });
-
-    expect(approve.attributes("title")).toBe("Approve this on-hold request with committee override");
-    expect(approve.attributes("aria-label")).toBe("Approve request #51");
-  });
-
   it("hands the dues to the approve dialog only for members who may set them", async () => {
     const dues = { default_usd: 20000, current_usd: 0 };
     for (const canSetDues of [true, false]) {

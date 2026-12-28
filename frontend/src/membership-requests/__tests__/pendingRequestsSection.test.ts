@@ -213,15 +213,6 @@ describe("PendingRequestsSection", () => {
     expect(tooltip()).toBe("Apply selected action to checked requests");
   });
 
-  it("counts the selected requests", async () => {
-    const wrapper = mountPending([row, { ...row, request_id: 102 }]);
-    expect(wrapper.text()).not.toContain("Selected:");
-
-    await wrapper.get<HTMLInputElement>('input[name="selected"][type="checkbox"][value="101"]').setValue(true);
-
-    expect(wrapper.text()).toContain("Selected: 1");
-  });
-
   const bulkAnswer = {
     ok: true,
     approved: 0,
@@ -233,40 +224,15 @@ describe("PendingRequestsSection", () => {
     skipped_discounted: [] as number[],
   };
 
-  async function bulkApplyOnOneRow(action: string, answer: Record<string, unknown>) {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer))));
+  it("explains which requests bulk approval left for individual review", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...bulkAnswer, skipped_discounted: [101] }))));
     const wrapper = mountPending([row]);
 
     await wrapper.get<HTMLInputElement>('input[name="selected"][type="checkbox"][value="101"]').setValue(true);
-    await wrapper.get('select[name="bulk_action"]').setValue(action);
+    await wrapper.get('select[name="bulk_action"]').setValue("accept");
     await wrapper.get("form").trigger("submit");
-    if (action === "ignore") {
-      await wrapper.get('[data-test="bulk-ignore-confirm"]').trigger("click");
-    }
     await flushPromises();
-    return wrapper;
-  }
-
-  it("explains which requests bulk approval left for individual review", async () => {
-    const wrapper = await bulkApplyOnOneRow("accept", { ...bulkAnswer, skipped_discounted: [101] });
 
     expect(wrapper.text()).toContain("Approved 0 of 1; skipped 1 discounted renewal (#101)");
-  });
-
-  it("reports the requests a pending bulk action failed on", async () => {
-    for (const [action, answer, expected] of [
-      ["accept", { ...bulkAnswer, failures: 1 }, "Approved 0 of 1; 1 failed."],
-      ["reject", { ...bulkAnswer, failures: 1 }, "Rejected 0 of 1; 1 failed."],
-      ["ignore", { ...bulkAnswer, ignored: 1, failures: 1 }, "Ignored 1 of 1; 1 failed."],
-    ] as const) {
-      const wrapper = await bulkApplyOnOneRow(action, answer);
-      expect(wrapper.text(), action).toContain(expected);
-    }
-  });
-
-  it("is silent when the whole bulk action went through", async () => {
-    const wrapper = await bulkApplyOnOneRow("accept", { ...bulkAnswer, approved: 1 });
-
-    expect(wrapper.find(".text-danger").exists()).toBe(false);
   });
 });

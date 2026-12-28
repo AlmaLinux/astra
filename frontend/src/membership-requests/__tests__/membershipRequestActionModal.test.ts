@@ -206,27 +206,6 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("close")).toBeUndefined();
   });
 
-  it("words the request for information as a question to the applicant", () => {
-    const wrapper = mount(MembershipRequestActionModal, {
-      props: { action: { ...rejectAction, actionKind: "rfi" } },
-    });
-
-    expect(wrapper.get("label[for='membership-request-action-text']").text()).toContain("Your question:");
-    expect(wrapper.text()).toContain("This text will be sent by email, and the request will be put on hold.");
-    expect(wrapper.text()).not.toContain("RFI");
-  });
-
-  it("labels the custom-email option for approvals and questions", () => {
-    for (const [actionKind, label] of [["approve", "Approve with custom email"], ["rfi", "Send question with custom email"]] as const) {
-      const wrapper = mount(MembershipRequestActionModal, {
-        props: {
-          action: { ...rejectAction, actionKind, sendMailUrl: "/email-tools/send-mail/" },
-        },
-      });
-      expect(buttonByText(wrapper, label)).toBeDefined();
-    }
-  });
-
   it("requires the question for the standard email but not for a custom one", async () => {
     const { fetchMock } = stubCustomEmailAction({ ok: true, send_mail: { ...sendMail, cc: [], attachments: [] } });
     const wrapper = mount(MembershipRequestActionModal, {

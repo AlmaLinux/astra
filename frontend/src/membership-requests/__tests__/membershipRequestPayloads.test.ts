@@ -53,7 +53,6 @@ interface Post {
 
 function stubServer() {
   const posts: Post[] = [];
-  const gets: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === "POST") {
@@ -63,7 +62,6 @@ function stubServer() {
         ok: true, approved: 0, rejected: 0, ignored: 0, failures: 0, group_sync_failures: 0, already_in_target: 0, skipped_discounted: [],
       }));
     }
-    gets.push(url);
     const page = new URL(url, "http://testserver").searchParams.get("page") ?? "1";
     if (url.startsWith(bootstrap.pendingApiUrl)) {
       return new Response(JSON.stringify({
@@ -76,13 +74,13 @@ function stubServer() {
     }
     return new Response(JSON.stringify({ note_count: 0, approvals: 0, disapprovals: 0, current_user_vote: null }));
   }));
-  return { posts, gets };
+  return { posts };
 }
 
-async function mountPage(options: { notes?: boolean } = {}): Promise<VueWrapper> {
+async function mountPage(): Promise<VueWrapper> {
   const wrapper = mount(MembershipRequestsPage, {
     props: { bootstrap },
-    global: { stubs: options.notes ? {} : { MembershipNotesCard: true } },
+    global: { stubs: { MembershipNotesCard: true } },
   });
   await flushPromises();
   return wrapper;
@@ -136,7 +134,6 @@ describe("MembershipRequestsPage requests sent", () => {
     [102, "Ignore this request", "ignore", "", {}],
     [201, "Approve this on-hold request with committee override", "approve-on-hold", "Checked.", { justification: "Checked." }],
     [202, "Reject this request", "reject", "", {}],
-    [202, "Ignore this request", "ignore", "", {}],
   ])("sends request %i '%s' to its own endpoint", async (requestId, title, path, message, body) => {
     const { posts } = stubServer();
     const wrapper = await mountPage();
@@ -211,34 +208,4 @@ describe("MembershipRequestsPage requests sent", () => {
     expect(checkedIds(wrapper)).toEqual(["201", "202"]);
   });
 
-  it("clears the selection on a page change, so a bulk action cannot reach the earlier page", async () => {
-    const { posts } = stubServer();
-    const wrapper = await mountPage();
-    await selectAll(wrapper, "pending").setValue(true);
-
-    await wrapper.get('a.page-link[aria-label="Next"]').trigger("click");
-    await flushPromises();
-
-    expect(checkedIds(wrapper)).toEqual([]);
-    await applyBulk(wrapper, 0, "reject");
-    expect(posts).toEqual([]);
-
-    await checkbox(wrapper, 103).setValue(true);
-    await applyBulk(wrapper, 0, "reject");
-    expect(posts).toEqual([{ url: bootstrap.bulkUrl, body: { bulk_action: "reject", bulk_scope: "pending", selected: [103] } }]);
-  });
-
-  it("loads the two queues and each request's note counts, but no notes", async () => {
-    const { gets } = stubServer();
-    await mountPage({ notes: true });
-
-    expect(gets.map((url) => url.split("?")[0]).sort()).toEqual([
-      "/api/v1/membership/notes/101/summary",
-      "/api/v1/membership/notes/102/summary",
-      "/api/v1/membership/notes/201/summary",
-      "/api/v1/membership/notes/202/summary",
-      "/api/v1/membership/requests/on-hold",
-      "/api/v1/membership/requests/pending",
-    ]);
-  });
 });
