@@ -92,9 +92,7 @@ def _registration_freeipa_log_extra(
         "retry_outcome": retry_outcome,
     }
 
-    request_id = normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
-    if not request_id:
-        request_id = normalize_str(request.headers.get("X-Request-ID"))
+    request_id = normalize_str(request.headers.get("X-Request-ID"))
     if request_id:
         log_payload["request_id"] = request_id
 
@@ -117,28 +115,6 @@ def _registration_error_log_extra(
     } | exception_log_fields(error)
 
 
-def _stageuser_add(client: ClientMeta, username: str, **kwargs: object) -> object:
-    # python-freeipa call signatures vary by version. Try a couple.
-    try:
-        return client.stageuser_add(username, **kwargs)
-    except TypeError:
-        return client.stageuser_add(a_uid=username, **kwargs)
-
-
-def _stageuser_show(client: ClientMeta, username: str) -> object:
-    try:
-        return client.stageuser_show(username)
-    except TypeError:
-        return client.stageuser_show(a_uid=username)
-
-
-def _stageuser_activate(client: ClientMeta, username: str) -> object:
-    try:
-        return client.stageuser_activate(username)
-    except TypeError:
-        return client.stageuser_activate(a_uid=username)
-
-
 def _load_registration_stage_data(
     username: str,
     *,
@@ -155,7 +131,7 @@ def _load_registration_stage_data(
 
     def _load_stageuser(client: ClientMeta) -> object:
         try:
-            return _stageuser_show(client, username)
+            return client.stageuser_show(username)
         except exceptions.NotFound:
             return not_found
 
@@ -375,8 +351,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                     budget_ok = _charge_registration_budgets()
                 if not budget_ok:
                     return duplicate_stageuser_result
-                return _stageuser_add(
-                    client,
+                return client.stageuser_add(
                     username,
                     o_givenname=first_name,
                     o_sn=last_name,
@@ -415,9 +390,6 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 )
                 form.add_error(None, f"The username '{username}' or the email address '{email}' are already taken.")
                 return form_errors_response(form)
-        except exceptions.DuplicateEntry:
-            form.add_error(None, f"The username '{username}' or the email address '{email}' are already taken.")
-            return form_errors_response(form)
         except exceptions.ValidationError as e:
             # FreeIPA often encodes field name inside the message; keep it generic.
             logger.info("Registration validation error username=%s error=%s", username, e)
@@ -677,13 +649,11 @@ def activate_api(request: HttpRequest) -> HttpResponse:
     if stage_data is None:
         return json_error("This user cannot be found, please register again.", status=404)
 
-    user_email = None
-    if isinstance(stage_data, dict):
-        raw = stage_data.get("mail")
-        if isinstance(raw, list):
-            user_email = (raw[0] if raw else None)
-        else:
-            user_email = raw
+    raw = stage_data.get("mail")
+    if isinstance(raw, list):
+        user_email = (raw[0] if raw else None)
+    else:
+        user_email = raw
     if normalize_str(user_email).lower() != token_email:
         logger.error(
             "Registration token email mismatch username=%s token_email=%s user_email=%s",
@@ -703,16 +673,13 @@ def activate_api(request: HttpRequest) -> HttpResponse:
     if form.is_valid():
         password = form.cleaned_data["password"]
         try:
-            _stageuser_activate(client, username)
+            client.stageuser_activate(username)
             # A batch lookup made before now may have remembered the username as unknown.
             invalidate_user_cache(username)
             invalidate_users_list_cache()
 
             # Set password as a privileged client.
-            try:
-                client.user_mod(username, o_userpassword=password)
-            except TypeError:
-                client.user_mod(a_uid=username, o_userpassword=password)
+            client.user_mod(username, o_userpassword=password)
 
             # Try to un-expire it by changing it "as the user".
             try:
