@@ -2,6 +2,7 @@
 import { computed } from "vue";
 
 import { buildChatLink, type ChatLinkConfig } from "../shared/chatLinks";
+import { countryDisplayName } from "../shared/countryName";
 import { safeExternalHref } from "../shared/externalLinks";
 import type { UserProfileSummaryBootstrap } from "./types";
 
@@ -104,20 +105,6 @@ function socialDisplayText(platform: string, url: string): string {
   }
 }
 
-function countryDisplayName(countryCode: string): string {
-  const normalizedCode = String(countryCode || "").trim().toUpperCase();
-  if (!normalizedCode) {
-    return "Not provided";
-  }
-
-  try {
-    const displayNames = new Intl.DisplayNames(["en"], { type: "region" });
-    return displayNames.of(normalizedCode) || normalizedCode;
-  } catch {
-    return normalizedCode;
-  }
-}
-
 const socialProfiles = computed(() => {
   return props.bootstrap.social_profiles
     .map((profile) => {
@@ -197,7 +184,7 @@ function externalLinkTarget(href: string | null): string | undefined {
       <ul id="user_attributes" class="list-group list-group-flush">
         <li v-if="bootstrap.viewer_is_membership_committee" class="list-group-item d-flex justify-content-between align-items-center">
           <strong class="profile-attr-label" title="Country"><i class="fas fa-flag" /> Country</strong>
-          <div class="profile-attr-value text-end">{{ countryDisplayName(bootstrap.country_code) }}</div>
+          <div class="profile-attr-value text-end">{{ countryDisplayName(bootstrap.country_code) || "Not provided" }}</div>
         </li>
 
         <li v-if="bootstrap.pronouns" class="list-group-item d-flex justify-content-between align-items-center">

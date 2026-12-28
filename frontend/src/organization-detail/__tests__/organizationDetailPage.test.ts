@@ -635,6 +635,21 @@ describe("OrganizationDetailPage", () => {
     });
   }
 
+  it.each([
+    ["US", ["Durham", "United States"]],
+    ["XX", ["Durham", "XX"]],
+    ["", ["Durham"]],
+  ])("names the address's country (code %j)", async (countryCode, lines) => {
+    const wrapper = mountWithOrganization({
+      memberships: [],
+      address: { street: "", city: "Durham", state: "", postal_code: "", country_code: countryCode },
+    });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.findAll("address div").map((line) => line.text())).toEqual(lines);
+  });
+
   it("links contact emails with mailto: for viewers who cannot use Send Mail", async () => {
     const wrapper = mountWithOrganization(
       { memberships: [], contact_groups: [{ key: "business", name: "Business Person", email: "biz@example.com", phone: "" }] },

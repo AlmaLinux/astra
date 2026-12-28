@@ -10,6 +10,7 @@ import MembershipEntryItem, {
 } from "../shared/components/MembershipEntryItem.vue";
 import MembershipPendingItem from "../shared/components/MembershipPendingItem.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
+import { countryDisplayName } from "../shared/countryName";
 import { getJson } from "../shared/http";
 import { formatUtcDate } from "../shared/dateFormatting";
 import { formatUsd, membershipRequestActionUrl } from "../shared/membershipPresentation";
@@ -73,7 +74,7 @@ function addressLines(): string[] {
     lines.push(cityLine);
   }
   if (address.country_code) {
-    lines.push(address.country_code);
+    lines.push(countryDisplayName(address.country_code));
   }
   return lines;
 }
