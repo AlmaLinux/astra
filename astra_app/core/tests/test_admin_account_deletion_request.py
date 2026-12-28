@@ -9,6 +9,7 @@ from django.contrib import admin
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
+from django.core.exceptions import PermissionDenied
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import RequestFactory, TestCase, override_settings
@@ -118,6 +119,14 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertFalse(Session.objects.filter(session_key=alice_one).exists())
         self.assertFalse(Session.objects.filter(session_key=alice_two).exists())
         self.assertTrue(Session.objects.filter(session_key=bob_session).exists())
+
+    def test_invalidating_sessions_for_no_username_ends_nobodys(self) -> None:
+        anonymous = SessionStore()
+        anonymous["_auth_flow"] = "reset"
+        anonymous.save()
+
+        self.assertEqual(invalidate_sessions_for_freeipa_username(""), 0)
+        self.assertTrue(Session.objects.filter(session_key=anonymous.session_key).exists())
 
     def test_execute_account_deletion_request_closes_open_membership_requests_as_ignored(self) -> None:
         from core.models import MembershipRequest, MembershipType
@@ -967,6 +976,97 @@ class AdminAccountDeletionRequestTests(TestCase):
         self.assertTrue(any("Pending review -> Approved" in message for message in change_messages))
         self.assertTrue(any("Deletion execution failed after FreeIPA delete" in message for message in change_messages))
         self.assertTrue(any("Approved -> Completed" in message for message in change_messages))
+
+
+class AdminAccountDeletionRefusalTests(TestCase):
+    """Confirmed approvals that must not delete anything."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.deletion_request = AccountDeletionRequest.objects.create(
+            username="bob",
+            status=AccountDeletionRequest.Status.pending_review,
+            reason_category=AccountDeletionRequest.ReasonCategory.privacy,
+            manual_review_required=False,
+        )
+        self.admin_user = FreeIPAUser(
+            "admin", {"uid": ["admin"], "memberof_group": ["admins"], "mail": ["admin@example.com"]}
+        )
+        login_as_freeipa(self.client, "admin")
+        self.delete_mock = self.enterContext(patch("core.account_deletion.FreeIPAUser.delete", autospec=True))
+        self.changelist = reverse("admin:core_accountdeletionrequest_changelist")
+
+    def _post(self, *, ids: list[str], action: str = "approve_requests", confirmed: bool = True):
+        data = {"action": action, "_selected_action": ids} | ({"post": "yes"} if confirmed else {})
+        return self.client.post(self.changelist, data=data, follow=True)
+
+    def _assert_untouched(self) -> None:
+        self.deletion_request.refresh_from_db()
+        self.assertEqual(self.deletion_request.status, AccountDeletionRequest.Status.pending_review)
+        self.delete_mock.assert_not_called()
+
+    def test_staff_without_change_permission_cannot_use_the_object_actions(self) -> None:
+        model_admin = admin.site._registry[AccountDeletionRequest]
+        for view in (model_admin.approve_request_view, model_admin.reject_request_view):
+            with self.subTest(view=view.__name__):
+                request = RequestFactory().post("/", data={"post": "yes"})
+                request.user = SimpleNamespace(is_staff=True, has_perm=lambda *_args: False)
+
+                with self.assertRaises(PermissionDenied):
+                    view(request, str(self.deletion_request.pk))
+
+                self._assert_untouched()
+
+    def test_an_approval_that_names_no_request_executes_nothing(self) -> None:
+        model_admin = admin.site._registry[AccountDeletionRequest]
+        request = RequestFactory().post("/", data={"post": "yes"})
+        request.user = self.admin_user
+
+        with patch.object(model_admin, "message_user", autospec=True):
+            model_admin.approve_requests(request, AccountDeletionRequest.objects.all())
+
+        self._assert_untouched()
+
+    def test_an_account_without_an_address_is_not_deleted_unannounced(self) -> None:
+        self.client.raise_request_exception = False
+        target = FreeIPAUser("bob", {"uid": ["bob"]})
+
+        with patch_freeipa_users(self.admin_user, target):
+            self._post(ids=[str(self.deletion_request.pk)])
+
+        self._assert_untouched()
+
+    def test_a_request_that_vanished_after_confirmation_is_skipped(self) -> None:
+        target = FreeIPAUser("bob", {"uid": ["bob"], "mail": ["bob@example.com"]})
+        with patch_freeipa_users(self.admin_user, target):
+            response = self._post(ids=[str(self.deletion_request.pk), str(self.deletion_request.pk + 1000)])
+
+        self.assertContains(response, "Skipped 1 request(s)")
+        self.assertContains(response, "Approved and executed 1 request(s).")
+
+    def test_closed_requests_get_no_confirmation_page(self) -> None:
+        self.deletion_request.status = AccountDeletionRequest.Status.rejected
+        self.deletion_request.save()
+
+        with patch_freeipa_users(self.admin_user):
+            response = self._post(ids=[str(self.deletion_request.pk)], confirmed=False)
+
+        self.assertContains(response, "all selected rows are already closed")
+        self.assertNotContains(response, "Approve and Execute Account Deletion Requests")
+
+    def test_a_status_that_cannot_be_saved_is_reported_and_nothing_follows(self) -> None:
+        for action in ("approve_requests", "reject_requests"):
+            with (
+                self.subTest(action=action),
+                patch_freeipa_users(self.admin_user),
+                patch.object(AccountDeletionRequest, "save", autospec=True, side_effect=RuntimeError("database down")),
+                patch("core.admin.account_deletion.schedule_account_deletion_signal", autospec=True) as signal_mock,
+            ):
+                response = self._post(ids=[str(self.deletion_request.pk)], action=action)
+
+                self.assertContains(response, "database down")
+                signal_mock.assert_not_called()
+                self._assert_untouched()
 
 
 class AccountDeletionEndsHeldAccessTests(TestCase):
