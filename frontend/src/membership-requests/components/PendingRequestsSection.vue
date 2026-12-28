@@ -14,12 +14,14 @@ const props = defineProps<{
   pageSize: number;
   isLoading: boolean;
   error: string;
+  successMessage?: string;
 }>();
 
 const emit = defineEmits<{
   (event: "filter-change", value: string): void;
   (event: "page-change", value: number): void;
-  (event: "bulk-success", payload: { scope: "pending" | "on_hold" }): void;
+  (event: "bulk-start"): void;
+  (event: "bulk-success", payload: { scope: "pending" | "on_hold"; message: string }): void;
   (event: "open-action", payload: MembershipRequestActionIntent): void;
 }>();
 
@@ -44,7 +46,9 @@ function pendingPageHref(pageNumber: number): string {
     :is-loading="isLoading"
     :error="error"
     :build-page-href="pendingPageHref"
+    :success-message="successMessage"
     @page-change="emit('page-change', $event)"
+    @bulk-start="emit('bulk-start')"
     @bulk-success="emit('bulk-success', $event)"
     @open-action="emit('open-action', $event)"
   >

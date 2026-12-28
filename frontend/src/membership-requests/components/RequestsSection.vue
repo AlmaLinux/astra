@@ -4,11 +4,13 @@
 import { computed, ref, useId } from "vue";
 
 import BulkActionForm from "../../shared/components/BulkActionForm.vue";
+import ConfirmModal from "../../shared/components/ConfirmModal.vue";
 import MembershipResponseAnswer from "../../shared/components/MembershipResponseAnswer.vue";
 import PaginationNav from "../../shared/components/PaginationNav.vue";
 import { useBulkSelection } from "../../shared/composables/useBulkSelection";
 import { formatRelativeAgo, formatUtcDate, formatUtcDateTime } from "../../shared/dateFormatting";
 import { postJson } from "../../shared/http";
+import { plural } from "../../shared/plural";
 import {
   fillUrlTemplate,
   membershipRequestDetailUrl,
@@ -24,6 +26,7 @@ import type {
   MembershipRequestsBootstrap,
 } from "../types";
 import {
+  bulkResultSuccess,
   bulkResultWarning,
   canLinkMembershipRequestTarget,
   inKindDuesSummary,
@@ -43,11 +46,13 @@ const props = defineProps<{
   isLoading: boolean;
   error: string;
   buildPageHref: (pageNumber: number) => string;
+  successMessage?: string;
 }>();
 
 const emit = defineEmits<{
   (event: "page-change", value: number): void;
-  (event: "bulk-success", payload: { scope: "pending" | "on_hold" }): void;
+  (event: "bulk-start"): void;
+  (event: "bulk-success", payload: { scope: "pending" | "on_hold"; message: string }): void;
   (event: "bulk-approve-on-hold", payload: { requestIds: number[] }): void;
   (event: "open-action", payload: MembershipRequestActionIntent): void;
 }>();
@@ -87,6 +92,9 @@ const selectAllId = useId();
 const isBulkSubmitting = ref(false);
 // The server's answer to the last bulk action: an error, or what did not go through.
 const bulkError = ref("");
+// The requests Ignore is waiting to be confirmed for; empty while its dialog is closed.
+const ignoreIds = ref<number[]>([]);
+const ignoreTitle = computed(() => `Ignore ${ignoreIds.value.length} ${plural(ignoreIds.value.length, "request")}`);
 
 const {
   selectedIds, selectedAction, validationError, allSelected, blockedReason, pagination,
@@ -99,10 +107,18 @@ const {
   pageSize: () => props.pageSize,
   submitting: () => isBulkSubmitting.value,
   onPageChange: (page) => emit("page-change", page),
-  onSubmit: (action, ids) => void applyBulkAction(action, ids.map(Number)),
+  onSubmit: (action, ids) => {
+    if (action === "ignore") {
+      bulkError.value = "";
+      ignoreIds.value = ids.map(Number);
+      return;
+    }
+    void applyBulkAction(action, ids.map(Number));
+  },
 });
 
 async function applyBulkAction(action: string, requestIds: number[]): Promise<void> {
+  emit("bulk-start");
   // Approving on-hold requests needs a justification, which the action dialog collects.
   if (props.scope === "on_hold" && action === "accept") {
     emit("bulk-approve-on-hold", { requestIds });
@@ -122,8 +138,9 @@ async function applyBulkAction(action: string, requestIds: number[]): Promise<vo
     return;
   }
 
-  emit("bulk-success", { scope: props.scope });
+  ignoreIds.value = [];
   const applied = action === "accept" ? "approve" : (action as BulkAction);
+  emit("bulk-success", { scope: props.scope, message: bulkResultSuccess(applied, requestIds.length, result.data!) });
   bulkError.value = bulkResultWarning(applied, requestIds.length, result.data!);
 }
 
@@ -166,7 +183,23 @@ function hasDetails(row: MembershipRequestRow): boolean {
       <slot name="toolbar-tools" />
       <span v-if="selectedIds.length" class="small text-muted">Selected: {{ selectedIds.length }}</span>
     </div>
-    <div v-if="bulkError || validationError" class="small text-danger mb-2" role="alert">{{ bulkError || validationError }}</div>
+    <!-- While the Ignore dialog is open, it shows the error. -->
+    <div v-if="!ignoreIds.length && (bulkError || validationError)" class="small text-danger mb-2" role="alert">{{ bulkError || validationError }}</div>
+    <div v-if="successMessage" class="alert alert-success py-2" role="status">{{ successMessage }}</div>
+
+    <ConfirmModal
+      v-if="ignoreIds.length"
+      :title="ignoreTitle"
+      confirm-label="Ignore"
+      confirm-class="btn-outline-secondary"
+      confirm-test-id="bulk-ignore-confirm"
+      :busy="isBulkSubmitting"
+      :error="bulkError"
+      @confirm="applyBulkAction('ignore', ignoreIds)"
+      @close="ignoreIds = []"
+    >
+      {{ ignoreTitle }}? This does not approve the {{ plural(ignoreIds.length, "membership") }}, nor does it notify the {{ plural(ignoreIds.length, "user") }}.
+    </ConfirmModal>
 
     <!-- Cards stay mounted through a reload, keeping open notes and typed text. A failed load
          empties the rows. -->

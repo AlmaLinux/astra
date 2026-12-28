@@ -240,6 +240,9 @@ describe("PendingRequestsSection", () => {
     await wrapper.get<HTMLInputElement>('input[name="selected"][type="checkbox"][value="101"]').setValue(true);
     await wrapper.get('select[name="bulk_action"]').setValue(action);
     await wrapper.get("form").trigger("submit");
+    if (action === "ignore") {
+      await wrapper.get('[data-test="bulk-ignore-confirm"]').trigger("click");
+    }
     await flushPromises();
     return wrapper;
   }

@@ -13,7 +13,7 @@ import type {
   MembershipRequestActionIntent,
   MembershipRequestCustomEmailResponse,
 } from "../types";
-import { buildSendMailUrl, bulkResultWarning, inKindDuesSummary } from "../types";
+import { buildSendMailUrl, bulkResultSuccess, bulkResultWarning, inKindDuesSummary } from "../types";
 
 const REJECT_PRESETS: Array<{ label: string; value: string }> = [
   {
@@ -348,6 +348,7 @@ async function submitAction(): Promise<void> {
   const trimmedMessage = message.value.trim();
   const bulkRequestIds = props.action.bulkRequestIds;
   let payload: MembershipRequestCustomEmailResponse | null;
+  let bulkSuccess: string | undefined;
   if (bulkRequestIds) {
     const result = await postJson<BulkActionResponse>(
       props.action.actionUrl,
@@ -366,6 +367,7 @@ async function submitAction(): Promise<void> {
     }
     // The server carries on past failures, so the page refreshes its tables and reports them.
     payload = { warning: bulkResultWarning("approve", bulkRequestIds.length, result.data) };
+    bulkSuccess = bulkResultSuccess("approve", bulkRequestIds.length, result.data);
   } else {
     const result = await postForm<MembershipRequestCustomEmailResponse>(props.action.actionUrl, buildRequestBody(trimmedMessage), "Failed to process request.");
     if (!result.ok) {
@@ -382,6 +384,7 @@ async function submitAction(): Promise<void> {
     requestStatus: props.action.requestStatus,
     actionKind: props.action.actionKind,
     payload,
+    bulkSuccess,
   });
   emit("close");
 }

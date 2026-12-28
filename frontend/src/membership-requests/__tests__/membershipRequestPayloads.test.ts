@@ -161,6 +161,10 @@ describe("MembershipRequestsPage requests sent", () => {
       await checkbox(wrapper, 102).setValue(true);
       await checkbox(wrapper, 202).setValue(true);
       await applyBulk(wrapper, section, action);
+      if (action === "ignore") {
+        await wrapper.get('[data-test="bulk-ignore-confirm"]').trigger("click");
+        await flushPromises();
+      }
       expect(posts.at(-1)).toEqual({ url: bootstrap.bulkUrl, body: { bulk_action: action, bulk_scope: scope, selected } });
     }
     expect(posts).toHaveLength(2);

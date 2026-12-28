@@ -27,6 +27,8 @@ const props = defineProps<{
 
 // Why the last action could not hand over to Send Mail for its custom email.
 const actionWarning = ref("");
+// The last bulk action's success message, shown in the queue it acted on.
+const bulkSuccess = ref<Partial<Record<TableScope, string>>>({});
 
 type PendingRequestsPayload = PagedTablePayload<MembershipRequestRow> & {
   pending_filter?: { selected: string; options: PendingFilterOption[] };
@@ -157,6 +159,10 @@ function closeActionModal(): void {
 
 async function onActionModalSuccess(payload: MembershipActionSuccessEventDetail): Promise<void> {
   actionWarning.value = payload.payload?.warning ?? "";
+  // Only the on-hold queue approves through the dialog.
+  if (payload.bulkSuccess) {
+    bulkSuccess.value = { on_hold: payload.bulkSuccess };
+  }
   await refreshByScopes(scopesForMembershipAction(payload));
 }
 
@@ -176,7 +182,12 @@ async function onOnHoldPageChange(page: number): Promise<void> {
   syncUrl();
 }
 
-async function onBulkSuccess(payload: { scope: TableScope }): Promise<void> {
+function onBulkStart(): void {
+  bulkSuccess.value = {};
+}
+
+async function onBulkSuccess(payload: { scope: TableScope; message: string }): Promise<void> {
+  bulkSuccess.value = { [payload.scope]: payload.message };
   await refreshByScope(payload.scope);
 }
 </script>
@@ -194,8 +205,10 @@ async function onBulkSuccess(payload: { scope: TableScope }): Promise<void> {
       :page-size="bootstrap.pendingPageSize"
       :is-loading="pendingTable.isLoading.value"
       :error="pendingTable.error.value"
+      :success-message="bulkSuccess.pending"
       @filter-change="onPendingFilterChange"
       @page-change="onPendingPageChange"
+      @bulk-start="onBulkStart"
       @bulk-success="onBulkSuccess"
       @open-action="onOpenAction"
     />
@@ -208,7 +221,9 @@ async function onBulkSuccess(payload: { scope: TableScope }): Promise<void> {
       :page-size="bootstrap.onHoldPageSize"
       :is-loading="onHoldTable.isLoading.value"
       :error="onHoldTable.error.value"
+      :success-message="bulkSuccess.on_hold"
       @page-change="onOnHoldPageChange"
+      @bulk-start="onBulkStart"
       @bulk-success="onBulkSuccess"
       @bulk-approve-on-hold="onBulkApproveOnHold"
       @open-action="onOpenAction"

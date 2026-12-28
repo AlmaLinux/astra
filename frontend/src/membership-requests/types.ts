@@ -133,7 +133,21 @@ const BULK_ACTION_WORDS: Record<BulkAction, { past: string; done: (result: BulkA
   ignore: { past: "ignored", done: (result) => result.ignored },
 };
 
-// What went wrong in a bulk action, or "" when every selected request went through cleanly.
+function bulkVerb(action: BulkAction): string {
+  const { past } = BULK_ACTION_WORDS[action];
+  return `${past[0].toUpperCase()}${past.slice(1)}`;
+}
+
+// Says so when every selected request went through cleanly, otherwise "".
+export function bulkResultSuccess(action: BulkAction, selectedCount: number, result: BulkActionResponse): string {
+  // The server leaves out, without counting it, a request that has since left the queue.
+  if (bulkResultWarning(action, selectedCount, result) || BULK_ACTION_WORDS[action].done(result) !== selectedCount) {
+    return "";
+  }
+  return `${bulkVerb(action)} ${selectedCount} ${plural(selectedCount, "request")}.`;
+}
+
+// What went wrong in a bulk action, or "" when nothing did.
 export function bulkResultWarning(action: BulkAction, selectedCount: number, result: BulkActionResponse): string {
   const { past, done } = BULK_ACTION_WORDS[action];
   const problems: string[] = [];
@@ -154,8 +168,7 @@ export function bulkResultWarning(action: BulkAction, selectedCount: number, res
       `FreeIPA group access could not be updated for ${result.group_sync_failures} (noted on the ${plural(result.group_sync_failures, "request")})`,
     );
   }
-  const verb = `${past[0].toUpperCase()}${past.slice(1)}`;
-  return problems.length ? `${verb} ${done(result)} of ${selectedCount}; ${problems.join("; ")}.` : "";
+  return problems.length ? `${bulkVerb(action)} ${done(result)} of ${selectedCount}; ${problems.join("; ")}.` : "";
 }
 
 // What the action modal reports once a committee action has gone through.
@@ -164,6 +177,8 @@ export interface MembershipActionSuccessEventDetail {
   requestStatus?: string;
   actionKind?: string;
   payload?: MembershipRequestCustomEmailResponse | null;
+  // A bulk approval's success message.
+  bulkSuccess?: string;
 }
 
 export function buildSendMailUrl(sendMailUrl: string, sendMail: MembershipRequestSendMail): string {
