@@ -97,6 +97,13 @@ class ViewsUtilsSSOTTests(SimpleTestCase):
                     self.assertFalse(has_signed_coc(username))
         lookup.assert_not_called()
 
+    def test_nobody_has_signed_a_code_of_conduct_that_freeipa_does_not_have(self):
+        with (
+            patch("core.views_utils.settings.COMMUNITY_CODE_OF_CONDUCT_AGREEMENT_CN", "coc"),
+            patch("core.views_utils.get_agreement_for_user", return_value=None),
+        ):
+            self.assertFalse(has_signed_coc("alice"))
+
     def test_settings_context_hides_the_agreements_tab_when_they_cannot_be_listed(self):
         with patch("core.views_utils.has_enabled_agreements", side_effect=RuntimeError("FreeIPA down")):
             context = settings_context("agreements")
