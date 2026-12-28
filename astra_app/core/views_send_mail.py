@@ -185,9 +185,6 @@ def _apply_extra_context(
     recipients: list[dict[str, str]],
     extra_context: dict[str, str],
 ) -> tuple[RecipientPreview, list[dict[str, str]]]:
-    if not extra_context:
-        return preview, recipients
-
     merged_recipients: list[dict[str, str]] = []
     for recipient in recipients:
         merged = dict(recipient)
@@ -197,15 +194,7 @@ def _apply_extra_context(
                 merged[k] = v
         merged_recipients.append(merged)
 
-    base_var_names: list[str]
-    if preview.variables:
-        base_var_names = [v for v, _example in preview.variables]
-    elif recipients:
-        base_var_names = list(recipients[0].keys())
-    else:
-        base_var_names = []
-
-    var_names = list(base_var_names)
+    var_names = [v for v, _example in preview.variables]
     for v in extra_context.keys():
         if v not in var_names:
             var_names.append(v)
@@ -261,13 +250,11 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
         if row_number > settings.SEND_MAIL_CSV_MAX_ROWS:
             raise ValueError(f"The CSV has too many rows: the limit is {settings.SEND_MAIL_CSV_MAX_ROWS}.")
         ctx: dict[str, str] = {}
-        for header, value in (row or {}).items():
+        for header, value in row.items():
+            # DictReader collects the cells beyond the last header under None.
             if header is None:
                 continue
-            var = header_to_var.get(str(header).strip())
-            if not var:
-                continue
-            ctx[var] = normalize_str(value)
+            ctx[header_to_var[header.strip()]] = normalize_str(value)
 
         if not ctx.get("email", "").strip():
             continue
@@ -622,8 +609,7 @@ def _recipients_for_mode(
         recipients=recipients,
         extra_context={**extra_context, **system_email_context()},
     )
-    if preview.first_context:
-        request.session[_PREVIEW_CONTEXT_SESSION_KEY] = preview.first_context
+    request.session[_PREVIEW_CONTEXT_SESSION_KEY] = preview.first_context
     return preview, recipients
 
 
@@ -669,16 +655,6 @@ def _serialize_send_mail_field(bound_field: forms.BoundField) -> dict[str, objec
     elif "options" in payload:
         payload["options"] = [option for option in payload["options"] if option["value"].strip()]
     return payload
-
-
-def _selected_template_id_from_form(*, form: SendMailForm) -> int | None:
-    raw_value = form["email_template_id"].value()
-    if raw_value in (None, ""):
-        return None
-    try:
-        return int(str(raw_value))
-    except (TypeError, ValueError):
-        return None
 
 
 def _serialize_recipient_preview(*, preview: RecipientPreview | None) -> dict[str, object]:
@@ -846,7 +822,7 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
             "form": form_payload(form, _serialize_send_mail_field),
             "recipient_preview": _serialize_recipient_preview(preview=preview),
             "compose": {
-                "selected_template_id": _selected_template_id_from_form(form=form),
+                "selected_template_id": selected_template.pk if selected_template else None,
                 "preview": rendered_preview,
             },
             "attachments": [_serialize_mail_attachment(attachment) for attachment in attachments],
