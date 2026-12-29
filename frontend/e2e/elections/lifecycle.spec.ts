@@ -89,8 +89,19 @@ test("elections-start-large-electorate-progress reports credential delivery prog
   await expect(confirmModal).toBeVisible();
   await expect(confirmModal).toContainText("vacant seat");
   await expect(confirmModal.locator(".js-eligible-voters-count")).toHaveText(String(electorateSize));
+  // The editor as loaded, with its pickers and code editors, does not count as changed.
+  await expect(confirmModal).not.toContainText("Your changes were saved.");
+  await confirmModal.getByRole("button", { name: "Cancel", exact: true }).click();
 
-  await confirmModal.locator("#start-election-submit").click();
+  // An unsaved change is saved first, and is what the election starts with.
+  await page.locator("#id_name").fill("Large electorate, revised");
+  await page.locator("#id_quorum").fill("40");
+  await startButton.click();
+  await expect(confirmModal).toContainText("Your changes were saved.");
+  await expect(confirmModal).toContainText("Large electorate, revised");
+  await expect(confirmModal).toContainText("40%");
+
+  await confirmModal.getByRole("button", { name: `Start and email ${electorateSize} voters`, exact: true }).click();
 
   const counts = page.locator("[data-mail-progress-counts]");
   await expect(counts).toBeVisible();

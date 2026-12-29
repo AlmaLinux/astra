@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
 import VueModal from "../shared/components/VueModal.vue";
+import { formatUtcDateTime, parseDate } from "../shared/dateFormatting";
 import { getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import type {
@@ -11,11 +12,19 @@ import type {
   ElectionStartPreview,
   ElectionStartPreviewResponse,
   ElectionStartResponse,
+  SaveOutcome,
 } from "./types";
 import ElectionAutomationToggle from "./ElectionAutomationToggle.vue";
 import { useAutomationToggle } from "./useAutomationToggle";
 
-const props = defineProps<{ bootstrap: ElectionStartAutomationBootstrap; autoStartEnabled: boolean }>();
+const props = defineProps<{
+  bootstrap: ElectionStartAutomationBootstrap;
+  autoStartEnabled: boolean;
+  // Given by a page that edits the election: starting, by hand or automatically, acts on what is saved.
+  saveChanges?: () => Promise<SaveOutcome>;
+  // The page is busy saving.
+  disabled?: boolean;
+}>();
 const emit = defineEmits<{
   (event: "update:autoStartEnabled", enabled: boolean): void;
   // Starting opens voting across the whole page (actions, voter lists, emails), not just this card.
@@ -30,6 +39,8 @@ const {
 } = useAutomationToggle(props.bootstrap.autoStartApiUrl, "auto_start_enabled", (enabled) => emit("update:autoStartEnabled", enabled));
 
 const preview = ref<ElectionStartPreview | null>(null);
+// Whether opening the dialog saved anything, which it then says.
+const savedChanges = ref(false);
 const errors = ref<string[]>([]);
 
 // Starting a large election queues one credential email per voter, which takes
@@ -60,6 +71,28 @@ const vacancyWarning = computed((): string => {
     : `${shortfall}, so it will ${outcome}.`;
 });
 
+const facts = computed((): Array<[string, string | number]> => {
+  const current = preview.value;
+  if (current === null) {
+    return [];
+  }
+  const planned = parseDate(current.start_datetime);
+  const early = planned !== null && planned.getTime() > Date.now();
+  return [
+    ["Election", current.election_name],
+    ["Opens", early ? `Now, not on ${formatUtcDateTime(current.start_datetime)}` : "Now"],
+    ["Ends", formatUtcDateTime(current.end_datetime)],
+    ["Seats", current.number_of_seats],
+    ["Quorum", `${current.quorum}%`],
+    ["Candidates", current.candidate_count],
+    ["Voters", current.eligible_voter_count],
+  ];
+});
+
+async function save(): Promise<SaveOutcome> {
+  return props.saveChanges ? props.saveChanges() : "unchanged";
+}
+
 async function post(url: string): Promise<ElectionStartResponse | null> {
   const result = await postJson<ElectionStartResponse>(url, undefined, "Unable to start the election.");
   if (!result.ok) {
@@ -79,6 +112,11 @@ async function openConfirmation(): Promise<void> {
   autoStartError.value = "";
   errors.value = [];
   try {
+    const outcome = await save();
+    if (outcome === "stopped") {
+      return;
+    }
+    savedChanges.value = outcome === "saved";
     const payload = await getJson<ElectionStartPreviewResponse>(props.bootstrap.startPreviewApiUrl);
     if (!payload.ok || !payload.start_preview) {
       error.value = "Unable to prepare the election start.";
@@ -90,6 +128,23 @@ async function openConfirmation(): Promise<void> {
   } finally {
     busy.value = false;
   }
+}
+
+async function onToggleAutoStart(): Promise<void> {
+  if (busy.value || isTogglingAutoStart.value || starting.value) {
+    return;
+  }
+  error.value = "";
+  // Switching it off starts nothing, so only switching it on needs the form saved.
+  if (!props.autoStartEnabled) {
+    busy.value = true;
+    const outcome = await save();
+    busy.value = false;
+    if (outcome === "stopped") {
+      return;
+    }
+  }
+  await toggleAutoStart();
 }
 
 function cancelConfirmation(): void {
@@ -135,15 +190,15 @@ function finish(): void {
   <div data-election-start-automation-vue-root>
     <p v-if="error || autoStartError" class="alert alert-danger" role="alert">{{ error || autoStartError }}</p>
     <div class="btn-group w-100" role="group" aria-label="Election start actions">
-      <button type="button" class="btn btn-success" :disabled="busy || isTogglingAutoStart || starting" :aria-disabled="busy || isTogglingAutoStart || starting" title="Start the election now" @click="openConfirmation">
+      <button type="button" class="btn btn-success" :disabled="disabled || busy || isTogglingAutoStart || starting" :aria-disabled="disabled || busy || isTogglingAutoStart || starting" title="Start the election now" @click="openConfirmation">
         {{ starting ? "Starting..." : "Start Election" }}
       </button>
       <ElectionAutomationToggle
         kind="start"
         :enabled="autoStartEnabled"
-        :disabled="busy || isTogglingAutoStart || starting"
+        :disabled="disabled || busy || isTogglingAutoStart || starting"
         enable-title="Start automatically at the scheduled start time."
-        @toggle="toggleAutoStart"
+        @toggle="onToggleAutoStart"
       />
     </div>
 
@@ -158,16 +213,19 @@ function finish(): void {
         <p v-for="message in errors" :key="message" class="mb-0">{{ message }}</p>
       </div>
 
-      <p class="mb-2">This will open the election and email voting credentials to all eligible voters.</p>
-      <p class="mb-2">Starting also fixes the seats, quorum, candidates and exclusion groups and records them publicly. They cannot be changed afterwards.</p>
+      <div v-if="savedChanges" class="alert alert-success" role="status">Your changes were saved.</div>
+      <dl class="row">
+        <template v-for="[term, value] in facts" :key="term">
+          <dt class="col-4 col-sm-3">{{ term }}</dt>
+          <dd class="col-8 col-sm-9 mb-1 text-break" :class="{ 'js-eligible-voters-count': term === 'Voters' }">{{ value }}</dd>
+        </template>
+      </dl>
       <p v-if="vacancyWarning" class="text-danger mb-2"><strong>Warning:</strong> {{ vacancyWarning }}</p>
-      <p class="small mb-0">
-        Eligible voters: <strong class="js-eligible-voters-count">{{ preview.eligible_voter_count }}</strong>
-      </p>
+      <p class="mb-0">Seats, quorum, candidates and exclusion groups can't be changed after this.</p>
       <template #footer>
         <button type="button" class="btn btn-outline-secondary" :disabled="starting" title="Close dialog without starting" @click="cancelConfirmation">Cancel</button>
         <button id="start-election-submit" type="button" class="btn btn-success" :disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election and send credentials" @click="startElection">
-          Start election &amp; send credentials
+          Start and email {{ preview.eligible_voter_count }} {{ plural(preview.eligible_voter_count, "voter") }}
         </button>
       </template>
     </VueModal>

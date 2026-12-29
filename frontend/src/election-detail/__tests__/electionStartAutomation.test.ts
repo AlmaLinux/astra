@@ -14,6 +14,9 @@ const bootstrap: ElectionStartAutomationBootstrap = {
 function preview(overrides: Partial<ElectionStartPreview> = {}): ElectionStartPreview {
   return {
     election_name: "Board election",
+    start_datetime: "2026-01-05T10:00:00+00:00",
+    end_datetime: "2999-01-12T10:00:00+00:00",
+    quorum: 40,
     number_of_seats: 1,
     candidate_count: 2,
     eligible_voter_count: 260,
@@ -68,6 +71,43 @@ describe("ElectionStartAutomation", () => {
     vi.unstubAllGlobals();
   });
 
+  it("lists what the start fixes, from the server, and says it opens now rather than as planned", async () => {
+    stubFetch({ ok: true, mail_progress: progress() }, 200, {
+      ok: true,
+      start_preview: preview({ start_datetime: "2998-12-31T10:00:00+00:00", number_of_seats: 2, candidate_count: 4, eligible_voter_count: 17 }),
+    });
+
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    await wrapper.get("button.btn-success").trigger("click");
+    await flushPromises();
+
+    const modal = wrapper.get("#start-election-modal");
+    const facts = modal.findAll("dt").map((term, index) => [term.text(), modal.findAll("dd")[index].text()]);
+    expect(facts).toEqual([
+      ["Election", "Board election"],
+      ["Opens", "Now, not on Dec 31, 2998, 10:00 UTC"],
+      ["Ends", "Jan 12, 2999, 10:00 UTC"],
+      ["Seats", "2"],
+      ["Quorum", "40%"],
+      ["Candidates", "4"],
+      ["Voters", "17"],
+    ]);
+    expect(modal.text()).toContain("Seats, quorum, candidates and exclusion groups can't be changed after this.");
+    expect(modal.text()).not.toContain("Your changes were saved.");
+    expect(wrapper.get("#start-election-submit").text()).toBe("Start and email 17 voters");
+  });
+
+  it("says only Now once the planned start has passed", async () => {
+    stubFetch({ ok: true }, 200, { ok: true, start_preview: preview({ eligible_voter_count: 1 }) });
+
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    await wrapper.get("button.btn-success").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.findAll("#start-election-modal dd")[1].text()).toBe("Now");
+    expect(wrapper.get("#start-election-submit").text()).toBe("Start and email 1 voter");
+  });
+
   it("confirms the start with the electorate size and the vacant seat warning", async () => {
     stubFetch({ ok: true, mail_progress: progress() }, 200, {
       ok: true,
@@ -78,7 +118,6 @@ describe("ElectionStartAutomation", () => {
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
-    expect(wrapper.get("#start-election-modal").text()).toContain("This will open the election and email voting credentials to all eligible voters.");
     expect(wrapper.get("#start-election-modal").text()).toContain("so it will finish with 2 vacant seats");
     expect(wrapper.get(".js-eligible-voters-count").text()).toBe("260");
   });

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 
 import ElectionStartAutomation from "../election-detail/ElectionStartAutomation.vue";
-import type { ElectionStartAutomationBootstrap } from "../election-detail/types";
+import type { ElectionStartAutomationBootstrap, SaveOutcome } from "../election-detail/types";
 import ComposeCard from "../email-tools/ComposeCard.vue";
 import type { ComposeFieldSpec, ComposeVariable } from "../email-tools/types";
 import { useComposeCard } from "../email-tools/useComposeCard";
@@ -113,7 +113,13 @@ const compose = useComposeCard({
   },
 });
 
+type EmailSaveMode = "keep_existing" | "save";
+
 const templateChangedOpen = ref(false);
+// Resumes the save that is waiting on that question; null answers that it was cancelled.
+let answerEmailQuestion: (mode: EmailSaveMode | null) => void = () => {};
+// What the form would post as the server has it: anything else is unsaved.
+let savedForm = "";
 const deleteOpen = ref(false);
 
 const isEdit = computed(() => electionId.value !== null);
@@ -232,9 +238,15 @@ async function loadEditor(): Promise<boolean> {
     return false;
   }
   loaded.value = true;
+  await nextTick();
+  savedForm = formSnapshot();
   // The API sends no preview with the saved email.
   void compose.refreshPreview();
   return true;
+}
+
+function formSnapshot(): string {
+  return JSON.stringify([...new FormData(formEl.value!)]);
 }
 
 function searchParams(params: Record<string, string>, { withGroup }: { withGroup: boolean }): Record<string, string> {
@@ -372,22 +384,36 @@ function onFormSubmit(): void {
   }
 }
 
-async function requestSave(): Promise<void> {
+/** Save, asking first how to save a newly chosen email; true once the editor shows the saved draft. */
+async function requestSave(): Promise<boolean> {
   if (formEl.value === null || saving.value) {
-    return;
+    return false;
   }
   const templateId = String(new FormData(formEl.value).get("email_template_id") || "");
   if (isEdit.value && emailSaveMode.value === "" && templateId !== originalTemplateId.value) {
     templateChangedOpen.value = true;
-    return;
+    const mode = await new Promise<EmailSaveMode | null>((resolve) => {
+      answerEmailQuestion = resolve;
+    });
+    if (mode === null) {
+      return false;
+    }
+    emailSaveMode.value = mode;
   }
-  await save();
+  return save();
 }
 
-async function chooseEmailSaveMode(mode: "keep_existing" | "save"): Promise<void> {
-  emailSaveMode.value = mode;
+function chooseEmailSaveMode(mode: EmailSaveMode | null): void {
   templateChangedOpen.value = false;
-  await save();
+  answerEmailQuestion(mode);
+}
+
+/** For the start card: save whatever is unsaved, as the Save Draft button does. */
+async function saveChanges(): Promise<SaveOutcome> {
+  if (formSnapshot() === savedForm) {
+    return "unchanged";
+  }
+  return validateForm(formEl.value!) && (await requestSave()) ? "saved" : "stopped";
 }
 
 function applySaveErrors(rejection: ElectionSaveRejection | null, error: string): void {
@@ -404,9 +430,9 @@ function applySaveErrors(rejection: ElectionSaveRejection | null, error: string)
   errorMessage.value = error || "Please correct the errors below.";
 }
 
-async function save(): Promise<void> {
+async function save(): Promise<boolean> {
   if (formEl.value === null) {
-    return;
+    return false;
   }
   saving.value = true;
   successMessage.value = "";
@@ -424,18 +450,20 @@ async function save(): Promise<void> {
   if (!result.ok) {
     saving.value = false;
     applySaveErrors(result.data, result.error);
-    return;
+    return false;
   }
   if (!isEdit.value) {
     window.location.assign(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id));
-    return;
+    return true;
   }
   applySaveErrors(null, "");
   errorMessage.value = "";
-  if (await loadEditor()) {
+  const reloaded = await loadEditor();
+  if (reloaded) {
     successMessage.value = "Draft saved.";
   }
   saving.value = false;
+  return reloaded;
 }
 
 function onDeleted(): void {
@@ -561,7 +589,13 @@ onMounted(async () => {
                 </button>
 
                 <div v-if="startBootstrap" class="mt-2">
-                  <ElectionStartAutomation v-model:auto-start-enabled="autoStartEnabled" :bootstrap="startBootstrap" @started="onStarted" />
+                  <ElectionStartAutomation
+                    v-model:auto-start-enabled="autoStartEnabled"
+                    :bootstrap="startBootstrap"
+                    :save-changes="saveChanges"
+                    :disabled="saving"
+                    @started="onStarted"
+                  />
                 </div>
 
                 <div class="text-muted small mt-2">
@@ -735,11 +769,11 @@ onMounted(async () => {
       v-if="templateChangedOpen"
       id="edit-template-changed-modal"
       title="Email template changed"
-      @close="templateChangedOpen = false"
+      @close="chooseEmailSaveMode(null)"
     >
       You changed the email template selection. Do you want to save the new template + contents to this election, or keep the previously saved email configuration?
       <template #footer>
-        <button type="button" class="btn btn-secondary" title="Close dialog without saving" @click="templateChangedOpen = false">Cancel</button>
+        <button type="button" class="btn btn-secondary" title="Close dialog without saving" @click="chooseEmailSaveMode(null)">Cancel</button>
         <button id="edit-keep-existing-email-btn" type="button" class="btn btn-outline-secondary" title="Keep the existing email content" @click="chooseEmailSaveMode('keep_existing')">Keep previously saved email</button>
         <button id="edit-save-email-btn" type="button" class="btn btn-primary" title="Save the new template and contents" @click="chooseEmailSaveMode('save')">Save template + contents</button>
       </template>

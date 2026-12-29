@@ -65,7 +65,11 @@ class ElectionStartPreview:
     """Facts an operator confirms before starting an election."""
 
     election_name: str
+    # The planned start; a manual start opens the election now instead.
+    start_datetime: datetime.datetime
+    end_datetime: datetime.datetime
     number_of_seats: int
+    quorum: int
     candidate_count: int
     eligible_voter_count: int
     # How many seats the exclusion group caps allow to be filled; the rest would stay vacant.
@@ -79,6 +83,7 @@ def election_start_preview(*, election: Election) -> ElectionStartPreview:
     ``open_election_for_start`` re-reads eligibility fresh before committing. A start opens the
     election now, so the electorate is counted as of now, not as of a later configured date.
     """
+    planned_start = election.start_datetime
     election = copy(election)
     election.start_datetime = timezone.now()
     candidate_ids = set(Candidate.objects.filter(election=election).values_list("id", flat=True))
@@ -88,7 +93,10 @@ def election_start_preview(*, election: Election) -> ElectionStartPreview:
     grouped = set().union(*(members for _, members in groups))
     return ElectionStartPreview(
         election_name=election.name,
+        start_datetime=planned_start,
+        end_datetime=election.end_datetime,
         number_of_seats=election.number_of_seats,
+        quorum=election.quorum,
         candidate_count=len(candidate_ids),
         eligible_voter_count=len(eligible_voters_from_memberships(election=election)),
         fillable_seat_count=fillable_seats(

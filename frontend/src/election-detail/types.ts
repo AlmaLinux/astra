@@ -149,8 +149,15 @@ export interface ElectionDetailBootstrap {
   manage: ElectionManageUrls | null;
 }
 
+/** How saving unsaved changes went before an action on the saved election. */
+export type SaveOutcome = "saved" | "unchanged" | "stopped";
+
 export interface ElectionStartPreview {
   election_name: string;
+  // The planned start; starting now opens the election early.
+  start_datetime: string;
+  end_datetime: string;
+  quorum: number;
   number_of_seats: number;
   candidate_count: number;
   eligible_voter_count: number;

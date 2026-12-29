@@ -630,6 +630,179 @@ describe("ElectionEditPage", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  describe("starting with the form as it is", () => {
+    // The editor's saves, the start's preview and the two starts, in the order they were asked for.
+    function startRoutes(overrides: { save?: { status?: number; body: unknown }; preview?: { status?: number; body: unknown } } = {}) {
+      const calls: string[] = [];
+      let saved = editPayload();
+      const route: Route = (url, init) => {
+        if (url === editBootstrap.apiUrl) {
+          return { body: saved };
+        }
+        if (url === editBootstrap.saveApiUrl) {
+          calls.push("save");
+          if (!overrides.save) {
+            const name = String((init!.body as FormData).get("name"));
+            saved = editPayload({ election: { ...saved.election, name } });
+          }
+          return overrides.save ?? { body: { ok: true, election: { id: 5 } } };
+        }
+        if (url === editBootstrap.startPreviewApiUrl) {
+          calls.push("preview");
+          return overrides.preview ?? {
+            body: {
+              ok: true,
+              start_preview: {
+                election_name: saved.election.name,
+                start_datetime: saved.election.start_datetime,
+                end_datetime: saved.election.end_datetime,
+                number_of_seats: 3,
+                quorum: 10,
+                candidate_count: 1,
+                eligible_voter_count: 3,
+                fillable_seat_count: 1,
+              },
+            },
+          };
+        }
+        if (url === editBootstrap.autoStartApiUrl) {
+          calls.push("auto-start");
+          return { body: { ok: true, election: { auto_start_enabled: true } } };
+        }
+        return undefined;
+      };
+      return { calls, route };
+    }
+
+    const startButton = () => wrapper!.findAll("button").find((button) => button.text() === "Start Election")!;
+    const autoStartButton = () => wrapper!.get('[aria-label="Enable automatic start at the scheduled start time"]');
+
+    async function press(button: { trigger: (event: string) => Promise<void> }): Promise<void> {
+      await button.trigger("click");
+      await flushPromises();
+    }
+
+    async function mountWith(routes: ReturnType<typeof startRoutes>) {
+      const fetchMock = stubFetch(editBootstrap, editPayload(), routes.route);
+      wrapper = await mountPage(editBootstrap);
+      return fetchMock;
+    }
+
+    it("saves the changes first, and lists the saved election", async () => {
+      const routes = startRoutes();
+      const fetchMock = await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("Board election, revised");
+      await wrapper!.get("#id_quorum").setValue("40");
+
+      await press(startButton());
+
+      expect(routes.calls).toEqual(["save", "preview"]);
+      expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("quorum")).toBe("40");
+      const modal = wrapper!.get("#start-election-modal");
+      expect(modal.text()).toContain("Your changes were saved.");
+      expect(modal.text()).toContain("Board election, revised");
+
+      // Saved, so nothing is left to save.
+      await press(modal.get(".modal-footer button.btn-outline-secondary"));
+      await press(startButton());
+      expect(routes.calls).toEqual(["save", "preview", "preview"]);
+      expect(wrapper!.get("#start-election-modal").text()).not.toContain("Your changes were saved.");
+    });
+
+    it("saves nothing when nothing was changed, or a change was taken back", async () => {
+      const routes = startRoutes();
+      await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("Other");
+      await wrapper!.get("#id_name").setValue("Board election");
+
+      await press(startButton());
+
+      expect(routes.calls).toEqual(["preview"]);
+    });
+
+    it.each([
+      ["start", startButton],
+      ["automatic start", autoStartButton],
+    ])("goes no further with the %s when the save is refused", async (_case, button) => {
+      const routes = startRoutes({ save: { status: 400, body: { ok: false, errors: { name: ["Too long."] } } } });
+      await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("Board election, revised");
+
+      await press(button());
+
+      expect(routes.calls).toEqual(["save"]);
+      expect(wrapper!.find("#start-election-modal").exists()).toBe(false);
+      expect(wrapper!.text()).toContain("Please correct the errors below.");
+      expect(wrapper!.text()).toContain("Too long.");
+      expect(startButton().attributes("disabled")).toBeUndefined();
+    });
+
+    it("does not send a form that fails the browser's checks", async () => {
+      const routes = startRoutes();
+      await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("");
+
+      await press(startButton());
+
+      expect(routes.calls).toEqual([]);
+      expect(wrapper!.get("#id_name").classes()).toContain("is-invalid");
+    });
+
+    it("saves once however often Start is clicked", async () => {
+      const routes = startRoutes();
+      await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("Board election, revised");
+
+      const button = startButton();
+      void button.trigger("click");
+      await press(button);
+
+      expect(routes.calls).toEqual(["save", "preview"]);
+    });
+
+    it("says the draft was saved when the start can't be prepared after it", async () => {
+      const routes = startRoutes({ preview: { status: 500, body: {} } });
+      await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("Board election, revised");
+
+      await press(startButton());
+
+      expect(wrapper!.text()).toContain("Draft saved.");
+      expect(wrapper!.text()).toContain("Unable to prepare the election start.");
+      expect(wrapper!.find("#start-election-modal").exists()).toBe(false);
+    });
+
+    it("saves the changes before switching on the automatic start", async () => {
+      const routes = startRoutes();
+      await mountWith(routes);
+      await wrapper!.get("#id_name").setValue("Board election, revised");
+
+      await press(autoStartButton());
+
+      expect(routes.calls).toEqual(["save", "auto-start"]);
+    });
+
+    it("asks how to save a changed email first, and starts nothing when that is cancelled", async () => {
+      const routes = startRoutes();
+      const fetchMock = await mountWith(routes);
+      await pickOption(wrapper!.get('select[name="email_template_id"]').element as HTMLSelectElement, "2", "other");
+
+      await press(startButton());
+      expect(routes.calls).toEqual([]);
+      await press(wrapper!.get("#edit-template-changed-modal .btn-secondary"));
+
+      expect(routes.calls).toEqual([]);
+      expect(wrapper!.find("#start-election-modal").exists()).toBe(false);
+      expect(startButton().attributes("disabled")).toBeUndefined();
+
+      await press(startButton());
+      await press(wrapper!.get("#edit-keep-existing-email-btn"));
+
+      expect(routes.calls).toEqual(["save", "preview"]);
+      expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("keep_existing");
+    });
+  });
+
   it("keeps the delete modal open with the error when deleting fails", async () => {
     stubFetch(editBootstrap, editPayload(), (url) => (url === editBootstrap.deleteApiUrl
       ? { status: 400, body: { ok: false, error: "Only draft elections can be deleted." } }

@@ -790,6 +790,34 @@ class ElectionsApiTests(TestCase):
             (payload["algorithm_name"], payload["algorithm_version"]), ("Meek STV (High-Precision Variant)", "2.0")
         )
 
+    def test_election_start_preview_api_reports_what_the_saved_election_will_fix(self) -> None:
+        login_as_freeipa(self.client, "admin")
+        grant_permission("admin", ASTRA_ADD_ELECTION)
+        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
+        opens = datetime.datetime(2999, 1, 1, 10, 0, tzinfo=datetime.UTC)
+        ends = datetime.datetime(2999, 1, 8, 10, 0, tzinfo=datetime.UTC)
+        election = Election.objects.create(
+            name="Board draft",
+            description="",
+            start_datetime=opens,
+            end_datetime=ends,
+            number_of_seats=2,
+            quorum=40,
+            status=Election.Status.draft,
+        )
+
+        with (
+            patch_freeipa_users(admin),
+            patch("core.elections_services.start.eligible_voters_from_memberships", return_value=[]),
+        ):
+            response = self.client.get(reverse("api-election-start-preview", args=[election.id]))
+
+        preview = response.json()["start_preview"]
+        # The planned start, though the electorate is counted as of now.
+        self.assertEqual(datetime.datetime.fromisoformat(preview["start_datetime"]), opens)
+        self.assertEqual(datetime.datetime.fromisoformat(preview["end_datetime"]), ends)
+        self.assertEqual(preview["quorum"], 40)
+
     def test_election_start_preview_api_counts_the_seats_the_exclusion_groups_allow(self) -> None:
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
