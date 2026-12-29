@@ -5,6 +5,8 @@ from django.contrib.auth.models import User as DjangoUser
 from django.http import HttpResponseRedirect
 from django.urls import path, reverse
 
+from core.views_utils import settings_url
+
 # Importing a submodule registers its ModelAdmins. The order is the registration order, which fixes
 # the order of the admin URL patterns, so isort must not sort it.
 # isort: off
@@ -44,9 +46,14 @@ if not getattr(admin.site, "_freeipa_aliases_patched", False):
         def redirect_to_ipa_groups(request):
             return HttpResponseRedirect(reverse("admin:core_ipagroup_changelist"))
 
+        # Django's own form, which the account menu links to, can't change a FreeIPA password.
+        def redirect_to_security_settings(request):
+            return HttpResponseRedirect(settings_url(tab="security"))
+
         custom = [
             path("auth/user/", admin.site.admin_view(redirect_to_ipa_users)),
             path("auth/group/", admin.site.admin_view(redirect_to_ipa_groups)),
+            path("password_change/", admin.site.admin_view(redirect_to_security_settings)),
         ]
         return custom + _orig_get_urls()
 
