@@ -1322,6 +1322,21 @@ class AdminImportMembershipsCSVTests(TestCase):
             ],
         )
 
+    def test_the_unmatched_export_has_the_rows_without_an_email_but_not_the_blank_ones(self) -> None:
+        dataset = Dataset(headers=["Name", "Email"])
+        dataset.append(["Bob Builder", " "])
+        dataset.append(["", " "])
+
+        with patch("core.freeipa.user.FreeIPAUser.all", return_value=[]):
+            result = MembershipCSVImportResource(
+                membership_type=ensure_membership_type("individual"), actor_username="alex"
+            ).import_data(dataset, dry_run=True)
+
+        self.assertEqual(
+            list(csv.DictReader(io.StringIO(result.unmatched_csv_content))),
+            [{"Name": "Bob Builder", "Email": "", "reason": "Missing Email"}],
+        )
+
     def _import_alice_rows(self, dataset: Dataset) -> None:
         membership_type = ensure_membership_type("individual")
         alice_user = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.org"], "memberof_group": []})

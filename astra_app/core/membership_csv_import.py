@@ -597,11 +597,11 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
     @override
     def before_import_row(self, row: Any, **kwargs: Any) -> None:
         row_number = kwargs.get("row_number")
-        email = self._row_email(row)
-        if not email:
+        if not any(self._cell(row, header) for header in self._headers if header):
             # Treat blank/empty lines as no-ops.
             return
 
+        email = self._row_email(row)
         row_decision = self._decision_for_row(row)
         usernames = {row_decision.username} if row_decision.username else set()
         if isinstance(row_number, int) and row_number <= 50:
