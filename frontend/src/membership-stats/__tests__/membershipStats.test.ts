@@ -240,6 +240,35 @@ describe("MembershipStatsPage", () => {
     expect(calls.some((url) => url.includes("days=30"))).toBe(true);
   });
 
+  it("drops the figures of the previous range when another range cannot be loaded, and shows them again once it can", async () => {
+    const fetchMock = makeSuccessfulFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
+    await flushPromises();
+    await flushPromises();
+    const select = async (label: string) => {
+      await wrapper.findAll("button").find((button) => button.text() === label)!.trigger("click");
+      await flushPromises();
+      await flushPromises();
+    };
+
+    fetchMock.mockImplementation(async () => new Response("{}", { status: 500 }));
+    await select("30 days");
+
+    expect(wrapper.get('[role="alert"]').text()).toContain("Failed to load statistics");
+    expect(wrapper.get('[data-stat-key="pending_requests"]').text()).toBe("N/A");
+    expect(wrapper.get('[data-stat-key="retention_retained_count"]').text()).toBe("N/A");
+
+    chartCtor.mockClear();
+    fetchMock.mockImplementation(makeSuccessfulFetch());
+    await select("365 days");
+
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.get('[data-stat-key="pending_requests"]').text()).toBe("3");
+    const drawnCanvases = new Set(chartCtor.mock.calls.map((call) => call[0]));
+    expect(drawnCanvases.size).toBe(8);
+  });
+
   it("shows only the error, not figures still loading or an empty state, when the API fails", async () => {
     vi.stubGlobal(
       "fetch",

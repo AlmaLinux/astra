@@ -50,7 +50,7 @@ export function useMembershipStats(bootstrap: MembershipStatsBootstrap): Members
     currentDays.value = days;
     const daysQuery = `?days=${days}`;
 
-    await run(
+    const loaded = await run(
       () => Promise.all([
         getJson<{ summary: SummaryData }>(`${bootstrap.apiSummaryUrl}${daysQuery}`),
         getJson<{ charts: CompositionChartsApiData }>(bootstrap.apiCompositionUrl),
@@ -69,6 +69,14 @@ export function useMembershipStats(bootstrap: MembershipStatsBootstrap): Members
       },
       (caught) => (caught instanceof HttpError ? "Failed to load statistics. Please try again." : "Network error loading statistics."),
     );
+    if (!loaded) {
+      // What is left belongs to the range chosen before, not to the one now highlighted.
+      summary.value = null;
+      compositionCharts.value = null;
+      trendsCharts.value = null;
+      retentionCharts.value = null;
+      activeMembershipsCharts.value = null;
+    }
   }
 
   return {
