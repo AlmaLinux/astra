@@ -468,13 +468,13 @@ class SendMailTests(TestCase):
                     expected.items(), dict(response.json()["recipient_preview"]["first_context"]).items()
                 )
 
-    def test_a_csv_that_is_not_utf8_still_loads_its_recipients(self) -> None:
+    def test_a_csv_that_is_not_utf8_keeps_its_accented_names(self) -> None:
         response = self._upload_csv("Email,Name\njose@example.com,Jos\u00e9\n".encode("latin-1"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             self.client.session[_CSV_SESSION_KEY]["recipients"],
-            [{"email": "jose@example.com", "name": "Jos\ufffd"}],
+            [{"email": "jose@example.com", "name": "Jos\u00e9"}],
         )
 
     def test_a_csv_column_wins_over_a_link_variable_of_the_same_name(self) -> None:

@@ -21,6 +21,7 @@ from post_office.models import EmailTemplate
 
 from core import mail_runs
 from core.account_invitations import send_organization_claim_invitation
+from core.csv_import_utils import decode_csv_bytes
 from core.email_context import system_email_context, user_email_context
 from core.form_payloads import form_errors_response, form_field_payload, form_payload
 from core.forms_base import StyledForm
@@ -213,14 +214,8 @@ def _apply_extra_context(
 
 def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]], list[str]]:
     """The preview, the recipients and the variable name of each column."""
-    raw = file_obj.read()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("utf-8", errors="replace")
-
     # By position, not DictReader: columns may share a header.
-    reader = csv.reader(io.StringIO(text, newline=""))
+    reader = csv.reader(io.StringIO(decode_csv_bytes(file_obj.read()), newline=""))
     headers = [header.strip() for header in next(reader, [])]
     if not headers:
         raise ValueError("CSV is empty.")
