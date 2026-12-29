@@ -173,6 +173,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
 }
 
+/** The form starts a recipient load from a 0 ms timer, which `flushPromises` alone may outrun. */
+async function flushRecipientLoad(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushPromises();
+}
+
 const loadedRecipients = {
   ok: true,
   recipient_preview: {
@@ -302,7 +308,7 @@ describe("SendMailPage", () => {
       props: { bootstrap, payload: { ...initialPayload, hasSavedCsvRecipients: true } },
     });
     await wrapper.get("#send-mail-recipients-csv-tab").trigger("click");
-    await flushPromises();
+    await flushRecipientLoad();
 
     expect(wrapper.get("#send-mail-recipient-mode").element).toHaveProperty("value", "csv");
     expect(wrapper.get("#send-mail-recipients-csv").classes()).toContain("active");
@@ -322,7 +328,7 @@ describe("SendMailPage", () => {
     await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
     expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
     await wrapper.get("#id_group_cn").setValue("infra");
-    await flushPromises();
+    await flushRecipientLoad();
 
     const [body] = callsTo(fetchMock, bootstrap.recipientsUrl);
     expect(body!.get("recipient_mode")).toBe("group");
@@ -339,7 +345,7 @@ describe("SendMailPage", () => {
     await wrapper.get("#id_subject").setValue("Typed subject");
     await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
     await wrapper.get("#id_group_cn").setValue("infra");
-    await flushPromises();
+    await flushRecipientLoad();
 
     expect(wrapper.text()).toContain("{{ full_name }}");
     expect(subject.value).toBe("Typed subject");
@@ -493,7 +499,7 @@ describe("SendMailPage", () => {
     const wrapper = mountForm(withFields({}, { selectedRecipientMode: "csv" }));
 
     await wrapper.get("#send-mail-load-file-btn").trigger("click");
-    await flushPromises();
+    await flushRecipientLoad();
     expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe("Upload a CSV, or switch to Group recipients.");
     expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
 
@@ -501,7 +507,7 @@ describe("SendMailPage", () => {
     await flushPromises();
     expect(wrapper.find("#send-mail-recipients-inline-warning").exists()).toBe(false);
     await wrapper.get("#send-mail-load-file-btn").trigger("click");
-    await flushPromises();
+    await flushRecipientLoad();
     expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
 
     // The server now holds the recipients, so the file is no longer needed.
@@ -524,10 +530,9 @@ describe("SendMailPage", () => {
     const wrapper = mountForm(withFields({ group_cn: "infra" }, { selectedRecipientMode: "group" }));
 
     await wrapper.get("#send-mail-recipients-group-tab").trigger("click");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushRecipientLoad();
     await wrapper.get("#id_group_cn").trigger("change");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await flushPromises();
+    await flushRecipientLoad();
     answerFirst(jsonResponse({ ...loadedRecipients, recipient_preview: { ...loadedRecipients.recipient_preview, recipient_count: 900 } }));
     await flushPromises();
 
@@ -539,8 +544,7 @@ describe("SendMailPage", () => {
     const wrapper = mountForm(withFields({ manual_to: "ann@example.com" }));
 
     await wrapper.get("#send-mail-recipients-manual-tab").trigger("click");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await flushPromises();
+    await flushRecipientLoad();
 
     expect(wrapper.get("#send-mail-recipients-manual").text()).toContain("Too many addresses.");
     expect(wrapper.find("#send-mail-recipients-inline-warning").exists()).toBe(false);
