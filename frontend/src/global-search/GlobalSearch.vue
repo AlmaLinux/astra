@@ -246,8 +246,8 @@ onBeforeUnmount(() => {
         spellcheck="false"
         @input="onInput"
         @focus="onFocus"
-        @keydown.down.prevent="onArrow(1)"
-        @keydown.up.prevent="onArrow(-1)"
+        @keydown.down.exact.prevent="onArrow(1)"
+        @keydown.up.exact.prevent="onArrow(-1)"
       >
       <button class="btn alx-navbar-search-btn" type="submit" aria-label="Search" title="Search the directory">
         <i class="fas fa-search" />
