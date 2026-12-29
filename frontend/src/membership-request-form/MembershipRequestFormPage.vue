@@ -104,14 +104,13 @@ function isBareDomain(value: string): boolean {
   return !!value && !/\s/.test(value) && value.includes(".") && /^[A-Za-z0-9.-]+$/.test(value);
 }
 
-// Hidden mirror questions are checked as empty, which clears any earlier complaint.
 function validateMirrorFields(): void {
   const elements = formRef.value?.elements;
   const domain = elements?.namedItem("q_domain");
   const pullRequest = elements?.namedItem("q_pull_request");
 
   if (domain instanceof HTMLInputElement) {
-    const value = showMirrorQuestions.value ? domain.value.trim() : "";
+    const value = domain.value.trim();
     if (!value) {
       domain.setCustomValidity("");
     } else if (value.includes("://")) {
@@ -122,7 +121,7 @@ function validateMirrorFields(): void {
   }
 
   if (pullRequest instanceof HTMLInputElement) {
-    const value = showMirrorQuestions.value ? pullRequest.value.trim() : "";
+    const value = pullRequest.value.trim();
     pullRequest.setCustomValidity(!value || isHttpUrl(value) ? "" : "Enter a valid http(s) URL.");
   }
 }
@@ -257,12 +256,14 @@ onMounted(loadPayload);
                 </FormField>
               </template>
 
-              <div
+              <!-- Disabled with another type chosen: its answers are kept, but neither checked nor sent. -->
+              <fieldset
                 v-for="section in textQuestionSections"
                 :key="section.key"
                 :data-test="`questions-${section.key}`"
                 class="mt-3"
                 :style="section.show ? '' : 'display: none'"
+                :disabled="!section.show"
               >
                 <h5>{{ section.title }}</h5>
                 <FormField v-for="field in section.fields" :key="field.name" :field="field" :label="field.label" :required="dynamicRequired(field.name)">
@@ -277,9 +278,9 @@ onMounted(loadPayload);
                     :required="dynamicRequired(field.name)"
                   />
                 </FormField>
-              </div>
+              </fieldset>
 
-              <div data-test="questions-mirror" class="mt-3" :style="showMirrorQuestions ? '' : 'display: none'">
+              <fieldset data-test="questions-mirror" class="mt-3" :style="showMirrorQuestions ? '' : 'display: none'" :disabled="!showMirrorQuestions">
                 <h5>Mirror Membership</h5>
                 <FormField
                   v-for="field in mirrorFields"
@@ -312,7 +313,7 @@ onMounted(loadPayload);
                     :required="dynamicRequired(field.name)"
                   >
                 </FormField>
-              </div>
+              </fieldset>
 
               <div class="mt-4 mb-3 text-muted">
                 By clicking the "Submit request" button below, you acknowledge and agree that, when accepted by AlmaLinux OS Foundation, this application represents a binding contract between the parties and commits the applicant to comply with all the terms and conditions of AlmaLinux OS Foundation's Bylaws and such rules and policies as the Board of Directors and/or committees may from time to time adopt. Additionally, the applicant hereby acknowledges and consents to the terms set forth in the <a :href="bootstrap.privacyPolicyUrl">AlmaLinux OS Foundation Privacy Policy</a>.

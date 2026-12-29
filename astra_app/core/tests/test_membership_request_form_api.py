@@ -250,6 +250,34 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertIn("membership_type", submitted.json()["errors"])
         self.assertEqual(MembershipRequest.objects.count(), 1)
 
+    def test_answers_to_another_types_questions_are_ignored_but_the_chosen_types_rules_are_not(self) -> None:
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "mail": ["alice@example.com"], "memberof_group": [], "c": ["US"]})
+        login_as_freeipa(self.client, "alice")
+        url = reverse("api-membership-request-submit")
+        mirror_leftovers = {
+            "q_domain": "not a domain",
+            "q_pull_request": "x" * 3000,
+            "q_sponsorship_details": "x" * 20000,
+        }
+
+        with (
+            patch_freeipa_users(alice),
+            patch("core.views_membership.user.block_action_without_coc", return_value=None),
+            patch("core.views_membership.user.block_action_without_country_code", return_value=None),
+        ):
+            mirror = self.client.post(url, {"membership_type": "mirror", **mirror_leftovers})
+            blank_individual = self.client.post(url, {"membership_type": "individual", **mirror_leftovers})
+            individual = self.client.post(
+                url, {"membership_type": "individual", "q_contributions": "Packaging.", **mirror_leftovers}
+            )
+
+        self.assertEqual(mirror.status_code, 400)
+        self.assertEqual(set(mirror.json()["errors"]), {"q_domain", "q_pull_request"})
+        self.assertEqual(blank_individual.status_code, 400)
+        self.assertEqual(set(blank_individual.json()["errors"]), {"q_contributions"})
+        self.assertEqual(individual.status_code, 200, individual.content)
+        self.assertEqual(MembershipRequest.objects.get().responses, [{"Contributions": "Packaging."}])
+
     def test_organization_membership_request_form_detail_api_returns_json_not_found_for_non_representative(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="bob")
         alice = FreeIPAUser(

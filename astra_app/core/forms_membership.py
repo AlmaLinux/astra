@@ -296,6 +296,13 @@ class MembershipRequestForm(StyledForm):
 
         specs = self.question_specs_for_membership_type(membership_type)
 
+        # Another type's answers, such as ones typed before the applicant changed their mind,
+        # are neither stored nor a reason to refuse the request.
+        for spec in self.all_question_specs():
+            if spec not in specs:
+                self.errors.pop(spec.field_name, None)
+                cleaned.pop(spec.field_name, None)
+
         for spec in specs:
             # Missing when the field failed its own validation.
             value = cleaned.get(spec.field_name, "")

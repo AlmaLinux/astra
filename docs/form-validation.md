@@ -33,6 +33,11 @@ Render every labelled control with `frontend/src/shared/components/FormField.vue
 - `id` and `class` attributes go on the wrapper (e.g. `class="col-md-6"`).
 - The control stays in the page, which owns its type, binding and `is-invalid` class.
 - `ServerFormFields.vue` renders a whole simple server form with it.
+- Put a refusal's errors on the fields with `applyFieldErrors()` (`shared/http.ts`) and show what
+  it returns above the form: the form-wide errors, plus those of fields that aren't on view (a
+  hidden input, a part the page has hidden with `v-show`, a name the form doesn't have).
+- A question that doesn't apply goes in a hidden, disabled `<fieldset>`: its answer is kept on the
+  page but neither checked nor sent.
 
 ## Client-side checks
 

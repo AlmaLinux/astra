@@ -146,4 +146,10 @@ describe("applyFieldErrors", () => {
     ]);
     expect(nonFieldErrors).toEqual(["Bad."]);
   });
+
+  it("returns the errors of a hidden input with the form-wide ones", () => {
+    const fields = [{ name: "username", widget: "hidden", errors: [] as string[] }];
+
+    expect(applyFieldErrors(fields, { username: ["Already taken."] })).toEqual(["Already taken."]);
+  });
 });

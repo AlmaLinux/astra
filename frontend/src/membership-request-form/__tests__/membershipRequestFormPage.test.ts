@@ -399,6 +399,37 @@ describe("MembershipRequestFormPage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("sends only the chosen type's questions, keeping the other answers on the page", async () => {
+    const { wrapper, fetchMock } = await fillMirrorRequest("not a domain", "nonsense");
+
+    await wrapper.get("#id_membership_type").setValue("individual");
+    await wrapper.get("#id_q_contributions").setValue("Packaging work");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect([...(init.body as FormData).keys()]).toEqual(["membership_type", "q_contributions"]);
+
+    await wrapper.get("#id_membership_type").setValue("mirror");
+    expect(wrapper.get<HTMLInputElement>("#id_q_domain").element.value).toBe("not a domain");
+  });
+
+  it("shows at the top what the API refuses on a field that is not on view", async () => {
+    stubLocation();
+    stubFetch(formPayload, [400, { ok: false, errors: { q_domain: ["Enter a valid domain name."], gone: ["No longer asked."] } }]);
+    const wrapper = mount(MembershipRequestFormPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get("#id_q_contributions").setValue("Packaging work");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    const alert = wrapper.get('[role="alert"]');
+    expect(alert.text()).toContain("Enter a valid domain name.");
+    expect(alert.text()).toContain("No longer asked.");
+    wrapper.unmount();
+  });
+
   it("says which held membership the link asked for", async () => {
     const { wrapper } = await mountPage({ ...formPayload, prefillTypeUnavailableName: "Contributor" });
 

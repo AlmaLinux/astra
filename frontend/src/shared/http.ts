@@ -145,10 +145,32 @@ export function postJson<T = Record<string, unknown>>(
   return send<T>(method, url, JSON.stringify(body), { "Content-Type": "application/json", ...headers }, fallbackError);
 }
 
-/** Put an API rejection's errors on a server-described form's fields; returns the form-wide errors. */
-export function applyFieldErrors(fields: Array<{ name: string; errors: string[] }>, errors: Record<string, string[]>): string[] {
+interface RefusableField {
+  name: string;
+  errors: string[];
+  id?: string;
+  widget?: string;
+}
+
+// Hidden inputs, and controls in a part the page has withdrawn. Closed tabs and collapsed sections
+// don't count: they are closed by class, and the user can open them.
+function isOutOfView(field: RefusableField): boolean {
+  const control = field.id ? document.getElementById(field.id) : null;
+  return field.widget === "hidden" || Boolean(control?.closest('[hidden], [style*="display: none"]'));
+}
+
+/**
+ * Put an API rejection's errors on a server-described form's fields. Returns what to show above the
+ * form: the form-wide errors and those no field on view can show.
+ */
+export function applyFieldErrors(fields: RefusableField[], errors: Record<string, string[]>): string[] {
+  const unseen = new Map(Object.entries(errors));
+  unseen.delete("__all__");
   for (const field of fields) {
     field.errors = [...(errors[field.name] ?? [])];
+    if (!isOutOfView(field)) {
+      unseen.delete(field.name);
+    }
   }
-  return [...(errors.__all__ ?? [])];
+  return [...(errors.__all__ ?? []), ...[...unseen.values()].flat()];
 }
