@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
           :aria-labelledby="`global-search-${section.noun}`"
         >
           <div v-if="position" class="dropdown-divider" />
-          <h6 :id="`global-search-${section.noun}`" class="dropdown-header">{{ section.heading }}</h6>
+          <h6 :id="`global-search-${section.noun}`" class="dropdown-header text-start">{{ section.heading }}</h6>
           <div v-if="!found" class="dropdown-item-text text-muted"><i class="fas fa-circle-notch fa-spin me-2" />Searching…</div>
           <div v-else-if="!section.items.length" class="dropdown-item-text text-muted text-break">No {{ section.noun }} match '{{ term }}'.</div>
           <a
