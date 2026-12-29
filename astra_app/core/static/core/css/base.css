@@ -545,8 +545,9 @@ a {
   color: var(--bs-link-color);
 }
 
-/* Buttons and dropdown items bring their own hover colours, which this selector would outrank. */
-a:not(.alx-status-badge):not(.btn):not(.dropdown-item):hover {
+/* :where() adds no specificity, so buttons, menu entries, page numbers and tabs keep the hover
+   colours of their own classes. */
+a:where(:not(.alx-status-badge)):hover {
   color: var(--bs-link-hover-color);
 }
 

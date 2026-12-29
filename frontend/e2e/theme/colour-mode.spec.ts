@@ -122,14 +122,16 @@ test("theme-chooser-icon-shows-choice", async ({ browser }) => {
   await context.close();
 });
 
-// As a user pointing at a button or menu entry that is a link, I see the same colours as on a real button: its label
-// never turns into the colour of its background.
+// As a user pointing at a button, menu entry, page number or tab that is a link, I see the same colours as on a real
+// button: its label never turns into the colour of its background.
 test("theme-link-buttons-keep-their-colours-on-hover", async ({ browser }) => {
   const variants = ["primary", "secondary", "success", "danger", "warning", "info", "light", "dark"];
   const classes = [
     ...variants.flatMap((variant) => [`btn btn-${variant}`, `btn btn-outline-${variant}`]),
     "btn btn-link",
     "dropdown-item",
+    "page-link active",
+    "nav-link active",
   ];
   for (const colorScheme of ["light", "dark"] as const) {
     // Reduced motion switches Bootstrap's colour transitions off, so hover colours apply at once.
@@ -140,7 +142,7 @@ test("theme-link-buttons-keep-their-colours-on-hover", async ({ browser }) => {
     await page.locator(".app-main").evaluate((main, names) => {
       main.insertAdjacentHTML(
         "afterbegin",
-        names.map((name, index) => `<div><a href="#" class="${name}" data-probe="a-${index}">Label</a>
+        names.map((name, index) => `<div class="nav-pills"><a href="#" class="${name}" data-probe="a-${index}">Label</a>
           <button type="button" class="${name}" data-probe="button-${index}">Label</button></div>`).join(""),
       );
     }, classes);
@@ -148,7 +150,9 @@ test("theme-link-buttons-keep-their-colours-on-hover", async ({ browser }) => {
     const hoveredColours = async (probe: string) => {
       const element = page.locator(`[data-probe="${probe}"]`);
       await element.hover();
-      return element.evaluate((el) => {
+      return element.evaluate(async (el) => {
+        // The browser marks the element as hovered with the next frame.
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         const style = getComputedStyle(el);
         return { color: style.color, background: style.backgroundColor, border: style.borderTopColor };
       });
