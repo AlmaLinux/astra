@@ -143,6 +143,7 @@ declare -A SCENARIO_THEME_NAMES=(
   ["theme-chooser-persists-choice"]="$COLOUR_MODE_THEME"
   ["theme-header-menus-follow-page"]="$COLOUR_MODE_THEME"
   ["theme-chooser-icon-shows-choice"]="$COLOUR_MODE_THEME"
+  ["theme-link-buttons-keep-their-colours-on-hover"]="$COLOUR_MODE_THEME"
 )
 
 COMPOSE_CMD=(podman-compose)

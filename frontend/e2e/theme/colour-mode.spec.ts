@@ -121,3 +121,44 @@ test("theme-chooser-icon-shows-choice", async ({ browser }) => {
   }
   await context.close();
 });
+
+// As a user pointing at a button or menu entry that is a link, I see the same colours as on a real button: its label
+// never turns into the colour of its background.
+test("theme-link-buttons-keep-their-colours-on-hover", async ({ browser }) => {
+  const variants = ["primary", "secondary", "success", "danger", "warning", "info", "light", "dark"];
+  const classes = [
+    ...variants.flatMap((variant) => [`btn btn-${variant}`, `btn btn-outline-${variant}`]),
+    "btn btn-link",
+    "dropdown-item",
+  ];
+  for (const colorScheme of ["light", "dark"] as const) {
+    // Reduced motion switches Bootstrap's colour transitions off, so hover colours apply at once.
+    const context = await browser.newContext({ colorScheme, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    await loginViaForm(page, "regular01", "password");
+    await page.goto("/user/regular01/");
+    await page.locator(".app-main").evaluate((main, names) => {
+      main.insertAdjacentHTML(
+        "afterbegin",
+        names.map((name, index) => `<div><a href="#" class="${name}" data-probe="a-${index}">Label</a>
+          <button type="button" class="${name}" data-probe="button-${index}">Label</button></div>`).join(""),
+      );
+    }, classes);
+
+    const hoveredColours = async (probe: string) => {
+      const element = page.locator(`[data-probe="${probe}"]`);
+      await element.hover();
+      return element.evaluate((el) => {
+        const style = getComputedStyle(el);
+        return { color: style.color, background: style.backgroundColor, border: style.borderTopColor };
+      });
+    };
+    for (const [index, name] of classes.entries()) {
+      const link = await hoveredColours(`a-${index}`);
+      expect.soft(link, `hovered ${name} link, ${colorScheme}`).toEqual(await hoveredColours(`button-${index}`));
+    }
+    // The blue button's label stays white on its darker blue.
+    expect((await hoveredColours("a-0")).color).toBe("rgb(255, 255, 255)");
+    await context.close();
+  }
+});
