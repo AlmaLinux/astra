@@ -57,6 +57,7 @@ describe("GlobalSearch", () => {
       "/user/alice/",
       "/group/dev%20group/",
       "/organization/7/",
+      "/users/?q=al",
     ]);
     expect(menu.text()).toContain("Acme & Sons");
     // Names are text, never markup.
@@ -107,14 +108,198 @@ describe("GlobalSearch", () => {
 
   it("says what it did not find", async () => {
     stubSearchApi({ users: [], groups: [], orgs: [] });
+    const full = mount(GlobalSearch, { props: { bootstrap } });
+    await type(full, "zzz");
+    expect(full.get("#global-search-menu [role=status]").text()).toBe("No users, groups or organizations match 'zzz'.");
+
+    stubSearchApi({ groups: [] });
+    const groupsOnly = mount(GlobalSearch, { props: { bootstrap: { ...bootstrap, hasDirectoryAccess: false } } });
+    await type(groupsOnly, "comittee");
+    expect(groupsOnly.get("#global-search-menu [role=status]").text()).toBe("No groups match 'comittee'.");
+
+    stubSearchApi({ users: [], groups: [{ cn: "dev", description: "" }], orgs: [] });
+    await type(full, "dev");
+    expect(full.get("#global-search-menu").text()).toContain("No users match 'dev'.");
+  });
+
+  function stubLocation() {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    return assign;
+  }
+
+  /** The option a screen reader hears as marked. */
+  function marked(wrapper: ReturnType<typeof mount>): string | undefined {
+    const id = wrapper.get("#global-search-input").attributes("aria-activedescendant");
+    if (!id) {
+      return undefined;
+    }
+    const option = wrapper.get(`#${id}`);
+    expect(option.attributes("aria-selected")).toBe("true");
+    expect(wrapper.findAll('[role="option"][aria-selected="true"]')).toHaveLength(1);
+    return option.attributes("href");
+  }
+
+  // The form's submit is what both Enter in the box and the search button do.
+  async function submit(wrapper: ReturnType<typeof mount>): Promise<void> {
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+  }
+
+  async function press(wrapper: ReturnType<typeof mount>, key: string): Promise<void> {
+    await wrapper.get("#global-search-input").trigger("keydown", { key });
+    await flushPromises();
+  }
+
+  function deferredFetch() {
+    const answers: Array<(response: Response) => void> = [];
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => answers.push(resolve)));
+    vi.stubGlobal("fetch", fetchMock);
+    const answer = async (index: number, payload: object, status = 200): Promise<void> => {
+      answers[index](new Response(JSON.stringify(payload), { status }));
+      await flushPromises();
+    };
+    return { fetchMock, answer };
+  }
+
+  it("marks the first result and opens it on Enter", async () => {
+    stubSearchApi();
+    const assign = stubLocation();
     const wrapper = mount(GlobalSearch, { props: { bootstrap } });
 
-    await type(wrapper, "zzz");
+    await type(wrapper, "al");
+    expect(wrapper.get("#global-search-input").attributes("role")).toBe("combobox");
+    expect(wrapper.get("#global-search-input").attributes("aria-expanded")).toBe("true");
+    expect(marked(wrapper)).toBe("/user/alice/");
+    await submit(wrapper);
 
-    const text = wrapper.get("#global-search-menu").text();
-    expect(text).toContain("No users found");
-    expect(text).toContain("No groups found");
-    expect(text).toContain("No organizations found");
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/user/alice/");
+  });
+
+  it("moves the mark with the arrow keys, round to the full users list", async () => {
+    stubSearchApi();
+    const assign = stubLocation();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
+    await type(wrapper, "a&b");
+
+    await press(wrapper, "ArrowDown");
+    expect(marked(wrapper)).toBe("/group/dev%20group/");
+    await press(wrapper, "ArrowUp");
+    await press(wrapper, "ArrowUp");
+    expect(marked(wrapper)).toBe("/users/?q=a%26b");
+    await press(wrapper, "ArrowDown");
+    expect(marked(wrapper)).toBe("/user/alice/");
+    await press(wrapper, "ArrowUp");
+    await submit(wrapper);
+
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/users/?q=a%26b");
+  });
+
+  it("marks the result that has the focus or is under the moving mouse", async () => {
+    stubSearchApi();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
+    await type(wrapper, "al");
+
+    await wrapper.get('a[href="/organization/7/"]').trigger("focus");
+    expect(marked(wrapper)).toBe("/organization/7/");
+    await wrapper.get('a[href="/group/dev%20group/"]').trigger("mousemove");
+    expect(marked(wrapper)).toBe("/group/dev%20group/");
+  });
+
+  it("waits for the results when Enter comes first", async () => {
+    const { fetchMock, answer } = deferredFetch();
+    const assign = stubLocation();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
+
+    await wrapper.get("#global-search-input").setValue("al");
+    await submit(wrapper);
+    // Sent at once, not after the pause, and only once.
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(assign).not.toHaveBeenCalled();
+    await submit(wrapper);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await answer(0, results);
+
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/user/alice/");
+  });
+
+  it("never opens a result of text the box no longer holds", async () => {
+    const { answer } = deferredFetch();
+    const assign = stubLocation();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
+
+    await type(wrapper, "al");
+    await answer(0, results);
+    await wrapper.get("#global-search-input").setValue("zz");
+    await submit(wrapper);
+    // Typed on while Enter was waiting: neither the old nor the new text's answer is opened.
+    await type(wrapper, "zzz");
+    await answer(1, results);
+    await answer(2, results);
+
+    expect(assign).not.toHaveBeenCalled();
+    expect(marked(wrapper)).toBe("/user/alice/");
+  });
+
+  it.each([
+    ["fails", {}, 500],
+    ["finds nothing", { users: [], groups: [], orgs: [] }, 200],
+  ])("stays on the page when the search Enter is waiting for %s", async (_case, payload, status) => {
+    const { answer } = deferredFetch();
+    const assign = stubLocation();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
+
+    await wrapper.get("#global-search-input").setValue("zzz");
+    await submit(wrapper);
+    await answer(0, payload, status);
+    if (status === 200) {
+      expect(marked(wrapper)).toBeUndefined();
+      await submit(wrapper);
+    }
+
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("never sends someone without directory access to the users page", async () => {
+    stubSearchApi({ groups: [] });
+    const assign = stubLocation();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap: { ...bootstrap, hasDirectoryAccess: false } } });
+
+    await submit(wrapper);
+    await type(wrapper, "comittee");
+    await press(wrapper, "ArrowDown");
+    await submit(wrapper);
+
+    expect(assign).not.toHaveBeenCalled();
+    expect(wrapper.html()).not.toContain("/users/");
+    // Nor by the browser's own submit.
+    expect(wrapper.get("form").attributes("action")).toBeUndefined();
+  });
+
+  it("closes the list on Escape, keeping the text, and Enter only reopens it", async () => {
+    stubSearchApi();
+    const assign = stubLocation();
+    const wrapper = mount(GlobalSearch, { props: { bootstrap }, attachTo: document.body });
+    await type(wrapper, "al");
+    const option = wrapper.get<HTMLAnchorElement>('a[href="/user/alice/"]');
+    option.element.focus();
+
+    const escape = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+    option.element.dispatchEvent(escape);
+    await flushPromises();
+
+    const input = wrapper.get<HTMLInputElement>("#global-search-input");
+    // The browser would otherwise empty a search box.
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(input.element);
+    expect(input.attributes("aria-expanded")).toBe("false");
+    expect(marked(wrapper)).toBeUndefined();
+
+    await submit(wrapper);
+    expect(assign).not.toHaveBeenCalled();
+    expect(input.attributes("aria-expanded")).toBe("true");
+    wrapper.unmount();
   });
 
   it("applies only the newest search when answers arrive out of order", async () => {
@@ -192,12 +377,4 @@ describe("GlobalSearch", () => {
     expect(wrapper.get("#global-search-menu").classes()).not.toContain("show");
   });
 
-  it("submits the box to the users page for a full search", () => {
-    const wrapper = mount(GlobalSearch, { props: { bootstrap } });
-
-    const form = wrapper.get("form");
-    expect(form.attributes("action")).toBe("/users/");
-    expect(form.attributes("method")).toBe("get");
-    expect(wrapper.get("#global-search-input").attributes("name")).toBe("q");
-  });
 });

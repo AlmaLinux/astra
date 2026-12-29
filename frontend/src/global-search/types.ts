@@ -2,7 +2,7 @@ import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
 export interface GlobalSearchBootstrap {
   apiUrl: string;
-  // The directory search page the box submits to for a full search.
+  // The users list, which the list's last row opens with the typed text.
   usersUrl: string;
   // Whether the viewer may search users and organizations too; otherwise only groups.
   hasDirectoryAccess: boolean;

@@ -31,8 +31,19 @@ test("shell-routes-users-search-and-static-links", async ({ page }) => {
   await page.locator("#global-search-input").fill("regular01");
   await expect(page.locator("#global-search-menu")).toBeVisible();
   await expect(page.locator("#global-search-menu")).toContainText(/regular01/i);
-  await page.locator("#global-search-menu").getByRole("link", { name: /regular01/i }).first().click();
+  await page.locator("#global-search-menu").getByRole("option", { name: /regular01/i }).first().click();
   await expect(page).toHaveURL(/\/user\/regular01\/?$/);
+
+  // Enter straight after typing opens the first result, once it is in.
+  await page.locator("#global-search-input").fill("regular02");
+  await page.locator("#global-search-input").press("Enter");
+  await expect(page).toHaveURL(/\/user\/regular02\/?$/);
+
+  // The last row opens the full users list.
+  await page.locator("#global-search-input").fill("regular0");
+  await page.locator("#global-search-menu").getByRole("option", { name: "All users matching 'regular0'" }).click();
+  await expect(page).toHaveURL(/\/users\/\?q=regular0$/);
+  await page.goBack();
 
   await expect(page.getByRole("link", { name: /My Profile/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /Groups/ })).toBeVisible();
