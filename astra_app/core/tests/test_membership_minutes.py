@@ -220,6 +220,33 @@ class BuildMinutesDataTests(MembershipMinutesTestBase):
             self.assertEqual(category["declined"], [])
             self.assertEqual(category["accepted"], [])
 
+    def test_categories_an_administrator_added_are_listed_last_when_they_have_something_to_list(self) -> None:
+        for sort_order, code in enumerate(("press", "academic", "unused"), start=-3):
+            category = MembershipTypeCategory.objects.create(pk=code, is_individual=True, sort_order=sort_order)
+            self.types[code] = MembershipType.objects.create(code=code, name=code.title(), category=category)
+        listed_ids = {}
+        for code, action in (
+            ("academic", MembershipLog.Action.rejected),
+            ("press", MembershipLog.Action.approved),
+            # Still pending, so counted but listed nowhere, as in every category.
+            ("unused", MembershipLog.Action.resubmitted),
+        ):
+            request = self._make_request(username=f"user-{code}", type_code=code, requested_at=_dt(2026, 6, 2))
+            self._log(membership_request=request, action=MembershipLog.Action.requested, created_at=_dt(2026, 6, 2))
+            self._log(membership_request=request, action=action, created_at=_dt(2026, 6, 3))
+            listed_ids[code] = request.pk
+
+        data = build_minutes_data(datetime.date(2026, 6, 1), datetime.date(2026, 6, 30))
+
+        self.assertEqual(
+            [category["code"] for category in data["categories"]],
+            ["individual", "mirror", "sponsorship", "press", "academic"],
+        )
+        press, academic = data["categories"][3:]
+        self.assertEqual([record["id"] for record in press["accepted"]], [listed_ids["press"]])
+        self.assertEqual([record["id"] for record in academic["declined"]], [listed_ids["academic"]])
+        self.assertEqual(data["summary"]["pending"], 1)
+
     def test_ignored_request_excluded_from_scope(self) -> None:
         start = datetime.date(2026, 6, 1)
         end = datetime.date(2026, 6, 30)

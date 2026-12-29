@@ -10,7 +10,7 @@
 import { formatUtcDate } from "../shared/dateFormatting";
 import { escapeHtml } from "../shared/html";
 import { fillUrlTemplate } from "../shared/urlTemplates";
-import type { MinutesCategory, MinutesCategoryCode, MinutesData, MinutesRequestRecord } from "./types";
+import type { MinutesCategory, MinutesData, MinutesRequestRecord } from "./types";
 
 interface SectionConfig {
   heading: string;
@@ -19,7 +19,7 @@ interface SectionConfig {
   showTypeName: boolean;
 }
 
-const SECTION_CONFIG: Record<MinutesCategoryCode, SectionConfig> = {
+const SECTION_CONFIG: Partial<Record<string, SectionConfig>> = {
   individual: {
     heading:
       "Review existing individual applicants, address any concerns, and vote to approve any unanimous selections.",
@@ -71,7 +71,10 @@ function renderRequestList(records: MinutesRequestRecord[], options: RequestList
 }
 
 function renderSection(category: MinutesCategory, requestUrlTemplate: string): string {
-  const config = SECTION_CONFIG[category.code];
+  const config = SECTION_CONFIG[category.code] ?? {
+    heading: `Review ${category.code} applications and address any concerns as needed.`,
+    showTypeName: true,
+  };
   const options = { showTypeName: config.showTypeName, requestUrlTemplate };
   const body =
     `<li>${SUBSECTION_LABELS.rfi}${renderRequestList(category.rfi, { ...options, showReason: true })}</li>` +

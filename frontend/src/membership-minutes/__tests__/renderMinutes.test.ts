@@ -51,6 +51,19 @@ describe("renderMinutesHtml", () => {
     expect(html).toContain('<a href="https://accounts.example/membership/request/293/">#293</a> (Gold Sponsor): Need details');
   });
 
+  it("gives a category an administrator added its own section, with the type of each request", () => {
+    const data = emptyData();
+    data.categories.push({
+      code: "press & media",
+      rfi: [],
+      declined: [],
+      accepted: [{ id: 301, membership_type_name: "Journalist" }],
+    });
+    const html = renderMinutesHtml(data, REQUEST_URL_TEMPLATE);
+    expect(html).toContain("Review press &amp; media applications");
+    expect(html).toContain("#301</a> (Journalist)</li>");
+  });
+
   it("escapes HTML in reason text", () => {
     const data = emptyData();
     data.categories[1].rfi = [{ id: 5, membership_type_name: "Mirror", reason: "<script>bad</script>" }];

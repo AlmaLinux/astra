@@ -1,6 +1,3 @@
-export const MINUTES_CATEGORY_CODES = ["individual", "mirror", "sponsorship"] as const;
-export type MinutesCategoryCode = (typeof MINUTES_CATEGORY_CODES)[number];
-
 export interface MinutesRequestRecord {
   id: number;
   membership_type_name: string;
@@ -8,7 +5,8 @@ export interface MinutesRequestRecord {
 }
 
 export interface MinutesCategory {
-  code: MinutesCategoryCode;
+  // "individual", "mirror", "sponsorship", or the name of a category an administrator added.
+  code: string;
   rfi: MinutesRequestRecord[];
   declined: MinutesRequestRecord[];
   accepted: MinutesRequestRecord[];

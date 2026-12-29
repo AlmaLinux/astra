@@ -14,7 +14,7 @@ from collections import defaultdict
 from django.db.models import Q
 
 from core.membership_constants import MembershipCategoryCode
-from core.models import MembershipLog, MembershipRequest
+from core.models import MembershipLog, MembershipRequest, MembershipTypeCategory
 
 # Actions that represent a request-level decision/state transition. Other
 # actions (representative_changed, expiry_changed, terminated) are membership
@@ -36,12 +36,16 @@ _INTAKE_ACTIONS: frozenset[str] = frozenset(
     {MembershipLog.Action.requested, MembershipLog.Action.resubmitted}
 )
 
-# Order in which category sections appear in the minutes.
+# Categories that always have a section, in this order. Any other category comes after them, and only
+# when it has something to list.
 _CATEGORY_ORDER: tuple[str, ...] = (
     MembershipCategoryCode.individual,
     MembershipCategoryCode.mirror,
     MembershipCategoryCode.sponsorship,
 )
+
+# What each section lists. Pending requests are only counted.
+_BUCKETS: tuple[str, ...] = ("rfi", "declined", "accepted")
 
 # Statuses that take a request out of scope entirely (never reported).
 _EXCLUDED_STATUSES: frozenset[str] = frozenset(
@@ -103,17 +107,16 @@ def _candidate_request_ids(
     return activity_ids | open_ids
 
 
-def _empty_category(code: str) -> dict[str, object]:
-    return {"code": code, "rfi": [], "declined": [], "accepted": []}
-
-
 def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> dict[str, object]:
     """Build the structured minutes payload for the inclusive date range."""
     window_start, window_end = _window_bounds(start_date, end_date)
 
     candidate_ids = _candidate_request_ids(window_start, window_end)
 
-    categories: dict[str, dict[str, object]] = {code: _empty_category(code) for code in _CATEGORY_ORDER}
+    other_codes = MembershipTypeCategory.objects.exclude(pk__in=_CATEGORY_ORDER).values_list("pk", flat=True)
+    listed: dict[str, dict[str, list[dict[str, object]]]] = {
+        code: {bucket: [] for bucket in _BUCKETS} for code in (*_CATEGORY_ORDER, *other_codes)
+    }
     summary = {
         "received_or_updated": 0,
         "earlier_pending": 0,
@@ -160,8 +163,7 @@ def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> di
 
             summary[group] += 1
 
-            category_code = req.membership_type.category_id
-            category = categories.get(category_code)
+            category = listed[req.membership_type.category_id]
             record: dict[str, object] = {
                 "id": req.id,
                 "membership_type_name": req.membership_type.name,
@@ -170,27 +172,28 @@ def build_minutes_data(start_date: datetime.date, end_date: datetime.date) -> di
             if status_end == MembershipRequest.Status.on_hold:
                 summary["rfi"] += 1
                 record["reason"] = reason_end
-                if category is not None:
-                    category["rfi"].append(record)  # type: ignore[union-attr]
+                category["rfi"].append(record)
             elif status_end == MembershipRequest.Status.rejected:
                 summary["declined"] += 1
                 record["reason"] = reason_end
-                if category is not None:
-                    category["declined"].append(record)  # type: ignore[union-attr]
+                category["declined"].append(record)
             elif status_end == MembershipRequest.Status.approved:
                 summary["accepted"] += 1
-                if category is not None:
-                    category["accepted"].append(record)  # type: ignore[union-attr]
+                category["accepted"].append(record)
             else:  # pending
                 summary["pending"] += 1
 
-        for category in categories.values():
-            for bucket in ("rfi", "declined", "accepted"):
-                category[bucket].sort(key=lambda record: record["id"])  # type: ignore[union-attr,index]
+        for category in listed.values():
+            for records in category.values():
+                records.sort(key=lambda record: record["id"])
 
     return {
         "start": start_date.isoformat(),
         "end": end_date.isoformat(),
         "summary": summary,
-        "categories": [categories[code] for code in _CATEGORY_ORDER],
+        "categories": [
+            {"code": code, **category}
+            for code, category in listed.items()
+            if code in _CATEGORY_ORDER or any(category.values())
+        ],
     }
