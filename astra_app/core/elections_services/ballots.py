@@ -4,7 +4,7 @@ import secrets
 from collections.abc import Iterable
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Count, Q, QuerySet, Sum
 from django.db.models.functions import TruncDay
 from post_office.models import STATUS as POST_OFFICE_STATUS
@@ -345,35 +345,12 @@ def _issue_voting_credential(
             )
         return credential
 
-    while True:
-        public_id = VotingCredential.generate_public_id()
-        try:
-            return VotingCredential.objects.create(
-                election=election,
-                public_id=public_id,
-                freeipa_username=freeipa_username,
-                weight=weight,
-            )
-        except IntegrityError:
-            # Another process may have created the credential concurrently, or we hit a
-            # (very unlikely) public_id collision. In either case, retry by fetching.
-            try:
-                credential = VotingCredential.objects.get(
-                    election=election,
-                    freeipa_username=freeipa_username,
-                )
-            except VotingCredential.DoesNotExist:
-                continue
-
-            if credential.weight != weight:
-                logger.warning(
-                    "Election %s credential weight is immutable after issuance: username=%s existing=%s requested=%s",
-                    election.id,
-                    freeipa_username,
-                    credential.weight,
-                    weight,
-                )
-            return credential
+    return VotingCredential.objects.create(
+        election=election,
+        public_id=VotingCredential.generate_public_id(),
+        freeipa_username=freeipa_username,
+        weight=weight,
+    )
 
 
 # Stable, non-sensitive list of what anonymize_election() scrubs.
