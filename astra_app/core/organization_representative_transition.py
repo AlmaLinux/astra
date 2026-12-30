@@ -1,9 +1,13 @@
 import logging
 import secrets
 from collections.abc import Callable
+from functools import partial
 
+from django.conf import settings
 from django.db import transaction
+from django.urls import reverse
 
+from core.email_context import membership_committee_email_context, user_email_context
 from core.logging_extras import current_exception_log_fields
 from core.membership import (
     FreeIPARepresentativeSyncError,
@@ -14,8 +18,67 @@ from core.membership import (
 )
 from core.membership_notes import add_note
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Organization
+from core.public_urls import build_public_absolute_url
+from core.templated_email import queue_templated_email
 
 logger = logging.getLogger(__name__)
+
+
+def notify_representative_change(*, organization: Organization, old_representative: str, new_representative: str) -> None:
+    """Email whoever starts or stops representing the organization, once the change is committed.
+
+    Either name may be blank. A rolled back change sends nothing.
+    """
+    transaction.on_commit(
+        partial(
+            _email_representatives,
+            organization_id=organization.pk,
+            organization_name=organization.name,
+            recipients=(
+                (new_representative, settings.ORGANIZATION_REPRESENTATIVE_ADDED_EMAIL_TEMPLATE_NAME),
+                (old_representative, settings.ORGANIZATION_REPRESENTATIVE_REMOVED_EMAIL_TEMPLATE_NAME),
+            ),
+        )
+    )
+
+
+def _email_representatives(
+    *, organization_id: int, organization_name: str, recipients: tuple[tuple[str, str], ...]
+) -> None:
+    for username, template_name in recipients:
+        if not username:
+            continue
+        # The change is already committed: a mail problem must not turn it into an error.
+        try:
+            context = user_email_context(username=username, respect_privacy=False)
+            if not context["email"]:
+                logger.warning(
+                    "Representative email skipped, no account or address org_id=%s username=%r",
+                    organization_id,
+                    username,
+                )
+                continue
+            queue_templated_email(
+                recipients=[context["email"]],
+                sender=settings.DEFAULT_FROM_EMAIL,
+                template_name=template_name,
+                context={
+                    **context,
+                    **membership_committee_email_context(),
+                    "organization_name": organization_name,
+                    "organization_url": build_public_absolute_url(
+                        reverse("organization-detail", args=[organization_id]), on_missing="relative"
+                    ),
+                },
+                reply_to=[settings.MEMBERSHIP_COMMITTEE_EMAIL],
+            )
+        except Exception:
+            logger.exception(
+                "Failed to queue representative email org_id=%s username=%r",
+                organization_id,
+                username,
+                extra=current_exception_log_fields(),
+            )
 
 
 def _record_representative_change(
@@ -134,6 +197,11 @@ def apply_organization_representative_transition(
                         old_representative=old_representative,
                         new_representative=new_representative,
                         actor_username=actor_username,
+                    )
+                    notify_representative_change(
+                        organization=locked_organization,
+                        old_representative=old_representative,
+                        new_representative=new_representative,
                     )
             except Exception:
                 persistence_failed = True

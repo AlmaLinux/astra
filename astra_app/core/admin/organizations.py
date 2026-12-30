@@ -12,7 +12,10 @@ from core.forms_organizations import clean_logo_upload, clean_representative_use
 from core.membership import FreeIPARepresentativeSyncError, terminate_membership
 from core.membership_request_workflow import grant_direct_membership, update_direct_membership_dates
 from core.organization_claim import build_organization_claim_url
-from core.organization_representative_transition import apply_organization_representative_transition
+from core.organization_representative_transition import (
+    apply_organization_representative_transition,
+    notify_representative_change,
+)
 from core.text import normalize_str
 from core.user_labels import user_choice_with_fallback
 from core.views_utils import get_username
@@ -318,6 +321,10 @@ class OrganizationAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change) -> None:
         if not change or obj.pk is None or "representative" not in form.changed_data:
             super().save_model(request, obj, form, change)
+            if not change and obj.representative != get_username(request):
+                notify_representative_change(
+                    organization=obj, old_representative="", new_representative=obj.representative
+                )
             return
 
         form._pending_representative_transition = {

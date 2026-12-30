@@ -49,7 +49,10 @@ from core.organization_claim import (
     build_organization_claim_url,
     read_organization_claim_token,
 )
-from core.organization_representative_transition import apply_organization_representative_transition
+from core.organization_representative_transition import (
+    apply_organization_representative_transition,
+    notify_representative_change,
+)
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_ADD_SEND_MAIL,
@@ -764,6 +767,12 @@ def organization_create_api(request: HttpRequest) -> JsonResponse:
         else:
             form.add_error(None, _already_represent_message("create"))
         return form_errors_response(form)
+
+    # Somebody who creates their own organization knows; somebody else named by the committee does not.
+    if organization.representative != username:
+        notify_representative_change(
+            organization=organization, old_representative="", new_representative=organization.representative
+        )
 
     send_on_commit(
         astra_signals.organization_created,

@@ -979,6 +979,15 @@ ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME = _env_str(
     "ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME",
     default="organization-sponsorship-renewal-approved",
 )
+# Sent to the person who starts, or stops, representing an organization.
+ORGANIZATION_REPRESENTATIVE_ADDED_EMAIL_TEMPLATE_NAME = _env_str(
+    "ORGANIZATION_REPRESENTATIVE_ADDED_EMAIL_TEMPLATE_NAME",
+    default="organization-representative-added",
+)
+ORGANIZATION_REPRESENTATIVE_REMOVED_EMAIL_TEMPLATE_NAME = _env_str(
+    "ORGANIZATION_REPRESENTATIVE_REMOVED_EMAIL_TEMPLATE_NAME",
+    default="organization-representative-removed",
+)
 # Bank/payment instructions printed on sponsorship invoices. Read from a file on the
 # server (not the repo or the database) so payment details can only be changed by
 # someone with root access to the host.
