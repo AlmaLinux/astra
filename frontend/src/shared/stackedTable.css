@@ -23,7 +23,7 @@
   .table-stacked > thead th.stack-select {
     display: block;
     width: auto !important;
-    padding: 0.5rem 0.75rem;
+    padding: 0.5rem 0.75rem !important;
     text-align: start !important;
   }
 
@@ -51,7 +51,9 @@
     flex: 1 1 100%;
     min-width: 0;
     width: auto !important;
-    padding: 0.125rem 0;
+    /* !important: AdminLTE indents a card table's first and last cells. */
+    padding: 0.125rem 0 !important;
+    background-color: transparent;
     border: 0;
     box-shadow: none;
     text-align: start !important;
@@ -96,6 +98,11 @@
   }
 
   .table-stacked > tbody > tr > td.stack-actions {
-    padding-top: 0.5rem;
+    padding-top: 0.5rem !important;
+  }
+
+  /* What a title cell discloses needs the block's whole width; its aside moves below. */
+  .table-stacked > tbody > tr > td.stack-title:has(details[open]) {
+    flex-basis: 100%;
   }
 }

@@ -291,7 +291,8 @@ test("invitations-refresh-now moves a matched waiting invitation to accepted", a
 
   await page.getByRole("button", { name: "Check for new accounts", exact: true }).click();
   await refreshResponse;
-  await expect(page.getByText(/^Checked \d+ waiting and \d+ accepted invitations/)).toBeVisible();
+  // The message is also read out from the live region, outside the page's main part.
+  await expect(page.locator("#main").getByText(/^Checked \d+ waiting and \d+ accepted invitations/)).toBeVisible();
   await expect(selectableRow(card, refreshInvitationId)).toHaveCount(0);
 
   await tabLink(page, "Accepted").click();

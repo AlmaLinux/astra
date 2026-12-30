@@ -79,6 +79,10 @@ test("reports-admin-phone shows audit log and sponsor rows as blocks", async ({ 
   const actor = (await rows.first().getByRole("cell").nth(1).boundingBox())!;
   expect(action.x).toBeLessThan(date.x);
   expect(actor.y).toBeGreaterThanOrEqual(action.y + action.height);
+  // Opened request responses get the whole width of the block.
+  const responses = rows.first().locator("details");
+  await responses.locator("summary").click();
+  expect((await responses.boundingBox())!.width).toBeGreaterThan(250);
 
   await page.goto("/membership/sponsors/");
   const expires = rows.first().locator('td[data-stack-label="Expires"]');
@@ -86,6 +90,9 @@ test("reports-admin-phone shows audit log and sponsor rows as blocks", async ({ 
   await expectNoSidewaysScroll(page);
   const organization = rows.first().getByRole("cell").first();
   expect((await expires.boundingBox())!.y).toBeLessThan((await organization.boundingBox())!.y);
+  // Every line of the block starts at the same edge and shows the row's stripe behind it.
+  expect((await organization.getByRole("link").boundingBox())!.x).toBe((await expires.boundingBox())!.x);
+  await expect(organization).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
 
 // As a committee member, I can read every statistics tile on any screen: a row's tiles are alike and no word is broken.

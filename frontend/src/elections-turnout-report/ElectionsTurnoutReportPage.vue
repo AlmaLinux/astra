@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
                   </thead>
                   <tbody>
                     <tr v-for="row in rows" :key="row.election.id">
-                      <td class="stack-title"><a :href="electionDetailUrl(row.election.id)">{{ row.election.name }}</a></td>
+                      <td class="stack-first stack-title"><a :href="electionDetailUrl(row.election.id)">{{ row.election.name }}</a></td>
                       <td class="text-nowrap stack-aside">{{ startDateText(row) }}</td>
                       <td data-stack-label="Status">{{ row.election.status }}</td>
                       <td class="text-end" data-stack-label="Eligible voters">{{ row.eligible_count }}</td>

@@ -100,14 +100,15 @@ function accounts(row: unknown): { used: string; others: readonly string[] } {
   return { used, others: matched.filter((username) => username !== used) };
 }
 
-function sentText(row: unknown): string {
+// The date of the last mail stays on one line; how often it was resent may wrap below it.
+function sentText(row: unknown): { date: string; resent: string } {
   const { send_count: sends, last_sent_at: lastSent } = invitationRow(row);
   if (sends === 0) {
-    return "Not sent";
+    return { date: "Not sent", resent: "" };
   }
   const resends = sends - 1;
   const times = resends === 1 ? "once" : resends === 2 ? "twice" : `${resends} times`;
-  return resends > 0 ? `${formatUtcDate(lastSent)}, resent ${times}` : formatUtcDate(lastSent);
+  return { date: formatUtcDate(lastSent), resent: resends > 0 ? `, resent ${times}` : "" };
 }
 
 function clearInlineErrors(): void {
@@ -342,10 +343,12 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
         <span v-else>-</span>
         <div v-if="invitationRow(row).note" class="small text-muted">{{ invitationRow(row).note }}</div>
       </td>
-      <td v-if="scope === 'pending'" class="small" data-stack-label="Sent" data-sent>{{ sentText(row) }}</td>
+      <td v-if="scope === 'pending'" class="small" data-stack-label="Sent" data-sent>
+        <span class="text-nowrap">{{ sentText(row).date }}</span>{{ sentText(row).resent }}
+      </td>
       <td v-else class="small" data-stack-label="Accepted">
-        {{ formatUtcDate(invitationRow(row).accepted_at) }}
-        <div v-if="invitationRow(row).last_sent_at" class="text-muted">sent {{ formatUtcDate(invitationRow(row).last_sent_at) }}</div>
+        <span class="text-nowrap">{{ formatUtcDate(invitationRow(row).accepted_at) }}</span>
+        <div v-if="invitationRow(row).last_sent_at" class="text-muted text-nowrap">sent {{ formatUtcDate(invitationRow(row).last_sent_at) }}</div>
       </td>
       <td class="text-end text-nowrap stack-actions">
         <form v-if="scope === 'pending'" class="d-inline me-2" @submit.prevent="handleResend(invitationRow(row).invitation_id)">
