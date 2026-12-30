@@ -79,7 +79,8 @@ class VotedStateTests(_OpenElectionCase):
         with patch("django.utils.timezone.now", return_value=cast_at):
             ballot = self._cast("voter1")
         self.assertEqual(ballot.created_at, cast_at)
-        clock = cast_at.strftime("%H:%M")
+        # Not after a colon, where the digits are another time's minutes and seconds.
+        clock = rf"(?<!:){cast_at:%H:%M}"
 
         for route, args in [
             ("elections", ()),
@@ -90,7 +91,7 @@ class VotedStateTests(_OpenElectionCase):
             ("api-election-vote", (self.election.id,)),
         ]:
             with self.subTest(route=route):
-                self.assertNotIn(clock, self._get("voter1", route, *args).content.decode())
+                self.assertNotRegex(self._get("voter1", route, *args).content.decode(), clock)
         with self.subTest(route="api-ballot-verify"), patch_freeipa_users(*self.users):
             response = self.client.post(
                 reverse("api-ballot-verify"),
@@ -98,7 +99,7 @@ class VotedStateTests(_OpenElectionCase):
                 content_type="application/json",
             )
             self.assertIs(response.json()["found"], True)
-            self.assertNotIn(clock, response.content.decode())
+            self.assertNotRegex(response.content.decode(), clock)
 
     def test_a_vote_changes_nothing_another_voter_is_sent(self) -> None:
         def seen() -> tuple[bytes, bytes]:
