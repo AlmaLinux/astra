@@ -286,6 +286,22 @@ describe("EmailTemplateEditorPage", () => {
     expect(wrapper.get("[data-compose-unsaved-badge]").classes()).not.toContain("d-none");
   });
 
+  it("goes to a name that is taken and says so beside Save", async () => {
+    stubApi(unlockedPayload, () => new Response(
+      JSON.stringify({ ok: false, errors: { name: ["A template with this name already exists."] } }),
+      { status: 400 },
+    ));
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(document.activeElement?.id).toBe("id_name");
+    expect(wrapper.get('[role="status"].text-danger').text()).toBe("Not saved yet: Name: A template with this name already exists.");
+    wrapper.unmount();
+  });
+
   it("treats the saved content as the new baseline", async () => {
     stubApi(unlockedPayload, () => new Response(JSON.stringify({ ok: true, id: 7 })));
     const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });

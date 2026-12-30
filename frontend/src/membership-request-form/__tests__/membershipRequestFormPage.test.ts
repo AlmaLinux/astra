@@ -446,4 +446,16 @@ describe("MembershipRequestFormPage", () => {
     expect(wrapper.get("#id_q_domain").attributes("inputmode")).toBe("url");
     expect(wrapper.get("#id_q_domain").attributes("autocomplete")).toBe("url");
   });
+
+  it("names the refused answer beside Submit request", async () => {
+    const { wrapper } = await mountPage(formPayload, {}, [400, { ok: false, errors: { q_contributions: ["Too short."] } }]);
+
+    await wrapper.get("#id_q_contributions").setValue("Work");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.get('[role="status"]').text()).toBe(
+      "Not submitted yet: Please provide a summary of your contributions to the AlmaLinux Community, including links if appropriate: Too short.",
+    );
+  });
 });

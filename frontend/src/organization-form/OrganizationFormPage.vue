@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
+import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import RemoteSelect from "../shared/components/RemoteSelect.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { applyFieldErrors, postForm } from "../shared/http";
@@ -47,9 +48,8 @@ const payload = ref<OrganizationFormPayload | null>(null);
 const loadError = ref("");
 const submitError = ref("");
 const isSubmitting = ref(false);
-const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 const formRef = ref<HTMLFormElement | null>(null);
-const paneElements = new Map<string, HTMLElement>();
 // Tabs holding fields the browser found invalid on the last submit attempt.
 const clientTabErrors = ref(new Set<string>());
 const activeTab = ref("business");
@@ -76,56 +76,12 @@ function tabFieldNames(tab: string): string[] {
   return group ? [`${group.prefix}_name`, `${group.prefix}_email`, `${group.prefix}_phone`] : [];
 }
 
-function tabHasServerErrors(tab: string): boolean {
-  return tabFieldNames(tab).some((name) => (fieldsByName.value.get(name)?.errors.length ?? 0) > 0);
-}
-
 function tabHasErrors(tab: string): boolean {
-  return clientTabErrors.value.has(tab) || tabHasServerErrors(tab);
+  return clientTabErrors.value.has(tab) || tabFieldNames(tab).some((name) => (fieldsByName.value.get(name)?.errors.length ?? 0) > 0);
 }
 
-function setPane(tab: string) {
-  return (element: unknown): void => {
-    if (element instanceof HTMLElement) {
-      paneElements.set(tab, element);
-    } else {
-      paneElements.delete(tab);
-    }
-  };
-}
-
-function focusField(element: HTMLElement): void {
-  element.scrollIntoView?.({ block: "center" });
-  element.focus?.();
-}
-
-// Mirrors where the old server-rendered form opened: the representative tab, else the first contact tab with errors.
-function openFirstServerErrorTab(): void {
-  const errorTab = tabKeys.value.find((tab) => tabHasServerErrors(tab));
-  if (errorTab) {
-    activeTab.value = errorTab;
-  }
-}
-
-async function revealFirstInvalidField(form: HTMLFormElement): Promise<void> {
-  const errorTabs = new Set<string>();
-  for (const [tab, pane] of paneElements) {
-    if (pane.querySelector(":invalid")) {
-      errorTabs.add(tab);
-    }
-  }
-  clientTabErrors.value = errorTabs;
-
-  const firstInvalid = form.querySelector<HTMLElement>(":invalid");
-  if (!firstInvalid) {
-    return;
-  }
-  const tab = [...paneElements].find(([, pane]) => pane.contains(firstInvalid))?.[0];
-  if (tab) {
-    activeTab.value = tab;
-    await nextTick();
-  }
-  focusField(firstInvalid);
+function paneId(tab: string): string {
+  return `organization-contacts-${tab}`;
 }
 
 async function handleSubmit(): Promise<void> {
@@ -133,11 +89,11 @@ async function handleSubmit(): Promise<void> {
   if (!form || !payload.value || isSubmitting.value) {
     return;
   }
-  if (!validateForm(form)) {
-    await revealFirstInvalidField(form);
+  const valid = validateForm(form);
+  clientTabErrors.value = new Set(tabKeys.value.filter((tab) => form.querySelector(`#${paneId(tab)} :invalid`)));
+  if (!valid) {
     return;
   }
-  clientTabErrors.value = new Set();
 
   isSubmitting.value = true;
   submitError.value = "";
@@ -160,7 +116,9 @@ async function handleSubmit(): Promise<void> {
   isSubmitting.value = false;
   payload.value.form.nonFieldErrors = applyFieldErrors(payload.value.form.fields, result.errors);
   submitError.value = result.error;
-  openFirstServerErrorTab();
+  // The tab with errors is open even when the first problem is above the tabs.
+  activeTab.value = tabKeys.value.find(tabHasErrors) ?? activeTab.value;
+  await showRefusal(form);
 }
 
 onMounted(async () => {
@@ -266,6 +224,7 @@ onMounted(async () => {
                 :class="{ active: activeTab === 'representative', 'alx-tab-error': tabHasErrors('representative') }"
                 role="tab"
                 :aria-selected="activeTab === 'representative'"
+                :aria-controls="paneId('representative')"
                 data-contact-tab="representative"
                 @click="activeTab = 'representative'"
               >Representative</button>
@@ -277,6 +236,7 @@ onMounted(async () => {
                 :class="{ active: activeTab === group.key, 'alx-tab-error': tabHasErrors(group.key) }"
                 role="tab"
                 :aria-selected="activeTab === group.key"
+                :aria-controls="paneId(group.key)"
                 :data-contact-tab="group.key"
                 @click="activeTab = group.key"
               >{{ group.label }}</button>
@@ -289,7 +249,7 @@ onMounted(async () => {
           <div class="tab-content">
             <div
               v-if="representativeField"
-              :ref="setPane('representative')"
+              :id="paneId('representative')"
               class="tab-pane fade"
               :class="{ 'active show': activeTab === 'representative' }"
               role="tabpanel"
@@ -323,7 +283,7 @@ onMounted(async () => {
             <div
               v-for="group in contactGroups"
               :key="group.key"
-              :ref="setPane(group.key)"
+              :id="paneId(group.key)"
               class="tab-pane fade"
               :class="{ 'active show': activeTab === group.key }"
               role="tabpanel"
@@ -351,7 +311,8 @@ onMounted(async () => {
           <div>
             <a class="btn btn-secondary" :href="bootstrap.cancelUrl" title="Cancel and discard changes">Cancel</a>
           </div>
-          <div>
+          <div class="d-flex align-items-center justify-content-end flex-wrap ms-auto" style="gap: .75rem;">
+            <FormProblemLine :problem="problem" :prefix="isCreate ? 'Not created yet' : 'Not saved yet'" />
             <button
               type="submit"
               class="btn btn-primary"

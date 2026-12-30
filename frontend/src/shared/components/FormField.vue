@@ -22,6 +22,8 @@ const props = withDefaults(
     helpText?: string;
     // A checkbox: the control comes before its label.
     check?: boolean;
+    // For a cell of a table, whose column heading already shows the name.
+    labelHidden?: boolean;
   }>(),
   // Without an explicit undefined default Vue casts an absent boolean to false, which would hide field.required.
   { required: undefined },
@@ -88,7 +90,7 @@ onUnmounted(() => observer?.disconnect());
 <template>
   <div ref="root" :class="check ? 'form-check mb-3' : 'mb-3'" data-form-field>
     <slot v-if="check" />
-    <label :class="check ? 'form-check-label' : 'form-label'" :for="controlId">
+    <label :class="labelHidden ? 'visually-hidden' : check ? 'form-check-label' : 'form-label'" :for="controlId">
       {{ label }}
       <template v-if="isRequired">
         <span class="form-required-indicator text-danger fw-bold ms-1" title="Required" aria-hidden="true">*</span>

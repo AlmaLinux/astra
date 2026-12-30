@@ -6,7 +6,9 @@ import { useMailProgress } from "../mail-progress/useMailProgress";
 import { select2JQuery } from "../shared/browserGlobals";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
+import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import { applyFieldErrors, postForm } from "../shared/http";
 import { plural } from "../shared/plural";
 import { fieldAttrs, fieldClass, type ServerFormOption } from "../shared/serverForm";
@@ -30,6 +32,7 @@ const props = defineProps<{
 // A copy: the form updates its payload in place (recipients, errors) and must not edit its prop.
 const payload = ref<SendMailPayload>(structuredClone(toRaw(props.payload)));
 const formEl = ref<HTMLFormElement | null>(null);
+const { showRefusal, problem, onFieldInput } = useFormValidation();
 const usersSelectEl = ref<HTMLSelectElement | null>(null);
 
 // A send queues one rendered email per recipient, which takes minutes for a
@@ -313,19 +316,21 @@ function onAddressInput(kind: string): void {
 function requestSend(): void {
   hideWarning();
   cancelScheduledLoad();
-  const problem = recipientsProblem();
-  if (problem !== null) {
-    showWarning(problem.message, problem.kind);
+  const refusal = recipientsProblem();
+  if (refusal !== null) {
+    showWarning(refusal.message, refusal.kind);
+    void showRefusal(formEl.value!);
     return;
   }
   sendConfirmOpen.value = true;
 }
 
 async function confirmSend(): Promise<void> {
-  const problem = recipientsProblem();
-  if (problem !== null) {
+  const refusal = recipientsProblem();
+  if (refusal !== null) {
     sendConfirmOpen.value = false;
-    showWarning(problem.message, problem.kind);
+    showWarning(refusal.message, refusal.kind);
+    await showRefusal(formEl.value!);
     return;
   }
 
@@ -336,6 +341,9 @@ async function confirmSend(): Promise<void> {
     // The server refuses large runs the operator has not confirmed.
     body.append("confirm_large_run", "true");
   }
+  // Cleared first, so a field refused again is marked again (see useFormValidation).
+  applyErrors({});
+  problem.value = null;
   const result = await postForm<{ sent: number }>(props.bootstrap.sendUrl, body);
   sending.value = false;
   sendConfirmOpen.value = false;
@@ -343,6 +351,7 @@ async function confirmSend(): Promise<void> {
   if (!result.ok) {
     successMessage.value = "";
     sendError.value = result.error;
+    await showRefusal(formEl.value!);
     return;
   }
 
@@ -405,7 +414,7 @@ onBeforeUnmount(cancelScheduledLoad);
       continue-label="Done"
       @continue="acknowledgeProgress"
     />
-    <form id="send-mail-form" ref="formEl" @submit.prevent>
+    <form id="send-mail-form" ref="formEl" @submit.prevent @input="onFieldInput" @change="onFieldInput">
       <input id="send-mail-recipient-mode" type="hidden" name="recipient_mode" :value="recipientMode">
       <input type="hidden" name="action_status" :value="payload.actionStatus">
       <input type="hidden" name="invitation_action" :id="field('invitation_action')?.id || 'id_invitation_action'" :value="stringFieldValue('invitation_action')">
@@ -583,7 +592,8 @@ onBeforeUnmount(cancelScheduledLoad);
             <div class="card-header">
               <h3 class="card-title">Send emails</h3>
             </div>
-            <div class="card-body d-flex align-items-center justify-content-center flex-wrap">
+            <div class="card-body d-flex align-items-center justify-content-center flex-wrap" style="gap: .75rem;">
+              <FormProblemLine :problem="problem" prefix="Not sent yet" />
               <div>
                 <GuardedButton
                   id="send-mail-send-btn"

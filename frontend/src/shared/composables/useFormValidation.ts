@@ -1,4 +1,7 @@
-import { answerServerMessages, isFormControl, syncReason, type FormControl } from "../fieldMessages";
+import { nextTick, shallowRef } from "vue";
+
+import { answerServerMessages, isFormControl, restoreServerMessages, syncReason, type FormControl } from "../fieldMessages";
+import { firstProblem, goToProblem, type FormProblem } from "../formProblems";
 
 // Whether a mouse button or finger is down, i.e. a click may be on its way.
 let pointerDown = false;
@@ -23,8 +26,11 @@ function afterClick(run: () => void): void {
  * browser's own bubbles in favour of Bootstrap's styles). Only wrong fields are styled, with
  * `is-invalid` and the browser's reason under them; there is no success state.
  *
- * - `validateForm(form)` gates a submit: it marks the invalid controls, focuses the first one
+ * - `validateForm(form)` gates a submit: it marks the invalid controls, goes to the first one
  *   and returns whether the browser's constraint checks pass.
+ * - After a server refusal, put the errors on the page and call `showRefusal(form)`, which goes
+ *   to the first problem in the same way.
+ * - `problem` is what to say beside the button (FormProblemLine) until it is fixed.
  * - Bind `onFieldBlur` to the form's `focusout` and `onFieldInput` to its `input`/`change`: a
  *   field gets `is-invalid` once the user leaves it (or submits), then follows every edit. An
  *   edit also takes away what the server said about the field.
@@ -40,6 +46,12 @@ export function useFormValidation(beforeValidate?: () => void) {
   const touched = new WeakSet<FormControl>();
   // Controls whose mark may be taken off without an edit; any other mark is the page's.
   const marked = new WeakSet<FormControl>();
+  const problem = shallowRef<FormProblem | null>(null);
+
+  function show(form: HTMLFormElement): void {
+    problem.value = firstProblem(form);
+    goToProblem(form);
+  }
 
   function applyInvalidState(field: FormControl): void {
     if (field.willValidate && !field.checkValidity()) {
@@ -58,10 +70,18 @@ export function useFormValidation(beforeValidate?: () => void) {
       applyInvalidState(field);
     }
     if (form.checkValidity()) {
+      problem.value = null;
       return true;
     }
-    form.querySelector<FormControl>("input:invalid, select:invalid, textarea:invalid")?.focus();
+    show(form);
     return false;
+  }
+
+  async function showRefusal(form: HTMLFormElement): Promise<void> {
+    // The page's errors are not on screen yet.
+    await nextTick();
+    restoreServerMessages(form);
+    show(form);
   }
 
   function onFieldBlur(event: Event): void {
@@ -82,16 +102,19 @@ export function useFormValidation(beforeValidate?: () => void) {
       return;
     }
     answerServerMessages(field);
-    if (!isFormControl(field)) {
-      return;
+    if (isFormControl(field)) {
+      beforeValidate?.();
+      if (touched.has(field) || field.classList.contains("is-invalid")) {
+        // An edit answers whatever marked the field.
+        marked.add(field);
+        applyInvalidState(field);
+      }
     }
-    beforeValidate?.();
-    if (touched.has(field) || field.classList.contains("is-invalid")) {
-      // An edit answers whatever marked the field.
-      marked.add(field);
-      applyInvalidState(field);
+    const form = field.closest("form");
+    if (problem.value && form) {
+      problem.value = firstProblem(form);
     }
   }
 
-  return { validateForm, onFieldBlur, onFieldInput };
+  return { validateForm, showRefusal, problem, onFieldBlur, onFieldInput };
 }

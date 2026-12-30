@@ -443,6 +443,30 @@ describe("SendMailPage", () => {
     expect(wrapper.get(".alert-danger").text()).toContain("No recipients to send to.");
   });
 
+  it("goes to the field a send was refused for, or to the alert when none can show it", async () => {
+    stubApi({
+      [bootstrap.sendUrl]: () => jsonResponse({ ok: false, errors: { reply_to: ["Invalid Reply-To address list: bad"] } }, 400),
+    });
+    const wrapper = mountForm();
+    async function send(): Promise<void> {
+      await wrapper.get("#send-mail-send-btn").trigger("click");
+      await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+      await flushPromises();
+    }
+
+    await send();
+    expect(document.activeElement?.id).toBe("id_reply_to");
+    expect(wrapper.get('[role="status"].text-danger').text()).toBe("Not sent yet: Reply to: Invalid Reply-To address list: bad");
+
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: false, error: "Template error: unclosed tag." }, 400) });
+    await send();
+    expect(scrolled.mock.contexts).toContain(wrapper.get(".alert-danger").element);
+    expect(wrapper.get('[role="status"].text-danger').text()).toBe("");
+    Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  });
+
   it("checks the addresses before asking to send", async () => {
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await wrapper.get("#id_cc").setValue("nope");

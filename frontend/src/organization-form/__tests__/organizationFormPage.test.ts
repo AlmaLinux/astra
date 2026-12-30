@@ -339,4 +339,15 @@ describe("OrganizationFormPage", () => {
     expect(wrapper.get('[role="alert"]').text()).toBe("You must sign the CoC before you can create an organization.");
     expect(wrapper.find("form").exists()).toBe(false);
   });
+
+  it("goes to a logo the server refuses and says so beside Create", async () => {
+    stubApi(detailPayload(), { status: 400, body: { ok: false, errors: { logo: ["Upload a valid image."] } } });
+    const wrapper = await mountPage(createBootstrap);
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(document.activeElement?.id).toBe("id_logo");
+    expect(wrapper.get('.card-footer [role="status"]').text()).toBe("Not created yet: Accounts logo needs a valid image.");
+  });
 });

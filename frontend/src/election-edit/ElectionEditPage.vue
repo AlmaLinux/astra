@@ -8,12 +8,13 @@ import type { ComposeFieldSpec, ComposeVariable } from "../email-tools/types";
 import { useComposeCard } from "../email-tools/useComposeCard";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
+import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import RemoteSelect, { type SelectChoice } from "../shared/components/RemoteSelect.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
-import { errorMessage as failureMessage, getJson, postForm } from "../shared/http";
+import { applyFieldErrors, errorMessage as failureMessage, getJson, postForm } from "../shared/http";
 import { groupChoices, userChoices } from "../shared/selectChoices";
 import { fillUrlTemplate } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
@@ -58,7 +59,7 @@ const props = defineProps<{ bootstrap: ElectionEditBootstrap }>();
 const loaded = ref(false);
 const loadError = ref("");
 const formEl = ref<HTMLFormElement | null>(null);
-const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 
 const electionId = ref<number | null>(null);
 const autoStartEnabled = ref(false);
@@ -80,6 +81,12 @@ const groupRows = ref<GroupRow[]>([]);
 const groupsOpen = ref(false);
 
 const fieldErrors = ref<FieldErrors>({});
+const formWideErrors = ref<string[]>([]);
+// The election's own fields that show their errors.
+const FIELD_NAMES = [
+  "name", "description", "url", "start_datetime", "end_datetime", "number_of_seats", "quorum", "eligible_group_cn",
+  "subject", "html_content", "text_content",
+];
 const successMessage = ref("");
 const errorMessage = ref("");
 const saving = ref(false);
@@ -428,6 +435,8 @@ function applySaveErrors(rejection: ElectionSaveRejection | null, error: string)
     groupsOpen.value = true;
   }
   errorMessage.value = error || "Please correct the errors below.";
+  // What no field here can show.
+  formWideErrors.value = applyFieldErrors(FIELD_NAMES.map((name) => ({ name, errors: [] })), rejection?.errors ?? {});
 }
 
 async function save(): Promise<boolean> {
@@ -450,6 +459,7 @@ async function save(): Promise<boolean> {
   if (!result.ok) {
     saving.value = false;
     applySaveErrors(result.data, result.error);
+    await showRefusal(formEl.value);
     return false;
   }
   if (!isEdit.value) {
@@ -497,7 +507,10 @@ onMounted(async () => {
       @change="onFormChange($event); onFieldInput($event)"
     >
       <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
-      <div v-if="errorMessage" class="alert alert-danger" role="alert">{{ errorMessage }}</div>
+      <div v-if="errorMessage" class="alert alert-danger" role="alert">
+        <div>{{ errorMessage }}</div>
+        <div v-for="message in formWideErrors" :key="message">{{ message }}</div>
+      </div>
 
       <div class="row">
         <div class="col-lg-9">
@@ -563,8 +576,6 @@ onMounted(async () => {
                   @change="onEligibleGroupPicked"
                 />
               </FormField>
-
-              <div v-for="message in errorsFor(fieldErrors, '__all__')" :key="message" class="text-danger">{{ message }}</div>
             </div>
           </div>
         </div>
@@ -573,6 +584,7 @@ onMounted(async () => {
           <div class="card">
             <div class="card-body">
               <button type="submit" class="btn btn-primary w-100" title="Save changes as a draft" :disabled="saving">Save Draft</button>
+              <FormProblemLine :problem="problem" prefix="Not saved yet" class="d-block mt-2" />
 
               <div v-if="!isEdit" class="alert alert-info py-2 m-2">
                 Save the draft to enable starting the election.
@@ -638,39 +650,44 @@ onMounted(async () => {
                       <td>
                         <input type="hidden" :name="`candidates-${index}-id`" :value="row.id ?? ''">
                         <input type="hidden" :name="`candidates-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
-                        <RemoteSelect
-                          :name="`candidates-${index}-freeipa_username`"
-                          :value="row.freeipa_username"
-                          :label="row.candidateLabel"
-                          :ajax-url="bootstrap.eligibleUsersSearchApiUrl"
-                          :invalid="errorsFor(row.errors, 'freeipa_username').length > 0"
-                          :extra-params="candidateSearchParams"
-                          :to-choices="userChoices"
-                          @change="onCandidatePicked(row, $event)"
-                        />
-                        <div v-for="message in errorsFor(row.errors, 'freeipa_username')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
+                        <FormField class="mb-0" label="Candidate" label-hidden :input-id="`id_candidates-${index}-freeipa_username`" :errors="errorsFor(row.errors, 'freeipa_username')">
+                          <RemoteSelect
+                            :id="`id_candidates-${index}-freeipa_username`"
+                            :name="`candidates-${index}-freeipa_username`"
+                            :value="row.freeipa_username"
+                            :label="row.candidateLabel"
+                            :ajax-url="bootstrap.eligibleUsersSearchApiUrl"
+                            :invalid="errorsFor(row.errors, 'freeipa_username').length > 0"
+                            :extra-params="candidateSearchParams"
+                            :to-choices="userChoices"
+                            @change="onCandidatePicked(row, $event)"
+                          />
+                        </FormField>
                       </td>
                       <td>
-                        <RemoteSelect
-                          :name="`candidates-${index}-nominated_by`"
-                          :value="row.nominated_by"
-                          :label="row.nominatorLabel"
-                          :ajax-url="bootstrap.nominationUsersSearchApiUrl"
-                          :invalid="errorsFor(row.errors, 'nominated_by').length > 0"
-                          :extra-params="nominatorSearchParams"
-                          :to-choices="nominatorChoices"
-                          @change="onNominatorPicked(row, $event)"
-                        />
-                        <div v-for="message in errorsFor(row.errors, 'nominated_by')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
+                        <FormField class="mb-0" label="Nominated by" label-hidden :input-id="`id_candidates-${index}-nominated_by`" :errors="errorsFor(row.errors, 'nominated_by')">
+                          <RemoteSelect
+                            :id="`id_candidates-${index}-nominated_by`"
+                            :name="`candidates-${index}-nominated_by`"
+                            :value="row.nominated_by"
+                            :label="row.nominatorLabel"
+                            :ajax-url="bootstrap.nominationUsersSearchApiUrl"
+                            :invalid="errorsFor(row.errors, 'nominated_by').length > 0"
+                            :extra-params="nominatorSearchParams"
+                            :to-choices="nominatorChoices"
+                            @change="onNominatorPicked(row, $event)"
+                          />
+                        </FormField>
                       </td>
                       <td>
-                        <textarea v-model="row.description" :name="`candidates-${index}-description`" class="form-control" rows="2" spellcheck="true" :class="{ 'is-invalid': errorsFor(row.errors, 'description').length }"></textarea>
-                        <div v-for="message in errorsFor(row.errors, 'description')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
+                        <FormField class="mb-0" label="Blurb" label-hidden :input-id="`id_candidates-${index}-description`" :errors="errorsFor(row.errors, 'description')">
+                          <textarea :id="`id_candidates-${index}-description`" v-model="row.description" :name="`candidates-${index}-description`" class="form-control" rows="2" spellcheck="true" :class="{ 'is-invalid': errorsFor(row.errors, 'description').length }"></textarea>
+                        </FormField>
                       </td>
                       <td>
-                        <input v-model="row.url" type="url" :name="`candidates-${index}-url`" class="form-control" :class="{ 'is-invalid': errorsFor(row.errors, 'url').length }">
-                        <div v-for="message in errorsFor(row.errors, 'url')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-                        <div v-for="message in errorsFor(row.errors, '__all__')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
+                        <FormField class="mb-0" label="Candidate URL" label-hidden :input-id="`id_candidates-${index}-url`" :errors="[...errorsFor(row.errors, 'url'), ...errorsFor(row.errors, '__all__')]">
+                          <input :id="`id_candidates-${index}-url`" v-model="row.url" type="url" :name="`candidates-${index}-url`" class="form-control" :class="{ 'is-invalid': errorsFor(row.errors, 'url').length }">
+                        </FormField>
                       </td>
                       <td class="text-center">
                         <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this candidate" @click="removeRow(candidateRows, row)">Remove</button>
@@ -723,20 +740,28 @@ onMounted(async () => {
                           <td>
                             <input type="hidden" :name="`groups-${index}-id`" :value="row.id ?? ''">
                             <input type="hidden" :name="`groups-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
-                            <input v-model="row.name" type="text" :name="`groups-${index}-name`" class="form-control" placeholder="Employees of X" :class="{ 'is-invalid': errorsFor(row.errors, 'name').length }">
-                            <div v-for="message in errorsFor(row.errors, 'name')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
+                            <FormField class="mb-0" label="Group name" label-hidden :input-id="`id_groups-${index}-name`" :errors="errorsFor(row.errors, 'name')">
+                              <input :id="`id_groups-${index}-name`" v-model="row.name" type="text" :name="`groups-${index}-name`" class="form-control" placeholder="Employees of X" :class="{ 'is-invalid': errorsFor(row.errors, 'name').length }">
+                            </FormField>
                           </td>
                           <td>
-                            <input v-model="row.max_elected" type="number" :name="`groups-${index}-max_elected`" class="form-control" min="1" :class="{ 'is-invalid': errorsFor(row.errors, 'max_elected').length }">
-                            <div v-for="message in errorsFor(row.errors, 'max_elected')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
+                            <FormField class="mb-0" label="Max electable" label-hidden :input-id="`id_groups-${index}-max_elected`" :errors="errorsFor(row.errors, 'max_elected')">
+                              <input :id="`id_groups-${index}-max_elected`" v-model="row.max_elected" type="number" :name="`groups-${index}-max_elected`" class="form-control" min="1" :class="{ 'is-invalid': errorsFor(row.errors, 'max_elected').length }">
+                            </FormField>
                           </td>
                           <td>
-                            <select v-model="row.candidate_usernames" :name="`groups-${index}-candidate_usernames`" class="form-select" multiple size="6" :class="{ 'is-invalid': errorsFor(row.errors, 'candidate_usernames').length }">
-                              <option v-for="choice in groupCandidateChoices" :key="choice.id" :value="choice.id">{{ choice.text }}</option>
-                            </select>
-                            <div v-for="message in errorsFor(row.errors, 'candidate_usernames')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-                            <div v-for="message in errorsFor(row.errors, '__all__')" :key="message" class="invalid-feedback d-block">{{ message }}</div>
-                            <div class="text-muted small">Select candidates included in this group.</div>
+                            <FormField
+                              class="mb-0"
+                              label="Group candidates"
+                              label-hidden
+                              help-text="Select candidates included in this group."
+                              :input-id="`id_groups-${index}-candidate_usernames`"
+                              :errors="[...errorsFor(row.errors, 'candidate_usernames'), ...errorsFor(row.errors, '__all__')]"
+                            >
+                              <select :id="`id_groups-${index}-candidate_usernames`" v-model="row.candidate_usernames" :name="`groups-${index}-candidate_usernames`" class="form-select" multiple size="6" :class="{ 'is-invalid': errorsFor(row.errors, 'candidate_usernames').length }">
+                                <option v-for="choice in groupCandidateChoices" :key="choice.id" :value="choice.id">{{ choice.text }}</option>
+                              </select>
+                            </FormField>
                           </td>
                           <td class="text-center">
                             <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this exclusion group" @click="removeRow(groupRows, row)">Remove</button>

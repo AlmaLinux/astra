@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
+import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { applyFieldErrors, errorMessage, postForm } from "../shared/http";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
@@ -126,7 +127,7 @@ function validateMirrorFields(): void {
   }
 }
 
-const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(validateMirrorFields);
+const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation(validateMirrorFields);
 
 function fieldClasses(field: MembershipRequestFormField): Array<string | Record<string, boolean>> {
   return [fieldClass(field, field.widget === "select" ? "form-select" : "form-control"), { "is-invalid": field.errors.length > 0 }];
@@ -172,6 +173,7 @@ async function handleSubmit(): Promise<void> {
   if (result.data?.existing_request_id) {
     existingRequestUrl.value = membershipRequestDetailUrl(result.data.existing_request_id);
   }
+  await showRefusal(form);
 }
 
 async function loadPayload(): Promise<void> {
@@ -319,8 +321,9 @@ onMounted(loadPayload);
                 By clicking the "Submit request" button below, you acknowledge and agree that, when accepted by AlmaLinux OS Foundation, this application represents a binding contract between the parties and commits the applicant to comply with all the terms and conditions of AlmaLinux OS Foundation's Bylaws and such rules and policies as the Board of Directors and/or committees may from time to time adopt. Additionally, the applicant hereby acknowledges and consents to the terms set forth in the <a :href="bootstrap.privacyPolicyUrl">AlmaLinux OS Foundation Privacy Policy</a>.
               </div>
 
-              <div class="d-flex justify-content-between flex-wrap mt-3" style="gap: .5rem;">
+              <div class="d-flex justify-content-between align-items-center flex-wrap mt-3" style="gap: .5rem;">
                 <a :href="bootstrap.cancelUrl" class="btn btn-secondary" title="Return without changes">Cancel</a>
+                <FormProblemLine :problem="problem" prefix="Not submitted yet" class="ms-auto text-end" />
                 <button type="submit" class="btn btn-success" title="Submit membership request" :disabled="isSubmitting">Submit request</button>
               </div>
             </form>

@@ -4,6 +4,8 @@ import { computed, onMounted, ref } from "vue";
 import { applyFieldErrors, postForm } from "../shared/http";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
+import FormProblemLine from "../shared/components/FormProblemLine.vue";
+import { useFormValidation } from "../shared/composables/useFormValidation";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { fillUrlTemplate } from "../shared/urlTemplates";
@@ -22,6 +24,7 @@ const props = defineProps<{
 }>();
 
 const compose = useComposeCard({ previewUrl: () => props.bootstrap.previewUrl });
+const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 
 const payload = ref<EmailTemplateEditorPayload | null>(null);
 const loadError = ref("");
@@ -59,19 +62,24 @@ const textContentField = computed(() => toComposeFieldSpec(templateField("text_c
 
 async function save(): Promise<void> {
   const current = payload.value;
-  if (current === null || formEl.value === null) {
+  const form = formEl.value;
+  if (current === null || form === null || !validateForm(form)) {
     return;
   }
   saving.value = true;
   successMessage.value = "";
   // The compose card's inputs (the editors post through hidden inputs) are part of the form.
-  const result = await postForm<{ id: number }>(props.bootstrap.submitUrl, new FormData(formEl.value));
+  const body = new FormData(form);
+  // Cleared first, so a field refused again is marked again (see useFormValidation).
+  applyFieldErrors(current.form.fields, {});
+  const result = await postForm<{ id: number }>(props.bootstrap.submitUrl, body);
   saving.value = false;
   current.form.nonFieldErrors = applyFieldErrors(current.form.fields, result.errors);
   if (!result.ok) {
     if (result.error) {
       current.form.nonFieldErrors.push(result.error);
     }
+    await showRefusal(form);
     return;
   }
   if (current.template === null) {
@@ -108,7 +116,7 @@ onMounted(async () => {
   <div data-email-template-editor-vue-root>
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
     <div v-else-if="payload === null" class="text-muted">Loading email template...</div>
-    <form v-else ref="formEl" @submit.prevent="save">
+    <form v-else ref="formEl" novalidate @submit.prevent="save" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
       <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
       <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
         <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
@@ -185,10 +193,10 @@ onMounted(async () => {
               <span v-if="systemTemplateBlocked" class="text-muted small ms-auto" data-system-template-blocked>
                 This is a system template. Changing it needs the system email template permission.
               </span>
+              <FormProblemLine :problem="problem" prefix="Not saved yet" class="text-end" :class="systemTemplateBlocked ? '' : 'ms-auto'" />
               <button
                 type="submit"
                 class="btn btn-success"
-                :class="systemTemplateBlocked ? '' : 'ms-auto'"
                 title="Save template changes"
                 :disabled="saving || systemTemplateBlocked"
               >

@@ -1,22 +1,28 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
+import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import ListEditor from "../shared/components/ListEditor.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
-import { getJson, postJson } from "../shared/http";
+import { applyFieldErrors, getJson, postJson } from "../shared/http";
 import type { GroupFormBootstrap, GroupFormGetResponse } from "./types";
 
 const props = defineProps<{
   bootstrap: GroupFormBootstrap;
 }>();
 
-const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 const isLoading = ref(false);
 const isSubmitting = ref(false);
 const loadError = ref("");
 const submitError = ref("");
-const fieldErrors = reactive<Record<string, string[]>>({});
+const fields = reactive(
+  ["description", "fas_url", "fas_mailing_list", "fas_discussion_url", "fas_irc_channels"].map(
+    (name) => ({ name, errors: [] as string[] }),
+  ),
+);
+const fieldErrors = computed(() => Object.fromEntries(fields.map((field) => [field.name, field.errors])));
 
 const formState = reactive({
   cn: "",
@@ -26,12 +32,6 @@ const formState = reactive({
   fas_discussion_url: "",
   fas_irc_channels: "",
 });
-
-function clearFieldErrors(): void {
-  for (const key of Object.keys(fieldErrors)) {
-    delete fieldErrors[key];
-  }
-}
 
 function applyPayload(payload: GroupFormGetResponse): void {
   formState.cn = payload.group.cn;
@@ -56,12 +56,14 @@ async function loadForm(): Promise<void> {
 }
 
 async function submit(event: Event): Promise<void> {
-  if (!validateForm(event.target as HTMLFormElement)) {
+  const form = event.target as HTMLFormElement;
+  if (!validateForm(form)) {
     return;
   }
   isSubmitting.value = true;
   submitError.value = "";
-  clearFieldErrors();
+  // Cleared first, so a field refused again is marked again (see useFormValidation).
+  applyFieldErrors(fields, {});
 
   const result = await postJson(
     props.bootstrap.apiUrl,
@@ -77,8 +79,9 @@ async function submit(event: Event): Promise<void> {
   );
   isSubmitting.value = false;
   if (!result.ok) {
-    Object.assign(fieldErrors, result.errors);
-    submitError.value = result.error || "Unable to save group info right now.";
+    const formWide = applyFieldErrors(fields, result.errors);
+    submitError.value = [result.error || "Unable to save group info right now.", ...formWide].join(" ");
+    await showRefusal(form);
     return;
   }
 
@@ -140,7 +143,8 @@ onMounted(loadForm);
               <div v-if="submitError" class="mt-3 alert alert-danger">{{ submitError }}</div>
             </div>
 
-            <div class="card-footer d-flex justify-content-end" style="gap: .5rem;">
+            <div class="card-footer d-flex justify-content-end align-items-center flex-wrap" style="gap: .5rem;">
+              <FormProblemLine :problem="problem" prefix="Not saved yet" />
               <a class="btn btn-outline-secondary" :href="props.bootstrap.detailUrl">Cancel</a>
               <button type="submit" class="btn btn-primary" :disabled="isSubmitting">
                 <i class="fas fa-save me-1" />

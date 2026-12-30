@@ -357,9 +357,10 @@ describe("ElectionEditPage", () => {
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
 
-    expect(wrapper.get(".alert-danger").text()).toBe("Please correct the errors below.");
+    // What belongs to no field is said in the alert.
+    expect(wrapper.get(".alert-danger").text()).toBe("Please correct the errors below.End must be after start.");
     expect(wrapper.get("#id_name").classes()).toContain("is-invalid");
-    for (const message of ["This field is required.", "Bad description.", "Bad election URL.", "Too many seats.", "Bad quorum.", "End must be after start."]) {
+    for (const message of ["This field is required.", "Bad description.", "Bad election URL.", "Too many seats.", "Bad quorum."]) {
       expect(wrapper.text()).toContain(message);
     }
     for (const message of ["User is not eligible.", "Unknown nominator.", "Blurb too long.", "Bad candidate URL.", "Candidate listed twice."]) {
@@ -370,6 +371,21 @@ describe("ElectionEditPage", () => {
     }
     // Rejected groups are shown even if the operator never opened the section.
     expect(wrapper.get("#exclusion-groups-collapse").classes()).toContain("show");
+  });
+
+  it("goes to a candidate row that is refused and says so beside Save Draft", async () => {
+    stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? { status: 400, body: { ok: false, candidate_errors: [{ nominated_by: ["This field is required."] }] } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    const nominator = wrapper.get('select[name="candidates-0-nominated_by"]');
+    expect(document.activeElement).toBe(nominator.element);
+    expect(document.getElementById(nominator.attributes("aria-describedby")!)!.textContent).toBe("This field is required.");
+    expect(wrapper.get('[role="status"].text-danger').text()).toBe("Not saved yet: Nominated by is required.");
   });
 
   it("marks a field again when its new value is refused too", async () => {

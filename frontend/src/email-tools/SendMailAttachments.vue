@@ -35,6 +35,8 @@ async function upload(event: Event): Promise<void> {
   }
 
   isUploading.value = true;
+  // Cleared first, so a file refused again says so again.
+  error.value = "";
   const result = await postForm<{ attachments: SendMailAttachment[] }>(props.uploadUrl, body, "Unable to attach the file.");
   isUploading.value = false;
   input.value = "";

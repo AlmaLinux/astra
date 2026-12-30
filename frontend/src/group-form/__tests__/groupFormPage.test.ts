@@ -250,6 +250,28 @@ describe("GroupFormPage", () => {
     wrapper.unmount();
   });
 
+  it("goes to the refused field, and puts what belongs to none in the alert", async () => {
+    const group = { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ group })))
+      .mockResolvedValueOnce(new Response(
+        JSON.stringify({ ok: false, errors: { fas_url: ["Enter a valid URL."], __all__: ["FreeIPA is read-only."] } }),
+        { status: 400 },
+      ));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(GroupFormPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(document.activeElement?.getAttribute("name")).toBe("fas_url");
+    expect(wrapper.get('[role="status"]').text()).toBe("Not saved yet: URL: Enter a valid URL.");
+    expect(wrapper.get(".alert-danger").text()).toContain("FreeIPA is read-only.");
+    wrapper.unmount();
+  });
+
   it("says why a mailing list that is not an address is refused, before posting", async () => {
     const group = { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [] };
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ group })));
