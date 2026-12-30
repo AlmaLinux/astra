@@ -23,7 +23,7 @@ test("auth-profile-account-setup alerts expose deep links and recommended dismis
 
   const recommendedAlert = page.locator("#account-setup-recommended-alert");
   await expect(recommendedAlert).toBeVisible();
-  await expect(recommendedAlert.getByText("Request an individual membership")).toBeVisible();
+  await expect(recommendedAlert.getByText("Become a member and vote in AlmaLinux elections.")).toBeVisible();
   await recommendedAlert.getByRole("button", { name: "Close" }).click();
   await expect(page.locator("#account-setup-recommended-alert")).toHaveCount(0);
 

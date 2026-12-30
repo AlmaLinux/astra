@@ -23,16 +23,19 @@ const actionMessage = ref("");
 let clockIntervalId: number | null = null;
 
 const ACTION_COPY: Record<string, { label: string; urlLabel: string }> = {
-  "coc-not-signed-alert": { label: "Sign the Community Code of Conduct", urlLabel: "Review & sign" },
-  "country-code-missing-alert": { label: "Tell us which country you live in", urlLabel: "Choose country" },
+  "coc-not-signed-alert": { label: "Read and sign the Community Code of Conduct.", urlLabel: "Review and sign" },
+  "country-code-missing-alert": { label: "Tell us which country you live in.", urlLabel: "Choose country" },
   "email-blacklisted-alert": {
     label: "We're having trouble delivering your emails: your address may have bounced or been marked as spam",
     urlLabel: "Update your email address",
   },
   "membership-action-required-alert": { label: "Help us review your membership request", urlLabel: "Add details" },
   "sponsorship-action-required-alert": { label: "Help us review your sponsorship request", urlLabel: "Add details" },
-  "membership-request-recommended-alert": { label: "Request an individual membership", urlLabel: "Request a membership" },
+  "membership-request-recommended-alert": { label: "Become a member and vote in AlmaLinux elections.", urlLabel: "Request membership" },
 };
+
+// The required steps a membership request waits for.
+const MEMBERSHIP_PREREQUISITES = new Set(["coc-not-signed-alert", "country-code-missing-alert"]);
 
 function updateCurrentTime(): void {
   const timezoneName = payload.value?.summary.timezone_name || "";
@@ -155,7 +158,11 @@ onBeforeUnmount(() => {
         :class="payload.account_setup.required_is_rfi ? 'alert-warning' : 'alert-danger'"
         role="alert"
       >
-        <div class="fw-bold mb-1">Action required</div>
+        <div class="fw-bold mb-1">
+          {{ payload.account_setup.required_actions.every((action) => MEMBERSHIP_PREREQUISITES.has(action.id))
+            ? "Before you can request a membership"
+            : "Action required" }}
+        </div>
         <ul class="mb-0 ps-3">
           <li v-for="action in payload.account_setup.required_actions" :key="actionKey(action)">
             {{ actionLabel(action) }}
