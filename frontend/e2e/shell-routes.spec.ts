@@ -196,6 +196,7 @@ test("shell-routes-accessibility organization representative picker", async ({ p
   await page.getByRole("tab", { name: "Representative" }).click();
   // Emptied, the picker's text box has no pick to be named after.
   await page.locator(".select2-selection__clear:visible").click();
+  await expect(page.getByRole("searchbox", { name: "Representative" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expectAccessible(page);
 });

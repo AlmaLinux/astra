@@ -430,8 +430,14 @@ function onFormChange(event: Event): void {
   }
 }
 
+/** Whether the browser lets the form through; from here on, the last save's message is out of date. */
+function passesChecks(): boolean {
+  successMessage.value = "";
+  return validateForm(formEl.value!);
+}
+
 function onFormSubmit(): void {
-  if (formEl.value !== null && validateForm(formEl.value)) {
+  if (passesChecks()) {
     void requestSave();
   }
 }
@@ -466,7 +472,7 @@ async function saveChanges(): Promise<SaveOutcome> {
     return "unchanged";
   }
   // Never start on an older URL than the one on view.
-  return validateForm(formEl.value!) && (await requestSave()) && !unsavedUrlProblem.value ? "saved" : "stopped";
+  return passesChecks() && (await requestSave()) && !unsavedUrlProblem.value ? "saved" : "stopped";
 }
 
 function applySaveErrors(rejection: ElectionSaveRejection | null, error: string): void {
@@ -490,7 +496,6 @@ async function save(): Promise<boolean> {
     return false;
   }
   saving.value = true;
-  successMessage.value = "";
   const sent = guard.snapshot();
   const body = new FormData(formEl.value);
   body.set("email_save_mode", emailSaveMode.value);

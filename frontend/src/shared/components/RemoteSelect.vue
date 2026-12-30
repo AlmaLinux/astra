@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { select2JQuery, type JQueryElement } from "../browserGlobals";
-import { announcePick, vSelect2Invalid } from "../select2";
+import { announcePick, nameOpenSearchField, vSelect2Invalid } from "../select2";
 
 /** A picked option: the submitted value and what the operator sees. */
 export interface SelectChoice {
@@ -116,6 +116,7 @@ onMounted(() => {
     report("", "");
     announcePick(selectEl.value!);
   });
+  select2.on?.("select2:open", () => nameOpenSearchField(selectEl.value!));
 });
 
 watch(

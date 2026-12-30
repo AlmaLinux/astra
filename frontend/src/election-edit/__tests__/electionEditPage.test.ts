@@ -983,6 +983,21 @@ describe("ElectionEditPage", () => {
     expect(wrapper.get(".alert-danger").text()).toBe("Please correct the errors below.");
   });
 
+  it("no longer says 'Draft saved.' once the browser refuses the next save", async () => {
+    stubFetch(editBootstrap, editPayload(), savingRoute);
+    wrapper = await mountPage(editBootstrap);
+    const form = wrapper.get("form#election-edit-form");
+    await form.trigger("submit");
+    await flushPromises();
+    expect(wrapper.find(".alert-success").exists()).toBe(true);
+
+    await wrapper.get("#id_name").setValue("");
+    await form.trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+  });
+
   it("keeps an address the save did not take in its field, unsaved, and does not start on it", async () => {
     const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
       ? { body: { ok: true, election: { id: 5 }, problems: { url: ["Enter a valid URL."] } } }

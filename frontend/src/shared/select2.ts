@@ -44,6 +44,16 @@ function describeVisibleControl(select: HTMLSelectElement): void {
   }
 }
 
+/** An opened single select searches in a field of its own, at the end of the page, which Select2 leaves without a name. */
+export function nameOpenSearchField(select: HTMLSelectElement): void {
+  const label = select.labels?.[0];
+  if (label) {
+    label.id ||= `${select.id}-label`;
+    document.querySelector(".select2-container--open .select2-dropdown .select2-search__field")
+      ?.setAttribute("aria-labelledby", label.id);
+  }
+}
+
 const observers = new WeakMap<HTMLSelectElement, MutationObserver>();
 
 /**
