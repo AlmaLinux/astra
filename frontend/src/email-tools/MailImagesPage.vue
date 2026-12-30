@@ -156,7 +156,7 @@ onMounted(loadPayload);
         <div class="card-header">
           <h3 class="card-title mb-0">Stored Images</h3>
         </div>
-        <div class="card-body p-0">
+        <div class="card-body p-0 table-responsive">
           <table class="table table-striped mb-0">
             <thead>
               <tr>

@@ -308,7 +308,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
             @close="closeDialog"
           >
             <div v-if="dialogError" class="alert alert-danger" role="alert">{{ dialogError }}</div>
-            <p v-if="!uses.can_change" class="mb-0">You can't change this template. It is one Astra sends itself. You can save it under another name.</p>
+            <p v-if="!uses.can_change" class="mb-0">It is one Astra sends itself. You can save it under another name.</p>
             <template v-else-if="uses.protected">
               <p><b>{{ templateName }}</b> {{ standardMail.use }}</p>
               <div class="alert alert-warning">Saving replaces it {{ standardMail.reach }}. There is no undo.</div>

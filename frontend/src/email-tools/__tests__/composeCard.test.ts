@@ -263,9 +263,8 @@ describe("ComposeCard", () => {
   it("offers only a new template to someone who may not change the standard mail", async () => {
     const { compose, dialog, press } = await askToSave({ ...unused, protected: true, can_change: false });
 
-    expect(dialog.textContent).toContain(
-      "You can't change this template. It is one Astra sends itself. You can save it under another name.",
-    );
+    expect(dialog.textContent).toContain("You can't change this template");
+    expect(dialog.textContent).toContain("It is one Astra sends itself. You can save it under another name.");
     expect(dialog.textContent).not.toContain("Change for everyone");
 
     await press("Save as new");
