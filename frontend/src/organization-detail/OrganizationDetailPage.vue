@@ -460,11 +460,11 @@ onMounted(async () => {
               <div
                 v-for="request in replacingRequests(membership)"
                 :key="request.key"
-                class="border rounded p-3 d-flex justify-content-between align-items-start flex-wrap"
+                class="border rounded p-3 d-flex justify-content-between align-items-start"
                 style="gap: .5rem;"
                 :data-membership-request="request.request_id"
               >
-                <div style="min-width: 0; flex: 1 1 12rem;">
+                <div style="min-width: 0;">
                   <div class="fw-bold">{{ isRenewal(request) ? "Renewal for another year" : `Change to ${request.membership_type.name}` }}</div>
                   <div class="small text-muted">
                     <a :href="membershipRequestDetailUrl(request.request_id)">Request #{{ request.request_id }}</a>{{ requestDuesText(request) }}

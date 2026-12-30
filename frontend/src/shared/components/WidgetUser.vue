@@ -64,7 +64,8 @@ const profileUrl = computed(() => userProfileUrl(props.username));
         </div>
       </div>
 
-      <div v-if="props.actions?.length" class="d-flex ms-auto" style="gap: .5rem;">
+      <!-- The first action sits at the card's edge. -->
+      <div v-if="props.actions?.length" class="d-flex flex-row-reverse ms-auto" style="gap: .5rem;">
         <button
           v-for="action in props.actions"
           :key="action.key"

@@ -66,6 +66,8 @@ function listedChoice(choice: SelectChoice): string | HTMLElement {
     return choice.text;
   }
   const option = document.createElement("div");
+  // A note is a sentence: it has to wrap in a narrow dropdown.
+  option.className = "text-wrap";
   for (const [text, className] of [[choice.text, ""], [choice.note, "small"]]) {
     const line = option.appendChild(document.createElement("div"));
     line.className = className;
