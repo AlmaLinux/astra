@@ -49,6 +49,9 @@ An election with no ballots cannot be tallied at all.
      Downloads may be up to 60 seconds stale because of `Cache-Control: public, max-age=60`)
 6. Confirm the entries were attested. Download `/elections/<id>/public/audit.json` and check that the `election_closed` and `tally_completed` events have a `timestamping` block with a Rekor entry. If one has none, the hourly sweep retries; if it is still missing after 5 hours, treat it as an incident: after 6 hours the sweep refuses to sign it. After the tally, run `verify-audit-log.py` and `verify-ballot-chain.py` (auditor mode) on the two public files and expect `valid` and exit code 0.
 
+### Tell the voters
+Concluding and counting email nobody; announce the winners through your usual channel. To email voters the stored `election-concluded` template as well, open `Eligible voters` on the election page and use `Send email to all` (or `Send email` for one voter).
+
 ## Rollback or abort guidance
 - If tally fails, do not modify election data by hand.
 - There is no supported "un-tally" operation.
