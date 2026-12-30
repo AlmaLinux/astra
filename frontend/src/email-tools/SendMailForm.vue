@@ -640,7 +640,7 @@ onBeforeUnmount(cancelScheduledLoad);
 
       <div class="row">
         <div class="col-lg-12">
-          <div class="card card-outline card-danger">
+          <div class="card">
             <div class="card-header">
               <h3 class="card-title">Send emails</h3>
             </div>
@@ -659,7 +659,7 @@ onBeforeUnmount(cancelScheduledLoad);
                   id="send-mail-send-btn"
                   type="button"
                   class="btn"
-                  :class="hasUnknown && !hasMistake ? 'btn-outline-secondary' : 'btn-danger'"
+                  :class="hasUnknown && !hasMistake ? 'btn-outline-secondary' : 'btn-primary'"
                   :blocked-reason="!recipientCount ? 'Add recipients first.' : hasMistake ? 'Fix the mistake in the message first.' : ''"
                   :busy="sending"
                   title="Send emails now"
