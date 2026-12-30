@@ -782,8 +782,8 @@ describe("GroupDetailPage viewers and actions", () => {
     ]);
   });
 
-  it("does not tell a member how to join", async () => {
-    stubGroupApi({ is_member: true, is_sponsor: false, ...everyWayToJoin });
+  it.each([["a member", true, false], ["a Team Lead who is no member", false, true]])("does not tell %s how to join", async (_case, is_member, is_sponsor) => {
+    stubGroupApi({ is_member, is_sponsor, ...everyWayToJoin });
     const wrapper = await mountPage();
 
     expect(wrapper.find("[data-group-join]").exists()).toBe(false);

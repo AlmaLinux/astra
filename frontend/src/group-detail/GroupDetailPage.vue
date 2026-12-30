@@ -588,7 +588,7 @@ function confirmModalBody(): string {
           </div>
 
           <GroupJoinLine
-            v-if="!groupInfo.is_member"
+            v-if="!groupInfo.is_member && !groupInfo.is_sponsor"
             :lead-usernames="groupInfo.lead_usernames"
             :chat-channels="groupInfo.fas_irc_channels"
             :mailing-list="groupInfo.fas_mailing_list"
