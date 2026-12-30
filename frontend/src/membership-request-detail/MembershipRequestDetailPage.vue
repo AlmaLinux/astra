@@ -341,7 +341,7 @@ onMounted(async () => {
           <template v-if="payload.committee?.compliance_warning">
             <div class="alert alert-warning" role="alert">
               <strong>Compliance warning:</strong>
-              This user's declared country, {{ payload.committee.compliance_warning.country_label }}, is on the list of embargoed countries.
+              the declared country of residence, {{ payload.committee.compliance_warning.country_label }}, is on the list of embargoed countries.
             </div>
           </template>
 

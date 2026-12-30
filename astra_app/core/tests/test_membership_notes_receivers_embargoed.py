@@ -104,7 +104,7 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
         self.assertEqual(len(notes), 1)
         self.assertEqual(
             notes[0].content,
-            "This user's declared country, Iran (IR), is on the list of embargoed countries.",
+            "This user's declared country of residence, Iran (IR), is on the list of embargoed countries.",
         )
 
     def test_org_signal_rep_embargo_note_created_for_private_rep_non_self_viewer(self) -> None:
@@ -139,7 +139,7 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
         self.assertEqual(len(notes), 1)
         self.assertEqual(
             notes[0].content,
-            "This organization's representative's declared country, Iran (IR), is on the list of embargoed countries.",
+            "This organization's representative's declared country of residence, Iran (IR), is on the list of embargoed countries.",
         )
 
     def test_user_signal_freeipa_raises_logs_and_does_not_crash(self) -> None:
@@ -188,7 +188,7 @@ class MembershipNotesReceiversEmbargoedTests(TestCase):
 
         self.assertEqual(
             Note.objects.get().content,
-            "This organization's representative's declared country, Iran (IR), is on the list of embargoed countries.",
+            "This organization's representative's declared country of residence, Iran (IR), is on the list of embargoed countries.",
         )
 
     def test_org_signal_writes_nothing_when_the_applicant_cannot_be_found(self) -> None:

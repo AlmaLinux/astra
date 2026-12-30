@@ -1204,7 +1204,7 @@ class SettingsRefusalTests(TestCase):
                 response = self._post(route, data)
 
                 self.assertEqual(response.status_code, 400)
-                self.assertIn("country code", _json(response)["error"])
+                self.assertIn("Tell us which country you live in", _json(response)["error"])
         self.assertEqual(list(Email.objects.all()), [])
         self.password_client.change_password.assert_not_called()
 

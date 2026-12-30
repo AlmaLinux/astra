@@ -192,7 +192,7 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Compliance warning:");
-    expect(wrapper.text()).toContain("This user's declared country, Iran, is on the list of embargoed countries.");
+    expect(wrapper.text()).toContain("the declared country of residence, Iran, is on the list of embargoed countries.");
     expect(wrapper.text()).toContain("(deleted)");
     // Their profiles are gone, so the names are not links.
     expect(wrapper.text()).toContain("Alice Example");

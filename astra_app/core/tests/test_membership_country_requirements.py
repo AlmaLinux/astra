@@ -156,7 +156,7 @@ class MembershipCountryRequirementsTests(TestCase):
         self.assertEqual(response.status_code, 403)
         payload = json.loads(response.content)
         self.assertFalse(payload["ok"])
-        self.assertIn("country code is required", payload["error"])
+        self.assertIn("Tell us which country you live in before you can request", payload["error"])
         # The API reports the block itself; a queued flash would resurface on the next page load.
         self.assertEqual(list(get_messages(request)), [])
 
@@ -259,7 +259,7 @@ class MembershipCountryRequirementsTests(TestCase):
         assert system_note is not None
         self.assertEqual(
             system_note.content,
-            f"This user's declared country, {country_name_from_code('RU')} (RU), is on the list of embargoed countries.",
+            f"This user's declared country of residence, {country_name_from_code('RU')} (RU), is on the list of embargoed countries.",
         )
 
     @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["RU", "IR"])
@@ -311,7 +311,7 @@ class MembershipCountryRequirementsTests(TestCase):
         self.assertTrue(system_notes)
 
         rep_note = (
-            "This organization's representative's declared country, "
+            "This organization's representative's declared country of residence, "
             f"{country_name_from_code('RU')} (RU), is on the list of embargoed countries."
         )
         org_note = (

@@ -1135,7 +1135,7 @@ describe("Settings layout", () => {
       "profile",
       "Save profile",
       [
-        ["Personal details", ["First name", "Last name", "Pronouns", "Country"]],
+        ["Personal details", ["First name", "Last name", "Pronouns", "Country of residence"]],
         ["Language and time", ["Locale", "Timezone"]],
       ],
     ],

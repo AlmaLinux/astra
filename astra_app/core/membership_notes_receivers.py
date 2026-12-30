@@ -78,7 +78,7 @@ def _add_embargo_note(
         add_note(
             membership_request=membership_request,
             username=CUSTOS,
-            content=f"{subject} declared country, {country_label}, is on the list of embargoed countries.",
+            content=f"{subject}, {country_label}, is on the list of embargoed countries.",
         )
     except Exception:
         logger.exception("membership_request.note.error", extra=log_extra)
@@ -91,7 +91,7 @@ def _note_embargoed_user_country(
     subject: str,
     log_extra: dict[str, object],
 ) -> None:
-    """Note on the request when *username*'s declared country is embargoed; *subject* names whose it is."""
+    """Note on the request when *username*'s country is embargoed; *subject* names whose it is."""
     if not username:
         return
     log_extra = {**log_extra, "username": username}
@@ -127,7 +127,7 @@ def record_embargoed_country_note_for_user_submission(
     _note_embargoed_user_country(
         membership_request=membership_request,
         username=membership_request.requested_username,
-        subject="This user's",
+        subject="This user's declared country of residence",
         log_extra={"event_key": "membership_request_submitted", "request_id": membership_request.pk},
     )
 
@@ -187,14 +187,14 @@ def record_embargoed_country_note_for_org_submission(
     if embargoed_org_country is not None:
         _add_embargo_note(
             membership_request=membership_request,
-            subject="This organization's",
+            subject="This organization's declared country",
             country_label=embargoed_org_country.label,
             log_extra=log_extra,
         )
     _note_embargoed_user_country(
         membership_request=membership_request,
         username=organization.representative,
-        subject="This organization's representative's",
+        subject="This organization's representative's declared country of residence",
         log_extra=log_extra,
     )
 

@@ -329,7 +329,7 @@ def chat_link_bootstrap_context() -> dict[str, str]:
 
 
 def country_code_required_message(action_label: str) -> str:
-    return f"A valid country code is required before you can {action_label}. Please set it on the Profile tab."
+    return f"Tell us which country you live in before you can {action_label}. Please set it on the Profile tab."
 
 
 @dataclass(frozen=True, slots=True)

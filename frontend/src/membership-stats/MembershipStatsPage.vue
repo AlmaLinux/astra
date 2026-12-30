@@ -391,7 +391,7 @@ function renderCharts(): void {
     "nationalityAll",
     nationalityAll.labels,
     nationalityAll.counts,
-    "Country code (all active FreeIPA users)",
+    "Country of residence (all active FreeIPA users)",
   );
 
   const nationalityMembers = compositionCharts.value.nationality_active_members;
@@ -399,7 +399,7 @@ function renderCharts(): void {
     "nationalityMembers",
     nationalityMembers.labels,
     nationalityMembers.counts,
-    "Country code (active individual members)",
+    "Country of residence (active individual members)",
   );
 
   const retention = retentionCharts.value.retention_cohorts_12m;
@@ -776,7 +776,7 @@ function hasNoRetentionCohorts(): boolean {
     <div class="row">
       <div class="col-lg-6">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Country Code Distribution (All Active FreeIPA Users)</h3></div>
+          <div class="card-header"><h3 class="card-title">Country of Residence Distribution (All Active FreeIPA Users)</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.nationalityAll" class="d-flex align-items-center justify-content-center" data-chart-loading="nationality-all-users" style="position: absolute; inset: 0">
               <div class="text-center">
@@ -791,7 +791,7 @@ function hasNoRetentionCohorts(): boolean {
 
       <div class="col-lg-6">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Country Code Distribution (Active Individual Members)</h3></div>
+          <div class="card-header"><h3 class="card-title">Country of Residence Distribution (Active Individual Members)</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.nationalityMembers" class="d-flex align-items-center justify-content-center" data-chart-loading="nationality-active-members" style="position: absolute; inset: 0">
               <div class="text-center">

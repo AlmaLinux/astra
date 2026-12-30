@@ -1,6 +1,6 @@
 # AlmaLinux Accounts Privacy Policy
 
-*Last updated: 2026-12-19*
+*Last updated: 2026-12-30*
 
 This Privacy Policy explains how **AlmaLinux Accounts** (known internally as Astra) collects, uses, shares, and protects personal data.
 
@@ -9,7 +9,7 @@ This policy applies to AlmaLinux Accounts. It does not cover third-party sites l
 ### Key points
 
 - **Public by default:** Some profile information may be visible to other users (and in some contexts to the public). You can enable a “private profile” to reduce what others can see.
-- **Data minimization:** We collect the minimum location data we need. For compliance checks, this is a country code (not a postal address). Only organization profiles carry a full address.
+- **Data minimization:** We collect the minimum location data we need. For compliance checks, this is your country of residence (not a postal address). Only organization profiles carry a full address.
 - **Retention:** We retain your personal data until you delete your account, apart from the shorter periods and exceptions listed under “How long we keep data”.
 - **Privacy contact:** privacy@almalinux.org
 
@@ -67,7 +67,7 @@ AlmaLinux Accounts uses a combination of (1) a directory and authentication syst
 
 ### Country code (required for some workflows)
 
-AlmaLinux Accounts collects a country code (ISO 3166-1 alpha-2) when needed for embargo/sanctions compliance checks. In particular, a valid country code is required when you submit a membership request.
+AlmaLinux Accounts collects your country of residence when needed for embargo/sanctions compliance checks. In particular, it is required when you submit a membership request.
 
 We do not collect or store postal address details for individual members. Organization profiles store the organization's billing address (street, city, state/province, postal/ZIP code and country), which is printed on sponsorship invoices.
 

@@ -230,8 +230,8 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
         login_as_freeipa(self.client, "alice")
         cases = {
             "missing country": ({"country_code": ""}, {"country_code": ["This field is required."]}),
-            "unknown country": ({"country_code": "ZZ"}, {"country_code": ["Enter a valid 2-letter ISO country code."]}),
-            "numeric country": ({"country_code": "1A"}, {"country_code": ["Enter a valid 2-letter ISO country code."]}),
+            "unknown country": ({"country_code": "ZZ"}, {"country_code": ["Choose a country from the list."]}),
+            "numeric country": ({"country_code": "1A"}, {"country_code": ["Choose a country from the list."]}),
             "missing name and website": (
                 {"name": "", "website": ""},
                 {"name": ["This field is required."], "website": ["This field is required."]},
@@ -596,7 +596,7 @@ class OrganizationEditApiTests(OrganizationFormApiTestCase):
         response = self._edit(self.organization, payload)
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["errors"], {"country_code": ["Enter a valid 2-letter ISO country code."]})
+        self.assertEqual(response.json()["errors"], {"country_code": ["Choose a country from the list."]})
         self.organization.refresh_from_db()
         self.assertEqual(self.organization.country_code, "XK")
 

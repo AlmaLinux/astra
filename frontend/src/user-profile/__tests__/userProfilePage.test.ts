@@ -131,7 +131,7 @@ describe("UserProfilePage", () => {
     expect(wrapper.text()).toContain("alice@example.test");
     expect(wrapper.text()).toContain("Individual");
     expect(wrapper.text()).toContain("infra");
-    expect(wrapper.text()).toContain("Set country code");
+    expect(wrapper.text()).toContain("Choose country");
     expect(wrapper.find('a[href="/settings/?tab=profile"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/membership/log/alice/?username=alice"]').exists()).toBe(true);
     expect(wrapper.find('a[href="/membership/request/"]').exists()).toBe(true);
@@ -190,8 +190,8 @@ describe("UserProfilePage", () => {
 
     expect(wrapper.text()).toContain("Sign the Community Code of Conduct");
     expect(wrapper.text()).toContain("Review & sign");
-    expect(wrapper.text()).toContain("Add a valid ISO 3166-1 alpha-2 country code");
-    expect(wrapper.text()).toContain("Set country code");
+    expect(wrapper.text()).toContain("Tell us which country you live in");
+    expect(wrapper.text()).toContain("Choose country");
     expect(wrapper.text()).toContain("We're having trouble delivering your emails: your address may have bounced or been marked as spam");
     expect(wrapper.text()).toContain("Update your email address");
     expect(wrapper.text()).toContain("Help us review your membership request");

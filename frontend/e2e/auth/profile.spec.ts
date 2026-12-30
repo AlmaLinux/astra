@@ -16,7 +16,7 @@ test("auth-profile-account-setup alerts expose deep links and recommended dismis
 
   const requiredAlert = page.locator("#account-setup-required-alert");
   await expect(requiredAlert).toBeVisible();
-  await expect(requiredAlert.getByRole("link", { name: "Set country code" })).toHaveAttribute(
+  await expect(requiredAlert.getByRole("link", { name: "Choose country" })).toHaveAttribute(
     "href",
     /tab=profile&highlight=country_code/,
   );

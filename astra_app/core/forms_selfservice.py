@@ -259,10 +259,9 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
         widget=forms.TextInput(attrs={"autocomplete": "family-name"}),
     )
     country_code = forms.ChoiceField(
-        label="Country",
+        label="Country of residence",
         required=True,
         choices=get_country_choices(),
-        help_text="Required for compliance checks.",
         widget=forms.Select(attrs={"autocomplete": "country"}),
     )
 
@@ -343,9 +342,9 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
     def clean_country_code(self) -> str:
         value = normalize_country_alpha2(self.cleaned_data.get("country_code"))
         if not value:
-            raise forms.ValidationError("Country code is required")
+            raise forms.ValidationError("Tell us which country you live in.")
         if not is_valid_country_alpha2(value):
-            raise forms.ValidationError("Country code must be a valid ISO 3166-1 alpha-2")
+            raise forms.ValidationError("Choose a country from the list.")
         return value
 
 

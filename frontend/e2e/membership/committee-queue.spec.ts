@@ -205,7 +205,8 @@ test("committee-request-detail covers compliance warning notes contact and reope
 
   const pending = requestsSection(page, "pending");
   const detailRequestId = findRequestId(queue.pendingRows, "regular06", "mirror");
-  const complianceWarningText = /This user's declared country, .+ \([A-Z]{2}\), is on the list of embargoed countries\./;
+  // The page's warning and the note on the request.
+  const complianceWarningText = /declared country of residence, .+ \([A-Z]{2}\), is on the list of embargoed countries\./;
 
   await requestIdLink(pending, detailRequestId).click();
   await expect(page.locator("[data-membership-request-detail-vue-root]")).toBeVisible();

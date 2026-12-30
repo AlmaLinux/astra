@@ -18,7 +18,7 @@ const profile = page.section("profile", (data) => ({ profile: data.form }));
 const fieldLabels: Record<string, string> = {
   givenname: "First name",
   sn: "Last name",
-  country_code: "Country",
+  country_code: "Country of residence",
   fasPronoun: "Pronouns",
   fasLocale: "Locale",
   fasTimezone: "Timezone",
@@ -64,7 +64,7 @@ onMounted(() => {
             class="col-md-6"
             :field="profileFields.country_code"
             :label="fieldLabels.country_code"
-            help-text="Required for compliance checks."
+            help-text="Where you live now, not your nationality. We ask because US sanctions rules apply to the Foundation."
           >
             <select :id="profileFields.country_code.id" v-model="profileFields.country_code.value" name="country_code" :class="[invalidFieldClass(profileFields.country_code, 'form-select'), { 'settings-field-highlight': profile.data.highlight === 'country_code' }]" v-bind="fieldAttrs(profileFields.country_code)">
               <option v-for="option in profileFields.country_code.options || []" :key="option.value || '__empty__'" :value="option.value">{{ option.label }}</option>

@@ -57,7 +57,7 @@ class OrganizationEditForm(StyledModelForm):
     country_code = _CountryField(
         label="Country",
         widget=forms.Select(attrs={"autocomplete": "country"}),
-        error_messages={"invalid_choice": "Enter a valid 2-letter ISO country code."},
+        error_messages={"invalid_choice": "Choose a country from the list."},
     )
     # Picked through the representative search; clean_representative() checks the user exists.
     representative = forms.CharField(required=False)

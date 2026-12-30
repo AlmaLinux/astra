@@ -176,7 +176,7 @@ function externalLinkTarget(href: string | null): string | undefined {
 
       <ul id="user_attributes" class="list-group list-group-flush">
         <li v-if="bootstrap.viewer_is_membership_committee" class="list-group-item d-flex justify-content-between align-items-center">
-          <strong class="profile-attr-label" title="Country"><i class="fas fa-flag" /> Country</strong>
+          <strong class="profile-attr-label" title="Country of residence"><i class="fas fa-flag" /> Country of residence</strong>
           <div class="profile-attr-value text-end">{{ countryDisplayName(bootstrap.country_code) || "Not provided" }}</div>
         </li>
 

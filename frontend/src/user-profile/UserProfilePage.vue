@@ -24,7 +24,7 @@ let clockIntervalId: number | null = null;
 
 const ACTION_COPY: Record<string, { label: string; urlLabel: string }> = {
   "coc-not-signed-alert": { label: "Sign the Community Code of Conduct", urlLabel: "Review & sign" },
-  "country-code-missing-alert": { label: "Add a valid ISO 3166-1 alpha-2 country code", urlLabel: "Set country code" },
+  "country-code-missing-alert": { label: "Tell us which country you live in", urlLabel: "Choose country" },
   "email-blacklisted-alert": {
     label: "We're having trouble delivering your emails: your address may have bounced or been marked as spam",
     urlLabel: "Update your email address",

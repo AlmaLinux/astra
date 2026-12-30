@@ -30,7 +30,7 @@ from core.views_settings.otp import (
 )
 
 COUNTRY_REQUIRED_MESSAGE = (
-    "A valid country code is required before you can change settings. Please set it on the Profile tab."
+    "Tell us which country you live in before you can change settings. Please set it on the Profile tab."
 )
 
 WRONG_CODE_MESSAGE = "That code is wrong or has expired. Enter the current one."
