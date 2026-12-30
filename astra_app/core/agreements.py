@@ -1,8 +1,9 @@
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.utils.html import escape
-from django.utils.safestring import SafeString
+from django.utils.safestring import SafeString, mark_safe
 from markdownify.templatetags.markdownify import markdownify
 
 from core.freeipa.agreement import FreeIPAFASAgreement
@@ -15,7 +16,9 @@ def render_agreement_markdown(description: str) -> SafeString:
     Escaping first keeps raw HTML from FreeIPA admins (who need not be Astra
     admins) inert; bleach then restricts what Markdown itself can emit.
     """
-    return markdownify(escape(description))
+    # The page showing a description has its own main heading, so the description's top ones go a level down.
+    # `markdownify` output is bleached, so only real tags match, and they stay safe.
+    return mark_safe(re.sub(r"<(/?)h1\b", r"<\1h2", markdownify(escape(description))))
 
 
 @dataclass(frozen=True, slots=True)
