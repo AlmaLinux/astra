@@ -67,15 +67,18 @@ class UserProfileFreeIPARequestFanoutTests(TestCase):
 
         request = self._request_for_user(self._reviewer_user())
 
+        def profile_user_only(username: str, **_kwargs: object) -> FreeIPAUser:
+            # The page looks up whose profile it is, and nobody else.
+            if username != "alice":
+                raise AssertionError("cold-cache profile render must not use badge FreeIPA get lookups")
+            return FreeIPAUser("alice", {"uid": ["alice"]})
+
         with (
             patch(
                 "core.membership.FreeIPAUser.get_many",
                 side_effect=AssertionError("cold-cache profile render must not fan out badge usernames"),
             ),
-            patch(
-                "core.membership.FreeIPAUser.get",
-                side_effect=AssertionError("cold-cache profile render must not use badge FreeIPA get lookups"),
-            ),
+            patch("core.membership.FreeIPAUser.get", side_effect=profile_user_only),
             patch(
                 "core.membership.FreeIPAUser.all",
                 side_effect=AssertionError("cold-cache profile render must not use badge FreeIPA all lookups"),

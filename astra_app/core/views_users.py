@@ -36,7 +36,7 @@ from core.permissions import (
     json_permission_required,
     membership_review_permissions,
 )
-from core.rate_limit import allow_request, request_client_ip
+from core.rate_limit import allow_request, refund_request, request_client_ip
 from core.text import normalize_str
 from core.user_helpers import user_list_items
 from core.views_groups import viewer_may_see_unsigned_agreements
@@ -415,6 +415,43 @@ def _build_user_profile_groups_data(context: dict[str, object], request: HttpReq
     }
 
 
+def _visible_profile_user(username: str, *, viewer_username: str) -> FreeIPAUser:
+    """The account behind a normalized `username`, if the viewer may open its profile.
+
+    Hidden and unknown accounts are the same 404.
+    """
+    # Service and admin accounts are hidden from the directory, so their profiles (email included)
+    # are too; they can still open their own after logging in.
+    if username in settings.FREEIPA_FILTERED_USERNAMES and username != viewer_username:
+        raise Http404("User not found")
+    fu = FreeIPAUser.get(username)
+    if not fu:
+        raise Http404("User not found")
+    return fu
+
+
+_PROFILE_LOOKUP_SCOPE = "users.profile_detail"
+
+
+def _profile_lookup_key(request: HttpRequest, username: str) -> list[str] | None:
+    """What looking up this profile is charged to; None when this viewer isn't limited."""
+    viewer_username = get_username(request)
+    # Reviewers legitimately open many profiles, and one's own profile is not harvesting.
+    if username == viewer_username or _is_membership_committee_viewer(request):
+        return None
+    # Anonymous callers would otherwise all share one bucket (empty key parts are dropped).
+    return [viewer_username or request_client_ip(request)]
+
+
+def _within_profile_lookup_limit(key_parts: list[str] | None) -> bool:
+    return key_parts is None or allow_request(
+        scope=_PROFILE_LOOKUP_SCOPE,
+        key_parts=key_parts,
+        limit=settings.USER_PROFILE_RATE_LIMIT_LIMIT,
+        window_seconds=settings.USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS,
+    )
+
+
 def _profile_context_for_request(request: HttpRequest, username: str) -> dict[str, object]:
     username = normalize_freeipa_name(username)
     if not username:
@@ -423,15 +460,7 @@ def _profile_context_for_request(request: HttpRequest, username: str) -> dict[st
     viewer_username = get_username(request)
     logger.debug("User profile API: username=%s viewer=%s", username, viewer_username)
 
-    # Service and admin accounts are hidden from the directory, so their profiles (email included)
-    # are too; they can still open their own after logging in.
-    if username in settings.FREEIPA_FILTERED_USERNAMES and username != viewer_username:
-        raise Http404("User not found")
-
-    fu = FreeIPAUser.get(username)
-    if not fu:
-        raise Http404("User not found")
-
+    fu = _visible_profile_user(username, viewer_username=viewer_username)
     resolved_username = normalize_freeipa_name(fu.username)
 
     return _profile_context_for_user(
@@ -552,6 +581,14 @@ def user_profile(request: HttpRequest, username: str) -> HttpResponse:
 
     viewer_username = get_username(request)
     logger.debug("User profile shell view: username=%s viewer=%s", username, viewer_username)
+    # So someone who doesn't exist is the 404 page. An unknown name stays charged, so pages answer no
+    # more probes than the data does; over the limit every page is the same and its data says to wait.
+    lookup_key = _profile_lookup_key(request, username)
+    if _within_profile_lookup_limit(lookup_key):
+        _visible_profile_user(username, viewer_username=viewer_username)
+        if lookup_key is not None:
+            # The data request that follows pays for a profile that exists.
+            refund_request(scope=_PROFILE_LOOKUP_SCOPE, key_parts=lookup_key)
     return render(
         request,
         "core/user_profile.html",
@@ -574,20 +611,8 @@ def user_profile(request: HttpRequest, username: str) -> HttpResponse:
 
 @json_get_only
 def user_profile_detail_api(request: HttpRequest, username: str) -> JsonResponse:
-    viewer_username = get_username(request)
-    # Checked before the lookup so probing unknown usernames counts too. Reviewers legitimately
-    # open many profiles, and one's own profile is not harvesting.
-    if (
-        normalize_freeipa_name(username) != viewer_username
-        and not _is_membership_committee_viewer(request)
-        and not allow_request(
-            scope="users.profile_detail",
-            # Anonymous callers would otherwise all share one bucket (empty key parts are dropped).
-            key_parts=[viewer_username or request_client_ip(request)],
-            limit=settings.USER_PROFILE_RATE_LIMIT_LIMIT,
-            window_seconds=settings.USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS,
-        )
-    ):
+    # Checked before the lookup so probing unknown usernames counts too.
+    if not _within_profile_lookup_limit(_profile_lookup_key(request, normalize_freeipa_name(username))):
         return json_error("Too many profile requests. Please wait a moment and try again.", status=429)
 
     context = _profile_context_for_request(request, username)

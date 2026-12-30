@@ -13,7 +13,8 @@ class SidebarActiveLinkTests(TestCase):
         login_as_freeipa(self.client, "alice")
 
         alice = FreeIPAUser("alice", {"uid": ["alice"], "displayname": ["Alice User"], "memberof_group": []})
-        patcher = patch_freeipa_users(alice)
+        bob = FreeIPAUser("bob", {"uid": ["bob"], "displayname": ["Bob User"], "memberof_group": []})
+        patcher = patch_freeipa_users(alice, bob)
         patcher.start()
         self.addCleanup(patcher.stop)
 
