@@ -137,6 +137,7 @@ class _Directory:
     REGISTRATION_OPEN=True,
     AUTH_RATE_LIMIT_REGISTRATION_LIMIT=50,
     AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT=50,
+    AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT=50,
     AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=50,
     AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT=50,
 )
@@ -349,7 +350,7 @@ class AddressChangeRefusalTests(_RegistrationTestCase):
     def test_each_limit_refuses_before_the_directory_is_written(self) -> None:
         for setting in (
             "AUTH_RATE_LIMIT_REGISTRATION_LIMIT",
-            "AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT",
+            "AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT",
             "AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT",
             "AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT",
         ):
@@ -360,8 +361,8 @@ class AddressChangeRefusalTests(_RegistrationTestCase):
                 client = Client()
                 with override_settings(**{setting: 1}):
                     self._register(client)
-                    if setting in {"AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT", "AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT"}:
-                        # One change fits these: they are keyed on the new address and on resends.
+                    if setting in {"AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT", "AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT"}:
+                        # One change fits these: they are keyed on the new address and on changes.
                         self.assertEqual(self._change(client, _NEW_ADDRESS).status_code, 200)
                         self.ipa.stage["maxi-hohenstein"]["mail"] = [_ADDRESS]
                         self.mail.reset_mock()
@@ -376,6 +377,39 @@ class AddressChangeRefusalTests(_RegistrationTestCase):
                 self.assertNotIn("stageuser_mod", self.ipa.calls)
                 self.assertEqual(self.ipa.stage["maxi-hohenstein"]["mail"], [_ADDRESS])
                 self.mail.assert_not_called()
+
+    @override_settings(AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT=3, AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT=3)
+    def test_corrections_and_a_strangers_resends_do_not_use_up_each_other(self) -> None:
+        self._register(self.client)
+        stranger = Client()
+        self.assertEqual([self._resend(stranger).status_code for _ in range(4)], [200, 200, 200, 429])
+
+        statuses = [self._change(self.client, f"maxi{number}@example.test").status_code for number in range(4)]
+
+        self.assertEqual(statuses, [200, 200, 200, 429])
+        self.assertEqual(self.ipa.stage["maxi-hohenstein"]["mail"], ["maxi2@example.test"])
+        # A new registration of the name is another one, with its own corrections.
+        del self.ipa.stage["maxi-hohenstein"]
+        with patch("django.utils.timezone.now", return_value=timezone.now() + timezone.timedelta(minutes=5)):
+            self._register(self.client)
+        self.assertEqual(self._change(self.client).status_code, 200)
+
+    @override_settings(AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT=1, AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT=3)
+    def test_corrections_leave_the_resends_alone(self) -> None:
+        self._register(self.client)
+        self._change(self.client)
+
+        self.assertEqual(self._resend(Client()).status_code, 200)
+
+    @override_settings(AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT=1)
+    def test_a_change_freeipa_refuses_does_not_count_as_a_correction(self) -> None:
+        self._register(self.client)
+        for error in (exceptions.DuplicateEntry("taken", 4002), exceptions.BadRequest("boom", 3000)):
+            self.ipa.mod_error = error
+            self.assertEqual(self._change(self.client).status_code, 400)
+        self.ipa.mod_error = None
+
+        self.assertEqual(self._change(self.client).status_code, 200)
 
     def test_an_invitee_changing_to_the_invited_address_skips_the_site_wide_cap(self) -> None:
         invitation = AccountInvitation.objects.create(

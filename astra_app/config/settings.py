@@ -855,6 +855,13 @@ AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS = _env_int(
     "AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS",
     default=7 * 24 * 60 * 60,
 )
+# Corrections of a mistyped address by the browser that registered, per registration. Apart from the
+# resends, which any stranger can use up, so that the person who mistyped can still correct it.
+AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT = _env_int("AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT", default=3)
+AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_WINDOW_SECONDS = _env_int(
+    "AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_WINDOW_SECONDS",
+    default=7 * 24 * 60 * 60,
+)
 
 # Settings writes per user that change FreeIPA (profile, keys, privacy, emails, OTP tokens). Each is
 # replicated to every server and most send a security notice.

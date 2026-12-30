@@ -66,6 +66,8 @@ logger = logging.getLogger(__name__)
 # Keyed on the username alone (see confirm_api): a short window that renews all day, and a long cap.
 _RESEND_SCOPE = "auth.registration_resend"
 _RESEND_LONG_SCOPE = "auth.registration_resend_long"
+# Keyed on one registration (username and creation time): corrections of its address.
+_ADDRESS_SCOPE = "auth.registration_address"
 # The site-wide cap on new stage users; keyed on nothing else.
 _GLOBAL_SCOPE = "auth.registration_global"
 
@@ -732,9 +734,6 @@ def address_api(request: HttpRequest) -> HttpResponse:
     if not form.is_valid():
         return form_errors_response(form)
 
-    if _resend_budget_spent(request, username=username, endpoint="register-address"):
-        return json_error(RESEND_THROTTLED_MESSAGE, status=429)
-
     with _registration_lock(username) as locked:
         if not locked:
             return json_error(REGISTRATION_BUSY_MESSAGE, status=409)
@@ -759,12 +758,27 @@ def _change_marked_address(
     if stage_data is None or ttl_seconds <= 0:
         return json_error(REGISTRATION_ADDRESS_NOT_CHANGEABLE_MESSAGE, status=403)
 
+    # The registration's own budget, so that a stranger's resends cannot stop its owner correcting it.
+    change_budget = {"scope": _ADDRESS_SCOPE, "key_parts": [username, created]}
+    limit = settings.AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT
+    window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_WINDOW_SECONDS
+    if not allow_request(**change_budget, limit=limit, window_seconds=window_seconds):
+        emit_rate_limit_denial_log(
+            request, endpoint="register-address", limit=limit, window_seconds=window_seconds, subject=username
+        )
+        return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
+
     invitation_token = _pending_invitation_token(request)
     invited = _is_invited_address(invitation_token, email)
     if not _charge_registration_mail(
         request, email=email, invited=invited, endpoint="register-address", subject=username
     ):
+        refund_request(**change_budget)
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
+
+    def _refund_budgets() -> None:
+        _refund_registration_mail(email=email, invited=invited)
+        refund_request(**change_budget)
 
     def _change_address(client: ClientMeta) -> exceptions.FreeIPAError | None:
         try:
@@ -783,7 +797,7 @@ def _change_marked_address(
         try:
             refusal = with_freeipa_service_client_retry(FreeIPAUser.get_client, _change_address)
         except Exception as exc:
-            _refund_registration_mail(email=email, invited=invited)
+            _refund_budgets()
             if is_freeipa_availability_error(exc):
                 raise
             # The type only: the message may name the address.
@@ -793,7 +807,7 @@ def _change_marked_address(
             form.add_error(None, REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE)
             return form_errors_response(form)
         if refusal is not None and not is_freeipa_noop(refusal):
-            _refund_registration_mail(email=email, invited=invited)
+            _refund_budgets()
             if isinstance(refusal, exceptions.DuplicateEntry):
                 form.add_error("email", f"The email address '{email}' is already taken.")
             elif isinstance(refusal, exceptions.ValidationError):
