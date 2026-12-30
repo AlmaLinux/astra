@@ -94,8 +94,8 @@ const FIELD_NAMES = [
   "subject", "html_content", "text_content",
 ];
 // A first save moves to the draft's own page, which says it. Not a server message: that would stay
-// beside the next save's own.
-const SAVED_HASH = "#saved";
+// beside the next save's own. The fragment also takes along an address the save did not take.
+const SAVED_KEY = "saved";
 const successMessage = ref("");
 // What keeps the saved draft from starting, and why the last save did not take the URL.
 const draftProblems = ref<string[]>([]);
@@ -513,26 +513,36 @@ async function save(): Promise<boolean> {
     return false;
   }
   await guard.markSaved(sent);
+  const urlProblem = result.data?.problems?.url?.[0];
   if (!isEdit.value) {
-    leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id) + SAVED_HASH);
+    const carried = new URLSearchParams({ [SAVED_KEY]: "" });
+    if (urlProblem) {
+      carried.set("url", typedUrl);
+      carried.set("url_problem", urlProblem);
+    }
+    leavePage(`${fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id)}#${carried}`);
     return true;
   }
   applySaveErrors(null, "");
   errorMessage.value = "";
   const reloaded = await loadEditor();
   if (reloaded) {
-    successMessage.value = "Draft saved.";
-    // A partial draft keeps its old URL when the typed one is invalid: keep the typed one on view, unsaved.
-    const urlErrors = result.data?.problems?.url;
-    if (urlErrors) {
-      details.url = typedUrl;
-      fieldErrors.value = { ...fieldErrors.value, url: urlErrors };
-      unsavedUrlProblem.value = urlErrors[0]!;
-      await showRefusal(formEl.value!);
-    }
+    await showSaved(typedUrl, urlProblem);
   }
   saving.value = false;
   return reloaded;
+}
+
+/** Say that the loaded draft was just saved, and what of it was not. */
+async function showSaved(typedUrl: string, urlProblem: string | undefined): Promise<void> {
+  successMessage.value = "Draft saved.";
+  // A partial draft keeps its old URL when the typed one is invalid: keep the typed one on view, unsaved.
+  if (urlProblem) {
+    details.url = typedUrl;
+    fieldErrors.value = { ...fieldErrors.value, url: [urlProblem] };
+    unsavedUrlProblem.value = urlProblem;
+    await showRefusal(formEl.value!);
+  }
 }
 
 function onDeleted(): void {
@@ -546,10 +556,11 @@ function onStarted(): void {
 
 onMounted(async () => {
   if (await loadEditor()) {
-    if (window.location.hash === SAVED_HASH) {
-      successMessage.value = "Draft saved.";
-      // So that a reload doesn't say it again.
+    const carried = new URLSearchParams(window.location.hash.slice(1));
+    if (carried.has(SAVED_KEY)) {
+      // Read once: a reload doesn't say it again.
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      await showSaved(carried.get("url") ?? "", carried.get("url_problem") ?? undefined);
     }
     void refreshEligibleCount();
   }

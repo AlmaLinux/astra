@@ -321,7 +321,7 @@ describe("ElectionEditPage", () => {
     await flushPromises();
 
     // The new page is told what happened, to say it itself (see the next test).
-    expect(assign).toHaveBeenCalledWith("/elections/9/edit/#saved");
+    expect(assign).toHaveBeenCalledWith("/elections/9/edit/#saved=");
   });
 
   it("says a first save once, and a later save replaces that message", async () => {
@@ -337,6 +337,45 @@ describe("ElectionEditPage", () => {
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
     expect(said()).toEqual(["Draft saved."]);
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("takes an address a first save did not take to the draft's own page, unsaved there", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    stubFetch(createBootstrap, editPayload({
+      election: { ...editPayload().election, id: null, name: "", start_datetime: null, end_datetime: null },
+      candidates: [],
+      exclusion_groups: [],
+    }), (url, init) => (url === createBootstrap.saveApiUrl && init?.method === "POST"
+      ? { body: { ok: true, election: { id: 5 }, problems: { url: ["Enter a valid URL."] } } }
+      : undefined));
+    wrapper = await mountPage(createBootstrap);
+    await wrapper.get("#id_name").setValue("Board election");
+    await wrapper.get("#id_start_datetime").setValue("2026-05-01T10:00");
+    await wrapper.get("#id_end_datetime").setValue("2026-05-08T10:00");
+    await wrapper.get("#id_url").setValue("http://nowhere");
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+    const destination: string = assign.mock.calls[0]![0];
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+
+    window.history.replaceState(null, "", destination);
+    // A new page is not leaving.
+    window.dispatchEvent(new Event("pageshow"));
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+
+    expect(warning().text()).toBe("Draft saved, but not the URL: enter a valid URL.");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect((wrapper.get("#id_url").element as HTMLInputElement).value).toBe("http://nowhere");
+    expect(wrapper.get("#id_url").classes()).toContain("is-invalid");
+    expect(document.activeElement).toBe(wrapper.get("#id_url").element);
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    expect(window.location.hash).toBe("");
     window.history.replaceState(null, "", "/");
   });
 
