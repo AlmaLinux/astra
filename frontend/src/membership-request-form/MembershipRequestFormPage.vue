@@ -196,11 +196,30 @@ onMounted(loadPayload);
       <div class="card">
         <div class="card-body">
           <template v-if="payload.noTypesAvailable">
-            <div class="alert alert-success mt-3" role="alert">
+            <div v-if="!payload.blockingRequests.length" class="alert alert-success mt-3" role="alert">
               <strong>Thank you for your support of AlmaLinux!</strong>
               <p>You already hold all available membership types - there are no additional memberships available for you to apply for at this time.</p>
             </div>
-            <a :href="bootstrap.cancelUrl" class="btn btn-secondary">Back to your profile</a>
+            <template v-for="(blocking, index) in payload.blockingRequests" :key="blocking.id">
+              <div class="alert alert-warning" role="alert">
+                <template v-if="blocking.status === 'on_hold'">
+                  <strong>Your {{ blocking.membershipTypeName }} request is waiting for your answer.</strong>
+                  <br>The committee asked you a question. Once that is settled you can request another membership.
+                </template>
+                <template v-else>
+                  <strong>Your {{ blocking.membershipTypeName }} request is under review.</strong>
+                  <br>You can request another membership once it is decided.
+                </template>
+              </div>
+              <a
+                :href="membershipRequestDetailUrl(blocking.id)"
+                class="btn me-2 mb-3"
+                :class="index === 0 ? 'btn-primary' : 'btn-outline-primary'"
+              >{{ blocking.status === "on_hold" ? "Answer the question" : "View the request" }}</a>
+            </template>
+            <a :href="bootstrap.cancelUrl" class="btn btn-secondary" :class="{ 'mb-3': payload.blockingRequests.length }">
+              {{ payload.organization ? "Back to organization" : "Back to your profile" }}
+            </a>
           </template>
 
           <template v-else>

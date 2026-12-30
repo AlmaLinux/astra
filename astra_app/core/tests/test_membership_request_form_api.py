@@ -1,3 +1,4 @@
+from typing import override
 from unittest.mock import patch
 
 from django.test import TestCase
@@ -5,7 +6,13 @@ from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
 from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
-from core.tests.utils_test_data import FAR_FUTURE, ensure_membership_type, login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import (
+    FAR_FUTURE,
+    ensure_core_categories,
+    ensure_membership_type,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 from core.views_utils import BlockedAction
 
 
@@ -292,3 +299,48 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertJSONEqual(response.content, {"ok": False, "error": "Not found."})
         self.assertEqual(response["Cache-Control"], "private, no-cache")
+
+class MembershipRequestFormBlockedReasonApiTests(TestCase):
+    """Why nothing can be requested: an open request is not the same as holding everything."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
+        MembershipType.objects.exclude(code__in=["individual", "mirror"]).update(enabled=False)
+        login_as_freeipa(self.client, "alice")
+        self.enterContext(patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "fasstatusnote": ["US"]})))
+        self.enterContext(patch("core.views_membership.user.block_action_without_coc", return_value=None))
+
+    def _request(self, code: str, status: str) -> MembershipRequest:
+        return MembershipRequest.objects.create(requested_username="alice", membership_type_id=code, status=status)
+
+    def _blocking(self) -> list[tuple[int, str, str]]:
+        payload = self.client.get(reverse("api-membership-request-form-detail")).json()
+        self.assertTrue(payload["no_types_available"])
+        return [
+            (entry["id"], entry["membership_type_name"], entry["status"]) for entry in payload["blocking_requests"]
+        ]
+
+    def test_names_every_open_request_that_is_in_the_way_the_one_to_answer_first(self) -> None:
+        under_review = self._request("individual", MembershipRequest.Status.pending)
+        on_hold = self._request("mirror", MembershipRequest.Status.on_hold)
+
+        self.assertEqual(
+            self._blocking(),
+            [(on_hold.pk, "Mirror", "on_hold"), (under_review.pk, "Individual", "pending")],
+        )
+
+    def test_a_held_membership_and_an_open_request_blame_the_request_only(self) -> None:
+        Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type_id="mirror")
+        on_hold = self._request("individual", MembershipRequest.Status.on_hold)
+
+        self.assertEqual(self._blocking(), [(on_hold.pk, "Individual", "on_hold")])
+
+    def test_names_no_request_when_every_type_is_held(self) -> None:
+        for code in ("individual", "mirror"):
+            Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type_id=code)
+
+        self.assertEqual(self._blocking(), [])

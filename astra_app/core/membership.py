@@ -2,7 +2,7 @@ import datetime
 import logging
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from django.conf import settings
@@ -806,6 +806,34 @@ def get_membership_request_eligibility(
         blocked_membership_type_codes=blocked_membership_type_codes,
         pending_membership_category_ids=pending_membership_category_ids,
     )
+
+
+def blocking_membership_requests(
+    *,
+    username: str | None = None,
+    organization: Organization | None = None,
+) -> list[MembershipRequest]:
+    """The open requests without which something could be requested; those awaiting an answer first."""
+    target = membership_target_identity(username=username, organization=organization)
+    if target is None:
+        return []
+
+    eligibility = get_membership_request_eligibility(username=username, organization=organization)
+    without_open_requests = requestable_membership_types_for_target(
+        username=username,
+        organization=organization,
+        eligibility=replace(eligibility, pending_membership_category_ids=set()),
+    )
+    open_requests = (
+        membership_request_queryset()
+        .open()
+        .filter(
+            **target.for_membership_request_filter(),
+            membership_type__category_id__in=without_open_requests.values("category_id"),
+        )
+        .order_by("requested_at", "pk")
+    )
+    return sorted(open_requests, key=lambda request: request.status != MembershipRequest.Status.on_hold)
 
 
 def requestable_membership_types_for_target(

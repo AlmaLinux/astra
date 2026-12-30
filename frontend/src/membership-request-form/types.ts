@@ -23,9 +23,17 @@ export interface MembershipRequestFormField extends MembershipRequestBaseField {
   optionGroups: MembershipRequestFormOptionGroup[];
 }
 
+// An open request that keeps another membership from being requested.
+export interface MembershipBlockingRequest {
+  id: number;
+  status: string;
+  membershipTypeName: string;
+}
+
 export interface MembershipRequestFormPayload {
   organization: { id: number; name: string } | null;
   noTypesAvailable: boolean;
+  blockingRequests: MembershipBlockingRequest[];
   prefillTypeUnavailableName: string | null;
   form: ServerForm<MembershipRequestFormField>;
 }
@@ -33,6 +41,7 @@ export interface MembershipRequestFormPayload {
 interface MembershipRequestFormApiPayload {
   organization: { id: number; name: string } | null;
   no_types_available: boolean;
+  blocking_requests: Array<{ id: number; status: string; membership_type_name: string }>;
   prefill_type_unavailable_name: string | null;
   form: ServerFormApiPayload<
     MembershipRequestBaseField & {
@@ -61,6 +70,10 @@ function normalizeApiPayload(payload: MembershipRequestFormApiPayload): Membersh
   return {
     organization: payload.organization,
     noTypesAvailable: payload.no_types_available,
+    blockingRequests: payload.blocking_requests.map(({ membership_type_name, ...entry }) => ({
+      ...entry,
+      membershipTypeName: membership_type_name,
+    })),
     prefillTypeUnavailableName: payload.prefill_type_unavailable_name,
     form: normalizeServerForm(payload.form, ({ help_text, option_groups, ...field }) => ({
       ...field,

@@ -14,6 +14,7 @@ const bootstrap: MembershipRequestFormBootstrap = {
 const formPayload: MembershipRequestFormPayload = {
     organization: null,
     noTypesAvailable: false,
+    blockingRequests: [],
     prefillTypeUnavailableName: null,
     form: {
       isBound: false,
@@ -101,6 +102,7 @@ function apiPayload(payload: MembershipRequestFormPayload): object {
   return {
     organization: payload.organization,
     no_types_available: payload.noTypesAvailable,
+    blocking_requests: payload.blockingRequests.map(({ membershipTypeName, ...entry }) => ({ ...entry, membership_type_name: membershipTypeName })),
     prefill_type_unavailable_name: payload.prefillTypeUnavailableName,
     form: {
       is_bound: payload.form.isBound,
@@ -197,10 +199,39 @@ describe("MembershipRequestFormPage", () => {
     expect(wrapper.get("#id_q_pull_request").attributes("required")).toBeDefined();
   });
 
+  it.each([
+    [
+      "on_hold",
+      "Your Individual request is waiting for your answer.",
+      "The committee asked you a question. Once that is settled you can request another membership.",
+      "Answer the question",
+    ],
+    [
+      "pending",
+      "Your Individual request is under review.",
+      "You can request another membership once it is decided.",
+      "View the request",
+    ],
+  ])("says that a %s request is what stands in the way", async (status, headline, explanation, action) => {
+    const { wrapper } = await mountPage({
+      ...formPayload,
+      noTypesAvailable: true,
+      blockingRequests: [{ id: 5, status, membershipTypeName: "Individual" }],
+    });
+
+    const alert = wrapper.get(".alert-warning");
+    expect(alert.text()).toContain(headline);
+    expect(alert.text()).toContain(explanation);
+    expect(wrapper.get('a[href="/membership/request/5/"]').text()).toBe(action);
+    expect(wrapper.get('a[href="/user/alice/"]').text()).toBe("Back to your profile");
+    expect(wrapper.text()).not.toContain("Thank you for your support");
+  });
+
   it("renders the no-types-available state from the raw payload", async () => {
     const { wrapper } = await mountPage({
       organization: null,
       noTypesAvailable: true,
+      blockingRequests: [],
       prefillTypeUnavailableName: null,
       form: {
         isBound: false,
@@ -230,6 +261,7 @@ describe("MembershipRequestFormPage", () => {
       {
         organization: { id: 7, name: "Acme Org" },
         noTypesAvailable: false,
+        blockingRequests: [],
         prefillTypeUnavailableName: null,
         form: {
           isBound: false,

@@ -19,6 +19,7 @@ from core.forms_membership import (
     MembershipRequestUpdateResponsesForm,
 )
 from core.freeipa.user import FreeIPAUser
+from core.membership import blocking_membership_requests
 from core.membership_request_queue import resolve_requested_by
 from core.membership_request_workflow import (
     lock_category_and_find_open_request,
@@ -248,9 +249,23 @@ def _build_membership_request_get_form_payload(
             if blocked_type is not None:
                 prefill_type_unavailable_name = blocked_type.name
 
+    blocking_requests = (
+        blocking_membership_requests(username=access_context.target_username, organization=organization)
+        if no_types_available
+        else []
+    )
+
     return {
         "organization": None if organization is None else {"id": organization.pk, "name": organization.name},
         "no_types_available": no_types_available,
+        "blocking_requests": [
+            {
+                "id": blocking.pk,
+                "status": blocking.status,
+                "membership_type_name": blocking.membership_type.name,
+            }
+            for blocking in blocking_requests
+        ],
         "prefill_type_unavailable_name": prefill_type_unavailable_name,
         "form": form_payload(form, _labelled_form_field_payload),
     }
