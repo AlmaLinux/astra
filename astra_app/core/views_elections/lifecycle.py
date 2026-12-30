@@ -1,4 +1,5 @@
 """Election lifecycle actions: credential re-send, conclude, extend end date."""
+import datetime
 import logging
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
@@ -7,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from post_office.models import EmailTemplate
 
 from core import mail_runs
@@ -299,6 +301,8 @@ def _failure_message(failure_count: int) -> str:
 
 @json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
+# The dialog's date field is UTC, like the editor's, whatever timezone the manager's profile activates.
+@timezone.override(datetime.UTC)
 def election_extend_end_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _get_active_election(election_id)
     data = request_data(request)

@@ -2,14 +2,12 @@
 import { computed, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
-import { formatPreciseDateTime } from "../shared/dateFormatting";
+import { formatUtcDateTime, localTimeNote, parseDate } from "../shared/dateFormatting";
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
-import { viewerDateTime } from "./types";
 
 const props = defineProps<{
   electionName: string;
   endDatetime: string;
-  viewerTimezone: string;
   apiUrl: string;
 }>();
 
@@ -17,17 +15,8 @@ const emit = defineEmits<{
   (event: "extended", done: string): void;
 }>();
 
-const currentEnd = computed(() => viewerDateTime(props.endDatetime, props.viewerTimezone));
-
-// The datetime-local value of the current end; the server reads the new one in the same timezone.
-const currentEndValue = computed(() => {
-  return currentEnd.value === null ? "" : `${currentEnd.value.day}T${currentEnd.value.time}`;
-});
-
-// In the input's timezone, not UTC, so the two can be compared.
-const currentEndLabel = computed(() => {
-  return currentEnd.value === null ? "" : formatPreciseDateTime(props.endDatetime, currentEnd.value.timezone);
-});
+// The datetime-local value of the current end, in UTC: the server reads the new one as UTC.
+const currentEndValue = computed(() => parseDate(props.endDatetime)?.toISOString().slice(0, 16) ?? "");
 
 const isOpen = ref(false);
 const newEndValue = ref("");
@@ -71,9 +60,9 @@ function onExtended(): void {
       @close="isOpen = false"
       @done="onExtended"
     >
-      <p class="mb-3">Voting now ends on <b>{{ currentEndLabel }}</b>.</p>
+      <p class="mb-3">Voting now ends on <b>{{ formatUtcDateTime(endDatetime) }}</b>.</p>
 
-      <FormField class="mb-2" label="New end" input-id="extend-end-datetime" required>
+      <FormField class="mb-2" label="New end (UTC)" input-id="extend-end-datetime" :help-text="localTimeNote(newEndValue)" required>
         <input
           id="extend-end-datetime"
           v-model="newEndValue"

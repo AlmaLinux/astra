@@ -6,7 +6,6 @@ import ElectionExtendAction from "../ElectionExtendAction.vue";
 const props = {
   electionName: "Board election",
   endDatetime: "2026-04-10T10:00:00+00:00",
-  viewerTimezone: "UTC",
   apiUrl: "/api/v1/elections/1/extend-end",
 };
 
@@ -46,7 +45,7 @@ describe("ElectionExtendAction", () => {
     await wrapper.get("button.btn-warning").trigger("click");
 
     expect(wrapper.get(".modal-title").text()).toBe("Extend election");
-    expect(wrapper.get(".modal b").element.parentElement?.textContent?.trim()).toBe("Voting now ends on Apr 10, 2026, 10:00 (UTC).");
+    expect(wrapper.get(".modal b").element.parentElement?.textContent?.trim()).toBe("Voting now ends on Apr 10, 2026, 10:00 UTC.");
     expect(wrapper.text()).toContain("No email goes out to voters. Their invitation still shows the old end.");
     expect(wrapper.get("#extend-submit").text()).toBe("Extend election");
   });
@@ -61,26 +60,16 @@ describe("ElectionExtendAction", () => {
     expect(wrapper.get("#extend-submit").attributes("disabled")).toBeDefined();
   });
 
-  // The server reads the datetime-local value in the viewer's timezone, which the API names.
-  it("starts from the current end in the viewer's timezone", async () => {
-    const wrapper = mount(ElectionExtendAction, { props: { ...props, viewerTimezone: "Europe/Paris" } });
+  // The server reads the datetime-local value as UTC, like the election editor's.
+  it("starts from the current end in UTC", async () => {
+    const wrapper = mount(ElectionExtendAction, { props: { ...props, endDatetime: "2026-04-10T12:00:00+02:00" } });
 
     await wrapper.get("button.btn-warning").trigger("click");
 
     const input = wrapper.get<HTMLInputElement>("#extend-end-datetime");
-    expect(input.element.value).toBe("2026-04-10T12:00");
-    expect(input.attributes("min")).toBe("2026-04-10T12:00");
-    expect(wrapper.text()).toContain("Voting now ends on Apr 10, 2026, 12:00 (Europe/Paris).");
-  });
-
-  // The server may name a zone this browser's Intl does not have.
-  it("shows the end in UTC, and says so, when the browser does not know the viewer's timezone", async () => {
-    const wrapper = mount(ElectionExtendAction, { props: { ...props, viewerTimezone: "Nowhere/Unknown" } });
-
-    await wrapper.get("button.btn-warning").trigger("click");
-
-    expect(wrapper.get<HTMLInputElement>("#extend-end-datetime").element.value).toBe("2026-04-10T10:00");
-    expect(wrapper.text()).toContain("Voting now ends on Apr 10, 2026, 10:00 (UTC).");
+    expect(input.element.value).toBe("2026-04-10T10:00");
+    expect(input.attributes("min")).toBe("2026-04-10T10:00");
+    expect(wrapper.text()).toContain("New end (UTC)");
   });
 
   it("forgets a typed end date when the dialog is cancelled", async () => {

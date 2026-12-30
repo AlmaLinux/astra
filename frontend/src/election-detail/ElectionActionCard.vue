@@ -86,7 +86,6 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
         <ElectionExtendAction
           :election-name="election.name"
           :end-datetime="election.end_datetime"
-          :viewer-timezone="election.viewer_timezone"
           :api-url="bootstrap.manage.extendApiUrl"
           @extended="emit('refresh', $event)"
         />

@@ -2217,6 +2217,23 @@ class ElectionLifecycleApiRefusalTests(TestCase):
         self.assertEqual(stored.status_code, 200)
         self.assertEqual(Email.objects.get().subject, "Vote now")
 
+    def test_the_new_end_is_read_as_utc_whatever_the_managers_timezone(self) -> None:
+        election = self._election(Election.Status.open)
+        new_end = (election.end_datetime + datetime.timedelta(days=7)).astimezone(datetime.UTC)
+        new_end = new_end.replace(second=0, microsecond=0)
+        manager = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": [], "fasTimezone": ["Europe/Berlin"]})
+
+        with patch_freeipa_users(manager):
+            response = self._post(
+                "api-election-extend-end",
+                election,
+                {"confirm": election.name, "end_datetime": new_end.strftime("%Y-%m-%dT%H:%M")},
+            )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        election.refresh_from_db()
+        self.assertEqual(election.end_datetime, new_end)
+
     def test_an_end_date_that_cannot_be_set_is_refused(self) -> None:
         open_ = self._election(Election.Status.open)
         closed = self._election(Election.Status.closed)

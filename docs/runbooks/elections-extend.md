@@ -12,7 +12,7 @@ Extending the election changes the voting deadline. It does not alter recorded b
 - You have decided on a new end datetime (timezone and duration).
 
 ## Safety notes
-- Extension changes the election end datetime. It does not send automatic notifications by itself.
+- Extension changes the election end datetime. No email goes out to voters, and the voting invitation they received still shows the old end.
 - You should notify voters through your agreed communication channel after extending.
 
 ## Procedure
@@ -31,7 +31,7 @@ Extending the election changes the voting deadline. It does not alter recorded b
 1. Open the election detail page.
 2. Click `Extend Election`.
 3. In the modal:
-   - Set the new end datetime.
+   - Set `New end (UTC)`. Your own local time is shown below it.
    - Confirm it is later than the current end.
    - Complete the typed confirmation requirement (type the election name exactly; the ID is not accepted).
 4. Submit.
@@ -68,7 +68,7 @@ Actions:
 ### B) Validation errors about the end datetime
 Actions:
 1. Ensure the new end is later than the current end.
-2. Ensure the datetime value is valid for the browser and server timezone handling.
+2. Ensure the value is meant in UTC, not in your local time.
 3. Retry.
 
 ### C) Extension succeeded but voters did not notice
