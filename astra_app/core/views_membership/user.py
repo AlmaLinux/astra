@@ -1,4 +1,3 @@
-import json
 import logging
 from dataclasses import dataclass
 from typing import Literal
@@ -19,11 +18,19 @@ from core.forms_membership import (
     MembershipRequestUpdateResponsesForm,
 )
 from core.freeipa.user import FreeIPAUser
-from core.membership import blocking_membership_requests
+from core.membership import (
+    blocking_membership_requests,
+    get_valid_memberships,
+    latest_membership_request_for_target,
+    membership_target_identity,
+)
+from core.membership_dues import effective_dues_usd
+from core.membership_payloads import serialize_membership_type
 from core.membership_request_queue import resolve_requested_by
 from core.membership_request_workflow import (
     lock_category_and_find_open_request,
     open_request_in_category,
+    preview_approval_terms,
     record_membership_request_created,
     rescind_membership_request,
     resubmit_membership_request,
@@ -32,7 +39,6 @@ from core.membership_response_display import membership_request_response_items
 from core.membership_response_normalization import normalize_membership_request_responses
 from core.membership_targets import MembershipTargetIdentity
 from core.models import (
-    Membership,
     MembershipLog,
     MembershipRequest,
     MembershipType,
@@ -65,6 +71,8 @@ class MembershipRequestCreateAccessContext:
     organization: Organization | None
     is_org_request: bool
     target_username: str | None
+    # Who the membership would be for: the organization or the person.
+    target_name: str
 
 
 def _membership_request_cancel_url(*, username: str, organization: Organization | None) -> str:
@@ -73,62 +81,14 @@ def _membership_request_cancel_url(*, username: str, organization: Organization 
     return reverse("user-profile", kwargs={"username": username})
 
 
-def _serialize_membership_request_form_option_groups(
-    *,
-    bound_field: forms.BoundField,
-) -> list[dict[str, object]]:
-    # Set by MembershipRequestForm on its membership type field.
-    category_map_raw = bound_field.field.widget.attrs.get("data-category-map")
-    category_map: dict[str, str] = json.loads(category_map_raw) if category_map_raw else {}
-
-    groups: list[dict[str, object]] = []
-    current_value = "" if bound_field.value() is None else str(bound_field.value())
-    for choice in bound_field.field.choices:
-        group_label = choice[0]
-        group_choices = choice[1]
-        if isinstance(group_choices, (list, tuple)) and group_choices and isinstance(group_choices[0], (list, tuple)):
-            options = [
-                {
-                    "value": str(option_value),
-                    "label": str(option_label),
-                    "selected": str(option_value) == current_value,
-                    "disabled": False,
-                    "category": category_map.get(str(option_value), ""),
-                }
-                for option_value, option_label in group_choices
-            ]
-            groups.append({"label": str(group_label) or None, "options": options})
-            continue
-
-        option_value = str(group_label)
-        option_label = str(group_choices)
-        groups.append(
-            {
-                "label": None,
-                "options": [
-                    {
-                        "value": option_value,
-                        "label": option_label,
-                        "selected": option_value == current_value,
-                        "disabled": False,
-                        "category": category_map.get(option_value, ""),
-                    }
-                ],
-            }
-        )
-
-    return groups
-
-
 def _labelled_form_field_payload(bound_field: forms.BoundField) -> dict[str, object]:
     """Membership forms render their questions' own labels and help text."""
     payload = form_field_payload(bound_field)
     # str() resolves lazily translated labels and help text.
     payload["label"] = str(bound_field.label)
     payload["help_text"] = str(bound_field.help_text)
-    if payload.pop("options", None) is not None:
-        # The tier select groups its options by category.
-        payload["option_groups"] = _serialize_membership_request_form_option_groups(bound_field=bound_field)
+    # The page lists the membership types with their terms, from the payload's own list.
+    payload.pop("options", None)
     return payload
 
 
@@ -193,6 +153,7 @@ def _load_membership_request_create_access_context(
         organization=organization,
         is_org_request=is_org_request,
         target_username=None if is_org_request else username,
+        target_name=fu.full_name if organization is None else organization.name,
     )
 
 
@@ -203,40 +164,27 @@ def _build_membership_request_get_form_payload(
 ) -> dict[str, object]:
     prefill_membership_type = normalize_str(request.GET.get("membership_type"))
     organization = access_context.organization
-    if access_context.is_org_request and not prefill_membership_type:
-        prefill_membership_type = (
-            Membership.objects.filter(target_organization=organization)
-            .select_related("membership_type", "membership_type__category")
-            .order_by(
-                "membership_type__category__sort_order",
-                "membership_type__sort_order",
-                "membership_type__code",
-            )
-            .values_list("membership_type_id", flat=True)
-            .first()
-            or ""
-        )
 
-    initial = {"membership_type": prefill_membership_type}
-    initial.update(
-        _renewal_prefill_responses(
-            membership_type_code=prefill_membership_type,
+    form = MembershipRequestForm(username=access_context.target_username, organization=organization)
+    membership_types = list(form.fields["membership_type"].queryset.select_related("category"))
+    requestable_codes = {membership_type.code for membership_type in membership_types}
+    no_types_available = not membership_types
+
+    chosen_type = prefill_membership_type if prefill_membership_type in requestable_codes else ""
+    if not chosen_type and len(membership_types) == 1:
+        chosen_type = membership_types[0].code
+    form.initial = {
+        "membership_type": chosen_type,
+        **_last_answers(
+            category_ids={membership_type.category_id for membership_type in membership_types},
             username=access_context.target_username,
             organization=organization,
-        )
-    )
-
-    form = MembershipRequestForm(
-        username=access_context.target_username,
-        organization=organization,
-        initial=initial,
-    )
-
-    no_types_available = not form.fields["membership_type"].queryset.exists()
+        ),
+    }
 
     prefill_type_unavailable_name: str | None = None
     if prefill_membership_type and not access_context.is_org_request and not no_types_available:
-        if not form.fields["membership_type"].queryset.filter(pk=prefill_membership_type).exists():
+        if prefill_membership_type not in requestable_codes:
             blocked_type = (
                 MembershipType.objects.filter(
                     pk=prefill_membership_type,
@@ -257,6 +205,9 @@ def _build_membership_request_get_form_payload(
 
     return {
         "organization": None if organization is None else {"id": organization.pk, "name": organization.name},
+        "target_name": access_context.target_name,
+        "validity_days": settings.MEMBERSHIP_VALIDITY_DAYS,
+        "membership_types": _membership_type_choices(membership_types, access_context=access_context),
         "no_types_available": no_types_available,
         "blocking_requests": [
             {
@@ -271,38 +222,75 @@ def _build_membership_request_get_form_payload(
     }
 
 
-def _renewal_prefill_responses(
+def _membership_type_choices(
+    membership_types: list[MembershipType],
     *,
-    membership_type_code: str,
+    access_context: MembershipRequestCreateAccessContext,
+) -> list[dict[str, object]]:
+    """The types on offer; for one in a category already held, the terms now and after an approval."""
+    organization = access_context.organization
+    held_by_category = {
+        membership.membership_type.category_id: membership
+        for membership in get_valid_memberships(username=access_context.target_username, organization=organization)
+    }
+
+    choices: list[dict[str, object]] = []
+    for membership_type in membership_types:
+        held = held_by_category.get(membership_type.category_id)
+        held_terms: dict[str, object] | None = None
+        after_terms: dict[str, object] | None = None
+        if held is not None:
+            # Tiers without dues have none to compare.
+            held_terms = {
+                "code": held.membership_type_id,
+                "name": held.membership_type.name,
+                "expires_at": held.expires_at.isoformat(),
+                "dues_usd": effective_dues_usd(held) if held.membership_type.annual_dues_usd else None,
+            }
+            expires_at, dues_usd = preview_approval_terms(
+                MembershipRequest(
+                    requested_username=access_context.target_username or "",
+                    requested_organization=organization,
+                    membership_type=membership_type,
+                )
+            )
+            after_terms = {
+                "expires_at": None if expires_at is None else expires_at.isoformat(),
+                "dues_usd": dues_usd if membership_type.annual_dues_usd else None,
+            }
+        choices.append(
+            {
+                **serialize_membership_type(membership_type),
+                "category": membership_type.category_id,
+                "held": held_terms,
+                "after": after_terms,
+            }
+        )
+    return choices
+
+
+def _last_answers(
+    *,
+    category_ids: set[str],
     username: str | None,
     organization: Organization | None,
 ) -> dict[str, str]:
-    """Return initial form values from the latest request for this renewal target/type."""
-    if not membership_type_code:
-        return {}
-
-    requests = MembershipRequest.objects.filter(membership_type_id=membership_type_code)
-    if organization is not None:
-        requests = requests.filter(requested_organization=organization)
-    else:
-        if not username:
-            return {}
-        requests = requests.filter(requested_username=username)
-
-    latest = requests.only("responses").order_by("-requested_at", "-pk").first()
-    if latest is None:
+    """Form values from the target's own latest request in each category, whose questions are the same."""
+    target = membership_target_identity(username=username, organization=organization)
+    if target is None:
         return {}
 
     spec_by_name = MembershipRequestForm._question_spec_by_name()
-    initial: dict[str, str] = {}
-    normalized_responses = normalize_membership_request_responses(responses=latest.responses)
-    for question_name, answer in normalized_responses.entries:
-        spec = spec_by_name.get(question_name)
-        if spec is None:
+    answers: dict[str, str] = {}
+    for category_id in category_ids:
+        latest = latest_membership_request_for_target(target=target, membership_category_id=category_id)
+        if latest is None:
             continue
-        initial[spec.field_name] = answer
-
-    return initial
+        for question_name, answer in normalize_membership_request_responses(responses=latest.responses).entries:
+            spec = spec_by_name.get(question_name)
+            if spec is not None:
+                answers[spec.field_name] = answer
+    return answers
 
 
 @require_GET
@@ -326,7 +314,7 @@ def membership_request(request: HttpRequest, organization_id: int | None = None)
         "core/membership_request.html",
         {
             "organization": organization,
-            "membership_request_form_title": "Request Membership",
+            "membership_request_form_title": "Request membership",
             "membership_request_form_api_url": api_url,
             "membership_request_form_cancel_url": _membership_request_cancel_url(
                 username=access_context.username,

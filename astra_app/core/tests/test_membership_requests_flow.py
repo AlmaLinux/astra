@@ -572,11 +572,7 @@ class MembershipRequestsFlowTests(TestCase):
             f'data-membership-request-form-api-url="{reverse("api-membership-request-form-detail")}?membership_type=individual"',
         )
         payload = api_resp.json()
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertEqual(payload["prefill_type_unavailable_name"], "Individual")
         self.assertNotIn("individual", option_values)
         self.assertNotIn("individual_plus", option_values)

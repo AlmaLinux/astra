@@ -254,7 +254,7 @@ class PageHeaderTitleTests(_ShellTestCase):
         ):
             page = self.page(self.member, reverse("membership-request"))
 
-        self.assertEqual(page.headings, ["Request Membership"])
+        self.assertEqual(page.headings, ["Request membership"])
 
     def test_membership_request_detail(self) -> None:
         own = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")

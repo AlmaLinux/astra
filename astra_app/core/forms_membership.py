@@ -1,5 +1,4 @@
 import datetime
-import json
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import override
@@ -26,7 +25,7 @@ from core.membership_response_normalization import (
     ADDITIONAL_INFORMATION_QUESTION,
     normalize_membership_request_responses,
 )
-from core.models import MembershipRequest, MembershipType, MembershipTypeCategory, Organization
+from core.models import MembershipRequest, MembershipType, Organization
 
 
 class _AnswerKind(StrEnum):
@@ -210,44 +209,6 @@ class MembershipRequestForm(StyledForm):
     def all_question_specs(cls) -> tuple[_QuestionSpec, ...]:
         return (*cls._INDIVIDUAL_QUESTIONS, *cls._MIRROR_QUESTIONS, *cls._SPONSORSHIP_QUESTIONS)
 
-    @staticmethod
-    def _category_title(category: MembershipTypeCategory) -> str:
-        return category.name.replace("_", " ").title()
-
-    @classmethod
-    def _grouped_choices(
-        cls, membership_types: list[MembershipType]
-    ) -> list[tuple[str, str] | tuple[str, list[tuple[str, str]]]]:
-        if not membership_types:
-            return []
-
-        grouped: list[tuple[str, str] | tuple[str, list[tuple[str, str]]]] = []
-        current_category_id = ""
-        current_category_title = ""
-        current_options: list[tuple[str, str]] = []
-
-        def _flush_group() -> None:
-            if not current_options:
-                return
-            if len(current_options) == 1:
-                grouped.append(current_options[0])
-                return
-            grouped.append((current_category_title, list(current_options)))
-
-        for membership_type in membership_types:
-            if membership_type.category_id != current_category_id:
-                _flush_group()
-
-                current_category_id = membership_type.category_id
-                current_category_title = cls._category_title(membership_type.category)
-                current_options = []
-
-            current_options.append((membership_type.code, membership_type.name))
-
-        _flush_group()
-
-        return grouped
-
     @override
     def __init__(self, *args, username: str | None = None, organization: Organization | None = None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -275,10 +236,6 @@ class MembershipRequestForm(StyledForm):
             organization=organization,
             eligibility=eligibility,
         ).ordered_for_display()
-        membership_type_field.choices = self._grouped_choices(list(membership_type_field.queryset))
-        membership_type_field.widget.attrs["data-category-map"] = json.dumps(
-            {membership_type.code: membership_type.category_id for membership_type in membership_type_field.queryset}
-        )
 
     def clean_membership_type(self) -> MembershipType:
         membership_type: MembershipType = self.cleaned_data["membership_type"]

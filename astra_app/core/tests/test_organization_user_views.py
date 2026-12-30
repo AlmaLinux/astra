@@ -974,8 +974,8 @@ class OrganizationUserViewsTests(TestCase):
             "Gold Sponsor Member (Annual dues: $20,000 USD)",
         )
 
-    def test_org_membership_request_prefills_current_membership_type(self) -> None:
-        """When a representative visits the org request page, the current type should be pre-selected."""
+    def test_org_membership_request_does_not_choose_a_type_for_the_representative(self) -> None:
+        """The page starts with the choice: the type held doesn't come chosen."""
         from core.models import MembershipType, Organization
 
         MembershipType.objects.update_or_create(
@@ -1004,7 +1004,6 @@ class OrganizationUserViewsTests(TestCase):
             representative="bob",
         )
 
-        # Prefill is based on Membership row, not org field
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=org, membership_type_id="gold")
 
         bob = FreeIPAUser("bob", {"uid": ["bob"], "memberof_group": [], "c": ["US"]})
@@ -1025,12 +1024,8 @@ class OrganizationUserViewsTests(TestCase):
         )
         self.assertEqual(api_resp.status_code, 200)
         payload = api_resp.json()
-        self.assertEqual(payload["form"]["fields"][0]["value"], "gold")
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        self.assertEqual(payload["form"]["fields"][0]["value"], "")
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertNotIn("gold", option_values)
         self.assertIn("silver", option_values)
 
@@ -1219,7 +1214,7 @@ class OrganizationUserViewsTests(TestCase):
         self.assertTrue(membership["is_expiring_soon"])
         self.assertFalse(membership["can_renew"])
 
-    def test_org_membership_request_dropdown_labels_and_order(self) -> None:
+    def test_org_membership_request_offers_types_in_category_order(self) -> None:
         from core.models import MembershipType, MembershipTypeCategory, Organization
 
         MembershipTypeCategory.objects.filter(pk="sponsorship").update(is_organization=True, sort_order=2)
@@ -1268,12 +1263,8 @@ class OrganizationUserViewsTests(TestCase):
         self.assertContains(resp, 'data-membership-request-form-root=""')
         self.assertEqual(api_resp.status_code, 200)
         payload = api_resp.json()
-        groups = payload["form"]["fields"][0]["option_groups"]
-        self.assertEqual(groups[0]["label"], None)
-        self.assertEqual([option["value"] for option in groups[0]["options"]], ["mirror"])
-        self.assertEqual(groups[1]["label"], "Sponsorship")
-        sponsorship_values = [option["value"] for option in groups[1]["options"]]
-        self.assertEqual(sponsorship_values[:2], ["silver", "gold"])
+        offered = [(entry["category"], entry["code"]) for entry in payload["membership_types"]]
+        self.assertEqual(offered[:3], [("mirror", "mirror"), ("sponsorship", "silver"), ("sponsorship", "gold")])
         field_names = [field["name"] for field in payload["form"]["fields"]]
         self.assertIn("q_sponsorship_details", field_names)
         self.assertIn("q_domain", field_names)
@@ -1332,11 +1323,7 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = api_resp.json()
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertNotIn("silver", option_values)
         self.assertNotIn("gold", option_values)
         self.assertIn("mirror", option_values)
@@ -1384,11 +1371,7 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = api_resp.json()
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertNotIn("silver", option_values)
         self.assertIn("gold", option_values)
 
@@ -1426,11 +1409,7 @@ class OrganizationUserViewsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = api_resp.json()
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertIn("silver", option_values)
 
     def test_org_membership_request_renewal_prefills_last_request_answers(self) -> None:

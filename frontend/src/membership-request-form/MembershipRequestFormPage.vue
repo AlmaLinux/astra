@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watchEffect } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { formatUtcDate } from "../shared/dateFormatting";
 import { applyFieldErrors, errorMessage, postForm } from "../shared/http";
+import { formatUsd } from "../shared/membershipPresentation";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { membershipRequestDetailUrl } from "../shared/urlTemplates";
 import {
@@ -13,6 +15,7 @@ import {
   type MembershipRequestFormField,
   type MembershipRequestFormPayload,
   type MembershipRequestSubmitResponse,
+  type MembershipTypeChoice,
 } from "./types";
 
 const props = defineProps<{
@@ -28,27 +31,75 @@ const isSubmitting = ref(false);
 const formRef = ref<HTMLFormElement | null>(null);
 
 const membershipTypeField = computed(() => payload.value?.form.fields.find((field) => field.name === "membership_type") ?? null);
-const selectedMembershipType = computed(() => membershipTypeField.value?.value || "");
-const selectedMembershipCategory = computed(() => {
-  for (const group of membershipTypeField.value?.optionGroups || []) {
-    const option = group.options.find((candidate) => candidate.value === selectedMembershipType.value);
-    if (option) {
-      return option.category;
-    }
+const chosenType = computed(() => payload.value?.membershipTypes.find((type) => type.code === membershipTypeField.value?.value) ?? null);
+// No category means no type is chosen yet, so nothing is asked.
+const selectedMembershipCategory = computed(() => chosenType.value?.category ?? "");
+
+// A renewal or tier change replaces the list with what changes, until another tier is asked for.
+const listOpened = ref(false);
+const showTypeList = computed(() => !chosenType.value?.held || listOpened.value || !!membershipTypeField.value?.errors.length);
+const isRenewal = computed(() => chosenType.value?.held?.code === chosenType.value?.code);
+
+const pageTitle = computed(() => {
+  if (!chosenType.value?.held) {
+    return "Request membership";
   }
-  return "";
+  return `${isRenewal.value ? "Renew" : "Change"} membership: ${payload.value?.targetName}`;
+});
+// The heading is the shell's, above this app.
+watchEffect(() => {
+  const heading = document.querySelector("[data-membership-request-form-heading]");
+  if (heading && payload.value) {
+    heading.textContent = pageTitle.value;
+  }
 });
 
-// No category means no type is selected yet.
-const showIndividualQuestions = computed(() => selectedMembershipCategory.value === "individual" || !selectedMembershipCategory.value);
+const submitLabel = computed(() => (chosenType.value?.held ? `Request ${tierName(chosenType.value.name)}` : "Submit request"));
+
+/** "Gold" for "Gold Sponsor Member". */
+function tierName(typeName: string): string {
+  return typeName.replace(/(\s+(Sponsor|Member))+$/, "");
+}
+
+const categoryDescriptions: Record<string, string> = {
+  individual: "For people who contribute to AlmaLinux: code, translations, support, events.",
+  mirror: "For people and organizations that run a public AlmaLinux mirror.",
+};
+
+function yearlyDues(duesUsd: number | null): string {
+  return duesUsd === null ? "" : `${formatUsd(duesUsd)} a year`;
+}
+
+function typeDescription(type: MembershipTypeChoice): string {
+  return type.description || categoryDescriptions[type.category] || (type.annualDuesUsd ? yearlyDues(type.annualDuesUsd) : "");
+}
+
+// Approval happens later, so a term that starts then has no end date to show yet.
+function termAfterApproval(expiresAt: string | null): string {
+  if (expiresAt) {
+    return `Until ${formatUtcDate(expiresAt)}`;
+  }
+  const days = payload.value?.validityDays;
+  return `${days === 365 ? "One year" : `${days} days`} from the approval`;
+}
+
+// The questions that arrived holding the target's last answer.
+const lastAnswered = ref(new Set<string>());
+
+function helpText(field: MembershipRequestFormField): string {
+  const hint = lastAnswered.value.has(field.name) ? "This is your last answer. Change what is different." : "";
+  return [field.helpText, hint].filter(Boolean).join(" ");
+}
+
+const showIndividualQuestions = computed(() => selectedMembershipCategory.value === "individual");
 const showSponsorshipQuestions = computed(() => selectedMembershipCategory.value === "sponsorship");
 const showMirrorQuestions = computed(() => selectedMembershipCategory.value === "mirror");
 
 // The single-textarea question groups; mirror questions render their own inputs below.
 const textQuestionSections = computed(() =>
   [
-    { key: "individual", title: "Individual Membership", show: showIndividualQuestions.value, fieldName: "q_contributions" },
-    { key: "sponsorship", title: "Sponsorship", show: showSponsorshipQuestions.value, fieldName: "q_sponsorship_details" },
+    { key: "individual", show: showIndividualQuestions.value, fieldName: "q_contributions" },
+    { key: "sponsorship", show: showSponsorshipQuestions.value, fieldName: "q_sponsorship_details" },
   ].map(({ fieldName, ...section }) => ({
     ...section,
     fields: payload.value?.form.fields.filter((field) => field.name === fieldName) ?? [],
@@ -130,7 +181,7 @@ function validateMirrorFields(): void {
 const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation(validateMirrorFields);
 
 function fieldClasses(field: MembershipRequestFormField): Array<string | Record<string, boolean>> {
-  return [fieldClass(field, field.widget === "select" ? "form-select" : "form-control"), { "is-invalid": field.errors.length > 0 }];
+  return [fieldClass(field), { "is-invalid": field.errors.length > 0 }];
 }
 
 function fieldRows(field: MembershipRequestFormField): number {
@@ -178,7 +229,11 @@ async function handleSubmit(): Promise<void> {
 
 async function loadPayload(): Promise<void> {
   try {
-    payload.value = await fetchMembershipRequestFormPayload(props.bootstrap.apiUrl);
+    const loaded = await fetchMembershipRequestFormPayload(props.bootstrap.apiUrl);
+    lastAnswered.value = new Set(
+      loaded.form.isBound ? [] : loaded.form.fields.filter((field) => field.name.startsWith("q_") && field.value).map((field) => field.name),
+    );
+    payload.value = loaded;
   } catch (error) {
     // A blocked requester (e.g. unsigned Code of Conduct) gets the API's reason.
     loadError.value = errorMessage(error, "Unable to load membership request form right now.");
@@ -223,11 +278,6 @@ onMounted(loadPayload);
           </template>
 
           <template v-else>
-            <div class="mb-3 text-muted">
-              Membership is subject to confirmation of eligibility.
-              Your request will be reviewed by the Membership Committee.
-            </div>
-
             <div v-if="payload.prefillTypeUnavailableName" class="alert alert-info" role="alert">
               You already hold an active <strong>{{ payload.prefillTypeUnavailableName }}</strong> membership.
               Please select from the available options below.
@@ -249,33 +299,75 @@ onMounted(loadPayload);
                 <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
               </div>
 
-              <template v-for="field in payload.form.fields" :key="field.name">
-                <FormField v-if="field.name === 'membership_type'" :field="field" :label="field.label" :required="dynamicRequired(field.name)">
-                  <select
-                    :id="field.id"
-                    v-model="field.value"
-                    :name="field.name"
-                    :class="fieldClasses(field)"
-                    v-bind="fieldControlAttrs(field)"
-                    :disabled="field.disabled"
-                    :required="dynamicRequired(field.name)"
+              <template v-if="chosenType?.held">
+                <table class="table table-sm w-auto">
+                  <thead>
+                    <tr class="small text-muted">
+                      <td></td>
+                      <th scope="col">Now</th>
+                      <th scope="col">After approval</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <th scope="row" class="fw-normal text-muted">Tier</th>
+                      <td>
+                        {{ chosenType.held.name }}
+                        <div class="small text-muted">Until {{ formatUtcDate(chosenType.held.expiresAt) }}</div>
+                      </td>
+                      <td>
+                        <strong>{{ chosenType.name }}</strong>
+                        <div class="small text-muted">{{ termAfterApproval(chosenType.after?.expiresAt ?? null) }}</div>
+                      </td>
+                    </tr>
+                    <tr v-if="chosenType.held.duesUsd !== null || (chosenType.after?.duesUsd ?? null) !== null">
+                      <th scope="row" class="fw-normal text-muted">Dues</th>
+                      <td>{{ yearlyDues(chosenType.held.duesUsd) }}</td>
+                      <td><strong>{{ yearlyDues(chosenType.after?.duesUsd ?? null) }}</strong></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="text-muted">
+                  <template v-if="!isRenewal">{{ tierName(chosenType.held.name) }} stays in place until the committee approves the change.</template>
+                  <button
+                    v-if="!showTypeList && payload.membershipTypes.length > 1"
+                    type="button"
+                    class="btn btn-link p-0 align-baseline"
+                    data-test="choose-another-tier"
+                    @click="listOpened = true"
                   >
-                    <template v-for="(group, groupIndex) in field.optionGroups" :key="`${field.name}-${groupIndex}`">
-                      <optgroup v-if="group.label" :label="group.label">
-                        <option v-for="option in group.options" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</option>
-                      </optgroup>
-                      <template v-else>
-                        <option v-for="option in group.options" :key="option.value" :value="option.value" :disabled="option.disabled">{{ option.label }}</option>
-                      </template>
-                    </template>
-                  </select>
-                  <template #help>
-                    Not sure which to choose?
-                    <a href="https://almalinux.org/members/" target="_blank" rel="noopener">Compare the membership levels</a>
-                    on almalinux.org.
-                  </template>
-                </FormField>
+                    Choose another tier
+                  </button>
+                </p>
               </template>
+
+              <!-- Hidden rather than removed: the chosen radio is what gets sent. -->
+              <fieldset v-if="membershipTypeField" v-show="showTypeList" class="mb-3" data-form-field>
+                <legend class="fs-6 fw-bold">Which membership?</legend>
+                <div v-for="type in payload.membershipTypes" :key="type.code" class="form-check border rounded py-2 pe-3 mb-2">
+                  <input
+                    :id="`${membershipTypeField.id}_${type.code}`"
+                    v-model="membershipTypeField.value"
+                    type="radio"
+                    class="form-check-input ms-0 me-2"
+                    :class="{ 'is-invalid': membershipTypeField.errors.length > 0 }"
+                    :name="membershipTypeField.name"
+                    :value="type.code"
+                    required
+                    @change="listOpened = true"
+                  >
+                  <label class="form-check-label d-inline" :for="`${membershipTypeField.id}_${type.code}`">
+                    <strong>{{ type.name }}</strong>
+                    <span class="d-block small text-muted">{{ typeDescription(type) }}</span>
+                  </label>
+                </div>
+                <div v-for="error in membershipTypeField.errors" :key="error" class="invalid-feedback d-block">{{ error }}</div>
+              </fieldset>
+              <p v-if="showTypeList" class="small text-muted">
+                <a href="https://almalinux.org/members/" target="_blank" rel="noopener">Compare the membership levels</a>
+                on almalinux.org.
+                <template v-if="!chosenType">The questions follow once you choose.</template>
+              </p>
 
               <!-- Disabled with another type chosen: its answers are kept, but neither checked nor sent. -->
               <fieldset
@@ -286,8 +378,14 @@ onMounted(loadPayload);
                 :style="section.show ? '' : 'display: none'"
                 :disabled="!section.show"
               >
-                <h5>{{ section.title }}</h5>
-                <FormField v-for="field in section.fields" :key="field.name" :field="field" :label="field.label" :required="dynamicRequired(field.name)">
+                <FormField
+                  v-for="field in section.fields"
+                  :key="field.name"
+                  :field="field"
+                  :label="field.label"
+                  :required="dynamicRequired(field.name)"
+                  :help-text="helpText(field)"
+                >
                   <textarea
                     :id="field.id"
                     v-model="field.value"
@@ -302,14 +400,13 @@ onMounted(loadPayload);
               </fieldset>
 
               <fieldset data-test="questions-mirror" class="mt-3" :style="showMirrorQuestions ? '' : 'display: none'" :disabled="!showMirrorQuestions">
-                <h5>Mirror Membership</h5>
                 <FormField
                   v-for="field in mirrorFields"
                   :key="field.name"
                   :field="field"
                   :label="field.label"
                   :required="dynamicRequired(field.name)"
-                  :help-text="field.helpText"
+                  :help-text="helpText(field)"
                 >
                   <textarea
                     v-if="field.widget === 'textarea'"
@@ -336,14 +433,14 @@ onMounted(loadPayload);
                 </FormField>
               </fieldset>
 
-              <div class="mt-4 mb-3 text-muted">
+              <div v-if="chosenType" class="mt-4 mb-3 text-muted">
                 By clicking the "Submit request" button below, you acknowledge and agree that, when accepted by AlmaLinux OS Foundation, this application represents a binding contract between the parties and commits the applicant to comply with all the terms and conditions of AlmaLinux OS Foundation's Bylaws and such rules and policies as the Board of Directors and/or committees may from time to time adopt. Additionally, the applicant hereby acknowledges and consents to the terms set forth in the <a :href="bootstrap.privacyPolicyUrl">AlmaLinux OS Foundation Privacy Policy</a>.
               </div>
 
               <div class="d-flex justify-content-between align-items-center flex-wrap mt-3" style="gap: .5rem;">
                 <a :href="bootstrap.cancelUrl" class="btn btn-secondary" title="Return without changes">Cancel</a>
                 <FormProblemLine :problem="problem" prefix="Not submitted yet" class="ms-auto text-end" />
-                <button type="submit" class="btn btn-success" title="Submit membership request" :disabled="isSubmitting">Submit request</button>
+                <button type="submit" class="btn btn-primary" title="Submit membership request" :disabled="!chosenType || isSubmitting">{{ submitLabel }}</button>
               </div>
             </form>
           </template>

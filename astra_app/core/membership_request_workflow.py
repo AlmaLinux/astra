@@ -29,7 +29,12 @@ from core.membership import (
     remove_previous_tier_group,
     sync_organization_representative_membership_groups,
 )
-from core.membership_dues import dues_waiver_review_message, record_dues_change, resolve_approval_dues
+from core.membership_dues import (
+    dues_waiver_review_message,
+    payable_dues_usd,
+    record_dues_change,
+    resolve_approval_dues,
+)
 from core.membership_notes import CUSTOS, add_note
 from core.membership_notifications import organization_notification_recipient
 from core.membership_response_normalization import normalize_membership_request_responses
@@ -356,6 +361,23 @@ def previous_expires_at_for_extension(
     if current is None or not Membership.objects.filter(pk=current.pk).active().exists():
         return None
     return current.expires_at
+
+
+def preview_approval_terms(membership_request: MembershipRequest) -> tuple[datetime.datetime | None, int]:
+    """What approving *membership_request* (possibly unsaved) would write: the expiry, and the yearly dues.
+
+    The expiry is None for a term that starts at the approval, so its date is not known yet.
+    """
+    membership_type = membership_request.membership_type
+    expires_at = MembershipLog.extended_expiry_at(
+        approved_at=timezone.now(),
+        previous_expires_at=previous_expires_at_for_extension(
+            membership_request=membership_request,
+            membership_type=membership_type,
+        ),
+    )
+    dues_usd, _change = resolve_approval_dues(membership_request=membership_request, dues_usd=None, reason="")
+    return expires_at, payable_dues_usd(membership_type, dues_usd)
 
 
 def _realign_membership_term_start(

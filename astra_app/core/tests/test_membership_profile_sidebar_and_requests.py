@@ -249,11 +249,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             resp_get,
             f'data-membership-request-form-api-url="{reverse("api-membership-request-form-detail")}"',
         )
-        option_values = [
-            option["value"]
-            for group in api_resp_get.json()["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in api_resp_get.json()["membership_types"]]
         self.assertEqual(option_values, ["individual", "mirror"])
 
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=alice):
@@ -330,11 +326,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
             api_resp = self.client.get(reverse("api-membership-request-form-detail"))
 
         self.assertEqual(api_resp.status_code, 200)
-        option_values = [
-            option["value"]
-            for group in api_resp.json()["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in api_resp.json()["membership_types"]]
         self.assertNotIn("individual", option_values)
         self.assertNotIn("community", option_values)
 
@@ -376,11 +368,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-membership-request-form-root=""')
-        option_values = [
-            option["value"]
-            for group in api_resp.json()["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in api_resp.json()["membership_types"]]
         self.assertNotIn("individual", option_values)
         self.assertIn("community", option_values)
 
@@ -412,11 +400,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'data-membership-request-form-root=""')
-        option_values = [
-            option["value"]
-            for group in api_resp.json()["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in api_resp.json()["membership_types"]]
         self.assertIn("individual", option_values)
 
     def test_membership_request_mirror_url_fields_are_validated(self) -> None:
@@ -663,11 +647,7 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         payload = api_resp.json()
         self.assertTrue(payload["no_types_available"])
         self.assertEqual(payload["prefill_type_unavailable_name"], None)
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertEqual(option_values, [])
 
     def test_membership_request_type_param_preselects_form(self) -> None:
@@ -749,10 +729,6 @@ class MembershipProfileSidebarAndRequestsTests(TestCase):
         )
         self.assertEqual(api_resp.status_code, 200)
         payload = api_resp.json()
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertEqual(payload["prefill_type_unavailable_name"], "Individual")
         self.assertEqual(option_values, ["mirror"])

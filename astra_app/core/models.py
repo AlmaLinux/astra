@@ -965,6 +965,22 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         return f"{self.action}: {prefix}{self.target_identifier} ({self.membership_type_id})"
 
     @classmethod
+    def extended_expiry_at(
+        cls,
+        *,
+        approved_at: datetime.datetime,
+        previous_expires_at: datetime.datetime | None,
+    ) -> datetime.datetime | None:
+        """The expiry an approval gets by extending the previous term; None if it starts a new one."""
+        if previous_expires_at is None:
+            return None
+        # Extending a membership starts the new term when the previous one ended, also when an open
+        # request held it past that point (the member pays for the held period). A hold has no cap:
+        # if that term would already be over, the approval starts a fresh one.
+        extended = previous_expires_at + datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS)
+        return extended if extended > approved_at else None
+
+    @classmethod
     def expiry_for_approval_at(
         cls,
         *,
@@ -972,11 +988,9 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         previous_expires_at: datetime.datetime | None = None,
     ) -> datetime.datetime:
         validity = datetime.timedelta(days=settings.MEMBERSHIP_VALIDITY_DAYS)
-        # Extending a membership starts the new term when the previous one ended, also when an open
-        # request held it past that point (the member pays for the held period). A hold has no cap:
-        # if that term would already be over, the approval starts a fresh one.
-        if previous_expires_at is not None and previous_expires_at + validity > approved_at:
-            return previous_expires_at + validity
+        extended = cls.extended_expiry_at(approved_at=approved_at, previous_expires_at=previous_expires_at)
+        if extended is not None:
+            return extended
 
         # For a new approval, treat the approval as granting the rest of the
         # day, so the initial expiration is end-of-day (UTC) on the

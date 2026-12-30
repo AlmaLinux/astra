@@ -1,11 +1,15 @@
+import datetime
 from typing import override
 from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
+from core.membership_dues import effective_dues_usd
 from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
+from core.tests.test_membership_dues import MembershipDuesTestMixin
 from core.tests.utils_test_data import (
     FAR_FUTURE,
     ensure_core_categories,
@@ -93,17 +97,13 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertIsNone(payload["prefill_type_unavailable_name"])
         self.assertEqual(payload["form"]["fields"][0]["name"], "membership_type")
         self.assertEqual(payload["form"]["fields"][0]["widget"], "select")
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertEqual(option_values, ["individual", "mirror"])
         self.assertNotIn("cancel_url", payload)
         self.assertNotIn("submit_url", payload)
         self.assertNotIn("privacy_policy_url", payload)
 
-    def test_organization_membership_request_bootstrap_uses_org_detail_endpoint_and_prefills_membership_type(self) -> None:
+    def test_organization_membership_request_bootstrap_uses_org_detail_endpoint(self) -> None:
         organization = Organization.objects.create(name="Acme Org", representative="bob")
         Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="silver")
 
@@ -140,12 +140,8 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertEqual(api_response.status_code, 200)
         payload = api_response.json()
         self.assertEqual(payload["organization"], {"id": organization.pk, "name": "Acme Org"})
-        self.assertEqual(payload["form"]["fields"][0]["value"], "silver")
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
+        self.assertEqual(payload["form"]["fields"][0]["value"], "")
+        option_values = [entry["code"] for entry in payload["membership_types"]]
         self.assertIn("mirror", option_values)
         self.assertNotIn("cancel_url", payload)
         self.assertNotIn("submit_url", payload)
@@ -179,12 +175,7 @@ class MembershipRequestFormApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["no_types_available"])
-        option_values = [
-            option["value"]
-            for group in payload["form"]["fields"][0]["option_groups"]
-            for option in group["options"]
-        ]
-        self.assertEqual(option_values, [])
+        self.assertEqual(payload["membership_types"], [])
 
     def test_membership_request_form_detail_api_rejects_non_get_with_json_and_private_no_cache(self) -> None:
         login_as_freeipa(self.client, "alice")
@@ -344,3 +335,144 @@ class MembershipRequestFormBlockedReasonApiTests(TestCase):
             Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type_id=code)
 
         self.assertEqual(self._blocking(), [])
+
+
+class MembershipRequestFormChoicesApiTests(TestCase):
+    """What there is to choose from, and which type comes chosen."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_membership_type("individual", description="")
+        ensure_membership_type("mirror", sort_order=1, description="Stored words for mirrors.")
+        for code in ("gold", "silver"):
+            MembershipType.objects.update_or_create(
+                code=code,
+                defaults={"name": code.title(), "group_cn": f"almalinux-{code}", "category_id": "sponsorship"},
+            )
+        MembershipType.objects.exclude(code__in=["individual", "mirror", "gold", "silver"]).update(enabled=False)
+        login_as_freeipa(self.client, "alice")
+        self.enterContext(
+            patch_freeipa_users(
+                FreeIPAUser("alice", {"uid": ["alice"], "cn": ["Alice Example"], "fasstatusnote": ["US"]})
+            )
+        )
+        self.enterContext(patch("core.views_membership.user.block_action_without_coc", return_value=None))
+
+    def _payload(self, organization: Organization | None = None, **query: str) -> dict:
+        url = (
+            reverse("api-membership-request-form-detail")
+            if organization is None
+            else reverse("api-organization-membership-request-form-detail", args=[organization.pk])
+        )
+        return self.client.get(url, query).json()
+
+    def test_several_types_leave_the_choice_to_the_applicant(self) -> None:
+        payload = self._payload()
+
+        self.assertEqual(payload["target_name"], "Alice Example")
+        self.assertEqual([entry["code"] for entry in payload["membership_types"]], ["individual", "mirror"])
+        self.assertEqual(payload["membership_types"][1]["description"], "Stored words for mirrors.")
+        self.assertEqual(payload["membership_types"][1]["category"], "mirror")
+        self.assertIsNone(payload["membership_types"][0]["held"])
+        self.assertEqual(payload["form"]["fields"][0]["value"], "")
+
+    def test_the_only_type_left_is_chosen(self) -> None:
+        Membership.objects.create(expires_at=FAR_FUTURE, target_username="alice", membership_type_id="individual")
+
+        self.assertEqual(self._payload()["form"]["fields"][0]["value"], "mirror")
+
+    def test_an_organization_chooses_among_its_own_types_and_none_comes_chosen(self) -> None:
+        organization = Organization.objects.create(name="Acme Org", representative="alice")
+        Membership.objects.create(expires_at=FAR_FUTURE, target_organization=organization, membership_type_id="mirror")
+
+        payload = self._payload(organization)
+
+        self.assertEqual(payload["target_name"], "Acme Org")
+        self.assertEqual({entry["code"] for entry in payload["membership_types"]}, {"gold", "silver"})
+        self.assertEqual(payload["form"]["fields"][0]["value"], "")
+
+    def test_a_new_request_offers_the_applicants_own_last_answers_only(self) -> None:
+        for username, answer in (("alice", "My packages."), ("bob", "Bob's packages.")):
+            MembershipRequest.objects.create(
+                requested_username=username,
+                membership_type_id="individual",
+                status=MembershipRequest.Status.rescinded,
+                responses=[{"Contributions": answer}],
+            )
+
+        values = {field["name"]: field["value"] for field in self._payload()["form"]["fields"]}
+
+        self.assertEqual(values["q_contributions"], "My packages.")
+        self.assertEqual(values["q_domain"], "")
+
+
+class MembershipRequestFormRenewalApiTests(MembershipDuesTestMixin, TestCase):
+    """The terms shown for after the approval are the ones the approval then writes."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        login_as_freeipa(self.client, "rep1")
+        for name in ("block_action_without_coc", "block_action_without_country_code"):
+            self.enterContext(patch(f"core.views_membership.user.{name}", return_value=None))
+
+    def _payload(self, code: str) -> dict:
+        url = reverse("api-organization-membership-request-form-detail", args=[self.organization.pk])
+        return self.client.get(url, {"membership_type": code}).json()
+
+    def _type_entry(self, code: str) -> dict:
+        [entry] = [entry for entry in self._payload(code)["membership_types"] if entry["code"] == code]
+        return entry
+
+    def test_a_tier_change_starts_a_term_at_the_approval_at_the_standard_price(self) -> None:
+        current = self._active_gold(dues_usd=1000)
+
+        entry = self._type_entry("ruby")
+
+        self.assertEqual(
+            entry["held"],
+            {"code": "gold", "name": "Gold Sponsor Member", "expires_at": current.expires_at.isoformat(), "dues_usd": 1000},
+        )
+        # No date to give: the term starts on the day of the approval.
+        self.assertEqual(entry["after"], {"expires_at": None, "dues_usd": 5000})
+
+        approved_on = timezone.now().astimezone(datetime.UTC).date()
+        granted = self._approve(self._request(self.ruby))
+        self.assertEqual(granted.expires_at.date(), approved_on + datetime.timedelta(days=365))
+        self.assertEqual(effective_dues_usd(granted), entry["after"]["dues_usd"])
+
+    def test_a_renewal_extends_the_term_and_keeps_the_dues(self) -> None:
+        for dues_usd, payable in ((1000, 1000), (None, 20000)):
+            with self.subTest(dues_usd=dues_usd):
+                Membership.objects.all().delete()
+                MembershipRequest.objects.all().delete()
+                current = self._active_gold(dues_usd=dues_usd, days=10)
+
+                entry = self._type_entry("gold")
+
+                self.assertEqual(entry["held"]["code"], "gold")
+                self.assertEqual(
+                    entry["after"],
+                    {"expires_at": (current.expires_at + datetime.timedelta(days=365)).isoformat(), "dues_usd": payable},
+                )
+                granted = self._approve(self._request(self.gold))
+                self.assertEqual(granted.expires_at.isoformat(), entry["after"]["expires_at"])
+                self.assertEqual(effective_dues_usd(granted), payable)
+
+    def test_the_last_answer_is_this_organizations_own(self) -> None:
+        self._active_gold()
+        other = Organization.objects.create(name="Other Org", representative="rep2")
+        for organization, answer in ((self.organization, "Fund the build farm."), (other, "Other plans.")):
+            MembershipRequest.objects.create(
+                requested_organization=organization,
+                membership_type=self.gold,
+                status=MembershipRequest.Status.rejected,
+                responses=[{"Sponsorship details": answer}],
+            )
+
+        # A tier change answers the same question as the tier held.
+        values = {field["name"]: field["value"] for field in self._payload("ruby")["form"]["fields"]}
+
+        self.assertEqual(values["q_sponsorship_details"], "Fund the build farm.")
