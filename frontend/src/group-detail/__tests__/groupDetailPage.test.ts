@@ -679,7 +679,7 @@ function stubGroupApi(
     if (url.includes("/info")) {
       return new Response(JSON.stringify({ group: {
         cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [],
-        member_count: 2, is_member: true, is_sponsor: true, required_agreements: [], unsigned_usernames: [], ...group,
+        member_count: 2, is_member: true, is_sponsor: true, lead_usernames: [], required_agreements: [], unsigned_usernames: [], ...group,
       } }));
     }
     if (url.includes("/leaders")) {
@@ -737,6 +737,56 @@ describe("GroupDetailPage viewers and actions", () => {
     expect(wrapper.find("form[data-member-group-form]").exists()).toBe(false);
     expect(wrapper.find('a[href="/group/infra/edit/"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("Stop being a Team Lead");
+  });
+
+  const everyWayToJoin = {
+    lead_usernames: ["regular17"],
+    fas_irc_channels: ["mattermost://channels/wiki"],
+    fas_mailing_list: "wiki@lists.example.org",
+    fas_discussion_url: "https://discourse.example.org/wiki",
+  };
+
+  it.each([
+    [
+      "leads and a chat",
+      { lead_usernames: ["regular17"], fas_irc_channels: ["mattermost://channels/wiki"] },
+      "Want to join? Team Leads add new members. Write to regular17, or say hello in ~wiki on chat.almalinux.org.",
+    ],
+    [
+      "everything",
+      { ...everyWayToJoin, lead_usernames: ["a", "b", "c"] },
+      "Want to join? Team Leads add new members. Write to a, b or c, say hello in ~wiki on chat.almalinux.org, "
+        + "email the mailing list, or ask on the discussion page.",
+    ],
+    ["no leads", { ...everyWayToJoin, lead_usernames: [], fas_irc_channels: [], fas_mailing_list: "" },
+      "Want to join? Ask on the discussion page."],
+    ["only leads", { lead_usernames: ["a", "b"] }, "Want to join? Team Leads add new members. Write to a or b."],
+    ["nothing to link", { fas_irc_channels: ["not a channel"], fas_discussion_url: "javascript:alert(1)" }, null],
+  ])("tells somebody outside the group how to join: %s", async (_name, group, sentence) => {
+    stubGroupApi({ is_member: false, is_sponsor: false, ...group });
+    const wrapper = await mountPage();
+
+    const join = wrapper.find("[data-group-join]");
+    expect(join.exists() ? join.text().replace(/\s+/g, " ") : null).toBe(sentence);
+  });
+
+  it("links each way to join", async () => {
+    stubGroupApi({ is_member: false, is_sponsor: false, ...everyWayToJoin });
+    const wrapper = await mountPage();
+
+    expect(wrapper.findAll("[data-group-join] a").map((link) => link.attributes("href"))).toEqual([
+      "/user/regular17/",
+      "https://chat.almalinux.org/almalinux/channels/wiki",
+      "mailto:wiki@lists.example.org",
+      "https://discourse.example.org/wiki",
+    ]);
+  });
+
+  it("does not tell a member how to join", async () => {
+    stubGroupApi({ is_member: true, is_sponsor: false, ...everyWayToJoin });
+    const wrapper = await mountPage();
+
+    expect(wrapper.find("[data-group-join]").exists()).toBe(false);
   });
 
   it("does not offer a Team Lead their own demotion", async () => {

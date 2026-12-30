@@ -52,6 +52,8 @@ export interface GroupInfoPayload {
   member_count: number;
   is_member: boolean;
   is_sponsor: boolean;
+  // Up to three Team Leads other than the viewer.
+  lead_usernames: string[];
   required_agreements: GroupAgreementItem[];
   unsigned_usernames: string[];
 }

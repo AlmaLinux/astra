@@ -217,6 +217,8 @@ def _group_info_payload(request: HttpRequest, group: FreeIPAGroup) -> dict[str, 
         "member_count": group.member_count_recursive(fas_only=True),
         "is_member": username in group.members,
         "is_sponsor": is_sponsor,
+        # Whom somebody who wants to join can write to.
+        "lead_usernames": sorted(set(group.sponsors) - {username}, key=str.lower)[:3],
         "required_agreements": [
             {"cn": agreement_cn, "signed": username in users} for agreement_cn, users in users_by_agreement.items()
         ],

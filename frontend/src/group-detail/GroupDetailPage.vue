@@ -25,6 +25,7 @@ import {
   type GroupMemberItem,
   type GroupMemberGroupItem,
 } from "./types";
+import GroupJoinLine from "./GroupJoinLine.vue";
 import { plural } from "../shared/plural";
 import { groupChoices, userChoices } from "../shared/selectChoices";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
@@ -586,6 +587,14 @@ function confirmModalBody(): string {
             </ul>
           </div>
 
+          <GroupJoinLine
+            v-if="!groupInfo.is_member"
+            :lead-usernames="groupInfo.lead_usernames"
+            :chat-channels="groupInfo.fas_irc_channels"
+            :mailing-list="groupInfo.fas_mailing_list"
+            :discussion-url="groupInfo.fas_discussion_url"
+            :chat-config="bootstrap.chatConfig"
+          />
         </div>
 
         <!-- Right sidebar for sponsors only (col-lg-4) -->

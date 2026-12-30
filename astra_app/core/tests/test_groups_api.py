@@ -197,6 +197,21 @@ class GroupsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()["group"]["unsigned_usernames"]
 
+    def test_group_info_api_names_three_leads_to_write_to_other_than_the_viewer(self) -> None:
+        login_as_freeipa(self.client, "alice")
+        viewer = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+        group = self._make_group("infra-team", sponsors=["erin", "alice", "Carol", "dan", "bob"])
+        group.member_count_recursive = MagicMock(return_value=0)
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get", return_value=viewer),
+            patch("core.views_groups.FreeIPAGroup.get", return_value=group),
+            patch("core.views_groups.required_agreements_for_group", return_value=[]),
+        ):
+            response = self.client.get(reverse("api-group-detail-info", args=["infra-team"]))
+
+        self.assertEqual(response.json()["group"]["lead_usernames"], ["bob", "Carol", "dan"])
+
     def test_group_info_api_hides_unsigned_members_from_plain_members(self) -> None:
         self.assertEqual(self._unsigned_usernames_seen_by(viewer_groups=[], sponsors=[]), [])
 
