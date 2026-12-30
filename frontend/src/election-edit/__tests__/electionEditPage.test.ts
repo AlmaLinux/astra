@@ -1,6 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import ElectionEditPage from "../ElectionEditPage.vue";
 import { eligibilityCutoffDate, type ElectionEditBootstrap, type ElectionEditPayload } from "../types";
 
@@ -326,6 +327,7 @@ describe("ElectionEditPage", () => {
 
   it("says a first save once, and a later save replaces that message", async () => {
     window.history.replaceState(null, "", "/elections/9/edit/#saved");
+    const scroll = watchScroll();
     stubFetch(editBootstrap, editPayload(), savingRoute);
     wrapper = await mountPage(editBootstrap);
     const said = () => wrapper!.findAll(".alert-success").map((alert) => alert.text());
@@ -337,6 +339,7 @@ describe("ElectionEditPage", () => {
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
     expect(said()).toEqual(["Draft saved."]);
+    expectBroughtIntoView(wrapper.get(".alert-success").element, scroll);
     window.history.replaceState(null, "", "/");
   });
 

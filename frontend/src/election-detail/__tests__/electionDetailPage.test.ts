@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ElectionsPage from "../../elections/ElectionsPage.vue";
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import { seriesColor } from "../../shared/chartPalette";
 import ElectionDetailSummaryPage from "../ElectionDetailSummaryPage.vue";
 import type { ElectionDetailBootstrap, ElectionInfoPayload, ElectionManageUrls } from "../types";
@@ -236,6 +237,7 @@ describe("ElectionDetailSummaryPage", () => {
       ],
       { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status }, tally_error: null } },
     );
+    const scroll = watchScroll();
     const wrapper = await mountManagerPage();
 
     actionButton("Conclude election").click();
@@ -246,7 +248,9 @@ describe("ElectionDetailSummaryPage", () => {
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.text()).toContain("Closed");
     expect(actionButton("Tally election")).toBeDefined();
-    expect(wrapper.get('.alert-success[role="status"]').text()).toBe(message);
+    const line = wrapper.get('[role="status"] > .alert-success');
+    expect(line.text()).toBe(message);
+    expectBroughtIntoView(line.element, scroll);
   });
 
   it("tallies the election and updates the page in place", async () => {
@@ -273,7 +277,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.get("[data-election-detail-status-card] .badge").text()).toBe("Results");
     expect(document.querySelector("[data-election-detail-wide-sections]")?.textContent).toContain("Alice Example");
-    expect(wrapper.get('.alert-success[role="status"]').text()).toBe("Election tallied.");
+    expect(wrapper.get('[role="status"] > .alert-success').text()).toBe("Election tallied.");
   });
 
   const AHEAD = "2999-04-10T10:00:00+00:00";
@@ -734,6 +738,6 @@ describe("ElectionDetailSummaryPage", () => {
 
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl)).toHaveLength(2);
     expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC to Apr 12, 2026, 10:00 UTC");
-    expect(wrapper.get('.alert-success[role="status"]').text()).toBe("Election extended.");
+    expect(wrapper.get('[role="status"] > .alert-success').text()).toBe("Election extended.");
   });
 });

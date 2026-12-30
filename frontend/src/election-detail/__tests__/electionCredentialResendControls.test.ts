@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
 import CodeEditorField from "../../email-tools/CodeEditorField.vue";
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import ElectionCredentialResendControls from "../ElectionCredentialResendControls.vue";
 import type { ElectionCredentialResendBootstrap, ElectionMailProgress } from "../types";
 
@@ -194,7 +195,9 @@ describe("ElectionCredentialResendControls", () => {
     const fetchMock = mockTemplateFetch();
     vi.stubGlobal("fetch", fetchMock);
 
+    const scroll = watchScroll();
     const wrapper = mount(ElectionCredentialResendControls, {
+      attachTo: document.body,
       props: { bootstrap },
     });
 
@@ -228,6 +231,8 @@ describe("ElectionCredentialResendControls", () => {
     // Modal should close, success message shown
     expect(wrapper.find(".modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("Queued voting credential email for 1 recipient.");
+    expectBroughtIntoView(wrapper.get(".alert-success").element, scroll);
+    wrapper.unmount();
   });
 
   it("reports background progress when reminding every eligible voter", async () => {

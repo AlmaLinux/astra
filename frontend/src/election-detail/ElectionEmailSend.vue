@@ -10,6 +10,7 @@ import { useComposeCard } from "../email-tools/useComposeCard";
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../mail-progress/types";
 import { useMailProgress } from "../mail-progress/useMailProgress";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { formatUtcDateTime, localTimeNote } from "../shared/dateFormatting";
 import { getJson, postJson } from "../shared/http";
@@ -42,7 +43,7 @@ const isLoadingTemplate = ref(false);
 const templateLoadError = ref("");
 const isSubmitting = ref(false);
 const submitError = ref("");
-const successMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 // A send that only partly worked: shown instead of the success message.
 const warningMessage = ref("");
 const offeredEmails = ref<ElectionVoterEmail[]>([]);
@@ -161,7 +162,7 @@ async function open(next: ElectionEmailSendRequest): Promise<void> {
   isLoadingTemplate.value = true;
   templateLoadError.value = "";
   submitError.value = "";
-  successMessage.value = "";
+  confirmation.value!.clear();
   warningMessage.value = "";
   offeredEmails.value = [];
   isEditing.value = false;
@@ -202,6 +203,7 @@ function close(): void {
 
 function closeProgress(): void {
   const current = progress.value;
+  let done = "";
   if (current !== null) {
     const delivery = mailDeliverySummary(current);
     const summary = `Queued ${isOpen.value ? "voting credential email" : "email"} for ${current.emailed} ${plural(current.emailed, "recipient")}${delivery ? ` (${delivery})` : ""}.`;
@@ -209,10 +211,13 @@ function closeProgress(): void {
     if (problem) {
       warningMessage.value = `${summary} ${problem}`;
     } else {
-      successMessage.value = summary;
+      done = summary;
     }
   }
   resetProgress();
+  if (done) {
+    void confirmation.value!.show(done);
+  }
 }
 
 async function send(): Promise<void> {
@@ -248,15 +253,13 @@ async function send(): Promise<void> {
     track(result.data.mail_progress);
     return;
   }
-  successMessage.value = result.data.message;
+  await confirmation.value!.show(result.data.message);
 }
 </script>
 
 <template>
   <div>
-    <div v-if="successMessage" class="alert alert-success" role="status">
-      <p class="mb-0">{{ successMessage }}</p>
-    </div>
+    <ConfirmationNotice ref="confirmation" />
     <div v-if="warningMessage" class="alert alert-warning" role="status">
       <p class="mb-0">{{ warningMessage }}</p>
     </div>

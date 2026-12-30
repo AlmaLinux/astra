@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import MembershipRequestDetailPage from "../MembershipRequestDetailPage.vue";
 import type { MembershipRequestDetailBootstrap } from "../types";
 
@@ -923,7 +924,9 @@ describe("MembershipRequestDetailPage", () => {
       .mockResolvedValueOnce(selfServicePayload("rescinded", false));
     vi.stubGlobal("fetch", fetchMock);
 
+    const scroll = watchScroll();
     const wrapper = mount(MembershipRequestDetailPage, {
+      attachTo: document.body,
       props: { bootstrap },
     });
     await flushPromises();
@@ -944,6 +947,7 @@ describe("MembershipRequestDetailPage", () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(wrapper.text()).toContain("Your request has been withdrawn.");
+    expectBroughtIntoView(wrapper.get(".alert-success").element, scroll);
     expect(wrapper.text()).toContain("Withdrawn");
     expect(wrapper.text()).not.toContain("Need to change something?");
     expect(wrapper.find('[data-test="rescind-request"]').exists()).toBe(false);

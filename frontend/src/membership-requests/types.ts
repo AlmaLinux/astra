@@ -224,10 +224,9 @@ export interface MembershipActionSuccessEventDetail {
 
 // What the page says after a decision that leaves the request on screen or takes it off it.
 export interface DecisionNotice {
-  // Absent for a confirmation that is about no request, such as a dismissed invitation's.
-  requestId?: number;
+  requestId: number;
   lead: string;
-  rest: string;
+  text: string;
 }
 
 const DECISION_LEADS: Record<MembershipActionKind, string> = {
@@ -244,16 +243,16 @@ export function decisionNotice({ action, payload }: MembershipActionSuccessEvent
     return null;
   }
   const { requestId, actionKind, membershipType } = action;
-  let rest = "No email goes out.";
+  let text = "No email goes out.";
   if (actionKind !== "ignore") {
     if (payload?.email_queued === undefined) {
       // Someone else got there first; the server says so.
-      return payload?.message ? { requestId, lead: payload.message, rest: "" } : null;
+      return payload?.message ? { requestId, lead: payload.message, text: "" } : null;
     }
-    rest = payload.email_queued ? "An email is on its way." : "No email was sent.";
+    text = payload.email_queued ? "An email is on its way." : "No email was sent.";
   }
   const name = action.requestTargetName || action.requestTarget;
-  return { requestId, lead: `${DECISION_LEADS[actionKind]} ${membershipType} request from ${name}.`, rest };
+  return { requestId, lead: `${DECISION_LEADS[actionKind]} ${membershipType} request from ${name}.`, text };
 }
 
 export function buildSendMailUrl(sendMailUrl: string, sendMail: MembershipRequestSendMail): string {

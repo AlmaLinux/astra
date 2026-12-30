@@ -4,7 +4,7 @@ import { onMounted, ref } from "vue";
 import { usePagedTable, type PagedTablePayload } from "../shared/composables/usePagedTable";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
 import { showReviewCounts } from "../shared/reviewCounts";
-import DecisionNotice from "./components/DecisionNotice.vue";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import MembershipRequestActionModal from "./components/MembershipRequestActionModal.vue";
 import PendingRequestsSection from "./components/PendingRequestsSection.vue";
 import OnHoldRequestsSection from "./components/OnHoldRequestsSection.vue";
@@ -15,6 +15,7 @@ import type {
   MembershipRequestsBootstrap,
   PendingFilterOption,
 } from "./types";
+import { membershipRequestDetailUrl } from "../shared/urlTemplates";
 import { decisionNotice, membershipRequestTargetContext, requestNames } from "./types";
 
 type TableScope = "pending" | "on_hold";
@@ -71,7 +72,7 @@ function syncUrl(): void {
 }
 
 const activeAction = ref<MembershipRequestActionIntent | null>(null);
-const decision = ref<InstanceType<typeof DecisionNotice> | null>(null);
+const decision = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 
 // The menu was rendered before the queues were read, and before any action on this page.
 function showMenuCounts(): void {
@@ -182,7 +183,8 @@ async function onActionModalSuccess(payload: MembershipActionSuccessEventDetail)
   await refreshByScopes(scopesForMembershipAction(payload));
   const notice = decisionNotice(payload);
   if (notice) {
-    await decision.value?.show(notice);
+    const link = { href: membershipRequestDetailUrl(notice.requestId), label: `View request #${notice.requestId}` };
+    await decision.value?.show({ ...notice, link });
   }
 }
 
@@ -215,7 +217,7 @@ async function onBulkSuccess(payload: { scope: TableScope; message: string }): P
 
 <template>
   <div data-membership-requests-vue-root>
-    <DecisionNotice ref="decision" link-request />
+    <ConfirmationNotice ref="decision" data-test="decision-notice" />
     <div v-if="actionWarning" class="alert alert-warning" role="status" data-test="membership-requests-action-warning">{{ actionWarning }}</div>
     <PendingRequestsSection
       :bootstrap="bootstrap"

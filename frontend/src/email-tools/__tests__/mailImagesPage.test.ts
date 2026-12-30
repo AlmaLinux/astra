@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import MailImagesPage from "../MailImagesPage.vue";
 import type { MailImagesBootstrap } from "../types";
 
@@ -195,6 +196,29 @@ describe("MailImagesPage", () => {
     expect(wrapper.find("#delete-mail-image-modal").exists()).toBe(false);
     expect(wrapper.get(".alert-success").text()).toBe("Deleted image.");
     expect(wrapper.text()).toContain("No images found.");
+  });
+
+  it("shows the same confirmation again, in view and with the focus", async () => {
+    const scroll = watchScroll();
+    stubApi(() => new Response(JSON.stringify({ ok: true })));
+    const wrapper = mount(MailImagesPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    const deleteFirst = async () => {
+      await wrapper.get('[title="Delete this image"] button').trigger("click");
+      await wrapper.get("#delete-mail-image-modal button.btn-danger").trigger("click");
+      await flushPromises();
+      return wrapper.get(".alert-success").element;
+    };
+
+    const first = await deleteFirst();
+    expectBroughtIntoView(first, scroll);
+    const second = await deleteFirst();
+    expectBroughtIntoView(second, scroll);
+
+    // A new element inside the same live region, so it is announced again.
+    expect(second).not.toBe(first);
+    expect(second.parentElement!.getAttribute("role")).toBe("status");
+    wrapper.unmount();
   });
 
   it("keeps the delete modal open with the API's refusal inside it", async () => {

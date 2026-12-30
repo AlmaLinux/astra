@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import EmailTemplatesPage from "../EmailTemplatesPage.vue";
 import type { EmailTemplatesBootstrap } from "../types";
 
@@ -96,7 +97,8 @@ describe("EmailTemplatesPage", () => {
       { templates: [{ id: 2, name: "locked-template", description: "Locked", is_locked: true }] },
     );
 
-    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap } });
+    const scroll = watchScroll();
+    const wrapper = mount(EmailTemplatesPage, { props: { bootstrap }, attachTo: document.body });
     await flushPromises();
     expect(wrapper.find("#email-template-delete-modal").exists()).toBe(false);
 
@@ -113,6 +115,7 @@ describe("EmailTemplatesPage", () => {
     expect((init.headers as Record<string, string>)["X-CSRFToken"]).toBe("csrf-token");
     expect(wrapper.find("#email-template-delete-modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("Deleted template: editable-template.");
+    expectBroughtIntoView(wrapper.get(".alert-success").element, scroll);
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);
   });
 

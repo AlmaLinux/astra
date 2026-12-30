@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { formatFixedCurrentTime } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
@@ -19,7 +20,7 @@ const payload = ref<UserProfileResponse | null>(null);
 const { isLoading, error, run } = useLatestRequest();
 const currentTimeLabel = ref("");
 const recommendedDismissed = ref(false);
-const actionMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 let clockIntervalId: number | null = null;
 
 const ACTION_COPY: Record<string, { label: string; urlLabel: string }> = {
@@ -130,8 +131,8 @@ function actionHref(action: UserProfileActionItem): string {
 }
 
 async function onMembershipChanged(message: string): Promise<void> {
-  actionMessage.value = message;
   await load();
+  await confirmation.value?.show(message);
 }
 
 onMounted(async () => {
@@ -150,7 +151,7 @@ onBeforeUnmount(() => {
     <div v-if="error" class="text-muted mb-3">{{ error }}</div>
     <div v-else-if="isLoading && !payload" class="text-muted mb-3">Loading profile...</div>
     <template v-else-if="payload">
-      <div v-if="actionMessage" class="alert alert-success mb-3" role="status" data-test="user-profile-action-message">{{ actionMessage }}</div>
+      <ConfirmationNotice ref="confirmation" data-test="user-profile-action-message" />
       <div
         v-if="payload.account_setup.required_actions.length"
         id="account-setup-required-alert"

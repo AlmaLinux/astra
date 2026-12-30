@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import UserProfileMembershipPanel from "../UserProfileMembershipPanel.vue";
 import UserProfilePage from "../UserProfilePage.vue";
 import type { UserProfileBootstrap, UserProfileResponse } from "../types";
@@ -151,7 +152,9 @@ describe("UserProfilePage", () => {
 
   it("shows a saved membership change and reloads the profile", async () => {
     const fetchMock = stubProfileFetch(makePayload());
+    const scroll = watchScroll();
     const wrapper = mount(UserProfilePage, {
+      attachTo: document.body,
       props: { bootstrap },
     });
     await flushPromises();
@@ -161,7 +164,10 @@ describe("UserProfilePage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(wrapper.get('[data-test="user-profile-action-message"]').text()).toBe("Membership terminated.");
+    const line = wrapper.get('[data-test="user-profile-action-message"]');
+    expect(line.text()).toBe("Membership terminated.");
+    expectBroughtIntoView(line.element, scroll);
+    wrapper.unmount();
   });
 
   it("renders the fuller account setup alert copy for required and recommended actions", async () => {

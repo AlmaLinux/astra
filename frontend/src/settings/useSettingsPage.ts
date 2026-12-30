@@ -2,6 +2,7 @@
 // and reported. The page provides it once; each section component takes it from there.
 import { inject, nextTick, provide, ref, shallowReactive, shallowRef, type InjectionKey } from "vue";
 
+import { bringIntoView } from "../shared/bringIntoView";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { applyFieldErrors, postForm } from "../shared/http";
 import type { ListOptions } from "../shared/listValue";
@@ -120,12 +121,14 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
   }
 
   // Forms can sit far from their messages (e.g. the end of the profile tab), so bring them into view.
-  function reveal(element: Element | null | undefined): void {
-    nextTick(() => element?.scrollIntoView?.({ block: "nearest" }));
-  }
-
   function revealNotices(target: SettingsSection): void {
-    reveal(document.querySelector(`[data-settings-tab-pane="${target.name}"] [data-settings-notices]`));
+    // Looked up once rendered: a section's list view has no notices box until it has a notice.
+    nextTick(() => {
+      const notices = document.querySelector<HTMLElement>(`[data-settings-tab-pane="${target.name}"] [data-settings-notices]`);
+      if (notices) {
+        bringIntoView(notices);
+      }
+    });
   }
 
   /** Refetch what a successful submit changed and report it in the section that was saved. */
@@ -226,7 +229,7 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
   }
 
   /** Pages that send users here to fix something link with `?return=` (a same-site path, or "profile") to come back afterwards. */
-  function followReturnTarget(): boolean {
+  function returnTarget(): string | null {
     const target = new URLSearchParams(window.location.search).get("return") || "";
     let destination: string | null = null;
     if (target === "profile") {
@@ -240,6 +243,11 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
         destination = url.href;
       }
     }
+    return destination;
+  }
+
+  function followReturnTarget(): boolean {
+    const destination = returnTarget();
     if (destination === null) {
       return false;
     }
@@ -301,6 +309,7 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     submitSettings,
     submitAndReload,
     saveTab,
+    returnTarget,
     followReturnTarget,
     onFieldBlur,
     onFieldInput,

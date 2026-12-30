@@ -180,7 +180,7 @@ describe("committee decisions", () => {
       payload,
     });
 
-    expect([notice?.lead, notice?.rest]).toEqual([lead, rest]);
+    expect([notice?.lead, notice?.text]).toEqual([lead, rest]);
   });
 
   it("words the note of an approval that was checked against the embargo", () => {

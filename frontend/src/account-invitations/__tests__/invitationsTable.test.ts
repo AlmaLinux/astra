@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import InvitationsTable from "../components/InvitationsTable.vue";
 import type { AccountInvitationRow, AccountInvitationsBootstrap } from "../types";
 
@@ -138,11 +139,13 @@ describe("InvitationsTable", () => {
     });
   });
 
-  it("shows an inline success message after a resend action succeeds", async () => {
+  it("confirms a resend with the green line, in view, however often it is pressed", async () => {
     const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ ok: true, result: "queued" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
+    const scroll = watchScroll();
 
     const wrapper = mount(InvitationsTable, {
+      attachTo: document.body,
       props: {
         bootstrap,
         rows: [row],
@@ -159,8 +162,17 @@ describe("InvitationsTable", () => {
     await flushPromises();
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/account/invitations/10/resend");
-    expect(wrapper.text()).toContain("Invitation resent to alice@example.com");
+    const line = wrapper.get(".alert-success").element;
+    expect(line.textContent?.trim()).toBe("Invitation resent to alice@example.com");
+    expectBroughtIntoView(line, scroll);
     expect(wrapper.emitted("bulk-success")).toHaveLength(1);
+
+    await wrapper.get('form.d-inline').trigger("submit");
+    await flushPromises();
+    const again = wrapper.get(".alert-success").element;
+    expectBroughtIntoView(again, scroll);
+    expect(again).not.toBe(line);
+    wrapper.unmount();
   });
 
   it("says a resend was skipped when the invitation turns out to be accepted", async () => {

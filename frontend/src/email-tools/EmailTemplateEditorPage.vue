@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 
 import { applyFieldErrors, postForm } from "../shared/http";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
@@ -38,7 +39,7 @@ const payload = ref<EmailTemplateEditorPayload | null>(null);
 const loadError = ref("");
 const formEl = ref<HTMLFormElement | null>(null);
 const saving = ref(false);
-const successMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 const deleteModalOpen = ref(false);
 const guard = useUnsavedChanges(formEl, { name: () => payload.value?.template?.name ?? "" });
 
@@ -97,7 +98,7 @@ async function save(): Promise<void> {
     return;
   }
   saving.value = true;
-  successMessage.value = "";
+  confirmation.value!.clear();
   // The compose card's inputs (the editors post through hidden inputs) are part of the form.
   const sent = guard.snapshot();
   const body = new FormData(form);
@@ -121,10 +122,10 @@ async function save(): Promise<void> {
     return;
   }
   current.template.name = templateField("name")?.value ?? current.template.name;
-  successMessage.value = `Saved template: ${current.template.name}.`;
   // What Restore goes back to.
   compose.markSaved();
   await guard.markSaved(sent);
+  await confirmation.value!.show(`Saved template: ${current.template.name}.`);
 }
 
 function onDeleted(): void {
@@ -156,7 +157,7 @@ onMounted(async () => {
       <div v-if="readOnly" class="alert alert-warning" data-system-template-blocked>
         You can't change this template. It is one Astra sends itself. You can save it under another name.
       </div>
-      <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+      <ConfirmationNotice ref="confirmation" />
       <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
         <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
       </div>

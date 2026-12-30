@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import RemoteSelect from "../../shared/components/RemoteSelect.vue";
 import GroupDetailPage from "../GroupDetailPage.vue";
 import type { GroupDetailBootstrap } from "../types";
@@ -865,13 +866,16 @@ describe("GroupDetailPage viewers and actions", () => {
     [button("Promote group to Team Lead"), "child is now a Team Lead."],
     [`${button("Remove Team Lead")}[title="Remove Team Lead role from this group"]`, "ops is no longer a Team Lead."],
   ])("says what was done after %s", async (target, message) => {
+    const scroll = watchScroll();
     stubGroupApi();
     const wrapper = await mountPage();
 
     await confirmOn(wrapper, target);
 
     expect(successes(wrapper)).toEqual([message]);
-    expect(wrapper.get(".alert-success").attributes("role")).toBe("status");
+    const line = wrapper.get(".alert-success").element;
+    expect(line.parentElement!.getAttribute("role")).toBe("status");
+    expectBroughtIntoView(line, scroll);
   });
 
   it.each([

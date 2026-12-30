@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
@@ -19,7 +20,7 @@ const payload = ref<MailImagesPayload | null>(null);
 const loadError = ref("");
 const deleteTarget = ref<MailImageItem | null>(null);
 const busy = ref(false);
-const successMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 const errorMessages = ref<string[]>([]);
 const uploadErrors = ref<Record<string, string[]>>({});
 
@@ -38,10 +39,11 @@ async function upload(event: Event): Promise<void> {
   busy.value = false;
   uploadErrors.value = result.errors;
   errorMessages.value = result.error ? [result.error] : [];
-  successMessage.value = result.ok ? "Uploaded image." : "";
+  confirmation.value!.clear();
   if (result.ok) {
     form.reset();
     await loadPayload();
+    await confirmation.value!.show("Uploaded image.");
   }
 }
 
@@ -55,8 +57,8 @@ async function onDeleted(): Promise<void> {
   deleteTarget.value = null;
   uploadErrors.value = {};
   errorMessages.value = [];
-  successMessage.value = "Deleted image.";
   await loadPayload();
+  await confirmation.value!.show("Deleted image.");
 }
 
 /** Why this person may not replace or delete the image; "" when they may. */
@@ -82,7 +84,7 @@ onMounted(loadPayload);
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
     <div v-else-if="payload === null" class="text-muted">Loading images...</div>
     <template v-else>
-      <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+      <ConfirmationNotice ref="confirmation" />
       <div v-if="errorMessages.length" class="alert alert-danger" role="alert">
         <div v-for="message in errorMessages" :key="message">{{ message }}</div>
       </div>

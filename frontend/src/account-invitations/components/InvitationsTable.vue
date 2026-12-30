@@ -4,7 +4,7 @@ import { computed, ref, watch } from "vue";
 import MailProgressModal from "../../mail-progress/MailProgressModal.vue";
 import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../../mail-progress/types";
 import { useMailProgress } from "../../mail-progress/useMailProgress";
-import DecisionNotice from "../../membership-requests/components/DecisionNotice.vue";
+import ConfirmationNotice from "../../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../../shared/components/ConfirmModal.vue";
 import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
@@ -40,10 +40,7 @@ defineSlots<{ "tabs"?(): any }>();
 const isProcessing = ref(false);
 const bulkError = ref("");
 const actionError = ref("");
-const bulkSuccess = ref("");
-const actionSuccess = ref("");
-// A dismissed row takes its button with it, far down the list: this line takes the focus.
-const dismissedNotice = ref<InstanceType<typeof DecisionNotice> | null>(null);
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 const searchText = ref(props.q);
 watch(() => props.q, (q) => { searchText.value = q; });
 
@@ -54,16 +51,15 @@ const { progress, percent, finished, failed, track, reset: resetProgress } = use
 
 function finishProgress(): void {
   const current = progress.value;
+  resetProgress();
   if (current !== null) {
     const delivery = mailDeliverySummary(current);
-    bulkSuccess.value = `Queued ${current.emailed} ${plural(current.emailed, "invitation")} for resending${delivery ? ` (${delivery})` : ""}`;
     actionError.value = mailProgressProblem(current);
+    void confirmation.value!.show(`Queued ${current.emailed} ${plural(current.emailed, "invitation")} for resending${delivery ? ` (${delivery})` : ""}`);
   }
-  resetProgress();
   emit("bulk-success");
 }
 
-const successMessage = computed(() => actionSuccess.value || bulkSuccess.value);
 const scopeLabel = computed(() => (props.scope === "accepted" ? "Accepted" : "Waiting"));
 const emptyMessage = computed(() => {
   if (props.q) {
@@ -117,9 +113,7 @@ function sentText(row: unknown): { date: string; resent: string } {
 function clearInlineErrors(): void {
   bulkError.value = "";
   actionError.value = "";
-  bulkSuccess.value = "";
-  actionSuccess.value = "";
-  dismissedNotice.value!.clear();
+  confirmation.value!.clear();
 }
 
 async function handleResend(invitationId: number): Promise<void> {
@@ -138,9 +132,9 @@ async function handleResend(invitationId: number): Promise<void> {
 
   const email = props.rows.find((candidate) => candidate.invitation_id === invitationId)?.email ?? "";
   // The server skips the resend when the email has gained an account meanwhile.
-  actionSuccess.value = result.data.result === "accepted"
+  void confirmation.value!.show(result.data.result === "accepted"
     ? `${email} already has an account; the invitation is now accepted.`
-    : `Invitation resent to ${email}`;
+    : `Invitation resent to ${email}`);
   emit("bulk-success");
 }
 
@@ -204,11 +198,10 @@ async function dismiss(): Promise<void> {
   dismissal.value = null;
   // The single dismissal's answer has no count.
   const dismissed = result.data.dismissed ?? 1;
-  void dismissedNotice.value!.show({
+  void confirmation.value!.show({
     lead: rows.length === 1 && dismissed === 1
       ? `Invitation for ${personName(rows[0])} dismissed.`
       : `${dismissed} ${plural(dismissed, "invitation")} dismissed.`,
-    rest: "",
   });
   emit("bulk-success");
 }
@@ -281,7 +274,7 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     <p v-if="dismissWording.claim" class="mt-2 mb-0">{{ dismissWording.claim }}</p>
   </ConfirmModal>
 
-  <DecisionNotice ref="dismissedNotice" />
+  <ConfirmationNotice ref="confirmation" />
 
   <TableBase
     :rows="rows"
@@ -305,7 +298,6 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     :bulk-error="bulkError"
     :bulk-submitting="isProcessing"
     :header-error="actionError"
-    :header-success="successMessage"
     :page-size="bootstrap.pageSize"
     stacked
     @page-change="emit('page-change', $event)"

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
 import { electionStatus } from "../elections/types";
 import { seriesColor } from "../shared/chartPalette";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
@@ -32,7 +33,7 @@ const props = defineProps<{
 
 const election = ref<ElectionInfoPayload | null>(null);
 const candidateRows = ref<ElectionCandidateItem[]>([]);
-const actionMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 const currentCandidatePage = ref(1);
 const { error, run: runInfo } = useLatestRequest();
 const { isLoading: candidatesLoading, error: candidatesError, run: runCandidates } = useLatestRequest();
@@ -109,8 +110,8 @@ function descriptionLines(value: string): string[] {
 }
 
 async function onElectionChanged(done: string): Promise<void> {
-  actionMessage.value = done;
   await load();
+  await confirmation.value?.show(done);
 }
 
 function applyUpdate(patch: Partial<ElectionInfoPayload>): void {
@@ -221,7 +222,7 @@ onBeforeUnmount(() => {
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
 
     <template v-else-if="election">
-      <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
+      <ConfirmationNotice ref="confirmation" />
       <div data-election-detail-status-card>
         <div class="card">
           <div class="card-body">

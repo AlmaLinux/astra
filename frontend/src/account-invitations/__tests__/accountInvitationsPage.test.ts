@@ -1,6 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import AccountInvitationsPage from "../AccountInvitationsPage.vue";
 import type { AccountInvitationsBootstrap } from "../types";
 
@@ -142,6 +143,7 @@ describe("AccountInvitationsPage", () => {
       String(url) === bootstrap.refreshApiUrl
         ? new Response(JSON.stringify({ ok: true, ...counts }))
         : tableResponse(url));
+    const scroll = watchScroll();
     const page = await mountAt("");
     const before = fetchMock.mock.calls.length;
 
@@ -152,6 +154,7 @@ describe("AccountInvitationsPage", () => {
 
     expect(fetchMock.mock.calls.length).toBe(before + 3);
     expect(page.get(".alert-success").text()).toBe(message);
+    expectBroughtIntoView(page.get(".alert-success").element, scroll);
   });
 
   it("shows why checking for new accounts failed", async () => {

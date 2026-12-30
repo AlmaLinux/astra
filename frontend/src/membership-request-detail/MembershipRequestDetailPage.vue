@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
@@ -12,7 +13,6 @@ import { committeeRequestStatusLabel, memberRequestStatusLabel } from "../shared
 import { organizationDetailUrl, userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import { showReviewCounts } from "../shared/reviewCounts";
-import DecisionNotice from "../membership-requests/components/DecisionNotice.vue";
 import MembershipNotesCard from "../membership-requests/components/MembershipNotesCard.vue";
 import MembershipRequestDetailActions from "../membership-requests/components/MembershipRequestDetailActions.vue";
 import {
@@ -35,12 +35,11 @@ const actionError = ref("");
 const isLoading = ref(false);
 const isSubmitting = ref(false);
 const isReopening = ref(false);
-const actionMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 // Why the last committee action could not hand over to Send Mail for its custom email.
 const actionWarning = ref("");
 const rescindConfirmOpen = ref(false);
 const isRescinding = ref(false);
-const decision = ref<InstanceType<typeof DecisionNotice> | null>(null);
 const isWritingEmail = ref(false);
 
 // "Rejected, but regular20 hasn't been told." until the committee's own email has gone out.
@@ -162,12 +161,11 @@ async function load(): Promise<void> {
 
 async function onCommitteeActionSuccess(detail: MembershipActionSuccessEventDetail): Promise<void> {
   actionWarning.value = detail.payload?.warning ?? "";
-  actionMessage.value = "";
-  decision.value?.clear();
+  confirmation.value?.clear();
   await load();
   const notice = decisionNotice(detail);
   if (notice) {
-    await decision.value?.show(notice);
+    await confirmation.value?.show(notice);
   }
 }
 
@@ -199,8 +197,7 @@ async function reopenIgnoredRequest(): Promise<void> {
 
   isReopening.value = true;
   actionError.value = "";
-  actionMessage.value = "";
-  decision.value?.clear();
+  confirmation.value?.clear();
   const result = await postForm(reopenUrl, new FormData(), "Unable to reopen membership request right now.");
   isReopening.value = false;
   if (!result.ok) {
@@ -208,7 +205,7 @@ async function reopenIgnoredRequest(): Promise<void> {
     return;
   }
   await load();
-  actionMessage.value = "The request has been reopened.";
+  await confirmation.value?.show("The request has been reopened.");
 }
 
 async function rescindRequest(): Promise<void> {
@@ -218,7 +215,7 @@ async function rescindRequest(): Promise<void> {
 
   isRescinding.value = true;
   actionError.value = "";
-  actionMessage.value = "";
+  confirmation.value?.clear();
   const result = await postForm(
     props.bootstrap.rescindUrl,
     new FormData(),
@@ -231,7 +228,7 @@ async function rescindRequest(): Promise<void> {
     return;
   }
   await load();
-  actionMessage.value = "Your request has been withdrawn.";
+  await confirmation.value?.show("Your request has been withdrawn.");
 }
 
 async function resubmitRequest(): Promise<void> {
@@ -246,7 +243,7 @@ async function resubmitRequest(): Promise<void> {
   }
 
   isSubmitting.value = true;
-  actionMessage.value = "";
+  confirmation.value?.clear();
   const body = new FormData();
   for (const field of form.fields) {
     body.append(field.name, field.value ?? "");
@@ -262,7 +259,7 @@ async function resubmitRequest(): Promise<void> {
     return;
   }
   await load();
-  actionMessage.value = "Your request has been resubmitted for review.";
+  await confirmation.value?.show("Your request has been resubmitted for review.");
 }
 
 onMounted(async () => {
@@ -276,9 +273,8 @@ onMounted(async () => {
     <div v-else-if="isLoading && !payload" class="text-muted mb-3">Loading membership request details...</div>
     <template v-else-if="payload">
       <div v-if="actionError" class="alert alert-danger" role="alert">{{ actionError }}</div>
-      <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
+      <ConfirmationNotice ref="confirmation" />
       <div v-if="actionWarning" class="alert alert-warning" role="status">{{ actionWarning }}</div>
-      <DecisionNotice ref="decision" />
       <div
         v-if="untoldLead"
         class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2"

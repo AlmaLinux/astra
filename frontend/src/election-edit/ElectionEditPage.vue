@@ -6,6 +6,7 @@ import type { ElectionStartAutomationBootstrap, SaveOutcome } from "../election-
 import ComposeCard from "../email-tools/ComposeCard.vue";
 import type { ComposeFieldSpec, ComposeVariable } from "../email-tools/types";
 import { useComposeCard } from "../email-tools/useComposeCard";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
@@ -97,7 +98,7 @@ const FIELD_NAMES = [
 // A first save moves to the draft's own page, which says it. Not a server message: that would stay
 // beside the next save's own. The fragment also takes along an address the save did not take.
 const SAVED_KEY = "saved";
-const successMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 // What keeps the saved draft from starting, and why the last save did not take the URL.
 const draftProblems = ref<string[]>([]);
 const unsavedUrlProblem = ref("");
@@ -433,7 +434,7 @@ function onFormChange(event: Event): void {
 
 /** Whether the browser lets the form through; from here on, the last save's message is out of date. */
 function passesChecks(): boolean {
-  successMessage.value = "";
+  confirmation.value!.clear();
   return validateForm(formEl.value!);
 }
 
@@ -548,13 +549,14 @@ async function save(): Promise<boolean> {
 
 /** Say that the loaded draft was just saved, and what of it was not. */
 async function showSaved(typedUrl: string, urlProblem: string | undefined): Promise<void> {
-  successMessage.value = "Draft saved.";
   // A partial draft keeps its old URL when the typed one is invalid: keep the typed one on view, unsaved.
   if (urlProblem) {
     details.url = typedUrl;
     fieldErrors.value = { ...fieldErrors.value, url: [urlProblem] };
     unsavedUrlProblem.value = urlProblem;
     await showRefusal(formEl.value!);
+  } else if (!savedWarnings.value.length) {
+    await confirmation.value!.show("Draft saved.");
   }
 }
 
@@ -599,7 +601,7 @@ onMounted(async () => {
           <b>Draft saved, but {{ warning.lead }}</b> {{ warning.reason }}
         </div>
       </div>
-      <div v-else-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+      <ConfirmationNotice ref="confirmation" />
       <div v-if="errorMessage" class="alert alert-danger" role="alert">
         <div>{{ errorMessage }}</div>
         <div v-for="message in formWideErrors" :key="message">{{ message }}</div>

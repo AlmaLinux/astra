@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 
 import { buildChatLink } from "../shared/chatLinks";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
@@ -78,7 +79,7 @@ const groupInfo = ref<GroupInfoResponse["group"] | null>(null);
 const leadersPayload = ref<GroupLeadersResponse["leaders"] | null>(null);
 const membersPayload = ref<(GroupMembersResponse["members"] & { member_groups: GroupMemberGroupsPayload }) | null>(null);
 const actionError = ref("");
-const actionMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 // Reloads can overlap (e.g. a page change while an action's refresh is in flight); each section
 // only shows its newest answer.
 const { isLoading, error, run: runInfo } = useLatestRequest();
@@ -365,15 +366,15 @@ async function loadMembers(pushState: boolean): Promise<void> {
 async function postAction(action: GroupPostAction, options?: { username?: string; groupName?: string }): Promise<void> {
   actionSubmitting.value = true;
   actionError.value = "";
-  actionMessage.value = "";
+  confirmation.value?.clear();
   const result = await postJson(
     props.bootstrap.actionUrl,
     { action, username: options?.username || undefined, group_name: options?.groupName || undefined },
     "Unable to apply this action right now.",
   );
   if (result.ok) {
-    actionMessage.value = DONE_MESSAGES[action](options?.username || options?.groupName || "");
     await load(false);
+    await confirmation.value?.show(DONE_MESSAGES[action](options?.username || options?.groupName || ""));
   } else {
     actionError.value = result.error;
   }
@@ -514,7 +515,7 @@ function confirmModalBody(): string {
         >Leave group</button>
       </Teleport>
 
-      <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
+      <ConfirmationNotice ref="confirmation" />
       <div v-if="actionError" class="alert alert-danger">{{ actionError }}</div>
 
       <!-- Main content with responsive layout: col-lg-8 for sponsors, col-lg-12 for non-sponsors -->

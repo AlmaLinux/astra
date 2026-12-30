@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import EmailTemplateEditorPage from "../EmailTemplateEditorPage.vue";
 import type { EmailTemplateEditorBootstrap } from "../types";
 
@@ -151,11 +152,20 @@ describe("EmailTemplateEditorPage", () => {
   it("saves the template through the API and reports it on the page", async () => {
     const fetchMock = stubApi(unlockedPayload, () => new Response(JSON.stringify({ ok: true, id: 7 })));
 
-    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    const scroll = watchScroll();
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap }, attachTo: document.body });
     await flushPromises();
     await wrapper.get("#id_description").setValue("Updated description");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
+    const first = wrapper.get(".alert-success").element;
+    expectBroughtIntoView(first, scroll);
+    // Saving again says so again.
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    const second = wrapper.get(".alert-success").element;
+    expectBroughtIntoView(second, scroll);
+    expect(second).not.toBe(first);
 
     const [{ url, body, init }] = posts(fetchMock) as [{ url: string; body: FormData; init: RequestInit }];
     expect(url).toBe("/api/v1/email-tools/templates/7/edit");

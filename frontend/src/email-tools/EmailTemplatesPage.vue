@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { fillUrlTemplate } from "../shared/urlTemplates";
@@ -13,7 +14,7 @@ const props = defineProps<{
 const payload = ref<EmailTemplatesPayload | null>(null);
 const loadError = ref("");
 const deleteTarget = ref<EmailTemplateListItem | null>(null);
-const successMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 
 async function loadPayload(): Promise<void> {
   try {
@@ -32,9 +33,10 @@ function deleteUrl(template: EmailTemplateListItem): string {
 }
 
 async function onDeleted(): Promise<void> {
-  successMessage.value = `Deleted template: ${deleteTarget.value?.name}.`;
+  const done = `Deleted template: ${deleteTarget.value?.name}.`;
   deleteTarget.value = null;
   await loadPayload();
+  await confirmation.value!.show(done);
 }
 
 onMounted(loadPayload);
@@ -43,7 +45,7 @@ onMounted(loadPayload);
 <template>
   <div data-email-templates-vue-root>
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
-    <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+    <ConfirmationNotice ref="confirmation" />
     <div class="row">
       <div class="col-lg-12">
         <div class="card card-outline card-primary">

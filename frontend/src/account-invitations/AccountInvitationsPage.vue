@@ -10,7 +10,7 @@
         @click="handleRefresh"
       >Check for new accounts</button>
     </Teleport>
-    <div v-if="refreshMessage" class="alert alert-success" role="status">{{ refreshMessage }}</div>
+    <ConfirmationNotice ref="confirmation" />
     <div v-if="refreshError" class="alert alert-danger" role="alert">{{ refreshError }}</div>
 
     <!-- Keyed by tab, so a selection and its messages never carry over to the other list. -->
@@ -51,6 +51,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import { usePagedTable } from "../shared/composables/usePagedTable";
 import { useRouteState } from "../shared/composables/useRoutedList";
 import { postForm } from "../shared/http";
@@ -72,7 +73,7 @@ const TABS = [
 ] as const;
 
 const isRefreshing = ref(false);
-const refreshMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 const refreshError = ref("");
 const scope = ref<Scope>("pending");
 const q = ref("");
@@ -141,7 +142,7 @@ type RefreshCounts = { pending_checked: number; accepted_checked: number; update
 
 async function handleRefresh(): Promise<void> {
   isRefreshing.value = true;
-  refreshMessage.value = "";
+  confirmation.value!.clear();
   refreshError.value = "";
   const result = await postForm<RefreshCounts>(
     props.bootstrap.refreshApiUrl,
@@ -154,10 +155,10 @@ async function handleRefresh(): Promise<void> {
     return;
   }
   const { pending_checked, accepted_checked, updated } = result.data;
-  refreshMessage.value = pending_checked + accepted_checked === 0
-    ? "No invitations to check."
-    : `Checked ${pending_checked} waiting and ${accepted_checked} accepted invitations; updated ${updated}.`;
   await reloadTables();
+  await confirmation.value!.show(pending_checked + accepted_checked === 0
+    ? "No invitations to check."
+    : `Checked ${pending_checked} waiting and ${accepted_checked} accepted invitations; updated ${updated}.`);
 }
 
 /**
