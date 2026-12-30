@@ -2,6 +2,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { expect, test } from "../support/test";
 
 import { loginViaForm, logoutViaForm } from "../support/auth";
+import { expectAccessible } from "../support/axe";
 import { cardByHeading, selectFromSelect2 } from "../support/ui";
 
 const VIEWER = {
@@ -152,6 +153,8 @@ test("groups-detail-team-membership-controls expose select2 member and group pic
   await expect(page.getByText("wave5-group-access-agreement (Signed)", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Settings → Agreements", exact: true })).toBeVisible();
   await expect(page.getByText("Users must have signed required agreements before being added.", { exact: true })).toBeVisible();
+  // With a pick in one picker and nothing in the other: both kinds of text box need their names.
+  await expectAccessible(page);
 });
 
 // As a sponsor/team lead, I can manage membership of my group.

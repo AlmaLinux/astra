@@ -134,6 +134,32 @@ test("mail-tools-send-mail-workflow", async ({ page }) => {
 });
 
 // As a send-mail operator, I can read the start of every line in the HTML editor (the lint gutter doesn't cover it).
+// The previews change while one types; Back must still ask about the edits, not step through them.
+for (const [name, path] of [["send-mail", "/email-tools/send-mail/"], ["election-editor", "/elections/0/edit/"]]) {
+  test(`mail-tools-${name}-back-asks-after-editing`, async ({ page }) => {
+    await loginViaForm(page, "admin", "admin-password");
+    await page.goto(path);
+    if (name === "send-mail") {
+      // Send mail renders previews for the first recipient, so it needs one.
+      await page.getByRole("tab", { name: "Users", exact: true }).click();
+      await expect(page.locator("#id_user_usernames option")).not.toHaveCount(0);
+      await selectUserRecipients(page, ["regular01"]);
+    }
+    const preview = page.frameLocator("iframe[title='Rendered HTML preview']").locator("body");
+    for (const text of ["First draft", "Second draft"]) {
+      await fillCodeMirrorEditor(page, 0, `<p>${text}</p>`);
+      await expect(preview).toContainText(text);
+    }
+
+    const dialog = page.waitForEvent("dialog", { timeout: 5000 });
+    await page.evaluate(() => window.history.back());
+    const question = await dialog;
+    expect(question.type()).toBe("beforeunload");
+    await question.dismiss();
+    await expect(preview).toContainText("Second draft");
+  });
+}
+
 test("mail-tools-send-mail-html-editor-gutter", async ({ page }) => {
   await openSendMailWorkflow(page);
 

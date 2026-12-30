@@ -143,13 +143,60 @@ test("shell-routes-header-line runs level across the sidebar and the top bar", a
 });
 
 // As anyone using assistive technology or the keyboard, the main pages give me nothing axe objects to.
-for (const path of ["/login/", "/register/", "/password-reset/", "/otp/sync/", "/privacy-policy/", "/agreements/AlmaLinux%20Community%20Code%20of%20Conduct/"]) {
+const signedOutPaths = [
+  "/login/",
+  "/register/",
+  "/register/confirm/",
+  "/register/activate/",
+  "/password-reset/",
+  "/password-reset/confirm/",
+  "/password-expired/",
+  "/otp/sync/",
+  "/privacy-policy/",
+  "/agreements/AlmaLinux%20Community%20Code%20of%20Conduct/",
+];
+for (const path of signedOutPaths) {
   test(`shell-routes-accessibility signed out ${path}`, async ({ page }) => {
-    await page.goto(path);
-    await expect(page.locator(".app-main .card :is(input, p):visible").first()).toBeVisible();
-    await expectAccessible(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(path);
+      await expect(page.locator(".app-main .card :is(input, p, .alert):visible").first()).toBeVisible();
+      await expectAccessible(page);
+      await expect(page.getByRole("heading", { level: 1 }), `main headings at ${width}px`).toHaveCount(1);
+    }
   });
 }
+
+// As a screen reader user, the side menu's links keep their names when the menu is folded or closed.
+test("shell-routes-accessibility folded and closed side menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await loginViaForm(page, "regular01", "password");
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(page.locator("body")).toHaveClass(/sidebar-collapse/);
+  await expectAccessible(page);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator("body")).toHaveClass(/sidebar-collapse/);
+  await expectAccessible(page);
+});
+
+// As a screen reader user, the header's search list is a list of options under named groups.
+test("shell-routes-accessibility open search list", async ({ page }) => {
+  await loginViaForm(page, "admin", "admin-password");
+  await page.locator("#global-search-input").fill("regular0");
+  await expect(page.locator("#global-search-menu").getByRole("option").first()).toBeVisible();
+  await expectAccessible(page);
+});
+
+// As a committee member, I can name the representative picker of an organization.
+test("shell-routes-accessibility organization representative picker", async ({ page }) => {
+  await loginViaForm(page, "admin", "admin-password");
+  await page.goto(`${myOrganization()}edit/`);
+  await page.getByRole("tab", { name: "Representative" }).click();
+  await expect(page.locator(".select2-selection:visible").first()).toBeVisible();
+  await expectAccessible(page);
+});
 
 const myOrganization = (): string => readOrganizationsResetState().organizations.my_org.detail_url;
 

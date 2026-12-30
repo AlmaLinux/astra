@@ -271,10 +271,13 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
             <div class="row">
               <div class="col-md-6">
                 <h5>Rendered preview (HTML, first recipient)</h5>
-                <!-- Previews show the email as the recipient sees it, on white: they stay light in dark mode. -->
+                <!-- Previews show the email as the recipient sees it, on white: they stay light in dark mode.
+                     Each new text gets a new frame (the key): changing a frame's document would add a
+                     history entry, and Back would step through previews instead of leaving the page. -->
                 <div class="border rounded p-2 bg-white" data-bs-theme="light" style="min-height: 140px;" data-compose-preview="html">
                   <!-- The rendered email is operator-authored: only a sandbox without scripts may show it. -->
                   <iframe
+                    :key="htmlPreviewSrcdoc"
                     title="Rendered HTML preview"
                     sandbox="allow-popups"
                     referrerpolicy="no-referrer"
@@ -287,6 +290,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                 <h5>Rendered preview (text, first recipient)</h5>
                 <div class="border rounded p-2 bg-white" data-bs-theme="light" style="min-height: 140px;" data-compose-preview="text">
                   <iframe
+                    :key="textPreviewSrcdoc"
                     title="Rendered text preview"
                     sandbox="allow-popups"
                     referrerpolicy="no-referrer"
