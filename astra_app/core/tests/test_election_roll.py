@@ -245,18 +245,18 @@ class ElectionRollEligibleVotersApiTests(_CoreCategoriesTestCase):
 class ElectionRollSendEmailTests(_CoreCategoriesTestCase):
     """The email send API must use ElectionRoll for closed/tallied elections."""
 
-    def test_closed_election_send_email_uses_roll(self) -> None:
+    def test_counted_election_send_email_uses_roll(self) -> None:
         login_as_freeipa(self.client, "admin")
         grant_permission("admin", ASTRA_ADD_ELECTION)
 
         now = timezone.now()
         election = Election.objects.create(
-            name="Closed send election",
+            name="Counted send election",
             description="",
             start_datetime=now - datetime.timedelta(days=5),
             end_datetime=now - datetime.timedelta(days=1),
             number_of_seats=1,
-            status=Election.Status.closed,
+            status=Election.Status.tallied,
         )
 
         # Only alice on the roll.

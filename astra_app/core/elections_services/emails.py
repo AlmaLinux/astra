@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from urllib.parse import quote
 
 from django.conf import settings
@@ -63,6 +64,16 @@ def ballot_verify_url(*, ballot_hash: str) -> str:
     # stays out of access logs and error reports.
     rel = reverse("ballot-verify") + f"#receipt={quote(ballot_hash)}"
     return build_public_absolute_url(rel, on_missing="relative")
+
+
+def election_results_email_context(*, election: Election) -> dict[str, str]:
+    """Where the results email sends a voter."""
+    return {
+        "results_url": build_public_absolute_url(
+            reverse("election-detail", args=[election.id]), on_missing="relative"
+        ),
+        "verify_url": build_public_absolute_url(reverse("ballot-verify"), on_missing="relative"),
+    }
 
 
 def send_vote_receipt_email(
@@ -181,16 +192,13 @@ def build_voting_credential_email_context(
     tz_name: str | None = None,
     user: FreeIPAUser | None = None,
 ) -> dict[str, object]:
-    """Build template context for election voting credential emails.
-
-    This is shared by direct credential delivery and by the Send Mail tool deep-link
-    used for reminder/extension announcements.
-    """
+    """Build template context for the emails to an election's voters."""
 
     return {
         **user_email_context(username=username, user=user),
         **election_committee_email_context(),
         **_election_email_context(election=election, tz_name=tz_name),
+        **election_results_email_context(election=election),
         "credential_public_id": credential_public_id,
         "vote_url": election_vote_url(election=election),
         "vote_url_with_credential_fragment": election_vote_url_with_credential_fragment(
@@ -328,6 +336,126 @@ def resolve_election_email_template(*, election: Election) -> tuple[str, str, st
     return ("", "", "")
 
 
+class ElectionEmailKind(StrEnum):
+    """Astra's own emails to an election's voters."""
+
+    invitation = "invitation"
+    reminder = "reminder"
+    results = "results"
+
+
+# A closed election has none until it is counted: the others promise a credential, and results don't exist.
+_EMAIL_KINDS_BY_STATUS: dict[str, tuple[ElectionEmailKind, ...]] = {
+    Election.Status.open: (ElectionEmailKind.invitation, ElectionEmailKind.reminder),
+    Election.Status.tallied: (ElectionEmailKind.results,),
+}
+
+# The template variables that carry a voter's secret.
+CREDENTIAL_EMAIL_SECRET_VARIABLES: frozenset[str] = frozenset(
+    {"credential_public_id", "vote_url_with_credential_fragment"}
+)
+
+type EmailContent = tuple[str, str, str]  # subject, HTML, text
+
+
+@dataclass(frozen=True, slots=True)
+class ElectionEmail:
+    kind: ElectionEmailKind
+    template_id: int
+    subject: str
+    html_content: str
+    text_content: str
+
+    @property
+    def content(self) -> EmailContent:
+        return (self.subject, self.html_content, self.text_content)
+
+
+def _template_content(template: EmailTemplate) -> EmailContent:
+    return (template.subject or "", template.html_content or "", template.content or "")
+
+
+def _normalized(content: EmailContent) -> tuple[str, ...]:
+    # Browsers fold textarea newlines to CRLF, and the form strips the ends.
+    return tuple(part.replace("\r\n", "\n").strip() for part in content)
+
+
+def _own_email_templates() -> dict[ElectionEmailKind, EmailTemplate]:
+    kind_by_name = {
+        settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME: ElectionEmailKind.invitation,
+        settings.ELECTION_VOTING_REMINDER_EMAIL_TEMPLATE_NAME: ElectionEmailKind.reminder,
+        settings.ELECTION_CONCLUDED_EMAIL_TEMPLATE_NAME: ElectionEmailKind.results,
+    }
+    templates = EmailTemplate.objects.filter(name__in=kind_by_name, default_template__isnull=True)
+    return {kind_by_name[template.name]: template for template in templates}
+
+
+def election_voter_emails(election: Election) -> list[ElectionEmail]:
+    """Astra's own emails that fit the election's status, as stored.
+
+    The invitation is the election's saved voting email, where it has one.
+    """
+    templates = _own_email_templates()
+    saved = (election.voting_email_subject, election.voting_email_html, election.voting_email_text)
+    offered: list[ElectionEmail] = []
+    for kind in _EMAIL_KINDS_BY_STATUS.get(election.status, ()):
+        template = templates.get(kind)
+        if template is None:
+            continue
+        is_saved = kind == ElectionEmailKind.invitation and any(part.strip() for part in saved)
+        offered.append(ElectionEmail(kind, template.pk, *(saved if is_saved else _template_content(template))))
+    return offered
+
+
+@dataclass(frozen=True, slots=True)
+class EmailRefusal:
+    message: str
+    status_code: int
+
+
+def voter_email_refusal(
+    user: object,
+    election: Election,
+    *,
+    template_id: int | None,
+    content: EmailContent,
+) -> EmailRefusal | None:
+    """Why `user` may not send `content` to `election`'s voters; None if they may.
+
+    The email may render each voter's credential, so without the system email template permission
+    only a stored, unchanged text goes out: one of Astra's own that fits the election's status, or
+    while open the election's saved email. Any Send Mail holder can create a template, so a
+    selected template must be the one the text is stored in.
+    """
+    templates = _own_email_templates()
+    fitting = _EMAIL_KINDS_BY_STATUS.get(election.status, ())
+    if any(template.pk == template_id for kind, template in templates.items() if kind not in fitting):
+        return EmailRefusal("This email doesn't fit the election's status.", 400)
+    if election.status != Election.Status.open and any(
+        variable in part for part in content for variable in CREDENTIAL_EMAIL_SECRET_VARIABLES
+    ):
+        return EmailRefusal("After the close no email may contain or promise a voting credential.", 400)
+    if user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
+        return None
+
+    stored = [(email.template_id, email.content) for email in election_voter_emails(election)]
+    if election.status == Election.Status.open:
+        default = templates.get(ElectionEmailKind.invitation)
+        # The default text stays sendable where the election saved another, and the saved one
+        # where the default template is missing.
+        if default is not None:
+            stored.append((default.pk, _template_content(default)))
+        saved = (election.voting_email_subject, election.voting_email_html, election.voting_email_text)
+        if any(part.strip() for part in saved):
+            stored.append((None if default is None else default.pk, saved))
+    if any(
+        _normalized(content) == _normalized(stored_content) and template_id in (None, stored_id)
+        for stored_id, stored_content in stored
+    ):
+        return None
+    return EmailRefusal("Writing a custom voting email needs the system email template permission.", 403)
+
+
 def email_edit_allowed(
     user: object,
     election: Election | None,
@@ -337,12 +465,13 @@ def email_edit_allowed(
     html_content: str,
     text_content: str,
 ) -> bool:
-    """Whether `user` may send `election`'s voting email with this content.
+    """Whether `user` may save this content as `election`'s voting email.
 
     The email renders each voter's credential, so writing its content needs the system email
-    template permission. Without it only what is already stored may go out: nothing, the default
+    template permission. Without it only what is already stored may be saved: nothing, the default
     credential template, or the election's saved email. A selected template other than the
-    credential template is refused, since any Send Mail holder can create one.
+    credential template is refused, since any Send Mail holder can create one. Sending is held to
+    `voter_email_refusal`, which also allows texts that would leave an invitation without credential.
     """
     if user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
         return True
@@ -357,8 +486,4 @@ def email_edit_allowed(
     if election is not None:
         stored.append((election.voting_email_subject, election.voting_email_html, election.voting_email_text))
 
-    # Browsers fold textarea newlines to CRLF, and the form strips the ends.
-    def normalized(parts: tuple[str, str, str]) -> tuple[str, ...]:
-        return tuple(part.replace("\r\n", "\n").strip() for part in parts)
-
-    return normalized((subject, html_content, text_content)) in {normalized(parts) for parts in stored}
+    return _normalized((subject, html_content, text_content)) in {_normalized(parts) for parts in stored}

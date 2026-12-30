@@ -101,7 +101,7 @@ class VotedStateTests(_OpenElectionCase):
         list_after, detail_after = seen()
 
         self.assertEqual(list_after, list_before)
-        for key in ("turnout_stats", "turnout_rows"):
+        for key in ("turnout_stats", "turnout_rows", "pending_voter_count"):
             figures = detail_before["election"].pop(key), detail_after["election"].pop(key)
             self.assertNotEqual(figures[0], figures[1])
             self.assertNotIn("voter1", json.dumps(figures[1]))

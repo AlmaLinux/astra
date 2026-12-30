@@ -153,6 +153,8 @@ def configured_email_template_names() -> frozenset[str]:
             settings.BROWSER_APPROVAL_EMAIL_TEMPLATE_NAME,
             settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME,
             settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME,
+            settings.ELECTION_VOTING_REMINDER_EMAIL_TEMPLATE_NAME,
+            settings.ELECTION_CONCLUDED_EMAIL_TEMPLATE_NAME,
             settings.REGISTRATION_EMAIL_TEMPLATE_NAME,
             settings.EMAIL_VALIDATION_EMAIL_TEMPLATE_NAME,
             settings.ACCOUNT_INVITE_EMAIL_TEMPLATE_NAME,

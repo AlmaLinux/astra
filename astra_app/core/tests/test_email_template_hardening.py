@@ -18,6 +18,8 @@ from core.tests.utils_test_data import ensure_core_categories, grant_permission,
 _ELECTION_TEMPLATE_NAMES = (
     settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME,
     settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME,
+    settings.ELECTION_VOTING_REMINDER_EMAIL_TEMPLATE_NAME,
+    settings.ELECTION_CONCLUDED_EMAIL_TEMPLATE_NAME,
 )
 
 _RESTRICTED_SOURCES = {

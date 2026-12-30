@@ -10,7 +10,11 @@ from django.http import Http404
 from core import elections_eligibility
 from core.elections_eligibility import ElectionEligibilityError
 from core.elections_services.ballots import open_vote_credentials
-from core.elections_services.emails import _election_email_context, election_vote_url
+from core.elections_services.emails import (
+    _election_email_context,
+    election_results_email_context,
+    election_vote_url,
+)
 from core.elections_services.manifest import election_count_config
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
@@ -236,16 +240,10 @@ def _election_email_preview_context(
     if election.status == Election.Status.open or election.pk is None:
         ctx["credential_public_id"] = "(credential — hidden in preview)"
         ctx["vote_url_with_credential_fragment"] = "(hidden in preview)"
+    if election.status == Election.Status.tallied:
+        ctx.update(election_results_email_context(election=election))
 
     return ctx
-
-
-# Keys in the preview context that are secret per-recipient values and
-# must NOT be exposed in the variable list or used for real previews.
-CREDENTIAL_EMAIL_SECRET_VARIABLES: frozenset[str] = frozenset({
-    "credential_public_id",
-    "vote_url_with_credential_fragment",
-})
 
 
 def _load_candidate_users(usernames: set[str]) -> dict[str, FreeIPAUser]:

@@ -28,7 +28,6 @@ from core.templated_email import (
 )
 from core.text import normalize_str
 from core.views_elections._helpers import (
-    CREDENTIAL_EMAIL_SECRET_VARIABLES,
     _election_email_preview_context,
     _get_active_election,
 )
@@ -93,31 +92,48 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
             message="Too many resend attempts. Please try again later.",
         )
 
-    # Optional custom template content from the compose modal.
-    subject_template = normalize_str(data.get("subject_template")) or None
-    html_template = normalize_str(data.get("html_template")) or None
-    text_template = normalize_str(data.get("text_template")) or None
-    # The compose box is the voting email's content, so it is held to the same rule as the editor.
-    if (subject_template or html_template or text_template) and not emails.email_edit_allowed(
-        request.user,
-        election,
-        template_id=None,
-        subject=subject_template or "",
-        html_content=html_template or "",
-        text_content=text_template or "",
-    ):
-        return ElectionCredentialResendResult(
-            success=False,
-            status_code=403,
-            message="Writing a custom voting email needs the system email template permission.",
-        )
+    # The text to send, and the template the dialog says it comes from.
+    raw_template_id = normalize_str(data.get("email_template_id"))
     try:
-        validate_email_template_sources(
-            name="", subject=subject_template or "", html_content=html_template or "", text_content=text_template or ""
-        )
-        validate_election_email_html(html_template or "")
-    except ValueError as exc:
-        return ElectionCredentialResendResult(success=False, status_code=400, message=str(exc))
+        template_id = int(raw_template_id) if raw_template_id else None
+    except ValueError:
+        return ElectionCredentialResendResult(success=False, status_code=400, message="Unknown email template.")
+    content = (
+        normalize_str(data.get("subject_template")),
+        normalize_str(data.get("html_template")),
+        normalize_str(data.get("text_template")),
+    )
+    posted = any(content)
+    if not posted:
+        if template_id is not None:
+            return ElectionCredentialResendResult(success=False, status_code=400, message="The email has no text.")
+        # Without a text the invitation goes out, which only fits an open election.
+        if election.status != Election.Status.open:
+            fitting = emails.election_voter_emails(election)
+            if not fitting:
+                return ElectionCredentialResendResult(
+                    success=False,
+                    status_code=400,
+                    message="The results email can be sent once the votes are counted.",
+                )
+            content = fitting[0].content
+    subject_template, html_template, text_template = (part or None for part in content)
+    if any(content):
+        refusal = emails.voter_email_refusal(request.user, election, template_id=template_id, content=content)
+        if refusal is not None:
+            return ElectionCredentialResendResult(
+                success=False, status_code=refusal.status_code, message=refusal.message
+            )
+    # A stored text goes out as the default invitation does: the sender tolerates a missing image.
+    if posted:
+        subject, html_content, text_content = content
+        try:
+            validate_email_template_sources(
+                name="", subject=subject, html_content=html_content, text_content=text_content
+            )
+            validate_election_email_html(html_content)
+        except ValueError as exc:
+            return ElectionCredentialResendResult(success=False, status_code=400, message=str(exc))
 
     include_credentials = election.status == Election.Status.open
 
@@ -525,7 +541,7 @@ def _credential_email_variable_examples(
     return [
         {"name": name, "example": str(value)}
         for name, value in ctx.items()
-        if name not in CREDENTIAL_EMAIL_SECRET_VARIABLES
+        if name not in emails.CREDENTIAL_EMAIL_SECRET_VARIABLES
     ]
 
 
@@ -569,4 +585,6 @@ def election_credential_email_template_api(request: HttpRequest, election_id: in
         ),
         "template_options": template_options,
         "selected_template_id": selected_template_id,
+        # What the dialogs that email voters offer.
+        "emails": [asdict(email) for email in emails.election_voter_emails(election)],
     })

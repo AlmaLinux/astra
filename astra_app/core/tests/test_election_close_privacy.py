@@ -37,11 +37,13 @@ from core.models import (
     MailRunRecipient,
     VotingCredential,
 )
+from core.permissions import ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.templated_email import queue_templated_email
 from core.tests.test_election_mail_progress import VOTER_USERNAMES, ElectionStartProgressApiTests
 from core.tests.utils_test_data import (
     deliver_mail_runs_inline,
     ensure_email_templates,
+    grant_permission,
     login_as_freeipa,
     patch_freeipa_users,
 )
@@ -273,6 +275,9 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
         self.assertIsNotNone(MailRun.objects.get(kind=MailRunKind.election_start).finished_at)
 
     def test_a_closed_election_still_gets_its_credential_free_announcement(self) -> None:
+        # There is no stored email for a closed election, so the announcement is written by hand.
+        # Granted first: the patched user object remembers its permissions from the first request.
+        grant_permission("admin", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
         self._open_and_vote(voters=["voter1"])
         close_election(election=self.election)
 
@@ -280,11 +285,11 @@ class ElectionClosePrivacyTests(_DraftElectionCase):
             with deliver_mail_runs_inline():
                 response = self.client.post(
                     reverse("api-election-send-mail-credentials", args=[self.election.id]),
-                    data=json.dumps({"include_credentials": False}),
+                    data=json.dumps({"subject_template": "Voting is closed", "text_template": "Hi {{ username }}"}),
                     content_type="application/json",
                 )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()["mail_progress"]["emailed"], len(VOTER_USERNAMES))
 
 

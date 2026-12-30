@@ -32,7 +32,7 @@ from core.models import (
     Candidate,
     Election,
 )
-from core.permissions import ASTRA_ADD_ELECTION
+from core.permissions import ASTRA_ADD_ELECTION, ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
 from core.text import normalize_str
 from core.user_helpers import user_list_items_for_usernames
 from core.views_elections._helpers import (
@@ -111,6 +111,7 @@ def _serialize_election_detail_page_payload(
     *,
     viewer_username: str,
     can_manage_elections: bool,
+    can_edit_system_templates: bool,
     can_vote: bool,
     credential_issued_at: datetime.datetime | None,
     voted_at: datetime.datetime | None,
@@ -159,6 +160,14 @@ def _serialize_election_detail_page_payload(
         payload["voters_unreached"] = (
             count_unreached_voters(election=election) if election.status == Election.Status.open else 0
         )
+        # Only a count, never which voters: participation stays private even to managers.
+        payload["pending_voter_count"] = (
+            pending_voter_credentials(election=election).count()
+            if election.status == Election.Status.open
+            else None
+        )
+        # Who may write their own text to voters.
+        payload["can_edit_system_templates"] = can_edit_system_templates
     return payload
 
 
@@ -355,6 +364,7 @@ def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResp
                 election,
                 viewer_username=username,
                 can_manage_elections=can_manage_elections,
+                can_edit_system_templates=request.user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE),
                 can_vote=vote_access.can_vote,
                 credential_issued_at=vote_access.credential_issued_at,
                 voted_at=vote_access.voted_at,

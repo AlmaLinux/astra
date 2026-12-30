@@ -2167,19 +2167,19 @@ class ElectionLifecycleApiRefusalTests(TestCase):
     def test_credential_mail_without_a_deliverable_recipient_is_refused(self) -> None:
         draft = self._election(Election.Status.draft)
         open_ = self._election(Election.Status.open, voters=("alice", "nomail"))
-        closed_without_roll = self._election(Election.Status.closed)
+        tallied_without_roll = self._election(Election.Status.tallied)
 
         for election, data, error in (
             (draft, {}, "Emails can only be sent for open, closed, or tallied elections."),
             (open_, {"username": "mallory"}, "That user does not have a voting credential for this election."),
             (open_, {"username": "nomail"}, "No credential recipients are available (missing email addresses?)."),
-            (closed_without_roll, {}, "No eligible voters found for this election."),
+            (tallied_without_roll, {}, "No eligible voters found for this election."),
         ):
             with self.subTest(error=error):
                 self._assert_refused("api-election-send-mail-credentials", election, data, error)
 
     def test_after_the_close_one_voter_is_emailed_without_a_credential(self) -> None:
-        election = self._election(Election.Status.closed, voters=("admin", "alice"))
+        election = self._election(Election.Status.tallied, voters=("admin", "alice"))
         VotingCredential.objects.filter(election=election).update(freeipa_username=None)
 
         response = self._post("api-election-send-mail-credentials", election, {"username": "alice"})

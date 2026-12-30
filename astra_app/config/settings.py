@@ -1134,6 +1134,16 @@ ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME = _env_str(
     default="election-vote-receipt",
 )
 
+ELECTION_VOTING_REMINDER_EMAIL_TEMPLATE_NAME = _env_str(
+    "ELECTION_VOTING_REMINDER_EMAIL_TEMPLATE_NAME",
+    default="election-voting-reminder",
+)
+
+ELECTION_CONCLUDED_EMAIL_TEMPLATE_NAME = _env_str(
+    "ELECTION_CONCLUDED_EMAIL_TEMPLATE_NAME",
+    default="election-concluded",
+)
+
 # Queue all Django mail through django-post_office.
 EMAIL_BACKEND = 'post_office.EmailBackend'
 

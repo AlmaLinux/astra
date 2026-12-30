@@ -117,9 +117,14 @@ def _audit_template_change(
     LogEntry.objects.log_actions(user_id, [template], action_flag, message)
 
 
-# Sent to every voter, and what an election's email falls back to.
+# Sent to voters, and what an election's email falls back to.
 _ELECTION_EMAIL_TEMPLATE_NAMES = frozenset(
-    {settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME, settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME}
+    {
+        settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME,
+        settings.ELECTION_VOTE_RECEIPT_EMAIL_TEMPLATE_NAME,
+        settings.ELECTION_VOTING_REMINDER_EMAIL_TEMPLATE_NAME,
+        settings.ELECTION_CONCLUDED_EMAIL_TEMPLATE_NAME,
+    }
 )
 
 
