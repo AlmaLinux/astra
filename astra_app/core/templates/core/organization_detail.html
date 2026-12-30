@@ -10,12 +10,12 @@
 {% endblock %}
 
 {% block header %}
-  <div class="d-flex align-items-center justify-content-between">
+  <div class="alx-title-row">
     <h1 class="m-0 h3">
       {{ organization.name }}
     </h1>
     {% if can_edit_organization or is_representative or can_send_claim_invitation %}
-      <div class="d-flex align-items-center" style="gap: .5rem;">
+      <div class="d-flex align-items-center flex-wrap" style="gap: .5rem;">
         {% if can_send_claim_invitation %}
           <a href="{{ send_claim_invitation_url }}" class="btn btn-sm btn-warning" title="Compose claim invitation email">
             Compose claim invitation email

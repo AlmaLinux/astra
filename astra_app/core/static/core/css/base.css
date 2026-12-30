@@ -1156,3 +1156,30 @@ a.alx-status-badge:focus-visible {
 .alx-error-card {
   max-width: 36rem;
 }
+
+/* A title and its buttons: side by side, and on a phone the buttons go under the title. */
+.alx-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+@media (max-width: 767.98px) {
+  .alx-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* Keeps an unfilled slot from indenting the buttons beside it. */
+[data-membership-request-detail-header-actions]:empty {
+  display: none;
+}
+
+/* A long unbroken name must not push the page wider than the screen. */
+.app-main :is(h1, h2, h3, .h4),
+.organization-hero {
+  overflow-wrap: anywhere;
+}
