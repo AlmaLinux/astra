@@ -6,10 +6,15 @@
 // browser URLs carry the fragment, where the voting credential and ballot receipt live.
 const SECRET_QUERY_PARAM_RE = /(^|[?&#]|%3F|%26|%23)(token|invite|receipt|credential)(=|%3D)(?:(?!%26)[^&#\s"'])*/gi;
 const ORGANIZATION_CLAIM_TOKEN_RE = /(organizations(?:\/|%2F)claim(?:\/|%2F))[^/?&#%\s"']+/gi;
+// The SDK describes a clicked or measured element with these attributes, and on the ballot they name
+// the candidate being ranked: a trail of clicks would spell out the ranking. The description may be
+// cut short, so the closing quote is optional.
+const ELEMENT_NAME_RE = /\[(aria-label|title|alt)="(?:(?!"\]).)*(?:"\]|$)/g;
 
 function scrubValue(value: unknown): unknown {
   if (typeof value === "string") {
     return value
+      .replace(ELEMENT_NAME_RE, "[$1]")
       .replace(SECRET_QUERY_PARAM_RE, "$1$2$3[redacted]")
       .replace(ORGANIZATION_CLAIM_TOKEN_RE, "$1[redacted]");
   }

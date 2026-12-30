@@ -46,7 +46,7 @@ describe("ElectionVotePage", () => {
           JSON.stringify({
             ok: true,
             election_id: 1,
-            email_queued: true,
+            receipt_sent_to: "voter@example.com",
             ballot_hash: "receipt-123",
             nonce: "nonce-123",
             previous_chain_hash: "prev-123",
@@ -79,22 +79,22 @@ describe("ElectionVotePage", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/elections/1/vote/submit");
-    expect(wrapper.text()).toContain("Your vote was recorded. A ballot receipt email was sent to your email address.");
-    expect(wrapper.text()).toContain("Submit replacement ballot");
+    expect(wrapper.get("#election-receipt-box [role='status']").text()).toBe(
+      "Your vote was recorded. We emailed a receipt to voter@example.com.",
+    );
     expect(wrapper.get('#election-receipt').element.getAttribute("value")).toBe("receipt-123");
     expect(wrapper.get("#election-receipt-copy").attributes("title")).toBe("Copy ballot receipt code to clipboard");
-    expect(wrapper.get("#election-receipt-verify").text()).toBe("Verify this ballot receipt code");
+    expect(wrapper.text()).toContain("With it you can check that your ballot is recorded.");
     // A fragment is not sent to the server, so the receipt stays out of access logs.
     expect(wrapper.get("#election-receipt-verify").attributes("href")).toBe("/elections/ballot/verify/#receipt=receipt-123");
-    expect(wrapper.text()).toContain("Submission nonce");
-    expect(wrapper.text()).toContain("Previous ledger hash");
-    expect(wrapper.text()).toContain("Current ledger hash");
-    expect(wrapper.text()).not.toContain("Submission Nonce");
-    expect(wrapper.text()).not.toContain("Previous chain hash");
-    expect(wrapper.text()).not.toContain("Chain hash");
-    expect(wrapper.text()).toContain("Type the ranking instead");
+    expect(wrapper.text()).toContain("Keep a copy: this page shows it only once.");
+    // The rest of the values are there for checking the count, closed until asked for.
+    const details = wrapper.get<HTMLDetailsElement>("#election-receipt-details");
+    expect(details.element.open).toBe(false);
+    expect(details.findAll("dt").map((term) => term.text())).toEqual(["Submission nonce", "Previous ledger hash", "Ledger hash"]);
+    expect(details.findAll("dd").map((value) => value.text())).toEqual(["nonce-123", "prev-123", "chain-123"]);
     // Everything the later checks need, not just the nonce.
-    expect(wrapper.text()).toContain("Keep these values, your voting credential and the ranking you submitted.");
+    expect(details.text()).toContain("Keep these values, your voting credential and the ranking you submitted.");
     expect(wrapper.text()).toContain("Meek STV (PR Foundation reference rule, with exclusion groups), version 2.0");
     expect(wrapper.find('a[href="/elections/algorithm/2.0/"]').exists()).toBe(true);
     expect(wrapper.text()).not.toContain("fixed-point");
@@ -271,7 +271,7 @@ describe("ElectionVotePage", () => {
           JSON.stringify({
             ok: true,
             election_id: 1,
-            email_queued: false,
+            receipt_sent_to: null,
             ballot_hash: "receipt-123",
             nonce: "nonce-123",
             previous_chain_hash: "prev-123",
@@ -320,7 +320,7 @@ describe("ElectionVotePage", () => {
           JSON.stringify({
             ok: true,
             election_id: 1,
-            email_queued: true,
+            receipt_sent_to: "voter@example.com",
             ballot_hash: "receipt-123",
             nonce: "nonce-123",
             previous_chain_hash: "prev-123",
@@ -373,7 +373,7 @@ describe("ElectionVotePage", () => {
           JSON.stringify({
             ok: true,
             election_id: 1,
-            email_queued: true,
+            receipt_sent_to: "voter@example.com",
             ballot_hash: "receipt-123",
             nonce: "nonce-123",
             previous_chain_hash: "prev-123",
@@ -630,7 +630,7 @@ describe("ElectionVotePage", () => {
     const wrapper = await mountBallot();
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response(JSON.stringify({
-        ok: true, election_id: 1, email_queued: true, ballot_hash: "receipt-123",
+        ok: true, election_id: 1, receipt_sent_to: "voter@example.com", ballot_hash: "receipt-123",
         nonce: "nonce-123", previous_chain_hash: "prev-123", chain_hash: "chain-123",
       })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "Election is closed." }), { status: 400 }));
@@ -640,6 +640,7 @@ describe("ElectionVotePage", () => {
     await wrapper.get("#election-vote-form").trigger("submit.prevent");
     await flushPromises();
     expect(wrapper.html()).toContain("receipt-123");
+    await wrapper.get("#election-change-vote").trigger("click");
 
     await wrapper.get("#election-vote-form").trigger("submit.prevent");
     await flushPromises();
@@ -647,6 +648,169 @@ describe("ElectionVotePage", () => {
     expect(wrapper.get("#election-vote-result").text()).toBe("Election is closed.");
     expect(wrapper.findAll("input").map((input) => input.element.value)).not.toContain("receipt-123");
     expect(wrapper.text()).not.toContain("receipt-123");
+  });
+
+  describe("after the vote is recorded", () => {
+    const recorded = {
+      ok: true, election_id: 1, receipt_sent_to: "voter@example.com", ballot_hash: "receipt-123",
+      nonce: "nonce-123", previous_chain_hash: "prev-123", chain_hash: "chain-123",
+    };
+    const candidates = [
+      { id: 11, username: "alice", full_name: "Alice User", description: "", url: "" },
+      { id: 12, username: "bob", full_name: "Bob User", description: "", url: "" },
+    ];
+    const castRanking = (wrapper: VueWrapper) => wrapper.findAll("[data-cast-ranking] li").map((item) => item.text());
+
+    async function add(wrapper: VueWrapper, ...ids: number[]): Promise<void> {
+      for (const id of ids) {
+        await wrapper.get(`[data-action="election-add"][data-candidate-id="${id}"]`).trigger("click");
+      }
+    }
+
+    async function submit(wrapper: VueWrapper): Promise<void> {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(recorded)));
+      await wrapper.get("#election-credential").setValue("cred-1");
+      await wrapper.get("#election-vote-form").trigger("submit.prevent");
+      await flushPromises();
+    }
+
+    async function voted(attachTo?: HTMLElement): Promise<VueWrapper> {
+      const wrapper = await mountBallot({ candidates }, attachTo);
+      await add(wrapper, 12, 11);
+      await submit(wrapper);
+      return wrapper;
+    }
+
+    it("shows the ranking that was cast, with no form beside it", async () => {
+      const wrapper = await voted(document.body);
+
+      expect(wrapper.text()).toContain("Your ranking");
+      expect(castRanking(wrapper)).toEqual(["Bob User (bob)", "Alice User (alice)"]);
+      expect(wrapper.find("#election-credential").exists()).toBe(false);
+      expect(wrapper.find("#election-submit-button").exists()).toBe(false);
+      // The list cannot drift away from what was sent.
+      expect(wrapper.get('[data-action="election-remove"]').attributes("disabled")).toBeDefined();
+      // Screen readers and keyboards land on the answer, not on the button that went.
+      expect(document.activeElement?.textContent).toContain("Your vote was recorded.");
+      wrapper.unmount();
+    });
+
+    it("shows typed usernames as the ranking that was cast", async () => {
+      const wrapper = await mountBallot({ candidates });
+      await wrapper.get('input[name="ranking_usernames"]').setValue(" BOB, alice ");
+      await submit(wrapper);
+
+      expect(castRanking(wrapper)).toEqual(["Bob User (bob)", "Alice User (alice)"]);
+    });
+
+    it("shows what was sent even when the ranking changes while it is being sent", async () => {
+      const wrapper = await mountBallot({ candidates });
+      await add(wrapper, 12, 11);
+      let answer: (response: Response) => void = () => {};
+      vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>((resolve) => (answer = resolve)));
+      await wrapper.get("#election-credential").setValue("cred-1");
+      await wrapper.get("#election-vote-form").trigger("submit.prevent");
+
+      await wrapper.get('#election-ranking-list button[aria-label="Remove Bob User (bob)"]').trigger("click");
+      answer(new Response(JSON.stringify(recorded)));
+      await flushPromises();
+
+      expect(castRanking(wrapper)).toEqual(["Bob User (bob)", "Alice User (alice)"]);
+    });
+
+    it("drops the answer to a ballot sent just before the page was left", async () => {
+      const wrapper = await mountBallot({ candidates });
+      await add(wrapper, 12, 11);
+      let answer: (response: Response) => void = () => {};
+      vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>((resolve) => (answer = resolve)));
+      await wrapper.get("#election-credential").setValue("cred-1");
+      await wrapper.get("#election-vote-form").trigger("submit.prevent");
+
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      answer(new Response(JSON.stringify(recorded)));
+      await flushPromises();
+
+      expect(wrapper.find("#election-receipt-box").exists()).toBe(false);
+      expect(wrapper.html()).not.toContain("receipt-123");
+      expect(wrapper.get("#election-submit-button").text()).toBe("Submit vote");
+      wrapper.unmount();
+    });
+
+    it("copies the ranking and all codes, which go nowhere but the clipboard", async () => {
+      const writeText = vi.fn(async (_text: string) => {});
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      const stored = vi.spyOn(Storage.prototype, "setItem");
+      const wrapper = await voted();
+      const address = window.location.href;
+
+      await wrapper.get("#election-receipt-copy-all").trigger("click");
+      await flushPromises();
+
+      expect(writeText).toHaveBeenCalledWith(
+        [
+          "Board election",
+          "",
+          "Your ranking",
+          "1. Bob User (bob)",
+          "2. Alice User (alice)",
+          "",
+          "Ballot receipt code: receipt-123",
+          "Submission nonce: nonce-123",
+          "Previous ledger hash: prev-123",
+          "Ledger hash: chain-123",
+        ].join("\n"),
+      );
+      expect(wrapper.text()).toContain("Ranking and codes copied to clipboard.");
+      // The ballot and the vote: the ranking travels in no other request.
+      expect(vi.mocked(fetch).mock.calls).toHaveLength(2);
+      expect(stored).not.toHaveBeenCalled();
+      expect(window.location.href).toBe(address);
+    });
+
+    it("opens the values for copying by hand when the clipboard refuses", async () => {
+      Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
+      const wrapper = await voted();
+
+      await wrapper.get("#election-receipt-copy-all").trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get<HTMLDetailsElement>("#election-receipt-details").element.open).toBe(true);
+      expect(wrapper.text()).toContain("Copy failed. Please copy the values manually.");
+    });
+
+    it("goes back to the ballot with the ranking and credential to change the vote", async () => {
+      const wrapper = await voted();
+
+      await wrapper.get("#election-change-vote").trigger("click");
+
+      expect(wrapper.find("#election-receipt-box").exists()).toBe(false);
+      expect(wrapper.get<HTMLInputElement>("#election-ranking-input").element.value).toBe("12,11");
+      expect(wrapper.get<HTMLInputElement>("#election-credential").element.value).toBe("cred-1");
+      expect(wrapper.get("#election-submit-button").text()).toBe("Submit replacement ballot");
+      expect(wrapper.get('[data-action="election-remove"]').attributes("disabled")).toBeUndefined();
+    });
+
+    // The browser may bring this page back from its cache with Back, after someone signed out.
+    it("forgets the ranking, the credential and the receipt when the page is left", async () => {
+      const wrapper = await voted();
+
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      await flushPromises();
+
+      expect(castRanking(wrapper)).toEqual([]);
+      expect(wrapper.html()).not.toContain("receipt-123");
+      expect(wrapper.get<HTMLInputElement>("#election-ranking-input").element.value).toBe("");
+      expect(wrapper.get<HTMLInputElement>("#election-credential").element.value).toBe("");
+      expect(wrapper.get('input[name="ranking_usernames"]').element).toHaveProperty("value", "");
+      expect(wrapper.get("#election-submit-button").text()).toBe("Submit vote");
+      wrapper.unmount();
+    });
+
+    it("keeps the browser from remembering a typed ranking", async () => {
+      const wrapper = await mountBallot({ candidates });
+
+      expect(wrapper.get('input[name="ranking_usernames"]').attributes("autocomplete")).toBe("off");
+    });
   });
 
   it("shows a loading message while the ballot is being fetched", async () => {

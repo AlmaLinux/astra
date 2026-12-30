@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, useTemplateRef } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useTemplateRef } from "vue";
 
 import { copyToClipboard } from "../shared/clipboard";
 import FormField from "../shared/components/FormField.vue";
@@ -36,18 +36,30 @@ const openStatements = reactive(new Set<number>());
 const resultMessage = ref("");
 const resultIsError = ref(false);
 const isSubmitting = ref(false);
-const ballotHash = ref("");
-const nonce = ref("");
-const previousChainHash = ref("");
-const chainHash = ref("");
+// What the server answered, with the ranking that was sent. Held in memory only: a ranking must not
+// reach the address, the browser's storage or any request but the vote.
+const receipt = ref<(VoteSubmitSuccess & { ranking: string[] }) | null>(null);
+const hasVoted = ref(false);
 const showVoteBreakdown = ref(false);
 const receiptInput = ref<HTMLInputElement | null>(null);
+const receiptStatus = useTemplateRef<HTMLElement>("receiptStatus");
+const receiptDetails = useTemplateRef<HTMLDetailsElement>("receiptDetails");
 const form = useTemplateRef<HTMLFormElement>("form");
+// Rises when the page is left, so that an answer arriving afterwards is not shown.
+let visit = 0;
 
 const availableCandidates = computed(() =>
   candidates.value.filter((candidate) => !ranking.value.some((rankedCandidate) => rankedCandidate.id === candidate.id)),
 );
-const hasReceipt = computed(() => ballotHash.value !== "");
+const receiptCodes = computed(() =>
+  receipt.value === null
+    ? []
+    : [
+        { label: "Submission nonce", value: receipt.value.nonce },
+        { label: "Previous ledger hash", value: receipt.value.previous_chain_hash },
+        { label: "Ledger hash", value: receipt.value.chain_hash },
+      ],
+);
 const credentialHelp = computed(() =>
   credentialSentTo.value
     ? `It was emailed to ${credentialSentTo.value}. Keep it private.`
@@ -67,18 +79,12 @@ const submitLabel = computed(() => {
   if (isSubmitting.value) {
     return "Submitting...";
   }
-  if (hasReceipt.value) {
-    return "Submit replacement ballot";
-  }
-  return "Submit vote";
+  return hasVoted.value ? "Submit replacement ballot" : "Submit vote";
 });
-const verifyReceiptHref = computed(() => {
-  if (ballotHash.value === "") {
-    return props.bootstrap.verifyUrl;
-  }
-  // A fragment, so the receipt never reaches the server's access logs or error reports.
-  return `${props.bootstrap.verifyUrl}#receipt=${encodeURIComponent(ballotHash.value)}`;
-});
+// A fragment, so the receipt never reaches the server's access logs or error reports.
+const verifyReceiptHref = computed(
+  () => `${props.bootstrap.verifyUrl}#receipt=${encodeURIComponent(receipt.value?.ballot_hash ?? "")}`,
+);
 
 function prefillCredentialFromHash(): void {
   const hash = window.location.hash.trim();
@@ -106,18 +112,33 @@ function setResult(message: string, isError: boolean): void {
   resultIsError.value = isError;
 }
 
-function clearReceipt(): void {
-  ballotHash.value = "";
-  nonce.value = "";
-  previousChainHash.value = "";
-  chainHash.value = "";
+/** Who the ballot about to be sent ranks, read as the server reads it: the list, else what was typed. */
+function rankedNames(): string[] {
+  const typed = rankingUsernameFallback.value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const byId = typed.every((part) => /^\d+$/.test(part));
+  const chosen = ranking.value.length
+    ? ranking.value
+    : typed.map((part) =>
+        candidates.value.find((candidate) =>
+          byId ? candidate.id === Number(part) : candidate.username.toLowerCase() === part.toLowerCase(),
+        ),
+      );
+  return chosen.map((candidate, index) => (candidate ? userLabel(candidate.username, candidate.full_name) : typed[index]));
 }
 
-function setReceipt(payload: VoteSubmitSuccess): void {
-  ballotHash.value = payload.ballot_hash;
-  nonce.value = payload.nonce;
-  previousChainHash.value = payload.previous_chain_hash;
-  chainHash.value = payload.chain_hash;
+// The browser can bring a left page back with Back, after its voter signed out.
+function forgetBallot(): void {
+  visit += 1;
+  ranking.value = [];
+  rankingUsernameFallback.value = "";
+  credentialPublicId.value = "";
+  receipt.value = null;
+  hasVoted.value = false;
+  isSubmitting.value = false;
+  setResult("", false);
 }
 
 function toggleStatement(candidateId: number): void {
@@ -168,11 +189,11 @@ function removeCandidate(candidateId: number): void {
 }
 
 async function copyReceipt(): Promise<void> {
-  if (ballotHash.value === "") {
+  if (receipt.value === null) {
     return;
   }
 
-  if (await copyToClipboard(ballotHash.value)) {
+  if (await copyToClipboard(receipt.value.ballot_hash)) {
     setResult("Ballot receipt code copied to clipboard.", false);
     return;
   }
@@ -180,6 +201,35 @@ async function copyReceipt(): Promise<void> {
   receiptInput.value?.focus();
   receiptInput.value?.select();
   setResult("Copy failed. Please copy the ballot receipt code manually.", true);
+}
+
+async function copyRankingAndCodes(): Promise<void> {
+  if (election.value === null || receipt.value === null) {
+    return;
+  }
+
+  const text = [
+    election.value.name,
+    "",
+    "Your ranking",
+    ...receipt.value.ranking.map((name, index) => `${index + 1}. ${name}`),
+    "",
+    `Ballot receipt code: ${receipt.value.ballot_hash}`,
+    ...receiptCodes.value.map((code) => `${code.label}: ${code.value}`),
+  ].join("\n");
+  if (await copyToClipboard(text)) {
+    setResult("Ranking and codes copied to clipboard.", false);
+    return;
+  }
+  if (receiptDetails.value) {
+    receiptDetails.value.open = true;
+  }
+  setResult("Copy failed. Please copy the values manually.", true);
+}
+
+function changeVote(): void {
+  receipt.value = null;
+  setResult("", false);
 }
 
 async function load(): Promise<void> {
@@ -207,6 +257,9 @@ async function submitVote(): Promise<void> {
 
   isSubmitting.value = true;
   setResult("", false);
+  // Taken now: the list can still be rearranged while the ballot is on its way.
+  const sent = rankedNames();
+  const sentFrom = visit;
 
   const result = await postJson<VoteSubmitSuccess>(
     props.bootstrap.submitApiUrl,
@@ -217,25 +270,29 @@ async function submitVote(): Promise<void> {
     },
     "Vote submission failed.",
   );
+  if (sentFrom !== visit) {
+    return;
+  }
   isSubmitting.value = false;
   if (!result.ok || result.data === null) {
     setResult(result.error, true);
-    clearReceipt();
+    receipt.value = null;
     return;
   }
 
-  setReceipt(result.data);
-  if (result.data.email_queued) {
-    setResult("Your vote was recorded. A ballot receipt email was sent to your email address.", false);
-  } else {
-    setResult("Your vote was recorded. (A ballot receipt email could not be sent.)", false);
-  }
+  receipt.value = { ...result.data, ranking: sent };
+  hasVoted.value = true;
+  // The button that was pressed is gone.
+  await nextTick();
+  receiptStatus.value?.focus();
 }
 
 onMounted(async () => {
+  window.addEventListener("pagehide", forgetBallot);
   prefillCredentialFromHash();
   await load();
 });
+onUnmounted(() => window.removeEventListener("pagehide", forgetBallot));
 </script>
 
 <template>
@@ -274,6 +331,7 @@ onMounted(async () => {
                       <button
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
+                        :disabled="receipt !== null"
                         data-action="election-up"
                         :data-candidate-id="candidate.id"
                         :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} up`"
@@ -282,6 +340,7 @@ onMounted(async () => {
                       <button
                         type="button"
                         class="btn btn-sm btn-outline-secondary"
+                        :disabled="receipt !== null"
                         data-action="election-down"
                         :data-candidate-id="candidate.id"
                         :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} down`"
@@ -291,6 +350,7 @@ onMounted(async () => {
                     <button
                       type="button"
                       class="btn btn-sm btn-outline-secondary"
+                      :disabled="receipt !== null"
                       data-action="election-remove"
                       :data-candidate-id="candidate.id"
                       :aria-label="`Remove ${userLabel(candidate.username, candidate.full_name)}`"
@@ -309,6 +369,7 @@ onMounted(async () => {
                   <button
                     type="button"
                     class="btn btn-sm btn-outline-primary"
+                    :disabled="receipt !== null"
                     data-action="election-add"
                     :data-candidate-id="candidate.id"
                     :data-candidate-label="userLabel(candidate.username, candidate.full_name)"
@@ -330,7 +391,7 @@ onMounted(async () => {
               <h3 class="card-title">2. Submit</h3>
             </div>
             <div class="card-body">
-              <FormField label="Voting credential" input-id="election-credential" required :help-text="credentialHelp">
+              <FormField v-if="receipt === null" label="Voting credential" input-id="election-credential" required :help-text="credentialHelp">
                 <input
                   id="election-credential"
                   v-model="credentialPublicId"
@@ -341,7 +402,7 @@ onMounted(async () => {
                   required
                 />
               </FormField>
-              <div class="mb-3">
+              <div v-if="receipt === null" class="mb-3">
                 <template v-if="election.voter_votes !== null">
                   <p v-if="election.voter_votes > 0" class="form-text mb-0">
                     You have <strong>{{ election.voter_votes }}</strong> {{ plural(election.voter_votes ?? 0, "vote") }} for this election.
@@ -398,65 +459,72 @@ onMounted(async () => {
                 </template>
               </div>
 
+              <div v-if="receipt !== null" id="election-receipt-box">
+                <div ref="receiptStatus" class="alert alert-success" role="status" tabindex="-1">
+                  <strong>Your vote was recorded.</strong>
+                  {{ receipt.receipt_sent_to ? `We emailed a receipt to ${receipt.receipt_sent_to}.` : "(A ballot receipt email could not be sent.)" }}
+                </div>
+                <p class="fw-bold mb-1">Your ranking</p>
+                <ol class="ps-3" data-cast-ranking>
+                  <li v-for="name in receipt.ranking" :key="name">{{ name }}</li>
+                </ol>
+                <FormField label="Ballot receipt code" input-id="election-receipt">
+                  <div class="input-group">
+                    <input id="election-receipt" ref="receiptInput" class="form-control font-monospace" :value="receipt.ballot_hash" type="text" readonly />
+                    <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
+                  </div>
+                  <template #help>
+                    With it you can <a id="election-receipt-verify" :href="verifyReceiptHref" target="_blank" rel="noopener noreferrer">check that your ballot is recorded</a>.
+                  </template>
+                </FormField>
+                <p class="small">Keep a copy: this page shows it only once.</p>
+                <details id="election-receipt-details" ref="receiptDetails" class="mb-3">
+                  <summary style="color: var(--bs-link-color)">For checking the count yourself</summary>
+                  <dl class="small mt-2 mb-2">
+                    <template v-for="code in receiptCodes" :key="code.label">
+                      <dt>{{ code.label }}</dt>
+                      <dd class="font-monospace text-break">{{ code.value }}</dd>
+                    </template>
+                  </dl>
+                  <p class="small text-muted mb-0">
+                    Keep these values, your voting credential and the ranking you submitted. With them you can later check on your own computer that your ballot was stored and counted exactly as you cast it. Do not share them: together they show how you voted.
+                  </p>
+                </details>
+              </div>
+
               <div id="election-vote-result" :class="['alert', resultMessage === '' ? 'd-none' : '', resultIsError ? 'alert-danger' : 'alert-success']" role="alert">
                 {{ resultMessage }}
               </div>
 
-              <div id="election-receipt-box" :class="hasReceipt ? '' : 'd-none'">
-                <FormField class="mb-0" label="Ballot receipt code" input-id="election-receipt">
-                  <div class="input-group">
-                    <input id="election-receipt" ref="receiptInput" class="form-control" :value="ballotHash" type="text" readonly />
-                    <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
-                  </div>
-                </FormField>
-                <div class="mt-2">
-                  <a id="election-receipt-verify" :href="verifyReceiptHref" target="_blank" rel="noopener noreferrer">Verify this ballot receipt code</a>
-                </div>
-                <FormField class="mt-2 mb-0" label="Submission nonce" input-id="election-nonce">
-                  <input id="election-nonce" class="form-control" :value="nonce" type="text" readonly />
-                </FormField>
-                <FormField class="mt-2 mb-0" label="Previous ledger hash" input-id="election-previous-chain-hash">
-                  <input
-                    id="election-previous-chain-hash"
-                    class="form-control"
-                    :value="previousChainHash"
-                    type="text"
-                    readonly
-                  />
-                </FormField>
-                <FormField
-                  class="mt-2 mb-3"
-                  label="Current ledger hash"
-                  input-id="election-chain-hash"
-                  help-text="Keep these values, your voting credential and the ranking you submitted. With them you can later check on your own computer that your ballot was stored and counted exactly as you cast it. Do not share them: together they show how you voted."
-                >
-                  <input id="election-chain-hash" class="form-control" :value="chainHash" type="text" readonly />
-                </FormField>
+              <div v-if="receipt !== null" class="d-flex flex-wrap gap-2">
+                <button id="election-receipt-copy-all" type="button" class="btn btn-sm btn-outline-secondary" @click="copyRankingAndCodes">Copy ranking and all codes</button>
+                <button id="election-change-vote" type="button" class="btn btn-sm btn-outline-primary" @click="changeVote">Change your vote</button>
               </div>
-
-              <!-- Always here, so that screen readers announce what appears in it. -->
-              <p id="election-missing-step" class="fw-bold mb-2" role="status">
-                <template v-if="missingStep">
-                  <i class="fas fa-exclamation-triangle me-2" aria-hidden="true"></i>{{ missingStep }}
-                </template>
-              </p>
-              <button
-                id="election-submit-button"
-                type="submit"
-                class="btn btn-primary w-100"
-                :disabled="Boolean(missingStep) || isSubmitting || !election.can_submit_vote"
-                aria-describedby="election-missing-step"
-              >
-                {{ submitLabel }}
-              </button>
+              <template v-else>
+                <!-- Always here, so that screen readers announce what appears in it. -->
+                <p id="election-missing-step" class="fw-bold mb-2" role="status">
+                  <template v-if="missingStep">
+                    <i class="fas fa-exclamation-triangle me-2" aria-hidden="true"></i>{{ missingStep }}
+                  </template>
+                </p>
+                <button
+                  id="election-submit-button"
+                  type="submit"
+                  class="btn btn-primary w-100"
+                  :disabled="Boolean(missingStep) || isSubmitting || !election.can_submit_vote"
+                  aria-describedby="election-missing-step"
+                >
+                  {{ submitLabel }}
+                </button>
+              </template>
 
               <p class="text-muted small mt-3 mb-2">You can vote again until voting closes. Only your latest ballot counts.</p>
 
-              <details>
+              <details v-if="receipt === null">
                 <!-- The colour links have in both themes; .link-primary stays dark blue on the dark page. -->
                 <summary class="small" style="color: var(--bs-link-color)">Type the ranking instead</summary>
                 <p class="text-muted mt-2 mb-2">If you can't use the ranking UI, enter usernames as comma-separated values (first choice first).</p>
-                <input v-model="rankingUsernameFallback" class="form-control" type="text" name="ranking_usernames" placeholder="e.g. alice,bob,charlie" />
+                <input v-model="rankingUsernameFallback" class="form-control" type="text" name="ranking_usernames" autocomplete="off" placeholder="e.g. alice,bob,charlie" />
               </details>
             </div>
           </div>

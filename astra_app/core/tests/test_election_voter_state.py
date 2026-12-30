@@ -9,6 +9,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from post_office.models import Email
 
 from core.elections_services.ballots import submit_ballot
 from core.elections_services.close_tally import close_election
@@ -150,6 +151,32 @@ class VoterPagesAreNotKeptTests(_OpenElectionCase):
             with self.subTest(route=route):
                 response = self._get("voter1", route, *args)
                 self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)
+
+
+class ReceiptTests(_OpenElectionCase):
+    def test_the_page_is_told_where_the_receipt_went(self) -> None:
+        with patch("core.views_elections.vote.has_vote_bearing_membership_in_force", return_value=True):
+            response = self._submit("voter1", self.credentials["voter1"])
+
+        self.assertEqual(response.json()["receipt_sent_to"], "voter1@example.com")
+
+    def test_no_address_is_named_when_no_receipt_was_queued(self) -> None:
+        with (
+            patch("core.views_elections.vote.has_vote_bearing_membership_in_force", return_value=True),
+            patch("core.views_elections.vote.emails.send_vote_receipt_email", return_value=False),
+        ):
+            response = self._submit("voter1", self.credentials["voter1"])
+
+        self.assertIsNone(response.json()["receipt_sent_to"])
+
+    def test_the_receipt_email_does_not_carry_the_ranking(self) -> None:
+        Email.objects.all().delete()
+        with patch("core.views_elections.vote.has_vote_bearing_membership_in_force", return_value=True):
+            self.assertEqual(self._submit("voter1", self.credentials["voter1"]).status_code, 200)
+
+        receipt = Email.objects.get()
+        for part in (receipt.subject, receipt.message, receipt.html_message, json.dumps(receipt.context)):
+            self.assertNotIn(self.candidate.freeipa_username, part)
 
 
 class VotePageCandidateTests(_OpenElectionCase):

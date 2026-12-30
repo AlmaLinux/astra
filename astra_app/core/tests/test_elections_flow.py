@@ -1791,7 +1791,7 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload.get("email_queued"), True)
+        self.assertEqual(payload.get("receipt_sent_to"), "voter1@example.com")
 
         self.assertEqual(Email.objects.count(), 1)
         queued = Email.objects.first()
@@ -1883,7 +1883,7 @@ class ElectionVoteEndpointTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload.get("email_queued"), False)
+        self.assertIsNone(payload["receipt_sent_to"])
         self.assertTrue(Ballot.objects.filter(election=self.election, credential_public_id=self.cred.public_id).exists())
 
     def test_vote_submit_wrong_credential_returns_400_regardless_of_existence(self) -> None:

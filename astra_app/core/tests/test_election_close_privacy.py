@@ -320,7 +320,7 @@ class VoteRacingTheCloseTests(_DraftElectionCase):
         response = self._vote()
 
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["email_queued"])
+        self.assertEqual(response.json()["receipt_sent_to"], "voter1@example.com")
         self.assertEqual(self._receipts(), 1)
 
     def test_the_receipt_is_rendered_with_no_election_lock_held_and_saved_under_it(self) -> None:
@@ -380,7 +380,7 @@ class VoteRacingTheCloseTests(_DraftElectionCase):
         payload = response.json()
         self.assertTrue(payload["ballot_hash"])
         self.assertTrue(payload["nonce"])
-        self.assertFalse(payload["email_queued"])
+        self.assertIsNone(payload["receipt_sent_to"])
         self.assertEqual(self._receipts(), 0)
         self.assertIn(str(self.election.id), logs.output[0])
         self.assertNotIn("voter1", logs.output[0])
@@ -390,7 +390,7 @@ class VoteRacingTheCloseTests(_DraftElectionCase):
             response = self._vote()
 
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(response.json()["email_queued"])
+        self.assertIsNone(response.json()["receipt_sent_to"])
         self.assertEqual(Ballot.objects.filter(election=self.election).count(), 1)
 
     def test_a_quorum_entry_written_after_the_close_has_only_the_date(self) -> None:

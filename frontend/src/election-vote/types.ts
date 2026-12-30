@@ -42,7 +42,8 @@ export interface ElectionVoteBootstrap {
 export interface VoteSubmitSuccess {
   ok: true;
   election_id: number;
-  email_queued: boolean;
+  // Where the receipt was emailed; null when it could not be.
+  receipt_sent_to: string | null;
   ballot_hash: string;
   nonce: string;
   previous_chain_hash: string;

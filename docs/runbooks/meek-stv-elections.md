@@ -112,7 +112,9 @@ Ballot chaining uses previous chain head (or election genesis) and stores both `
 
 If a credential re-votes, Astra supersedes prior final ballot by pointer flips so only one final counted ballot remains for that credential.[^fn36][^fn37]
 
-Submission writes a private `ballot_submitted` audit event and returns receipt fields including `ballot_hash`, `nonce`, `previous_chain_hash`, `chain_hash`, and `email_queued`.[^fn38][^fn39]
+Submission writes a private `ballot_submitted` audit event and returns receipt fields including `ballot_hash`, `nonce`, `previous_chain_hash`, `chain_hash`, and `receipt_sent_to` (the voter's own address, or `null` when the receipt email could not be queued).[^fn38][^fn39]
+
+The vote page shows the receipt once, together with the ranking it has just sent. The ranking stays in that page's memory, from where the voter can copy it: it is not stored, put in an address or sent anywhere but in the vote itself, and leaving the page forgets it, the credential and the receipt. The browser error reporter also drops the `aria-label`, `title` and `alt` of the elements it describes, which on the ballot name the candidates being ranked.
 
 Vote-receipt emails include the same receipt data plus a ballot verification URL.[^fn40]
 

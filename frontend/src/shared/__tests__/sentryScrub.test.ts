@@ -33,6 +33,25 @@ describe("scrubSentryEvent", () => {
     expect(scrubbed).toContain('"http.query":"receipt=[redacted]"');
   });
 
+  // The SDK describes a clicked or measured element by these attributes, which on the ballot name the
+  // candidate being ranked: a trail of clicks would spell out the ranking.
+  it("drops the names that element descriptions carry", () => {
+    const event = {
+      breadcrumbs: [
+        { category: "ui.click", message: 'div.d-flex > button.btn[aria-label="Add Bob (bob) to ranking"][type="button"]' },
+        { category: "ui.click", message: 'div > img.rounded[title="Bob"][alt="Avatar of Bob"]' },
+      ],
+      // Cut short by the SDK.
+      spans: [{ name: 'button.btn[aria-label="Move Bob (b' }],
+    };
+
+    const scrubbed = scrubSentryEvent(event);
+
+    expect(JSON.stringify(scrubbed)).not.toContain("Bob");
+    expect(scrubbed.breadcrumbs[0].message).toBe('div.d-flex > button.btn[aria-label][type="button"]');
+    expect(scrubbed.spans[0].name).toBe("button.btn[aria-label]");
+  });
+
   it("passes SDK objects through untouched", () => {
     // Transaction events carry the SDK's live Scope objects, whose client graph is cyclic.
     class SdkScope {

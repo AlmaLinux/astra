@@ -183,7 +183,7 @@ def election_vote_submit(request, election_id: int):
         {
             "ok": True,
             "election_id": election.id,
-            "email_queued": email_queued,
+            "receipt_sent_to": voter_email if email_queued else None,
             "ballot_hash": receipt.ballot.ballot_hash,
             "nonce": receipt.nonce,
             "previous_chain_hash": receipt.ballot.previous_chain_hash,
