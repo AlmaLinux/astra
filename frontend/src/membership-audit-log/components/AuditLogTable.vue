@@ -134,7 +134,7 @@ function requestHref(row: AuditLogRow): string {
         </div>
         <div>{{ formatUtcDateTime(asRow(row).created_at) }}</div>
       </td>
-      <td data-stack-label="By">
+      <td class="stack-last" data-stack-label="By">
         <a v-if="!SYSTEM_ACTORS.has(asRow(row).actor_username)" :href="userProfileUrl(asRow(row).actor_username)">{{ asRow(row).actor_username }}</a>
         <template v-else>{{ asRow(row).actor_username }}</template>
         <span v-if="asRow(row).request" class="d-md-none">, <a :href="requestHref(asRow(row))">request #{{ asRow(row).request?.request_id }}</a></span>

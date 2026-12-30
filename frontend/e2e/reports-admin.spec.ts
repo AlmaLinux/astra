@@ -78,7 +78,10 @@ test("reports-admin-phone shows audit log and sponsor rows as blocks", async ({ 
   const action = (await rows.first().getByRole("cell").last().boundingBox())!;
   const actor = (await rows.first().getByRole("cell").nth(1).boundingBox())!;
   expect(action.x).toBeLessThan(date.x);
-  expect(actor.y).toBeGreaterThanOrEqual(action.y + action.height);
+  // Whom it concerns, then who did it.
+  const target = (await rows.first().getByRole("cell").nth(2).boundingBox())!;
+  expect(target.y).toBeGreaterThanOrEqual(action.y + action.height);
+  expect(actor.y).toBeGreaterThanOrEqual(target.y + target.height);
   // Opened request responses get the whole width of the block.
   const responses = page.locator("tbody details").first();
   await responses.locator("summary").click();

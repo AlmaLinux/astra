@@ -66,9 +66,20 @@
     color: var(--bs-secondary-color);
   }
 
-  /* The order of a block: title and its aside first, then the cells as written. */
+  /* The order of a block: title and its aside first, then the cells as written, save one for the end. */
   .table-stacked > tbody > tr > td.stack-first {
     order: -2;
+  }
+
+  .table-stacked > tbody > tr > td.stack-last {
+    order: 1;
+  }
+
+  /* Ends the line of the title and its aside, which an inline cell would otherwise join. */
+  .table-stacked > tbody > tr::after {
+    content: "";
+    order: -1;
+    flex: 0 0 100%;
   }
 
   .table-stacked > tbody > tr > td.stack-title {
