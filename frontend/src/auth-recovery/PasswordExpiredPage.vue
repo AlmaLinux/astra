@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
 import { useAnonymousForm } from "../shared/composables/useAnonymousForm";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { passwordRules } from "../shared/passwordRules";
 import type { AuthRecoveryFormPageBootstrap } from "./types";
 
 const props = defineProps<{
@@ -20,6 +21,10 @@ const fieldLabels: Record<string, string> = {
   new_password: "New password",
   confirm_new_password: "Confirm new password",
 };
+
+const fieldHelpTexts = computed<Record<string, string>>(() => ({
+  new_password: passwordRules(page.value?.form, "new_password"),
+}));
 
 onMounted(() => load());
 
@@ -47,7 +52,7 @@ async function onSubmit(event: Event): Promise<void> {
             <div class="card-body">
               <h2 class="h4 mb-3">You must change your password</h2>
 
-              <ServerFormFields :form="page.form" :labels="fieldLabels" />
+              <ServerFormFields :form="page.form" :labels="fieldLabels" :help-texts="fieldHelpTexts" />
             </div>
 
             <div class="card-footer d-flex justify-content-between align-items-center">

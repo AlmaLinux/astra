@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import VueModal from "../shared/components/VueModal.vue";
+import { passwordRules } from "../shared/passwordRules";
 import { findField, invalidFieldClass } from "./fields";
 import FormAlerts from "./FormAlerts.vue";
 import OtpEnrollmentDialog from "./OtpEnrollmentDialog.vue";
@@ -67,11 +68,7 @@ const lastEnabledTokenId = computed(() => {
   return enabled.length === 1 ? enabled[0].uniqueId : null;
 });
 
-// The length is FreeIPA's, as the server put it on the field; the other rules are Django's validators.
-const newPasswordRules = computed(() => {
-  const minLength = findField(security.data.password.form, "new_password")?.attrs.minlength;
-  return `${minLength ? `At least ${minLength} characters. ` : ""}Not only numbers, not a common password.`;
-});
+const newPasswordRules = computed(() => passwordRules(security.data.password.form, "new_password"));
 
 function showOtpRename(token: SettingsOtpToken): void {
   renamingTokenId.value = token.uniqueId;

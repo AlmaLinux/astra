@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from "vue";
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
 import { useAnonymousForm } from "../shared/composables/useAnonymousForm";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { passwordRules } from "../shared/passwordRules";
 import type { PasswordResetConfirmBootstrap } from "./types";
 
 const props = defineProps<{
@@ -27,7 +28,7 @@ const fieldLabels: Record<string, string> = {
   otp: "OTP code",
 };
 const fieldHelpTexts = computed<Record<string, string>>(() => ({
-  password: "Choose a strong password.",
+  password: passwordRules(page.value?.form, "password"),
   otp: page.value?.has_otp
     ? "Required because two-factor authentication is enabled for this account."
     : "Only required if your account has two-factor authentication enabled.",

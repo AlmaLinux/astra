@@ -71,6 +71,25 @@ describe("auth recovery pages", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["reset", PasswordResetConfirmPage, confirmBootstrap, "password"],
+    ["expired password", PasswordExpiredPage, formBootstrap, "new_password"],
+  ])("states the password rules before anything is typed on the %s page", async (_name, page, bootstrap, name) => {
+    for (const [attrs, rules] of [
+      [{ minlength: "14" }, "At least 14 characters. Not only numbers, not a common password."],
+      // FreeIPA's policy could not be read.
+      [{}, "Not only numbers, not a common password."],
+    ] as const) {
+      stubApi({ body: { username: "alice", has_otp: false, form: apiForm(field(name, "password", "", { ...attrs })) } });
+      stubLocation("?token=abc");
+      const wrapper = mount(page, { props: { bootstrap } as never });
+      await flushPromises();
+
+      expect(wrapper.get("[data-form-field] .form-text").text()).toBe(rules);
+      wrapper.unmount();
+    }
+  });
+
   it("loads the password reset request form, posts it, and goes to login", async () => {
     const fetchMock = stubApi(
       { body: { form: apiForm(field("username_or_email", "text", "", { autocomplete: "username" })) } },

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { computed, onMounted } from "vue";
 
 import ServerFormFields from "../shared/components/ServerFormFields.vue";
 import { useAnonymousForm } from "../shared/composables/useAnonymousForm";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { passwordRules } from "../shared/passwordRules";
 import type { RegisterActivateBootstrap } from "./types";
 
 const props = defineProps<{
@@ -22,9 +23,9 @@ const fieldLabels: Record<string, string> = {
   password: "Password",
   password_confirm: "Confirm password",
 };
-const fieldHelpTexts: Record<string, string> = {
-  password: "Choose a strong password.",
-};
+const fieldHelpTexts = computed<Record<string, string>>(() => ({
+  password: passwordRules(page.value?.form, "password"),
+}));
 
 onMounted(() => load(query));
 

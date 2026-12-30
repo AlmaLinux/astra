@@ -123,7 +123,6 @@ class PasswordSetForm(PasswordConfirmationMixin, StyledForm):
     password = make_password_field(
         label="Password",
         max_length=122,
-        help_text="Choose a strong password.",
     )
     password_confirm = make_password_confirmation_field(
         label="Confirm password",
