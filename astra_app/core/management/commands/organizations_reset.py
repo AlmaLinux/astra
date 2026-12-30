@@ -223,14 +223,13 @@ class Command(E2EResetCommand):
 
     def _clear_existing_slice(self) -> None:
         organization_names = [str(definition["name"]) for definition in ORGANIZATION_DEFINITIONS]
-        representative_usernames = [
-            representative
-            for representative in {
-                str(definition["representative"])
-                for definition in ORGANIZATION_DEFINITIONS
-                if str(definition["representative"]).strip()
-            }
-        ]
+        representative_usernames = {
+            str(definition["representative"])
+            for definition in ORGANIZATION_DEFINITIONS
+            if str(definition["representative"]).strip()
+        }
+        # Nothing seeds one for this user, but the browser tests create one.
+        representative_usernames.add(NO_ORG_USERNAME)
         organizations = list(
             Organization.objects.filter(
                 Q(name__in=organization_names) | Q(representative__in=representative_usernames)
