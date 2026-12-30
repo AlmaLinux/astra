@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import { electionStatusLabel, type ElectionsBootstrap, type ElectionsResponse, type ElectionListItem } from "./types";
+import { electionStatus, type ElectionsBootstrap, type ElectionsResponse, type ElectionListItem } from "./types";
 import PaginationNav from "../shared/components/PaginationNav.vue";
 import { useRoutedList } from "../shared/composables/useRoutedList";
 import { formatUtcDate } from "../shared/dateFormatting";
@@ -62,31 +62,25 @@ function dateLine(row: ElectionListItem): string {
   if (row.status === "draft") {
     return `Planned start ${formatUtcDate(row.start_datetime)}`;
   }
-  if (row.status === "open" && !isPastEnd(row)) {
+  if (row.status === "open" && !electionStatus(row.status, row.end_datetime).isPastEnd) {
     return `Until ${formatUtcDate(row.end_datetime)}`;
   }
   return `${formatUtcDate(row.start_datetime)} to ${formatUtcDate(row.end_datetime)}`;
 }
 
-function isPastEnd(row: ElectionListItem): boolean {
-  return new Date(row.end_datetime) < new Date();
-}
-
 function badges(row: ElectionListItem): { label: string; class: string; icon?: string }[] {
+  const status = electionStatus(row.status, row.end_datetime);
   if (row.status !== "open") {
-    return [{ label: electionStatusLabel(row.status), class: "text-bg-secondary" }];
+    return [status];
   }
-  const shown: { label: string; class: string; icon?: string }[] = [];
-  // Voting stays open past the end date until a manager closes the election.
-  if (isPastEnd(row)) {
-    shown.push({ label: "Past end date", class: "text-bg-warning" });
-  }
+  // "Open" goes without saying beside what the viewer can do or has done.
+  const shown: { label: string; class: string; icon?: string }[] = status.isPastEnd ? [status] : [];
   if (row.has_voted) {
     shown.push({ label: "You voted", class: "text-bg-success", icon: "fa-check" });
   } else if (row.can_vote) {
     shown.push({ label: "You can vote", class: "text-bg-primary" });
   }
-  return shown.length > 0 ? shown : [{ label: electionStatusLabel(row.status), class: "text-bg-success" }];
+  return shown.length > 0 ? shown : [status];
 }
 </script>
 

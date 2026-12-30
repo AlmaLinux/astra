@@ -17,11 +17,24 @@ const STATUS_LABELS: Record<string, string> = {
   draft: "Draft",
   open: "Open",
   closed: "Closed",
-  tallied: "Tallied",
+  tallied: "Results",
 };
 
-export function electionStatusLabel(status: string): string {
-  return STATUS_LABELS[status] ?? status;
+export interface ElectionStatusBadge {
+  label: string;
+  class: string;
+  // Still open: voting goes on until a manager closes the election.
+  isPastEnd: boolean;
+}
+
+/** The one status the list and the election page show. */
+export function electionStatus(status: string, endDatetime: string): ElectionStatusBadge {
+  if (status === "open") {
+    return new Date(endDatetime) < new Date()
+      ? { label: "Past end date", class: "text-bg-warning", isPastEnd: true }
+      : { label: STATUS_LABELS.open, class: "text-bg-success", isPastEnd: false };
+  }
+  return { label: STATUS_LABELS[status] ?? status, class: "text-bg-secondary", isPastEnd: false };
 }
 
 export interface ElectionsResponse {

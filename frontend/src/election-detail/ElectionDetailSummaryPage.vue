@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
 
-import { electionStatusLabel } from "../elections/types";
+import { electionStatus } from "../elections/types";
 import { seriesColor } from "../shared/chartPalette";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
@@ -52,6 +52,8 @@ useRouteState({
   },
   load,
 });
+
+const status = computed(() => election.value && electionStatus(election.value.status, election.value.end_datetime));
 
 function formatElectionDay(value: string, timezoneName: string): string {
   return viewerDateTime(value, timezoneName)?.day ?? "";
@@ -223,14 +225,23 @@ onBeforeUnmount(() => {
       <div data-election-detail-status-card>
         <div class="card">
           <div class="card-body">
+            <div v-if="status?.isPastEnd" class="alert alert-warning">
+              <!-- A ballot is accepted until the election is closed, so a voter isn't told voting has ended. -->
+              <b>{{ election.can_vote ? "The end date has passed, but you can still vote." : "Voting has ended." }}</b>
+              The election committee will conclude it, or extend it if too few people voted.
+            </div>
+            <div v-else-if="election.status === 'closed'" class="alert alert-info">
+              <b>Voting is closed.</b> The results appear here once the votes are counted.
+            </div>
+
             <dl class="row mb-0">
               <dt class="col-sm-4">Status</dt>
-              <dd class="col-sm-8">{{ electionStatusLabel(election.status) }}</dd>
+              <dd class="col-sm-8"><span class="badge" :class="status?.class">{{ status?.label }}</span></dd>
               <dt class="col-sm-4">Voting window</dt>
               <dd class="col-sm-8">
-                {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
+                {{ formatUtcDateTime(election.start_datetime) }} to {{ formatUtcDateTime(election.end_datetime) }}
                 <i
-                  v-if="election.status === 'open'"
+                  v-if="election.status === 'open' && !status?.isPastEnd"
                   class="fas fa-info-circle text-muted"
                   data-bs-toggle="tooltip"
                   title="Election administrators may extend the end date if quorum is not reached."

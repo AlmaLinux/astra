@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import ElectionsPage from "../../elections/ElectionsPage.vue";
 import { seriesColor } from "../../shared/chartPalette";
 import ElectionDetailSummaryPage from "../ElectionDetailSummaryPage.vue";
 import type { ElectionDetailBootstrap, ElectionInfoPayload, ElectionManageUrls } from "../types";
@@ -173,7 +174,7 @@ describe("ElectionDetailSummaryPage", () => {
     const fetchMock = stubManagerFetch(
       [
         openElection({ status: "draft", auto_start_enabled: false, auto_end_enabled: false }),
-        openElection({ auto_start_enabled: false, auto_end_enabled: false }),
+        openElection({ end_datetime: "2999-04-10T10:00:00+00:00", auto_start_enabled: false, auto_end_enabled: false }),
       ],
       {
         [manage.startPreviewApiUrl]: {
@@ -258,9 +259,49 @@ describe("ElectionDetailSummaryPage", () => {
 
     expect(reload).not.toHaveBeenCalled();
     expect(infoCallCount(fetchMock)).toBe(2);
-    expect(wrapper.text()).toContain("Tallied");
+    expect(wrapper.get("[data-election-detail-status-card] .badge").text()).toBe("Results");
     expect(document.querySelector("[data-election-detail-wide-sections]")?.textContent).toContain("Alice Example");
     expect(wrapper.get('.alert-success[role="status"]').text()).toBe("Election tallied.");
+  });
+
+  const AHEAD = "2999-04-10T10:00:00+00:00";
+  const PASSED = "2026-04-10T10:00:00+00:00";
+  const COMMITTEE = "The election committee will conclude it, or extend it if too few people voted.";
+
+  it.each([
+    ["open", AHEAD, false, "Open", null],
+    ["open", PASSED, false, "Past end date", `Voting has ended. ${COMMITTEE}`],
+    // Ballots are still accepted until the election is closed, so a voter isn't told otherwise.
+    ["open", PASSED, true, "Past end date", `The end date has passed, but you can still vote. ${COMMITTEE}`],
+    ["closed", PASSED, false, "Closed", "Voting is closed. The results appear here once the votes are counted."],
+    ["tallied", PASSED, false, "Results", null],
+  ])("shows the list's status and its explanation (%s, ends %s, can vote: %s)", async (status, end, canVote, label, sentence) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/v1/elections") {
+        return new Response(JSON.stringify({
+          items: [{
+            id: 1, name: "Board election", description: "", status, can_vote: false, has_voted: false,
+            start_datetime: "2026-04-01T10:00:00+00:00", end_datetime: end,
+          }],
+          pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 },
+        }));
+      }
+      return new Response(JSON.stringify(url === bootstrap.infoApiUrl
+        ? { election: openElection({ status, end_datetime: end, can_vote: canVote }) }
+        : emptyCandidatesResponse));
+    }));
+    const list = mount(ElectionsPage, { props: { bootstrap: { apiUrl: "/api/v1/elections", editUrlTemplate: "/e/__election_id__/" } } });
+    const page = mount(ElectionDetailSummaryPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(list.get(".badge").text()).toBe(label);
+    const summary = page.get("[data-election-detail-status-card]");
+    expect(summary.get(".badge").text()).toBe(label);
+    expect(summary.find(".alert").exists() ? summary.get(".alert").text() : null).toBe(sentence);
+    list.unmount();
+    page.unmount();
   });
 
   it("loads and renders summary, winners, and candidates", async () => {
@@ -382,8 +423,8 @@ describe("ElectionDetailSummaryPage", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(wrapper.text()).toContain("Status");
-    expect(wrapper.text()).toContain("Tallied");
-    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 10, 2026, 10:00 UTC");
+    expect(wrapper.get("[data-election-detail-status-card] .badge").text()).toBe("Results");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC to Apr 10, 2026, 10:00 UTC");
     const pageText = document.body.textContent ?? "";
     expect(pageText).toContain("Results");
     expect(pageText).toContain("Alice Example");
@@ -530,7 +571,7 @@ describe("ElectionDetailSummaryPage", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     // The window is in UTC even for a viewer in another zone.
-    expect(wrapper.text()).toContain("Apr 2, 2026, 12:00 UTC → Apr 10, 2026, 12:00 UTC");
+    expect(wrapper.text()).toContain("Apr 2, 2026, 12:00 UTC to Apr 10, 2026, 12:00 UTC");
     expect(chartMock).toHaveBeenCalledOnce();
     expect(chartMock).toHaveBeenCalledWith(
       expect.anything(),
@@ -661,7 +702,7 @@ describe("ElectionDetailSummaryPage", () => {
     });
     await flushPromises();
     await flushPromises();
-    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 10, 2026, 10:00 UTC");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC to Apr 10, 2026, 10:00 UTC");
 
     const actions = document.querySelector<HTMLElement>("[data-election-detail-actions]");
     const extendButton = [...(actions?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Extend Election");
@@ -680,7 +721,7 @@ describe("ElectionDetailSummaryPage", () => {
     await flushPromises();
 
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl)).toHaveLength(2);
-    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 12, 2026, 10:00 UTC");
+    expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC to Apr 12, 2026, 10:00 UTC");
     expect(wrapper.get('.alert-success[role="status"]').text()).toBe("Election extended.");
   });
 });
