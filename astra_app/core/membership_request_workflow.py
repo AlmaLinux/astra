@@ -1313,7 +1313,8 @@ def put_membership_request_on_hold(
     _try_add_note(
         membership_request=membership_request,
         username=actor_username,
-        action={"type": "request_on_hold"},
+        # A custom email replaces the message with wording this log never sees.
+        action={"type": "request_on_hold"} if send_rfi_email else {"type": "request_on_hold", "custom_email": True},
         log_prefix=log_prefix,
     )
     _try_record_email_note(

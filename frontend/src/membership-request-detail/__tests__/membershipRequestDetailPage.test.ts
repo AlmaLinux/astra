@@ -494,7 +494,7 @@ describe("MembershipRequestDetailPage", () => {
             can_resubmit: true,
             can_rescind: true,
             committee_email: "committee@example.com",
-            user_email: "alice@example.com",
+            question: null,
             form: {
               fields: [
                 { name: "q_domain", label: "Domain name of the mirror", widget: "text", value: "mirror.example.org", required: true, disabled: false, help_text: "", errors: [] },
@@ -519,7 +519,7 @@ describe("MembershipRequestDetailPage", () => {
     expect(wrapper.text()).toContain("On Hold");
     expect(detailLabels).toContain("Organization");
     expect(detailLabels).not.toContain("Requested for");
-    expect(wrapper.text()).toContain("Please update your request below and submit it to resume review.");
+    expect(wrapper.text()).toContain("Your answer is needed");
     expect(headerContact()).toBeNull();
     expect(wrapper.find('[data-test="committee-card"]').exists()).toBe(false);
   });
@@ -551,7 +551,7 @@ describe("MembershipRequestDetailPage", () => {
             can_resubmit: true,
             can_rescind: true,
             committee_email: "committee@example.com",
-            user_email: "alice@example.com",
+            question: null,
             form: {
               fields: [
                 { name: "q_domain", label: "Domain name of the mirror", widget: "text", value: "mirror.example.org", required: true, disabled: false, help_text: "", errors: [] },
@@ -583,7 +583,7 @@ describe("MembershipRequestDetailPage", () => {
 
     expect(wrapper.find('[data-test="actions-card"]').exists()).toBe(true);
     expect(wrapper.get('input[name="q_domain"]').element).toBeTruthy();
-    expect(wrapper.text()).toContain("Please update your request below and submit it to resume review.");
+    expect(wrapper.text()).toContain("Your answer is needed");
   });
 
   it("resubmits through the API, showing its validation errors, then rereads the detail", async () => {
@@ -608,12 +608,13 @@ describe("MembershipRequestDetailPage", () => {
               can_resubmit: true,
               can_rescind: true,
               committee_email: "committee@example.com",
-              user_email: "alice@example.com",
+              question: null,
               form: {
                 fields: [
                   { name: "q_domain", label: "Domain name of the mirror", widget: "text", value: "mirror.example.org", required: true, disabled: false, help_text: "", errors: [] },
                   { name: "q_pull_request", label: "Please provide a link to your pull request on https://github.com/AlmaLinux/mirrors/", widget: "text", value: "https://github.com/AlmaLinux/mirrors/pull/123", required: true, disabled: false, help_text: "", errors: [] },
-                  { name: "q_additional_information", label: "Anything else?", widget: "textarea", value: "", required: false, disabled: false, help_text: "", errors: [] },
+                  { name: "q_additional_information", label: "Anything else?", widget: "textarea", value: "Synced daily.", required: false, disabled: false, help_text: "", errors: [] },
+                  { name: "answer", label: "Your answer", widget: "textarea", value: "", required: false, disabled: false, help_text: "", errors: [] },
                 ],
                 non_field_errors: [],
               },
@@ -650,7 +651,7 @@ describe("MembershipRequestDetailPage", () => {
               can_resubmit: false,
               can_rescind: true,
               committee_email: "committee@example.com",
-              user_email: "alice@example.com",
+              question: null,
               form: null,
             },
           }),
@@ -669,6 +670,12 @@ describe("MembershipRequestDetailPage", () => {
     await wrapper.get('textarea[name="q_additional_information"]').setValue("Now synced hourly.");
     await wrapper.get("form").trigger("submit.prevent");
     await flushPromises();
+    // The question wants an answer.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get('textarea[name="answer"]').setValue("Yes, it is public.");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
 
     const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
     expect(url).toBe("/api/v1/membership/request/42/resubmit");
@@ -677,6 +684,7 @@ describe("MembershipRequestDetailPage", () => {
       q_domain: "not a url",
       q_pull_request: "https://github.com/AlmaLinux/mirrors/pull/123",
       q_additional_information: "Now synced hourly.",
+      answer: "Yes, it is public.",
     });
     expect(wrapper.text()).toContain("Enter a valid URL.");
     expect(wrapper.get("#q_domain").element.parentElement?.textContent).toContain("Enter a valid URL.");
@@ -753,7 +761,7 @@ describe("MembershipRequestDetailPage", () => {
           can_resubmit: false,
           can_rescind: canRescind,
           committee_email: "committee@example.com",
-          user_email: "alice@example.com",
+          question: null,
           form: null,
         },
       }),
@@ -827,6 +835,59 @@ describe("MembershipRequestDetailPage", () => {
 
     expect(wrapper.find("#rescind-confirm-modal").exists()).toBe(false);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  async function mountWithQuestion(question: { asked_at: string; email: string; text: string }) {
+    const held = await selfServicePayload("on_hold", true).json();
+    held.self_service.can_resubmit = true;
+    held.self_service.question = question;
+    const field = { widget: "textarea", value: "", required: false, disabled: false, help_text: "", errors: [] };
+    held.self_service.form = {
+      fields: [
+        { ...field, name: "q_contributions", label: "Contributions", value: "Packaging." },
+        { ...field, name: "q_additional_information", label: "Additional information" },
+        { ...field, name: "answer", label: "Your answer" },
+      ],
+      non_field_errors: [],
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(held))));
+    const wrapper = mount(MembershipRequestDetailPage, { props: { bootstrap } });
+    await flushPromises();
+    return wrapper;
+  }
+
+  it("puts the committee's question above the answer", async () => {
+    const wrapper = await mountWithQuestion({
+      asked_at: "2026-04-27T10:00:00+00:00",
+      email: "alice@example.com",
+      text: "Which <b>packages</b>?",
+    });
+
+    const card = wrapper.get('[data-test="question-card"]');
+    expect(card.get(".card-header").text()).toBe("Your answer is needed");
+    const alert = card.get(".alert-warning");
+    expect(alert.text()).toContain("The Membership Committee asked on Apr 27, 2026, by email to alice@example.com:");
+    expect(alert.text()).toContain("Which <b>packages</b>?");
+    expect(card.get("label[for='answer']").text()).toBe("Your answer *Required");
+    const details = card.get("details");
+    expect(details.element.open).toBe(false);
+    expect(details.get("summary").text()).toBe("Change what you wrote in the request");
+    expect(details.findAll("textarea").map((area) => area.attributes("name"))).toEqual(["q_contributions"]);
+    expect(card.get('button[type="submit"]').text()).toBe("Send answer");
+    expect(card.get('[data-test="rescind-request"]').text()).toBe("Withdraw request");
+    expect(wrapper.findAll('[data-test="rescind-request"]')).toHaveLength(1);
+    expect(card.text()).toContain("Something unclear? Write to committee@example.com.");
+    expect(card.find('a[href="mailto:committee@example.com"]').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("Need to change something?");
+  });
+
+  it("points to the email when the question was not kept, and names no unknown address", async () => {
+    const wrapper = await mountWithQuestion({ asked_at: "2026-04-27T10:00:00+00:00", email: "", text: "" });
+
+    const alert = wrapper.get('[data-test="question-card"] .alert-warning');
+    expect(alert.text()).toContain("The Membership Committee asked on Apr 27, 2026:");
+    expect(alert.text()).toContain("The question is in the email we sent you.");
+    expect(alert.text()).not.toContain("by email to");
   });
 
   it("shows the API error when rescinding fails", async () => {

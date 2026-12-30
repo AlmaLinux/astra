@@ -343,11 +343,38 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
             )
             self._question_specs.append(extra_spec)
 
+        self._additional_field_name = extra_spec.field_name
+        # What the member says to the committee's question; stored with the additional information.
+        self.fields["answer"] = forms.CharField(
+            required=False,
+            label="Your answer",
+            max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
+            widget=forms.Textarea(attrs={"rows": 4}),
+        )
+
         self._apply_css_classes()
         self._append_css_class("w-100")
 
+    def _additional_information(self, cleaned_data: dict[str, object]) -> str:
+        parts = (cleaned_data.get(self._additional_field_name, ""), cleaned_data.get("answer", ""))
+        return "\n\n".join(str(part) for part in parts if part)
+
+    @override
+    def clean(self) -> dict[str, object]:
+        cleaned = super().clean()
+        # The combined text is what the next round of questions starts from.
+        if cleaned.get("answer") and len(self._additional_information(cleaned)) > MEMBERSHIP_LONG_TEXT_MAX_LENGTH:
+            self.add_error(
+                "answer",
+                f"Your answer and the additional information together must be at most "
+                f"{MEMBERSHIP_LONG_TEXT_MAX_LENGTH} characters.",
+            )
+        return cleaned
+
     def responses(self) -> list[dict[str, str]]:
-        raw_responses = [{spec.name: self.cleaned_data.get(spec.field_name, "")} for spec in self._question_specs]
+        values = {spec.field_name: self.cleaned_data.get(spec.field_name, "") for spec in self._question_specs}
+        values[self._additional_field_name] = self._additional_information(self.cleaned_data)
+        raw_responses = [{spec.name: values[spec.field_name]} for spec in self._question_specs]
         return normalize_membership_request_responses(responses=raw_responses).as_responses()
 
 

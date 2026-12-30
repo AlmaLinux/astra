@@ -1,20 +1,33 @@
 import datetime
+import json
 from typing import override
 from unittest.mock import patch
 
+from django.http import HttpResponse
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from post_office.models import Email
 
 from core.freeipa.user import FreeIPAUser
 from core.membership_dues import effective_dues_usd
-from core.models import Membership, MembershipRequest, MembershipType, MembershipTypeCategory, Organization
+from core.membership_notes import add_note
+from core.membership_request_workflow import put_membership_request_on_hold
+from core.models import (
+    Membership,
+    MembershipLog,
+    MembershipRequest,
+    MembershipType,
+    MembershipTypeCategory,
+    Organization,
+)
 from core.tests.test_membership_dues import MembershipDuesTestMixin
 from core.tests.utils_test_data import (
     FAR_FUTURE,
     ensure_core_categories,
     ensure_membership_type,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
 )
 from core.views_utils import BlockedAction
@@ -519,3 +532,133 @@ class MembershipRequestSentPageTests(TestCase):
             "The Membership Committee will read it and answer by email.</div>",
             page,
         )
+
+
+class MembershipRequestQuestionApiTests(TestCase):
+    """The committee's question stands on the request's page, with the address it really went to."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_membership_type("individual")
+        ensure_membership_type("mirror", sort_order=1)
+        login_as_freeipa(self.client, "alice")
+        self.enterContext(
+            patch_freeipa_users(
+                *(make_freeipa_user(name, email=f"{name}@example.org") for name in ("alice", "bob", "carol"))
+            )
+        )
+        self.membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="individual",
+            responses=[{"Contributions": "Packaging."}],
+        )
+
+    def _ask(self, question: str, *, send_rfi_email: bool = True) -> None:
+        _log, email_error = put_membership_request_on_hold(
+            membership_request=self.membership_request,
+            actor_username="committee",
+            rfi_message=question,
+            send_rfi_email=send_rfi_email,
+            application_url="https://accounts.example.org/membership/request/1/",
+        )
+        self.assertIsNone(email_error)
+
+    def _detail(self) -> dict:
+        url = reverse("api-membership-request-detail", args=[self.membership_request.pk])
+        return self.client.get(url).json()
+
+    def _question(self) -> dict | None:
+        return self._detail()["self_service"]["question"]
+
+    def _answer(self, **data: str) -> HttpResponse:
+        url = reverse("api-membership-request-resubmit", args=[self.membership_request.pk])
+        return self.client.post(url, {"q_contributions": "Packaging.", **data})
+
+    def test_shows_the_open_question_and_where_it_was_sent(self) -> None:
+        self.assertIsNone(self._question())
+        self._ask("Which <EPEL> packages?")
+
+        question = self._question()
+
+        asked = self.membership_request.logs.get(action=MembershipLog.Action.on_hold)
+        self.assertEqual(
+            question,
+            {"asked_at": asked.created_at.isoformat(), "email": "alice@example.org", "text": "Which <EPEL> packages?"},
+        )
+
+    def test_only_the_latest_question_is_open(self) -> None:
+        self._ask("First question?")
+        self.assertEqual(self._answer(answer="First answer.").status_code, 200)
+        self.assertIsNone(self._question())
+        self._ask("Second question?")
+
+        self.assertEqual(self._question()["text"], "Second question?")
+        self.assertNotIn("First question?", json.dumps(self._detail()))
+
+    def test_a_custom_email_is_not_quoted_from_the_draft(self) -> None:
+        self._ask("A draft the committee may rewrite.", send_rfi_email=False)
+        self.assertEqual(self._question()["text"], "")
+        self.assertEqual(self._question()["email"], "")
+
+        email = Email.objects.create(
+            from_email="c@example.org", to=["alice@example.org"], context={"send_mail_actor": "committee"}
+        )
+        add_note(
+            membership_request=self.membership_request,
+            username="committee",
+            action={"type": "contacted", "kind": "rfi", "email_id": email.pk},
+        )
+
+        self.assertEqual(self._question()["text"], "")
+        self.assertEqual(self._question()["email"], "alice@example.org")
+        self.assertNotIn("A draft", json.dumps(self._detail()))
+
+    def test_another_member_gets_nothing(self) -> None:
+        self._ask("Which packages?")
+        login_as_freeipa(self.client, "bob")
+
+        response = self.client.get(reverse("api-membership-request-detail", args=[self.membership_request.pk]))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("Which packages?", response.content.decode())
+
+    def test_a_new_representative_is_not_shown_the_previous_ones_address(self) -> None:
+        organization = Organization.objects.create(name="Acme Org", representative="bob")
+        self.membership_request = MembershipRequest.objects.create(
+            requested_organization=organization,
+            membership_type_id="mirror",
+            responses=[{"Domain": "mirror.example.org"}],
+        )
+        self._ask("Is the mirror public?")
+        organization.representative = "carol"
+        organization.save(update_fields=["representative"])
+        login_as_freeipa(self.client, "carol")
+
+        question = self._question()
+
+        self.assertEqual((question["text"], question["email"]), ("Is the mirror public?", ""))
+        self.assertNotIn("bob@example.org", json.dumps(self._detail()))
+
+    def test_the_answer_is_kept_with_the_request(self) -> None:
+        self._ask("Which packages?")
+
+        self.assertEqual(self._answer(answer="Three EPEL packages.").status_code, 200)
+
+        self.membership_request.refresh_from_db()
+        self.assertEqual(self.membership_request.status, MembershipRequest.Status.pending)
+        self.assertEqual(
+            self.membership_request.responses,
+            [{"Contributions": "Packaging."}, {"Additional information": "Three EPEL packages."}],
+        )
+
+    def test_an_answer_that_would_overfill_the_additional_information_is_refused(self) -> None:
+        self.membership_request.responses = [{"Contributions": "Packaging."}, {"Additional information": "x" * 4000}]
+        self.membership_request.save(update_fields=["responses"])
+        self._ask("Which packages?")
+
+        response = self._answer(**{"q_additional_information": "x" * 4000, "answer": "y" * 1500})
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("answer", response.json()["errors"])

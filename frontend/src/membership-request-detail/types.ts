@@ -88,7 +88,8 @@ export interface MembershipRequestDetailPayload {
     can_resubmit: boolean;
     can_rescind: boolean;
     committee_email: string;
-    user_email: string;
+    // The committee's open question. Empty `text`: it wrote its own email; empty `email`: unknown address.
+    question: { asked_at: string; email: string; text: string } | null;
     form: MembershipRequestDetailForm | null;
   };
 }

@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils.html import format_html
 from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_GET, require_safe
+from post_office.models import Email
 
 from core.form_payloads import form_errors_response, form_field_payload, form_payload
 from core.forms_membership import (
@@ -27,6 +28,7 @@ from core.membership import (
     membership_target_identity,
 )
 from core.membership_dues import effective_dues_usd
+from core.membership_notifications import organization_notification_recipient
 from core.membership_payloads import serialize_membership_type
 from core.membership_request_queue import resolve_requested_by
 from core.membership_request_workflow import (
@@ -558,13 +560,49 @@ def _committee_detail_bootstrap(*, request: HttpRequest, membership_request: Mem
     }
 
 
+def _open_committee_question(*, membership_request: MembershipRequest, username: str) -> dict[str, object] | None:
+    """The question an on-hold request waits on, as far as the requester may see it.
+
+    `text` is empty when the committee wrote its own email, and `email` when the address it
+    went to is unknown or isn't one of the current recipients'.
+    """
+    if membership_request.status != MembershipRequest.Status.on_hold:
+        return None
+    asked = (
+        membership_request.logs.filter(action=MembershipLog.Action.on_hold).order_by("-created_at", "-pk").first()
+    )
+    if asked is None:
+        return None
+
+    notes = membership_request.notes.filter(timestamp__gte=asked.created_at)
+    sent_note = notes.filter(action__type="contacted", action__kind="rfi").order_by("timestamp", "pk").first()
+    email = None if sent_note is None else Email.objects.filter(pk=sent_note.action["email_id"]).first()
+    custom = notes.filter(action__type="request_on_hold", action__custom_email=True).exists() or (
+        email is not None
+        and (email.context or {}).get("template_name") != settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
+    )
+
+    address = email.to[0] if email is not None and email.to else ""
+    organization = membership_request.requested_organization
+    if address and organization is not None:
+        # An earlier representative's address is not the current one's to see.
+        viewer = try_get_user(username)
+        current = {viewer.email if viewer is not None else "", organization_notification_recipient(organization)[0]}
+        if address.lower() not in {value.lower() for value in current}:
+            address = ""
+
+    return {
+        "asked_at": asked.created_at.isoformat(),
+        "email": address,
+        "text": "" if custom else asked.rejection_reason,
+    }
+
+
 def _self_service_detail_payload(
     *,
     membership_request: MembershipRequest,
     username: str,
 ) -> dict[str, object]:
-    freeipa_user = try_get_user(username)
-    user_email =freeipa_user.email if freeipa_user is not None else ""
     can_resubmit = membership_request.status == MembershipRequest.Status.on_hold
     update_form: dict[str, object] | None = None
     if can_resubmit:
@@ -574,7 +612,7 @@ def _self_service_detail_payload(
         "can_resubmit": can_resubmit,
         "can_rescind": membership_request.status in MembershipRequest.OPEN_STATUSES,
         "committee_email": settings.MEMBERSHIP_COMMITTEE_EMAIL,
-        "user_email": user_email,
+        "question": _open_committee_question(membership_request=membership_request, username=username),
         "form": update_form,
     }
 
