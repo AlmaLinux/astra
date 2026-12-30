@@ -110,7 +110,7 @@ onMounted(loadForm);
               </FormField>
 
               <FormField label="Mailing list" input-id="group-mailing-list" :errors="fieldErrors.fas_mailing_list">
-                <input id="group-mailing-list" v-model="formState.fas_mailing_list" name="fas_mailing_list" type="text" class="form-control" :class="{ 'is-invalid': fieldErrors.fas_mailing_list?.length }">
+                <input id="group-mailing-list" v-model="formState.fas_mailing_list" name="fas_mailing_list" type="email" class="form-control" :class="{ 'is-invalid': fieldErrors.fas_mailing_list?.length }">
               </FormField>
 
               <FormField label="Discussion URL" input-id="group-discussion-url" :errors="fieldErrors.fas_discussion_url">

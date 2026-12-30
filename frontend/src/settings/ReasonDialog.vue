@@ -55,7 +55,7 @@ function clearError(event: Event): void {
 <template>
   <VueModal :id="id" :title="title" footer-class="justify-content-between" :dismissible="!busy" @close="emit('close')">
     <slot name="intro" />
-    <form :id="formId" novalidate @submit.prevent="submit" @input="clearError" @change="clearError">
+    <form :id="formId" novalidate data-live-errors @submit.prevent="submit" @input="clearError" @change="clearError">
       <FormAlerts :form="form" />
       <FormField v-if="fields.reason_category" :field="fields.reason_category" :label="reasonLabel">
         <select :id="fields.reason_category.id" v-model="fields.reason_category.value" name="reason_category" :class="invalidFieldClass(fields.reason_category, 'form-select')" :required="fields.reason_category.required">

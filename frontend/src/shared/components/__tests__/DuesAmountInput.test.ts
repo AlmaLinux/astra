@@ -24,3 +24,23 @@ describe("DuesAmountInput", () => {
     expect(wrapper.get("input").classes()).not.toContain("is-invalid");
   });
 });
+
+describe("DuesAmountInput after a refusal", () => {
+  it("shows one message at a time, and drops the server's once the amount is edited", async () => {
+    const wrapper = mount(DuesAmountInput, {
+      props: { id: "dues", modelValue: "25000", defaultUsd: 20000, serverErrors: ["Refused by the server."] },
+    });
+    const messages = () => wrapper.findAll(".invalid-feedback").map((message) => message.text());
+
+    expect(messages()).toEqual(["The annual dues can't exceed the standard price of $20,000."]);
+
+    await wrapper.setProps({ modelValue: "20000" });
+    expect(messages()).toEqual(["Refused by the server."]);
+
+    await wrapper.get("input").setValue("1500");
+    expect(messages()).toEqual([]);
+
+    await wrapper.setProps({ modelValue: "1500", serverErrors: ["Refused by the server."] });
+    expect(messages()).toEqual(["Refused by the server."]);
+  });
+});

@@ -249,4 +249,20 @@ describe("GroupFormPage", () => {
     expect(wrapper.get('input[name="fas_discussion_url"]').classes()).not.toContain("is-invalid");
     wrapper.unmount();
   });
+
+  it("says why a mailing list that is not an address is refused, before posting", async () => {
+    const group = { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [] };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ group })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(GroupFormPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+
+    await wrapper.get('input[name="fas_mailing_list"]').setValue("nope");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(wrapper.text()).toContain("Enter an email address, for example wiki@lists.almalinux.org");
+    wrapper.unmount();
+  });
 });

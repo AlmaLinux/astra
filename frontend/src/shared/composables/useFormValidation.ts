@@ -1,18 +1,33 @@
-type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+import { answerServerMessages, isFormControl, syncReason, type FormControl } from "../fieldMessages";
 
-function isFormControl(target: EventTarget | null): target is FormControl {
-  return target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
+// Whether a mouse button or finger is down, i.e. a click may be on its way.
+let pointerDown = false;
+for (const [type, down] of [["pointerdown", true], ["pointerup", false], ["pointercancel", false]] as const) {
+  window.addEventListener(type, () => (pointerDown = down), true);
+}
+
+/**
+ * A message that appears moves what is below it. Leaving a field by pressing on Save must not move
+ * the button from under the pointer before the click lands.
+ */
+function afterClick(run: () => void): void {
+  if (pointerDown) {
+    window.addEventListener("pointerup", () => window.setTimeout(run), { once: true });
+  } else {
+    run();
+  }
 }
 
 /**
  * Bootstrap client-side validation for forms rendered with `novalidate` (which turns off the
  * browser's own bubbles in favour of Bootstrap's styles). Only wrong fields are styled, with
- * `is-invalid`; there is no success state.
+ * `is-invalid` and the browser's reason under them; there is no success state.
  *
  * - `validateForm(form)` gates a submit: it marks the invalid controls, focuses the first one
  *   and returns whether the browser's constraint checks pass.
  * - Bind `onFieldBlur` to the form's `focusout` and `onFieldInput` to its `input`/`change`: a
- *   field gets `is-invalid` once the user leaves it (or submits), then follows every edit.
+ *   field gets `is-invalid` once the user leaves it (or submits), then follows every edit. An
+ *   edit also takes away what the server said about the field.
  *
  * A control the page marks `is-invalid` itself (a server refusal) keeps the mark until it is
  * edited. The page clears its field errors before posting again, so that a repeated refusal
@@ -33,6 +48,7 @@ export function useFormValidation(beforeValidate?: () => void) {
     } else if (marked.delete(field)) {
       field.classList.remove("is-invalid");
     }
+    syncReason(field);
   }
 
   function validateForm(form: HTMLFormElement): boolean {
@@ -49,16 +65,23 @@ export function useFormValidation(beforeValidate?: () => void) {
   }
 
   function onFieldBlur(event: Event): void {
-    if (!isFormControl(event.target)) {
+    const field = event.target;
+    if (!isFormControl(field)) {
       return;
     }
-    touched.add(event.target);
-    beforeValidate?.();
-    applyInvalidState(event.target);
+    touched.add(field);
+    afterClick(() => {
+      beforeValidate?.();
+      applyInvalidState(field);
+    });
   }
 
   function onFieldInput(event: Event): void {
     const field = event.target;
+    if (!(field instanceof HTMLElement)) {
+      return;
+    }
+    answerServerMessages(field);
     if (!isFormControl(field)) {
       return;
     }

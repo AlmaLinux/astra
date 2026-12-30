@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 
 import { duesAmountError, formatUsd } from "../membershipPresentation";
 import FormField from "./FormField.vue";
@@ -16,7 +16,10 @@ const props = defineProps<{
 }>();
 
 const error = computed(() => duesAmountError(model.value, props.defaultUsd));
-const errors = computed(() => [error.value, ...(props.serverErrors ?? [])].filter(Boolean));
+// The server's words were about the amount it was sent.
+const edited = ref(false);
+watch(() => props.serverErrors, () => (edited.value = false));
+const errors = computed(() => (error.value ? [error.value] : edited.value ? [] : (props.serverErrors ?? [])));
 
 // A number input would accept "10aa", then report it as empty and lose it, so this is
 // a text input that keeps only digits.
@@ -24,11 +27,12 @@ function onInput(event: Event): void {
   const input = event.target as HTMLInputElement;
   input.value = input.value.replace(/\D/g, "");
   model.value = input.value;
+  edited.value = true;
 }
 </script>
 
 <template>
-  <FormField label="Annual dues (USD)" :input-id="id" :errors="errors">
+  <FormField label="Annual dues (USD)" :input-id="id" :errors="errors" data-live-errors>
     <input
       :id="id"
       :name="name"

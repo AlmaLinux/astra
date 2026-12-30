@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, onUpdated, useTemplateRef } from "vue";
 
+import { dropSpareReason } from "../fieldMessages";
+
 /**
  * One labelled form control: label with the required marker, the control (default slot), help
  * text (`helpText` or the `help` slot) and the field's errors. Server-described fields pass
@@ -42,7 +44,10 @@ function describeControls(): void {
   if (help) {
     help.id = `${prefix}-help`;
   }
-  const messages = [...wrapper.querySelectorAll<HTMLElement>(".invalid-feedback")];
+  // One message per field: the page's own, rendered after the browser's reason, replaces it.
+  dropSpareReason(wrapper);
+  // `d-none`: what the server said about a value edited since.
+  const messages = [...wrapper.querySelectorAll<HTMLElement>(".invalid-feedback:not(.d-none)")];
   messages.forEach((message, index) => {
     message.id = `${prefix}-error-${index}`;
   });
@@ -50,7 +55,7 @@ function describeControls(): void {
   const shown = messages.filter((message) => message.classList.contains("d-block"));
   const own = (id: string): boolean => id === `${prefix}-help` || id.startsWith(`${prefix}-error-`);
 
-  for (const control of wrapper.querySelectorAll<HTMLElement>("input, select, textarea")) {
+  for (const control of wrapper.querySelectorAll<HTMLElement>("input, select, textarea, [contenteditable='true']")) {
     const marked = control.classList.contains("is-invalid");
     const invalid = marked || (control.id === prefix && shown.length > 0);
     const others = (control.getAttribute("aria-describedby") ?? "").split(" ").filter((id) => id && !own(id));
@@ -81,7 +86,7 @@ onUnmounted(() => observer?.disconnect());
 </script>
 
 <template>
-  <div ref="root" :class="check ? 'form-check mb-3' : 'mb-3'">
+  <div ref="root" :class="check ? 'form-check mb-3' : 'mb-3'" data-form-field>
     <slot v-if="check" />
     <label :class="check ? 'form-check-label' : 'form-label'" :for="controlId">
       {{ label }}
