@@ -172,10 +172,11 @@ def sendable_email_templates() -> QuerySet[EmailTemplate]:
 
 
 def locked_email_template_names() -> frozenset[str]:
-    """Return template names that must not be deleted/renamed via the UI.
+    """Return the protected templates: those Astra sends by itself.
 
-    This includes templates referenced by settings as well as templates that are
-    attached to membership types.
+    They are the templates referenced by settings and the approval mails of the membership
+    types. Changing one needs the system email template permission, and nobody may delete or
+    rename it.
     """
 
     locked = set(configured_email_template_names())
@@ -1002,18 +1003,19 @@ def extends_template(html_content: str, name: str) -> bool:
 
 
 def editable_parent(source: str) -> str | None:
-    """The first `{% extends %}` argument in `source`'s chain that may lead to a template anyone can edit.
+    """The first `{% extends %}` argument in `source`'s chain that a voter email may not rely on.
 
-    Only the templates Astra is configured with are protected from edits without the system email
-    template permission. A parent named by a variable or through a filter may be any template.
+    Only the templates Astra's settings name will do. Membership types' approval mails are
+    protected too, but which ones those are changes with the types, and their words may be older
+    than the protection. A parent named by a variable or through a filter may be any template.
     """
-    protected = configured_email_template_names()
+    allowed = configured_email_template_names()
     try:
         template = engines["post_office"].engine.from_string(source)
         # The walk loads a parent only after its child was checked, so none of the editable ones.
         for layer, parent_name in _template_with_parents(template):
             extends = next((node for node in layer.nodelist if isinstance(node, ExtendsNode)), None)
-            if extends is not None and (extends.parent_name.filters or parent_name not in protected):
+            if extends is not None and (extends.parent_name.filters or parent_name not in allowed):
                 return extends.parent_name.token
     except (TemplateSyntaxError, TemplateDoesNotExist):
         # Such a template cannot render, so it reaches no voter.

@@ -17,7 +17,7 @@ from post_office.models import EmailTemplate
 from core.form_payloads import form_errors_response, form_payload
 from core.forms_base import StyledForm
 from core.middleware_admin_log import get_or_create_shadow_user_id
-from core.models import Election
+from core.models import Election, MembershipType
 from core.permissions import (
     ASTRA_ADD_ELECTION,
     ASTRA_ADD_SEND_MAIL,
@@ -29,7 +29,6 @@ from core.permissions import (
 from core.templated_email import (
     EMAIL_LAYOUT_CHILD_HTML,
     candidate_template,
-    configured_email_template_names,
     extends_template,
     locked_email_template_names,
     placeholder_context_from_sources,
@@ -208,7 +207,8 @@ def email_template_editor_api(request: HttpRequest, template_id: int | None = No
     if template_id is not None and template is None:
         return json_error("Template not found.", status=404)
 
-    is_locked = template is not None and template.name in locked_email_template_names()
+    protected_names = locked_email_template_names()
+    is_locked = template is not None and template.name in protected_names
     form = EmailTemplateManageForm(
         initial={"html_content": EMAIL_LAYOUT_CHILD_HTML}
         if template is None
@@ -235,7 +235,7 @@ def email_template_editor_api(request: HttpRequest, template_id: int | None = No
             "is_locked": is_locked,
         },
         "can_edit_system_templates": request.user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE),
-        "system_template_names": sorted(configured_email_template_names()),
+        "system_template_names": sorted(protected_names),
         "form": form_payload(form),
         "compose": {
             "selected_template_id": None if template is None else template.pk,
@@ -318,13 +318,13 @@ def email_template_edit_api(request: HttpRequest, template_id: int | None = None
     # Checked before validation so a refused user learns nothing about the template. The posted
     # name counts too: renaming onto a system name would take the system template's place.
     posted_name = normalize_str(request.POST.get("name"))
-    system_names = configured_email_template_names()
-    if (
-        (template is not None and template.name in system_names) or posted_name in system_names
-    ) and not request.user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
+    protected_names = locked_email_template_names()
+    is_locked = template is not None and template.name in protected_names
+    if (is_locked or posted_name in protected_names) and not request.user.has_perm(
+        ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
+    ):
         return json_error("Editing system email templates needs the system email template permission.", status=403)
 
-    is_locked = template is not None and template.name in locked_email_template_names()
     data = request.POST.copy()
     if template is not None:
         # A compose card's Save posts only the content; the template keeps its name and description.
@@ -418,13 +418,39 @@ def email_templates_detail_api(request: HttpRequest) -> JsonResponse:
     )
 
 
+def _template_uses(template: EmailTemplate, user: object) -> dict[str, object]:
+    """Who relies on the template, for the question asked before it is overwritten."""
+    protected = template.name in locked_email_template_names()
+    # The decisions whose standard mail Send Mail opens; the rest are only known to be Astra's own.
+    purposes = {
+        settings.MEMBERSHIP_REQUEST_APPROVED_EMAIL_TEMPLATE_NAME: "approved",
+        settings.MEMBERSHIP_REQUEST_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME: "renewal_approved",
+        settings.ORGANIZATION_SPONSORSHIP_RENEWAL_APPROVED_EMAIL_TEMPLATE_NAME: "renewal_approved",
+        settings.MEMBERSHIP_REQUEST_REJECTED_EMAIL_TEMPLATE_NAME: "rejected",
+        settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME: "rfi",
+    }
+    return {
+        "protected": protected,
+        "can_change": not protected or user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE),
+        "membership_types": list(
+            MembershipType.objects.filter(acceptance_template=template).order_by("name").values_list("name", flat=True)
+        ),
+        "purpose": purposes.get(template.name),
+    }
+
+
 @json_get_only
 @json_permission_required_any(_MANAGE_TEMPLATE_PERMISSIONS)
 def email_template_content_api(request: HttpRequest, template_id: int) -> JsonResponse:
-    """Content a compose card loads when the operator picks a template (useComposeCard.ts)."""
+    """Content a compose card loads when the operator picks a template, and before it saves over one."""
     template = get_object_or_404(EmailTemplate, pk=template_id)
     return JsonResponse(
-        {"subject": template.subject, "html_content": template.html_content, "text_content": template.content}
+        {
+            "subject": template.subject,
+            "html_content": template.html_content,
+            "text_content": template.content,
+            "uses": _template_uses(template, request.user),
+        }
     )
 
 

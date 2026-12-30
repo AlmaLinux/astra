@@ -45,7 +45,8 @@ PERMISSION_DESCRIPTIONS: dict[str, str] = {
         "Send email with Send Mail, and create, edit and delete email templates other than the system ones."
     ),
     ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE: (
-        "Edit the emails Astra sends by itself, which carry sign-in links and voting credentials. "
+        "Edit the emails Astra sends by itself, which carry sign-in links and voting credentials, and each "
+        "membership type's approval mail. "
         "Editing templates also needs astra.add_sendmail. With astra.add_election, write an election's voting email."
     ),
     ASTRA_ADD_ELECTION: "Create and run elections, see drafts and the turnout report, and search groups.",

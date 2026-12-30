@@ -465,8 +465,8 @@ def voter_email_refusal(
     for part in content:
         if (parent := editable_parent(part)) is not None:
             return EmailRefusal(
-                f"This email extends {parent}, which can be edited without the system email template "
-                "permission, so sending it needs that permission.",
+                f"This email extends {parent}, which is not one of the templates Astra is set up with, "
+                "so sending it needs the system email template permission.",
                 403,
             )
     return None

@@ -43,7 +43,12 @@ class EmailTemplatesUiTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(
             resp.json(),
-            {"subject": "Hello {{ username }}", "html_content": "<p>HTML body</p>", "text_content": "Text body"},
+            {
+                "subject": "Hello {{ username }}",
+                "html_content": "<p>HTML body</p>",
+                "text_content": "Text body",
+                "uses": {"protected": False, "can_change": True, "membership_types": [], "purpose": None},
+            },
         )
         self.assertEqual(missing.status_code, 404)
 
@@ -462,6 +467,7 @@ class EmailTemplatesUiTests(TestCase):
     def test_cannot_rename_template_referenced_by_membership_type(self) -> None:
         from post_office.models import EmailTemplate
 
+        grant_permission("reviewer", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
