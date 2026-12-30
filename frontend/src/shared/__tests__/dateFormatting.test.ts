@@ -6,6 +6,7 @@ import {
   formatUtcDate,
   formatUtcDateTime,
   localTimeNote,
+  localWindowNotes,
   shiftIsoDay,
 } from "../dateFormatting";
 
@@ -99,6 +100,22 @@ describe("localTimeNote", () => {
   it("adds the date when it is another day there", () => {
     expect(localTimeNote("2026-12-31T10:00", "Pacific/Kiritimati")).toBe("Jan 1, 2027, 00:00 your time (Pacific/Kiritimati)");
     expect(localTimeNote("2027-01-01T05:00", "Pacific/Pago_Pago")).toBe("Dec 31, 2026, 18:00 your time (Pacific/Pago_Pago)");
+  });
+
+  it("reads the API's timestamps by their own offset", () => {
+    expect(localTimeNote("2026-12-31T10:00:00+00:00", "Europe/Berlin")).toBe("11:00 your time (Europe/Berlin)");
+    expect(localTimeNote("2026-12-31T12:00:00.123456+02:00", "Europe/Berlin")).toBe("11:00 your time (Europe/Berlin)");
+    expect(localTimeNote("2026-12-31T10:00:00Z", "Europe/Berlin")).toBe("11:00 your time (Europe/Berlin)");
+  });
+
+  it("names the two ends of a window, leaving out one that reads as in UTC", () => {
+    expect(localWindowNotes("2027-03-01T10:00:00+00:00", "2027-04-01T10:00:00+00:00", "Europe/Berlin")).toEqual([
+      "Start: 11:00 your time (Europe/Berlin)",
+      "End: 12:00 your time (Europe/Berlin)",
+    ]);
+    expect(localWindowNotes("2027-03-01T10:00:00+00:00", "2027-04-01T10:00:00+00:00", "Europe/London")).toEqual([
+      "End: 11:00 your time (Europe/London)",
+    ]);
   });
 
   it("follows the zone's summer time change", () => {

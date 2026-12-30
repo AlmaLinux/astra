@@ -463,6 +463,16 @@ describe("ElectionVotePage", () => {
     return wrapper;
   }
 
+  it("labels the voting window with the viewer's own time", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+
+    const wrapper = await mountBallot();
+
+    expect(wrapper.text()).toContain("Start: 12:00 your time (Europe/Berlin)");
+    expect(wrapper.text()).toContain("End: 12:00 your time (Europe/Berlin)");
+    vi.unstubAllEnvs();
+  });
+
   /** The focused button's accessible name. */
   const focusedName = () => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName;
 

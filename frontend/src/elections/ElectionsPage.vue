@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import { electionStatus, type ElectionsBootstrap, type ElectionsResponse, type ElectionListItem } from "./types";
 import PaginationNav from "../shared/components/PaginationNav.vue";
 import { useRoutedList } from "../shared/composables/useRoutedList";
-import { formatUtcDate } from "../shared/dateFormatting";
+import { formatUtcDate, localTimeNote, localWindowNotes } from "../shared/dateFormatting";
 import type { PaginationPayload } from "../shared/pagination";
 import { readPageParam } from "../shared/routeQuery";
 import { electionDetailUrl, fillUrlTemplate } from "../shared/urlTemplates";
@@ -58,14 +58,18 @@ function electionHref(row: ElectionListItem): string {
   return electionDetailUrl(row.id);
 }
 
-function dateLine(row: ElectionListItem): string {
+// The dates shown, and as their tooltip the time each of them means for the viewer.
+function dateLine(row: ElectionListItem): { text: string; localTime: string } {
   if (row.status === "draft") {
-    return `Planned start ${formatUtcDate(row.start_datetime)}`;
+    return { text: `Planned start ${formatUtcDate(row.start_datetime)}`, localTime: localTimeNote(row.start_datetime) };
   }
   if (row.status === "open" && !electionStatus(row.status, row.end_datetime).isPastEnd) {
-    return `Until ${formatUtcDate(row.end_datetime)}`;
+    return { text: `Until ${formatUtcDate(row.end_datetime)}`, localTime: localTimeNote(row.end_datetime) };
   }
-  return `${formatUtcDate(row.start_datetime)} to ${formatUtcDate(row.end_datetime)}`;
+  return {
+    text: `${formatUtcDate(row.start_datetime)} to ${formatUtcDate(row.end_datetime)}`,
+    localTime: localWindowNotes(row.start_datetime, row.end_datetime).join("\n"),
+  };
 }
 
 function badges(row: ElectionListItem): { label: string; class: string; icon?: string }[] {
@@ -112,7 +116,7 @@ function badges(row: ElectionListItem): { label: string; class: string; icon?: s
             >
               <div>
                 <div class="fw-bold text-body">{{ election.name }}</div>
-                <div class="text-muted small">{{ dateLine(election) }}</div>
+                <div class="text-muted small" :title="dateLine(election).localTime || undefined">{{ dateLine(election).text }}</div>
               </div>
               <div class="d-flex flex-wrap justify-content-end gap-1 flex-shrink-0">
                 <span v-for="badge in badges(election)" :key="badge.label" class="badge" :class="badge.class">

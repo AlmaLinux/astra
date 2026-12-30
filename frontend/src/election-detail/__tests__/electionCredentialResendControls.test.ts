@@ -154,6 +154,20 @@ describe("ElectionCredentialResendControls", () => {
     expect(wrapper.text()).toContain("Send credential reminder to all 2 eligible voters");
   });
 
+  it("gives the end it names the viewer's own time as a tooltip", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    vi.stubGlobal("fetch", mockTemplateFetch());
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+
+    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+    await nextTick();
+
+    const end = wrapper.findAll("dd").find((value) => value.text() === "Jan 14, 2027, 18:00 UTC");
+    expect(end?.attributes("title")).toBe("19:00 your time (Europe/Berlin)");
+    vi.unstubAllEnvs();
+  });
+
   it("sends credentials with edited template content on confirm", async () => {
     const fetchMock = mockTemplateFetch();
     vi.stubGlobal("fetch", fetchMock);

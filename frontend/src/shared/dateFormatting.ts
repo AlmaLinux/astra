@@ -72,11 +72,13 @@ export function formatPreciseDateTime(value: string | null, timezoneName: string
 }
 
 /**
- * "11:00 your time (Europe/Berlin)": the UTC value of a datetime-local input in the browser's zone,
- * with the date when that is another day. "" for no value, or where the clock reads as in UTC.
+ * "11:00 your time (Europe/Berlin)": an instant in the browser's zone, with the date when that is
+ * another day there than in UTC. Takes an ISO timestamp with its offset, or the UTC value of a
+ * datetime-local input, which has none. "" for no value, or where the clock reads as in UTC.
  */
 export function localTimeNote(utcValue: string, timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone): string {
-  const parsed = parseDate(utcValue && `${utcValue}Z`);
+  // Without a designator, Date would read the input's value as local time.
+  const parsed = parseDate(/(Z|[+-]\d{2}:\d{2})$/.test(utcValue) ? utcValue : utcValue && `${utcValue}Z`);
   if (!parsed) {
     return "";
   }
@@ -90,6 +92,14 @@ export function localTimeNote(utcValue: string, timeZone = new Intl.DateTimeForm
     return local.time === utc.time ? "" : `${local.time} your time (${timeZone})`;
   }
   return `${local.day}, ${local.time} your time (${timeZone})`;
+}
+
+/** localTimeNote for both ends of a window, each named; an end with nothing to add is left out. */
+export function localWindowNotes(start: string, end: string, timeZone?: string): string[] {
+  return [["Start", start], ["End", end]].flatMap(([name, value]) => {
+    const note = localTimeNote(value, timeZone);
+    return note ? [`${name}: ${note}`] : [];
+  });
 }
 
 /** The ISO day ("2026-03-06") `days` days after `day`; "" unless `day` is a real ISO day. */

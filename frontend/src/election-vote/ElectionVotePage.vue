@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, useTemplateR
 
 import { copyToClipboard } from "../shared/clipboard";
 import FormField from "../shared/components/FormField.vue";
-import { formatUtcDateTime } from "../shared/dateFormatting";
+import { formatUtcDateTime, localWindowNotes } from "../shared/dateFormatting";
 import { errorMessage, getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import { electionAlgorithmUrl } from "../shared/urlTemplates";
@@ -301,9 +301,9 @@ onUnmounted(() => window.removeEventListener("pagehide", forgetBallot));
     <div v-else-if="loadError" class="alert alert-danger">{{ loadError }}</div>
     <template v-else-if="election !== null">
       <div class="text-muted small mb-3">
-        Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}
-        <br />
-        Note: Election administrators may extend the end date if quorum is not reached.
+        <div>Voting window: {{ formatUtcDateTime(election.start_datetime) }} → {{ formatUtcDateTime(election.end_datetime) }}</div>
+        <div v-for="note in localWindowNotes(election.start_datetime, election.end_datetime)" :key="note">{{ note }}</div>
+        <div>Note: Election administrators may extend the end date if quorum is not reached.</div>
       </div>
       <!-- The API serves open elections only, and a manager closes them: the end date alone does not. -->
       <div v-if="deadlinePassed" class="alert alert-warning" role="status" data-election-deadline-passed>

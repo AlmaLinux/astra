@@ -171,6 +171,17 @@ describe("ElectionDetailSummaryPage", () => {
     vi.restoreAllMocks();
   });
 
+  it("labels the voting window with the viewer's own time", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    stubManagerFetch([openElection()], {});
+
+    const wrapper = await mountManagerPage();
+
+    expect(wrapper.text()).toContain("Start: 12:00 your time (Europe/Berlin)");
+    expect(wrapper.text()).toContain("End: 12:00 your time (Europe/Berlin)");
+    vi.unstubAllEnvs();
+  });
+
   it("starts the election and updates the page in place", async () => {
     const fetchMock = stubManagerFetch(
       [

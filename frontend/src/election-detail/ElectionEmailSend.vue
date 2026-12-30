@@ -11,7 +11,7 @@ import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../mail-progress/types";
 import { useMailProgress } from "../mail-progress/useMailProgress";
 import VueModal from "../shared/components/VueModal.vue";
-import { formatUtcDateTime } from "../shared/dateFormatting";
+import { formatUtcDateTime, localTimeNote } from "../shared/dateFormatting";
 import { getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import type { ElectionEmailSendBootstrap, ElectionEmailSendRequest, ElectionVoterEmail } from "./types";
@@ -321,7 +321,7 @@ async function send(): Promise<void> {
               <dd class="col-sm-10">{{ preview.subject }}</dd>
               <template v-if="isOpen">
                 <dt class="col-sm-2">Ends</dt>
-                <dd class="col-sm-10">{{ formatUtcDateTime(bootstrap.endDatetime) }}</dd>
+                <dd class="col-sm-10" :title="localTimeNote(bootstrap.endDatetime) || undefined">{{ formatUtcDateTime(bootstrap.endDatetime) }}</dd>
               </template>
             </dl>
 

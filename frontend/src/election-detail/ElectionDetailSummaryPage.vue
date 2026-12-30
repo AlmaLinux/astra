@@ -7,7 +7,7 @@ import ExternalLink from "../shared/components/ExternalLink.vue";
 import UserNameLink from "../shared/components/UserNameLink.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { useRouteState } from "../shared/composables/useRoutedList";
-import { formatUtcDate, formatUtcDateTime, shiftIsoDay } from "../shared/dateFormatting";
+import { formatUtcDate, formatUtcDateTime, localWindowNotes, shiftIsoDay } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import { buildRouteUrl, readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
@@ -246,6 +246,7 @@ onBeforeUnmount(() => {
                   data-bs-toggle="tooltip"
                   title="Election administrators may extend the end date if quorum is not reached."
                 ></i>
+                <div v-for="note in localWindowNotes(election.start_datetime, election.end_datetime)" :key="note" class="small text-muted">{{ note }}</div>
               </dd>
               <dt class="col-sm-4">Seats</dt>
               <dd class="col-sm-8">{{ election.number_of_seats }}</dd>

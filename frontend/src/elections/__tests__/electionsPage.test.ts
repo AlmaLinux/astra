@@ -156,6 +156,18 @@ describe("ElectionsPage", () => {
     expect(wrapper.text()).toContain("Apr 1, 2026 to Apr 10, 2026");
   });
 
+  it("gives each date line the viewer's own time as a tooltip", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    const wrapper = await mountList([item(1, "open", "2999-01-10T10:00:00+00:00"), item(2, "closed", "2026-04-10T10:00:00+00:00")]);
+
+    const titles = wrapper.findAll(".list-group-item .text-muted.small").map((line) => line.attributes("title"));
+    expect(titles).toEqual([
+      "11:00 your time (Europe/Berlin)",
+      "Start: 12:00 your time (Europe/Berlin)\nEnd: 12:00 your time (Europe/Berlin)",
+    ]);
+    vi.unstubAllEnvs();
+  });
+
   it("says in the list which open elections the viewer can vote or has voted in", async () => {
     const ahead = "2999-04-10T10:00:00+00:00";
     const past = "2026-04-10T10:00:00+00:00";
