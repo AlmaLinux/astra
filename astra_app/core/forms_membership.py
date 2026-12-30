@@ -378,6 +378,15 @@ class MembershipRequestUpdateResponsesForm(StyledForm):
         return normalize_membership_request_responses(responses=raw_responses).as_responses()
 
 
+class MembershipTerminateForm(StyledForm):
+    # Becomes the committee note recorded with the termination; the member never sees it.
+    reason = forms.CharField(
+        max_length=MEMBERSHIP_LONG_TEXT_MAX_LENGTH,
+        widget=forms.Textarea,
+        error_messages={"required": "Give a reason for ending the membership."},
+    )
+
+
 class MembershipUpdateExpiryForm(StyledForm):
     expires_on = forms.DateField(required=True, widget=forms.DateInput(attrs={"type": "date"}))
     # Becomes the committee note recorded with the change.

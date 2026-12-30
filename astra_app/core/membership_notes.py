@@ -1,5 +1,8 @@
+import datetime
 from collections.abc import Iterable
 from typing import Any
+
+from django.db.models import QuerySet
 
 from core.models import MembershipRequest, Note
 
@@ -28,6 +31,21 @@ def add_note(
     note.full_clean()
     note.save()
     return note
+
+
+def round_notes(membership_request: MembershipRequest, *, since: datetime.datetime) -> QuerySet[Note]:
+    """The notes of one round of a request: what followed the question or decision made at *since*."""
+    return membership_request.notes.filter(timestamp__gte=since)
+
+
+def committee_wrote_email(notes: QuerySet[Note], *, action_type: str) -> bool:
+    """Whether the decision's action was taken without its standard email, for the committee to write one."""
+    return notes.filter(action__type=action_type, action__custom_email=True).exists()
+
+
+def contacted_note(notes: QuerySet[Note], *, kind: str) -> Note | None:
+    """The note of the first email of *kind* that went out."""
+    return notes.filter(action__type="contacted", action__kind=kind).order_by("timestamp", "pk").first()
 
 
 def last_votes(notes: Iterable[Note]) -> dict[str, str]:

@@ -75,7 +75,7 @@ class MembershipGroupSyncLifecycleTests(TestCase):
             with patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock:
                 resp = self.client.post(
                     reverse("api-membership-terminate", args=[membership.pk]),
-                    data={"confirm": "alice"},
+                    data={"confirm": "alice", "reason": "Asked to leave."},
                 )
 
         self.assertEqual(resp.json(), {"ok": True})
@@ -127,7 +127,7 @@ class MembershipGroupSyncLifecycleTests(TestCase):
             with patch.object(FreeIPAUser, "remove_from_group", autospec=True) as remove_mock:
                 resp = self.client.post(
                     reverse("api-membership-terminate", args=[Membership.objects.get(target_organization=org).pk]),
-                    data={"confirm": org.name},
+                    data={"confirm": org.name, "reason": "Asked to leave."},
                 )
 
         self.assertEqual(resp.json(), {"ok": True})

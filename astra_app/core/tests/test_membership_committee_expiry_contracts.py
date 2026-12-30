@@ -93,7 +93,7 @@ class MembershipCommitteeExpiryContractTests(TestCase):
             # The expiry change replaced the row; the reloaded page carries its new id.
             terminate_response = self.client.post(
                 reverse("api-membership-terminate", args=[Membership.objects.get(target_organization=org).pk]),
-                data={"confirm": org.name},
+                data={"confirm": org.name, "reason": "Asked to leave."},
             )
         self.assertEqual(terminate_response.json(), {"ok": True})
         remove_from_group.assert_called_once_with(representative, group_name="sponsor-group")

@@ -1714,6 +1714,8 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
                 "group_sync_failures": 0,
                 "already_in_target": 2,
                 "skipped_discounted": [],
+                "skipped_embargoed": [],
+                "skipped_country_unknown": [],
             },
         )
 

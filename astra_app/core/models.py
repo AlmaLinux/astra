@@ -1189,11 +1189,13 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         target_organization: Organization | None = None,
         membership_request: MembershipRequest | None = None,
         reason_category: str = "",
+        reason: str = "",
     ) -> MembershipLog:
         """Record a termination and note it for the committee.
 
         *reason_category* is the member's own choice when they leave; their free-text
         reason stays out of the note because it must be wiped after the privacy window.
+        *reason* is the committee's own, when it ends the membership.
         """
         from core.membership import term_membership_request
         from core.membership_notes import add_note
@@ -1223,11 +1225,16 @@ class MembershipLog(MembershipTargetMixin, models.Model):
             )
             apply_membership_log_side_effects(log=log)
             if log.membership_request is not None:
-                add_note(membership_request=log.membership_request, username=actor_username, action=note_action)
+                add_note(
+                    membership_request=log.membership_request,
+                    username=actor_username,
+                    content=reason or None,
+                    action=note_action,
+                )
         return log
 
     @classmethod
-    def create_for_expiry(cls, *, membership: Membership) -> MembershipLog | None:
+    def create_for_expiry(cls,*, membership: Membership) -> MembershipLog | None:
         """Record that a lapsed membership ended, delete its row and note it for the committee.
 
         Returns None when the row has changed since the caller loaded it (renewed, or held by a

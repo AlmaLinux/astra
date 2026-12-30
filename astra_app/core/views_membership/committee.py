@@ -1,3 +1,4 @@
+import datetime
 import logging
 from collections.abc import Mapping, Sequence
 from typing import Literal
@@ -13,23 +14,24 @@ from django.urls import reverse
 from django.views.decorators.http import require_safe
 
 from core.api_pagination import paginate
-from core.country_codes import embargoed_country_match_from_user_data
 from core.email_context import (
     freeform_message_email_context,
     membership_committee_email_context,
     organization_sponsor_email_context,
 )
 from core.forms_membership import MembershipRejectForm
-from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.membership import (
+    embargoed_country_for_request,
+    get_membership_review_badge_counts,
     latest_membership_request_for_target,
+    latest_request_log,
     membership_request_queryset,
     visible_committee_membership_requests,
 )
 from core.membership_constants import MEMBERSHIP_LONG_TEXT_MAX_LENGTH
 from core.membership_dues import parse_dues_usd, request_dues_payloads
-from core.membership_notes import add_note
+from core.membership_notes import add_note, committee_wrote_email, contacted_note, round_notes
 from core.membership_notifications import organization_notification_recipient
 from core.membership_request_queue import (
     build_note_details,
@@ -52,7 +54,7 @@ from core.membership_request_workflow import (
     reopen_ignored_membership_request,
 )
 from core.membership_targets import MembershipTargetIdentity
-from core.models import MembershipRequest, Note
+from core.models import MembershipLog, MembershipRequest, Note
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_ADD_SEND_MAIL,
@@ -153,17 +155,24 @@ def _send_mail_handoff(
     }
 
 
-def _action_response_with_custom_email(
+def _application_url(membership_request: MembershipRequest) -> str:
+    return build_public_absolute_url(reverse("membership-request-detail", args=[membership_request.pk]))
+
+
+def _custom_email_response(
     payload: dict[str, object],
     *,
     membership_request: MembershipRequest,
-    template_name: str,
-    extra_context: dict[str, str],
-    action_status: str,
-    cc: Sequence[str] = (),
-    attachment_tokens: Sequence[str] = (),
+    decision: str,
+    actor_username: str,
+    previous_expires_at: datetime.datetime | None = None,
 ) -> JsonResponse:
-    """Answer an action taken without its standard email with what Send Mail needs to write a custom one."""
+    """Answer with what Send Mail needs to write the email of a *decision* taken without its standard one.
+
+    *decision* is the status the request went to. Everything else is read back from what the
+    decision stored, so the email can as well be written later. *previous_expires_at* is the
+    expiry an approval extended.
+    """
     recipient = custom_email_recipient_for_request(membership_request)
     if recipient is None:
         # The action is done either way, so the committee only needs to know no email can follow.
@@ -173,6 +182,52 @@ def _action_response_with_custom_email(
         return JsonResponse(payload)
 
     membership_type = membership_request.membership_type
+    extra_context: dict[str, str] = {}
+    cc: list[str] = []
+    attachment_tokens: list[str] = []
+    if decision == MembershipRequest.Status.approved:
+        template_name = _resolve_approval_template_name(
+            membership_type=membership_type,
+            is_organization_target=membership_request.is_organization_target,
+            previous_expires_at=previous_expires_at,
+        )
+        extra_context = approval_email_context(membership_request)
+        if membership_request.is_user_target:
+            extra_context["group_cn"] = membership_type.group_cn
+        # Like the standard approval email, a custom one carries the sponsor's invoice.
+        invoice_membership = approval_invoice_membership(
+            membership_request=membership_request, previous_expires_at=previous_expires_at
+        )
+        if invoice_membership is not None:
+            # The recipient is only chosen in Send Mail, so the business contact is always copied.
+            invoice_parts = invoice_email_parts(
+                invoice_membership,
+                InvoiceTerm.current,
+                recipient="",
+                cc=None,
+                actor_username=actor_username,
+            )
+            extra_context.update(invoice_parts.context)
+            cc = invoice_parts.cc or []
+            if invoice_parts.attachment is not None:
+                attachment_tokens.append(invoice_parts.attachment.to_token())
+    else:
+        rejected = decision == MembershipRequest.Status.rejected
+        log = latest_request_log(
+            membership_request, MembershipLog.Action.rejected if rejected else MembershipLog.Action.on_hold
+        )
+        message = "" if log is None else log.rejection_reason
+        if rejected:
+            template_name = settings.MEMBERSHIP_REQUEST_REJECTED_EMAIL_TEMPLATE_NAME
+            extra_context = freeform_message_email_context(key="rejection_reason", value=message)
+        else:
+            template_name = settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
+            extra_context = {
+                "rfi_message": message,
+                "application_url": _application_url(membership_request),
+                **freeform_message_email_context(key="rfi_message", value=message),
+            }
+
     context: dict[str, object] = {
         "membership_type": membership_type.name,
         "membership_type_code": membership_type.code,
@@ -190,11 +245,53 @@ def _action_response_with_custom_email(
         recipient,
         template_name=template_name,
         context=context,
-        action_status=action_status,
+        action_status=decision,
         cc=cc,
         attachment_tokens=attachment_tokens,
     )
     return JsonResponse(payload)
+
+
+# Per decided status: the action its note records, and the kind of the email that tells the target.
+_DECISION_NOTES: dict[str, tuple[str, str]] = {
+    MembershipRequest.Status.approved: ("request_approved", "approved"),
+    MembershipRequest.Status.rejected: ("request_rejected", "rejected"),
+    MembershipRequest.Status.on_hold: ("request_on_hold", "rfi"),
+}
+
+
+def _decision_round(membership_request: MembershipRequest) -> tuple[QuerySet[Note], str, str] | None:
+    """The notes of the standing decision or question, with its action type and email kind."""
+    words = _DECISION_NOTES.get(membership_request.status)
+    if words is None:
+        return None
+    if membership_request.status == MembershipRequest.Status.on_hold:
+        asked = latest_request_log(membership_request, MembershipLog.Action.on_hold)
+        since = None if asked is None else asked.created_at
+    else:
+        since = membership_request.decided_at
+    if since is None:
+        return None
+    action_type, email_kind = words
+    return round_notes(membership_request, since=since), action_type, email_kind
+
+
+def _untold_decision(membership_request: MembershipRequest) -> str | None:
+    """The status of a decision whose email the committee chose to write and nobody has sent yet."""
+    decision_round = _decision_round(membership_request)
+    if decision_round is None:
+        return None
+    notes, action_type, email_kind = decision_round
+    if not committee_wrote_email(notes, action_type=action_type) or contacted_note(notes, kind=email_kind):
+        return None
+    return membership_request.status
+
+
+def _email_queued(membership_request: MembershipRequest) -> bool:
+    """Whether the standard email of the decision just taken is on its way."""
+    membership_request.refresh_from_db()
+    decision_round = _decision_round(membership_request)
+    return decision_round is not None and contacted_note(decision_round[0], kind=decision_round[2]) is not None
 
 
 @require_safe
@@ -447,19 +544,12 @@ def membership_request_detail_committee_payload(
         if recipient is not None:
             contact = _send_mail_handoff(recipient, template_name="", context={"membership_request_id": str(req.pk)})
 
-    # The declared country of the target, or of its representative, when embargoed.
-    if req.requested_username:
-        country_holder_username = req.requested_username
-    else:
-        org = req.requested_organization
-        country_holder_username = org.representative if org is not None else ""
-    compliance_warning: dict[str, str] | None = None
-    if country_holder_username:
-        country_holder = FreeIPAUser.get(country_holder_username, respect_privacy=False)
-        if country_holder is not None:
-            embargoed_match = embargoed_country_match_from_user_data(user_data=country_holder._user_data)
-            if embargoed_match is not None:
-                compliance_warning = {"country_code": embargoed_match.code, "country_label": embargoed_match.label}
+    embargoed_match = embargoed_country_for_request(req)
+    compliance_warning = (
+        None
+        if embargoed_match is None
+        else {"country_code": embargoed_match.code, "country_label": embargoed_match.label}
+    )
 
     # Viewing requests doesn't include deciding them.
     can_decide = request.user.has_perm(ASTRA_ADD_MEMBERSHIP)
@@ -467,6 +557,9 @@ def membership_request_detail_committee_payload(
         "reopen": {
             "show": req.status == MembershipRequest.Status.ignored and can_decide,
         },
+        "untold_decision": _untold_decision(req),
+        # The menu's numbers, which an action on this page changes.
+        "review_counts": get_membership_review_badge_counts() if can_decide else None,
         "compliance_warning": compliance_warning,
         "contact": contact,
         "dues": request_dues_payloads([req]).get(req.pk),
@@ -506,6 +599,25 @@ def _split_discounted_renewals(reqs: list[MembershipRequest]) -> tuple[list[Memb
     return [req for req in reqs if req.pk not in discounted], [req.pk for req in reqs if req.pk in discounted]
 
 
+def _split_embargoed(reqs: list[MembershipRequest]) -> tuple[list[MembershipRequest], list[int], list[int]]:
+    """Bulk approval asks nobody, so it skips embargoed requests and those whose country can't be read."""
+    clear: list[MembershipRequest] = []
+    embargoed: list[int] = []
+    unknown: list[int] = []
+    for req in reqs:
+        try:
+            match = embargoed_country_for_request(req)
+        except Exception:
+            logger.exception("Embargo check failed request_id=%s", req.pk, extra=current_exception_log_fields())
+            unknown.append(req.pk)
+            continue
+        if match is None:
+            clear.append(req)
+        else:
+            embargoed.append(req.pk)
+    return clear, embargoed, unknown
+
+
 @json_post_only
 @json_permission_required(ASTRA_ADD_MEMBERSHIP)
 def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonResponse:
@@ -533,6 +645,8 @@ def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonRespons
             on_group_sync_failed=lambda: group_sync_failures.append(True),
             dues_usd=dues_usd,
             dues_reason=dues_reason,
+            embargo_confirmed=bool(normalize_str(data.get("embargo_confirmed"))),
+            custom_email=custom_email,
         )
     except ValidationError as exc:
         return json_error(exc.messages[0], status=400)
@@ -548,42 +662,15 @@ def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonRespons
     if group_sync_failures:
         payload["warning"] = GROUP_SYNC_FAILED_WARNING
     if not custom_email:
+        payload["email_queued"] = _email_queued(req)
         return JsonResponse(payload)
 
-    approve_extras = approval_email_context(req)
-    if req.is_user_target:
-        approve_extras["group_cn"] = membership_type.group_cn
-
-    # Like the standard approval email, a custom one carries the sponsor's invoice.
-    invoice_cc: list[str] = []
-    invoice_attachment_tokens: list[str] = []
-    invoice_membership = approval_invoice_membership(membership_request=req, previous_expires_at=previous_expires_at)
-    if invoice_membership is not None:
-        # The recipient is only chosen in Send Mail, so the business contact is always copied.
-        invoice_parts = invoice_email_parts(
-            invoice_membership,
-            InvoiceTerm.current,
-            recipient="",
-            cc=None,
-            actor_username=get_username(request),
-        )
-        approve_extras.update(invoice_parts.context)
-        invoice_cc = invoice_parts.cc or []
-        if invoice_parts.attachment is not None:
-            invoice_attachment_tokens.append(invoice_parts.attachment.to_token())
-
-    return _action_response_with_custom_email(
+    return _custom_email_response(
         payload,
         membership_request=req,
-        template_name=_resolve_approval_template_name(
-            membership_type=membership_type,
-            is_organization_target=req.is_organization_target,
-            previous_expires_at=previous_expires_at,
-        ),
-        extra_context=approve_extras,
-        action_status="approved",
-        cc=invoice_cc,
-        attachment_tokens=invoice_attachment_tokens,
+        decision=MembershipRequest.Status.approved,
+        actor_username=get_username(request),
+        previous_expires_at=previous_expires_at,
     )
 
 
@@ -611,6 +698,7 @@ def membership_request_approve_on_hold_api(request: HttpRequest, pk: int) -> Jso
             actor_username=get_username(request),
             justification=justification,
             on_group_sync_failed=lambda: group_sync_failures.append(True),
+            embargo_confirmed=bool(normalize_str(request_data(request).get("embargo_confirmed"))),
         )
     except ValidationError as exc:
         return json_error(exc.messages[0], status=400)
@@ -625,6 +713,7 @@ def membership_request_approve_on_hold_api(request: HttpRequest, pk: int) -> Jso
     payload: dict[str, object] = {
         "ok": True,
         "message": f"Approved on-hold request for {_membership_action_target_label(req)}.",
+        "email_queued": _email_queued(req),
     }
     if group_sync_failures:
         payload["warning"] = GROUP_SYNC_FAILED_WARNING
@@ -656,6 +745,7 @@ def membership_request_reject_api(request: HttpRequest, pk: int) -> JsonResponse
             actor_username=get_username(request),
             rejection_reason=reason,
             send_rejected_email=not custom_email,
+            custom_email=custom_email,
         )
     except ValidationError as exc:
         return json_error(exc.messages[0], status=400)
@@ -665,13 +755,13 @@ def membership_request_reject_api(request: HttpRequest, pk: int) -> JsonResponse
         "message": f"Rejected request for {_membership_action_target_label(req)}.",
     }
     if custom_email:
-        return _action_response_with_custom_email(
+        return _custom_email_response(
             payload,
             membership_request=req,
-            template_name=settings.MEMBERSHIP_REQUEST_REJECTED_EMAIL_TEMPLATE_NAME,
-            extra_context=freeform_message_email_context(key="rejection_reason", value=reason),
-            action_status="rejected",
+            decision=MembershipRequest.Status.rejected,
+            actor_username=get_username(request),
         )
+    payload["email_queued"] = _email_queued(req)
     if email_error is not None:
         payload["warning"] = "Request was rejected, but the email could not be sent."
     return JsonResponse(payload)
@@ -694,14 +784,13 @@ def membership_request_rfi_api(request: HttpRequest, pk: int) -> JsonResponse:
     rfi_message = normalize_str(data.get("rfi_message"))
     if too_long := _too_long_error("Message", rfi_message):
         return too_long
-    application_url = build_public_absolute_url(reverse("membership-request-detail", args=[req.pk]))
     try:
         _log, email_error = put_membership_request_on_hold(
             membership_request=req,
             actor_username=get_username(request),
             rfi_message=rfi_message,
             send_rfi_email=not custom_email,
-            application_url=application_url,
+            application_url=_application_url(req),
         )
     except ValidationError as exc:
         return json_error(exc.messages[0], status=400)
@@ -711,17 +800,13 @@ def membership_request_rfi_api(request: HttpRequest, pk: int) -> JsonResponse:
         "message": f"Sent Request for Information for {_membership_action_target_label(req)}.",
     }
     if custom_email:
-        return _action_response_with_custom_email(
+        return _custom_email_response(
             payload,
             membership_request=req,
-            template_name=settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME,
-            extra_context={
-                "rfi_message": rfi_message,
-                "application_url": application_url,
-                **freeform_message_email_context(key="rfi_message", value=rfi_message),
-            },
-            action_status="on_hold",
+            decision=MembershipRequest.Status.on_hold,
+            actor_username=get_username(request),
         )
+    payload["email_queued"] = _email_queued(req)
     if email_error is not None:
         payload["warning"] = "Request was put on hold, but the email could not be sent."
     return JsonResponse(payload)
@@ -745,6 +830,37 @@ def membership_request_ignore_api(request: HttpRequest, pk: int) -> JsonResponse
         return json_error(exc.messages[0], status=400)
 
     return JsonResponse({"ok": True, "message": f"Ignored request for {_membership_action_target_label(req)}."})
+
+
+@json_post_only
+@json_permission_required(ASTRA_ADD_MEMBERSHIP)
+@json_permission_required(ASTRA_ADD_SEND_MAIL)
+def membership_request_write_email_api(request: HttpRequest, pk: int) -> JsonResponse:
+    """The Send Mail handoff of a decision taken with a custom email that nobody has sent yet.
+
+    A POST because a sponsor's approval email may have its invoice generated for it.
+    """
+    req = membership_request_queryset().filter(pk=pk).first()
+    if req is None:
+        return json_error("Membership request not found.", status=404)
+    if _untold_decision(req) is None:
+        return json_error("There is no email left to write for this request.", status=400)
+
+    approved_note = (
+        req.notes.filter(action__type="request_approved", timestamp__gte=req.decided_at).last()
+        if req.status == MembershipRequest.Status.approved
+        else None
+    )
+    previous_expires_at = None if approved_note is None else approved_note.action.get("previous_expires_at")
+    return _custom_email_response(
+        {"ok": True},
+        membership_request=req,
+        decision=req.status,
+        actor_username=get_username(request),
+        previous_expires_at=(
+            None if previous_expires_at is None else datetime.datetime.fromisoformat(previous_expires_at)
+        ),
+    )
 
 
 @json_post_only
@@ -836,8 +952,11 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
         return json_error("No matching pending requests were found.", status=400)
 
     skipped_discounted: list[int] = []
+    skipped_embargoed: list[int] = []
+    skipped_country_unknown: list[int] = []
     if action == "approve":
         reqs, skipped_discounted = _split_discounted_renewals(reqs)
+        reqs, skipped_embargoed, skipped_country_unknown = _split_embargoed(reqs)
 
     done = 0
     failures = 0
@@ -890,6 +1009,8 @@ def membership_requests_bulk_api(request: HttpRequest) -> JsonResponse:
             "group_sync_failures": group_sync_failures,
             "already_in_target": len(already_in_target),
             "skipped_discounted": skipped_discounted,
+            "skipped_embargoed": skipped_embargoed,
+            "skipped_country_unknown": skipped_country_unknown,
         }
     )
 

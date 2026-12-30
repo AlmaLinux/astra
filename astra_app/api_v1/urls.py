@@ -443,6 +443,11 @@ urlpatterns = [
         name="api-membership-request-reopen",
     ),
     path(
+        "membership/request/<int:pk>/write-email",
+        views_membership.membership_request_write_email_api,
+        name="api-membership-request-write-email",
+    ),
+    path(
         "membership/request/<int:pk>/rescind",
         views_membership.membership_request_rescind_api,
         name="api-membership-request-rescind",

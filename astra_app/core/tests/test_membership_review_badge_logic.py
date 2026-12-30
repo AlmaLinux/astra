@@ -114,7 +114,8 @@ class MembershipReviewBadgeLogicTests(TestCase):
             counts_one = get_membership_review_badge_counts()
             counts_two = get_membership_review_badge_counts()
 
-        self.assertEqual(counts_one, {"pending_count": 2, "on_hold_count": 2})
+        # The queue does not list a deleted organization's request, so neither does the badge.
+        self.assertEqual(counts_one, {"pending_count": 2, "on_hold_count": 1})
         self.assertEqual(counts_two, counts_one)
 
     def test_deleting_a_request_updates_the_cached_badge_counts(self) -> None:

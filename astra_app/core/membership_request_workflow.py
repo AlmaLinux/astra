@@ -14,6 +14,7 @@ from post_office.models import Email, EmailTemplate
 
 from core import signals as astra_signals
 from core.agreements import missing_required_agreements_for_user_in_group
+from core.country_codes import country_name_from_code
 from core.email_context import (
     freeform_message_email_context,
     membership_committee_email_context,
@@ -24,6 +25,7 @@ from core.email_context import (
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
 from core.membership import (
+    embargoed_country_for_request,
     membership_request_queryset,
     membership_target_identity,
     remove_previous_tier_group,
@@ -867,6 +869,8 @@ def approve_membership_request(
     on_group_sync_failed: Callable[[], None] | None = None,
     dues_usd: int | None = None,
     dues_reason: str = "",
+    embargo_confirmed: bool = False,
+    custom_email: bool = False,
 ) -> MembershipLog:
     """Approve a membership request using the same code path as the UI.
 
@@ -874,6 +878,8 @@ def approve_membership_request(
     It updates the request status fields and optionally emails the requester.
     *dues_usd* is the committee's decision on a sponsor's dues for the new term
     (None: keep a same-tier waiver); changing them requires *dues_reason*.
+    An embargoed country refuses the approval unless *embargo_confirmed*.
+    *custom_email* records that the committee writes the approval email itself.
     """
 
     membership_request = lock_membership_request(membership_request.pk)
@@ -925,6 +931,26 @@ def approve_membership_request(
         on_group_sync_failed=on_group_sync_failed,
         dues_usd=log_dues_usd,
     )
+
+    # After the grant's own checks; refusing here still rolls all of it back, and the group
+    # access is only given on commit.
+    try:
+        embargo = embargoed_country_for_request(membership_request)
+    except Exception:
+        # The approval goes on as far as FreeIPA lets it; bulk approval, which asks nobody, skips instead.
+        logger.exception(
+            "%s: embargo check failed request_id=%s",
+            log_prefix,
+            membership_request.pk,
+            extra=current_exception_log_fields(),
+        )
+        embargo = None
+    if embargo is not None and not embargo_confirmed:
+        raise ValidationError(
+            f"Compliance warning: the declared country of residence, {country_name_from_code(embargo.code)}, "
+            "is on the list of embargoed countries."
+        )
+
     if dues_change is not None:
         record_dues_change(
             organization=membership_request.requested_organization,
@@ -972,10 +998,18 @@ def approve_membership_request(
             )
             raise
 
+    approved_action: dict[str, object] = {"type": "request_approved"}
+    if embargo is not None:
+        approved_action["embargoed_country"] = embargo.code
+    if custom_email:
+        approved_action["custom_email"] = True
+        # The email written later has to know it is about a renewal.
+        if previous_expires_at is not None:
+            approved_action["previous_expires_at"] = previous_expires_at.isoformat()
     _try_add_note(
         membership_request=membership_request,
         username=actor_username,
-        action={"type": "request_approved"},
+        action=approved_action,
         log_prefix=log_prefix,
     )
     if original_status == MembershipRequest.Status.on_hold:
@@ -1013,6 +1047,7 @@ def approve_on_hold_membership_request(
     justification: str,
     send_approved_email: bool = True,
     on_group_sync_failed: Callable[[], None] | None = None,
+    embargo_confirmed: bool = False,
 ) -> MembershipLog:
     membership_request = MembershipRequest.objects.select_related("membership_type", "requested_organization").get(pk=request_id)
 
@@ -1029,6 +1064,7 @@ def approve_on_hold_membership_request(
         allow_on_hold_override=True,
         on_hold_override_justification=justification,
         on_group_sync_failed=on_group_sync_failed,
+        embargo_confirmed=embargo_confirmed,
     )
 
 
@@ -1040,6 +1076,7 @@ def reject_membership_request(
     rejection_reason: str,
     send_rejected_email: bool,
     decided_at: datetime.datetime | None = None,
+    custom_email: bool = False,
 ) -> tuple[MembershipLog, Exception | None]:
     membership_request = lock_membership_request(membership_request.pk)
     membership_type = membership_request.membership_type
@@ -1102,7 +1139,7 @@ def reject_membership_request(
     _try_add_note(
         membership_request=membership_request,
         username=actor_username,
-        action={"type": "request_rejected"},
+        action={"type": "request_rejected", "custom_email": True} if custom_email else {"type": "request_rejected"},
         log_prefix=log_prefix,
     )
     _try_record_email_note(

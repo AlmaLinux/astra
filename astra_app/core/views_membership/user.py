@@ -25,9 +25,11 @@ from core.membership import (
     blocking_membership_requests,
     get_valid_memberships,
     latest_membership_request_for_target,
+    latest_request_log,
     membership_target_identity,
 )
 from core.membership_dues import effective_dues_usd
+from core.membership_notes import committee_wrote_email, contacted_note, round_notes
 from core.membership_notifications import organization_notification_recipient
 from core.membership_payloads import serialize_membership_type
 from core.membership_request_queue import resolve_requested_by
@@ -546,6 +548,7 @@ def _serialize_membership_request_target(
 def _committee_detail_bootstrap(*, request: HttpRequest, membership_request: MembershipRequest) -> dict[str, object]:
     return {
         "reopen_url": reverse("api-membership-request-reopen", args=[membership_request.pk]),
+        "write_email_url": reverse("api-membership-request-write-email", args=[membership_request.pk]),
         "note_summary_url": reverse("api-membership-request-notes-summary", args=[membership_request.pk]),
         "note_detail_url": reverse("api-membership-request-notes", args=[membership_request.pk]),
         "note_add_url": reverse("api-membership-request-notes-add", args=[membership_request.pk]),
@@ -568,16 +571,14 @@ def _open_committee_question(*, membership_request: MembershipRequest, username:
     """
     if membership_request.status != MembershipRequest.Status.on_hold:
         return None
-    asked = (
-        membership_request.logs.filter(action=MembershipLog.Action.on_hold).order_by("-created_at", "-pk").first()
-    )
+    asked = latest_request_log(membership_request, MembershipLog.Action.on_hold)
     if asked is None:
         return None
 
-    notes = membership_request.notes.filter(timestamp__gte=asked.created_at)
-    sent_note = notes.filter(action__type="contacted", action__kind="rfi").order_by("timestamp", "pk").first()
+    notes = round_notes(membership_request, since=asked.created_at)
+    sent_note = contacted_note(notes, kind="rfi")
     email = None if sent_note is None else Email.objects.filter(pk=sent_note.action["email_id"]).first()
-    custom = notes.filter(action__type="request_on_hold", action__custom_email=True).exists() or (
+    custom = committee_wrote_email(notes, action_type="request_on_hold") or (
         email is not None
         and (email.context or {}).get("template_name") != settings.MEMBERSHIP_REQUEST_RFI_EMAIL_TEMPLATE_NAME
     )

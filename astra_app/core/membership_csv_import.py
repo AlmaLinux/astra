@@ -2,7 +2,7 @@ import datetime
 import logging
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, override
 
 from django import forms
@@ -27,6 +27,7 @@ from core.csv_import_utils import (
 )
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
+from core.membership import embargoed_country_for_request
 from core.membership_notes import add_note
 from core.membership_request_workflow import (
     approve_membership_request,
@@ -40,6 +41,7 @@ from core.text import normalize_str
 logger = logging.getLogger(__name__)
 
 UNMATCHED_CACHE_KEY_PREFIX = "membership-import-unmatched"
+_ON_HOLD_REASON = "Request on hold, will ignore"
 
 
 @dataclass(frozen=True)
@@ -385,8 +387,27 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
     def _decision_for_row(self, row: Any) -> _RowDecision:
         # import-export passes the same row object to every hook of that row.
         if self._cached_decision is None or self._cached_decision[0] is not row:
-            self._cached_decision = (row, self._evaluate_row(row))
+            self._cached_decision = (row, self._skip_embargoed(self._evaluate_row(row)))
         return self._cached_decision[1]
+
+    def _skip_embargoed(self, row_decision: _RowDecision) -> _RowDecision:
+        """Importing a row approves it, and an import can't confirm an embargoed country."""
+        if row_decision.decision != "IMPORT" or row_decision.reason == _ON_HOLD_REASON:
+            return row_decision
+        try:
+            embargo = embargoed_country_for_request(MembershipRequest(requested_username=row_decision.username))
+        except Exception:
+            logger.exception(
+                "Membership CSV import: embargo check failed username=%r",
+                row_decision.username,
+                extra=current_exception_log_fields(),
+            )
+            return replace(
+                row_decision, decision="SKIP", reason="Country can't be read; decide it in Membership Requests"
+            )
+        if embargo is None:
+            return row_decision
+        return replace(row_decision, decision="SKIP", reason="Embargoed country; decide it in Membership Requests")
 
     def _evaluate_row(self, row: Any) -> _RowDecision:
         membership_type = self._membership_type
@@ -498,13 +519,13 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             if has_updates:
                 return row_decision(
                     decision="IMPORT",
-                    reason="Request on hold, will ignore",
+                    reason=_ON_HOLD_REASON,
                     username=username,
                     match_method=match_method,
                 )
             return row_decision(
                 decision="SKIP",
-                reason="Request on hold, will ignore",
+                reason=_ON_HOLD_REASON,
                 username=username,
                 match_method=match_method,
             )

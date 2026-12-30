@@ -9,7 +9,7 @@ from django.views.decorators.http import require_safe
 
 from core.api_pagination import paginate
 from core.form_payloads import form_errors_response
-from core.forms_membership import MembershipUpdateExpiryForm
+from core.forms_membership import MembershipTerminateForm, MembershipUpdateExpiryForm
 from core.membership import expiring_soon_cutoff, terminate_membership, whole_days_left
 from core.membership_constants import MembershipCategoryCode
 from core.membership_dues import change_membership_dues, effective_dues_usd, parse_dues_usd, payable_dues_usd
@@ -237,7 +237,14 @@ def membership_terminate_api(request: HttpRequest, membership_id: int) -> JsonRe
     if not confirmed:
         return json_error(confirmation_error, status=400)
 
-    if not terminate_membership(membership=membership, actor_username=get_username(request)):
+    form = MembershipTerminateForm(request.POST)
+    if not form.is_valid():
+        return form_errors_response(form)
+
+    # No email: the dialog tells the committee to let the member know.
+    if not terminate_membership(
+        membership=membership, actor_username=get_username(request), reason=form.cleaned_data["reason"]
+    ):
         return json_error("Failed to remove the FreeIPA group access, so the membership was not terminated.", status=500)
 
     return JsonResponse({"ok": True})

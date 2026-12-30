@@ -43,7 +43,7 @@ class TerminateConfirmationTests(MembershipDuesTestMixin, TestCase):
 
         for confirm in ("", "Some Other Org"):
             with self.subTest(confirm=confirm):
-                response = self.client.post(url, data={"confirm": confirm})
+                response = self.client.post(url, data={"confirm": confirm, "reason": "Asked to leave."})
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(
                     response.json(),
@@ -51,7 +51,7 @@ class TerminateConfirmationTests(MembershipDuesTestMixin, TestCase):
                 )
                 self.assertTrue(Membership.objects.filter(target_organization=self.organization).exists())
 
-        response = self.client.post(url, data={"confirm": f"  {self.organization.name.upper()} "})
+        response = self.client.post(url, data={"confirm": f"  {self.organization.name.upper()} ", "reason": "Asked."})
         self.assertEqual(response.json(), {"ok": True})
         self.assertFalse(Membership.objects.filter(target_organization=self.organization).exists())
 
@@ -63,7 +63,7 @@ class TerminateConfirmationTests(MembershipDuesTestMixin, TestCase):
         self.assertEqual(response.json(), {"ok": False, "error": "Type the username to confirm the termination."})
         self.assertTrue(Membership.objects.filter(target_username="rep1").exists())
 
-        response = self.client.post(url, data={"confirm": "REP1"})
+        response = self.client.post(url, data={"confirm": "REP1", "reason": "Asked to leave."})
         self.assertEqual(response.json(), {"ok": True})
         self.assertFalse(Membership.objects.filter(target_username="rep1").exists())
 
@@ -71,7 +71,9 @@ class TerminateConfirmationTests(MembershipDuesTestMixin, TestCase):
         # With no FreeIPA account there is no group access left to revoke.
         membership = self._individual_membership("ghost")
 
-        response = self.client.post(reverse("api-membership-terminate", args=[membership.pk]), data={"confirm": "ghost"})
+        response = self.client.post(
+            reverse("api-membership-terminate", args=[membership.pk]), data={"confirm": "ghost", "reason": "Gone."}
+        )
 
         self.assertEqual(response.json(), {"ok": True})
         self.assertFalse(Membership.objects.filter(target_username="ghost").exists())
@@ -80,7 +82,9 @@ class TerminateConfirmationTests(MembershipDuesTestMixin, TestCase):
         membership = self._individual_membership("rep1")
 
         with patch("core.views_membership.admin.terminate_membership", return_value=False):
-            response = self.client.post(reverse("api-membership-terminate", args=[membership.pk]), data={"confirm": "rep1"})
+            response = self.client.post(
+                reverse("api-membership-terminate", args=[membership.pk]), data={"confirm": "rep1", "reason": "Asked."}
+            )
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(

@@ -986,6 +986,16 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     post_office_attachments = create_post_office_attachments(attachments)
     discard_uploaded_mail_attachments(attachments)
 
+    rows = [
+        {
+            "context": recipient,
+            "note": note_recipient is not None
+            and bool(recipient.get("email"))
+            and _is_note_recipient(recipient, note_recipient),
+        }
+        for recipient in recipients
+    ]
+
     try:
         # Rendering one email per recipient takes minutes for a large list, so the runner
         # does it off the request and the page follows its progress. Recipients without an
@@ -1005,15 +1015,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
                 "membership_request_id": membership_request.pk if membership_request is not None else None,
                 "email_kind": email_kind,
             },
-            recipients=[
-                {
-                    "context": recipient,
-                    "note": note_recipient is not None
-                    and bool(recipient.get("email"))
-                    and _is_note_recipient(recipient, note_recipient),
-                }
-                for recipient in recipients
-            ],
+            recipients=rows,
         )
     except MailRunActive:
         # Lost a race with a concurrent submit; the pre-check above covers the usual double click.
@@ -1021,7 +1023,15 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     if deliverable:
         request.session.pop(_CSV_SESSION_KEY, None)
         request.session.pop(_PREVIEW_CONTEXT_SESSION_KEY, None)
-    return JsonResponse({"ok": True, "sent": len(deliverable)})
+    payload: dict[str, object] = {"ok": True, "sent": len(deliverable)}
+    # So the page can say which request's target was just told, when the email reaches them.
+    if membership_request is not None and any(row["note"] for row in rows):
+        payload["membership_request"] = {
+            "id": membership_request.pk,
+            "status": membership_request.status,
+            "target": membership_request.requested_username or membership_request.organization_display_name,
+        }
+    return JsonResponse(payload)
 
 
 @json_post_only

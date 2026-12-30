@@ -1,11 +1,19 @@
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import NotRequired, TypedDict
 
 from django.db.models import Prefetch, Q, QuerySet
 
 from core.avatar_providers import resolve_avatar_urls_for_users
+from core.country_codes import embargoed_country_match_from_user_data
 from core.freeipa.user import FreeIPAUser
-from core.membership import membership_request_queryset, visible_committee_membership_requests
+from core.logging_extras import current_exception_log_fields
+from core.membership import (
+    country_holder_username,
+    membership_request_queryset,
+    record_requests_with_gone_accounts,
+    visible_committee_membership_requests,
+)
 from core.membership_constants import MembershipCategoryCode
 from core.membership_dues import request_dues_payloads
 from core.membership_notes import CUSTOS, last_votes
@@ -23,6 +31,8 @@ from core.models import Membership, MembershipLog, MembershipRequest, Note, Orga
 from core.text import normalize_str
 from core.user_helpers import try_get_many, try_get_user
 
+logger = logging.getLogger(__name__)
+
 
 class MembershipRequestRow(TypedDict):
     """A request in the committee queue, with what the row needs to render it."""
@@ -38,6 +48,7 @@ class MembershipRequestRow(TypedDict):
     # Added for the pending and on-hold queues.
     is_renewal: NotRequired[bool]
     dues: NotRequired[dict[str, int | None] | None]
+    embargoed_country_code: NotRequired[str | None]
 
 
 def resolve_requested_by(
@@ -98,12 +109,53 @@ def _build_lookup_usernames(
         if not include_requested_by:
             continue
 
+        # An organization's country is its representative's; rows are only rendered with requesters.
+        if holder_username := country_holder_username(membership_request):
+            lookup_usernames.add(holder_username)
+
         requested_log = membership_request.requested_logs[0] if membership_request.requested_logs else None
         requested_by_username = requested_log.actor_username if requested_log is not None else ""
         if requested_by_username:
             lookup_usernames.add(requested_by_username)
 
     return lookup_usernames
+
+
+def _load_section_users(
+    requests: Sequence[MembershipRequest],
+    *,
+    status: str,
+    include_rows: bool,
+) -> dict[str, FreeIPAUser]:
+    """The accounts a queue names, in one batch; also tells the menu badge which requests' accounts are gone."""
+    usernames = _build_lookup_usernames(requests, include_requested_by=include_rows)
+    try:
+        users_by_username = FreeIPAUser.get_many(usernames)
+    except Exception:
+        # Nothing is known about any account, so the badge keeps what it knew.
+        logger.exception("FreeIPA batch user lookup failed", extra=current_exception_log_fields())
+        return {}
+    record_requests_with_gone_accounts(
+        status,
+        {
+            membership_request.pk
+            for membership_request in requests
+            if membership_request.is_user_target and membership_request.requested_username not in users_by_username
+        },
+    )
+    return users_by_username
+
+
+def _add_embargoed_countries(rows: Sequence[MembershipRequestRow]) -> None:
+    """The embargoed country of each row, so the queue can warn where the committee decides."""
+    holders = {row["r"].pk: country_holder_username(row["r"]) for row in rows}
+    # Already cached by the queue's own lookup; asked again unredacted, because a private
+    # profile's country must not be hidden from this check.
+    users = try_get_many({username for username in holders.values() if username}, respect_privacy=False)
+    for row in rows:
+        holder = users.get(holders[row["r"].pk])
+        match = None if holder is None else embargoed_country_match_from_user_data(user_data=holder._user_data)
+        row["embargoed_country_code"] = None if match is None else match.code
 
 
 def _build_membership_request_rows(
@@ -229,15 +281,14 @@ def build_pending_membership_request_queue(
     selected_filter: str,
     visible_membership_requests: Callable[..., list[MembershipRequest]] = visible_committee_membership_requests,
     resolve_requested_by_func: Callable[..., tuple[str, bool]] = resolve_requested_by,
-    lookup_users: Callable[[set[str]], Mapping[str, FreeIPAUser]] = try_get_many,
     include_rows: bool = True,
 ) -> dict[str, object]:
     pending_requests_all = _load_membership_request_section(
         status=MembershipRequest.Status.pending,
         ordering=("requested_at",),
     )
-    users_by_username = lookup_users(
-        _build_lookup_usernames(pending_requests_all, include_requested_by=include_rows)
+    users_by_username = _load_section_users(
+        pending_requests_all, status=MembershipRequest.Status.pending, include_rows=include_rows
     )
     pending_visible, pending_rows_all = _build_membership_request_rows(
         requests=pending_requests_all,
@@ -258,6 +309,7 @@ def build_pending_membership_request_queue(
     for row in pending_rows_all:
         row["is_renewal"] = is_renewal_by_id.get(int(row["r"].pk), False)
         row["dues"] = dues_by_id.get(int(row["r"].pk))
+    _add_embargoed_countries(pending_rows_all)
 
     filter_counts = {
         "all": len(pending_visible),
@@ -309,15 +361,14 @@ def build_on_hold_membership_request_queue(
     *,
     visible_membership_requests: Callable[..., list[MembershipRequest]] = visible_committee_membership_requests,
     resolve_requested_by_func: Callable[..., tuple[str, bool]] = resolve_requested_by,
-    lookup_users: Callable[[set[str]], Mapping[str, FreeIPAUser]] = try_get_many,
     include_rows: bool = True,
 ) -> dict[str, object]:
     on_hold_requests_all = _load_membership_request_section(
         status=MembershipRequest.Status.on_hold,
         ordering=("on_hold_at", "requested_at"),
     )
-    users_by_username = lookup_users(
-        _build_lookup_usernames(on_hold_requests_all, include_requested_by=include_rows)
+    users_by_username = _load_section_users(
+        on_hold_requests_all, status=MembershipRequest.Status.on_hold, include_rows=include_rows
     )
     on_hold_visible, on_hold_rows = _build_membership_request_rows(
         requests=on_hold_requests_all,
@@ -332,6 +383,7 @@ def build_on_hold_membership_request_queue(
     for row in on_hold_rows:
         row["is_renewal"] = is_renewal_by_id.get(int(row["r"].pk), False)
         row["dues"] = dues_by_id.get(int(row["r"].pk))
+    _add_embargoed_countries(on_hold_rows)
 
     return {
         "on_hold_requests": on_hold_visible,
@@ -373,6 +425,7 @@ def serialize_membership_request_row(
         },
         "is_renewal": row.get("is_renewal", False),
         "dues": row.get("dues"),
+        "embargoed_country_code": row.get("embargoed_country_code"),
         "responses": membership_request_response_items(membership_request),
     }
 

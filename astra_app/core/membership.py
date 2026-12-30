@@ -10,6 +10,7 @@ from django.core.cache import cache
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from core.country_codes import EmbargoedCountryMatch, embargoed_country_match_from_user_data
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.logging_extras import current_exception_log_fields
@@ -28,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 _MEMBERSHIP_REVIEW_BADGE_COUNTS_CACHE_KEY = "membership_review_badge_counts:v1"
 _MEMBERSHIP_REVIEW_BADGE_COUNTS_TTL_SECONDS = 60
+_GONE_ACCOUNT_REQUESTS_CACHE_KEYS = {
+    status: f"membership_review_gone_accounts:{status}"
+    for status in (MembershipRequest.Status.pending, MembershipRequest.Status.on_hold)
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +118,11 @@ def membership_target_identity(
 
 def membership_request_queryset() -> QuerySet[MembershipRequest]:
     return MembershipRequest.objects.select_related("membership_type", "requested_organization")
+
+
+def latest_request_log(membership_request: MembershipRequest, action: str) -> MembershipLog | None:
+    """The request's most recent log of *action*: its current question or decision."""
+    return membership_request.logs.filter(action=action).order_by("-created_at", "-pk").first()
 
 
 def latest_membership_request_for_target(
@@ -463,12 +473,13 @@ def terminate_membership(
     membership: Membership,
     actor_username: str,
     reason_category: str = "",
+    reason: str = "",
 ) -> MembershipLog | None:
     """Revoke the membership's FreeIPA access, then log and note its termination.
 
     None, with nothing recorded, when FreeIPA failed: a termination recorded while
     FreeIPA still grants access would be a lie. *reason_category* is the member's own
-    reason when they leave.
+    reason when they leave; *reason* is the committee's, kept in its note.
     """
     if not revoke_membership_group_access(membership, missing_user_policy=FreeIPAMissingUserPolicy.treat_as_noop):
         return None
@@ -478,6 +489,7 @@ def terminate_membership(
         target_username=membership.target_username,
         target_organization=membership.target_organization,
         reason_category=reason_category,
+        reason=reason,
     )
 
 
@@ -564,6 +576,29 @@ def resolve_request_ids_by_membership_type(
     return request_id_by_membership_type_id
 
 
+def country_holder_username(membership_request: MembershipRequest) -> str:
+    """Whose declared country a request is checked against: the user, or the organization's representative."""
+    if membership_request.requested_username:
+        return membership_request.requested_username
+    organization = membership_request.requested_organization
+    return organization.representative if organization is not None else ""
+
+
+def embargoed_country_for_request(membership_request: MembershipRequest) -> EmbargoedCountryMatch | None:
+    """The embargoed country a request's approval has to be confirmed for, if any.
+
+    Raises when FreeIPA can't be read, so "unknown" is never mistaken for "not embargoed".
+    """
+    username = country_holder_username(membership_request)
+    if not username:
+        return None
+    # A private profile hides the country from other viewers, which must not defeat the check.
+    holder = FreeIPAUser.get(username, respect_privacy=False)
+    if holder is None:
+        return None
+    return embargoed_country_match_from_user_data(user_data=holder._user_data)
+
+
 def visible_committee_membership_requests(
     pending_requests: Iterable[MembershipRequest],
     *,
@@ -594,6 +629,22 @@ def invalidate_membership_review_badge_cache() -> None:
         logger.warning("Membership review badge cache invalidation failed", exc_info=True)
 
 
+def record_requests_with_gone_accounts(status: str, request_ids: set[int]) -> None:
+    """What the *status* queue learnt from FreeIPA, for the badge's DB-only count.
+
+    Request ids rather than usernames: a new request under a recreated account is counted.
+    """
+    key = _GONE_ACCOUNT_REQUESTS_CACHE_KEYS[status]
+    try:
+        if cache.get(key, set()) == request_ids:
+            return
+        cache.set(key, request_ids, timeout=None)
+    except Exception:  # noqa: BLE001  logged; the queue must render without the cache
+        logger.warning("Membership review badge cache write failed", exc_info=True)
+        return
+    invalidate_membership_review_badge_cache()
+
+
 def get_membership_review_badge_counts() -> dict[str, int]:
     try:
         cached_counts = cache.get(_MEMBERSHIP_REVIEW_BADGE_COUNTS_CACHE_KEY)
@@ -609,11 +660,21 @@ def get_membership_review_badge_counts() -> dict[str, int]:
                 "on_hold_count": on_hold_count,
             }
 
-    # Badge counts are intentionally DB-only so cold, expired, and cache-failure
-    # recomputes cannot fall back into request-time FreeIPA fan-out.
+    # The page's rule (visible_committee_membership_requests), but DB-only: the badge is on every
+    # page, so cold, expired and cache-failure recomputes must not fan out to FreeIPA.
+    # A deleted organization shows in the row. A deleted account doesn't, so the queue records
+    # the requests whose account it found gone. With that record cold they are counted again,
+    # until anyone opens the queue, which is where the difference would show.
+    try:
+        gone_requests = cache.get_many(_GONE_ACCOUNT_REQUESTS_CACHE_KEYS.values())
+    except Exception:  # noqa: BLE001  as for a cold record
+        gone_requests = {}
+    listed = MembershipRequest.objects.exclude(requested_username="", requested_organization__isnull=True).exclude(
+        pk__in=set().union(*gone_requests.values())
+    )
     counts = {
-        "pending_count": MembershipRequest.objects.filter(status=MembershipRequest.Status.pending).count(),
-        "on_hold_count": MembershipRequest.objects.filter(status=MembershipRequest.Status.on_hold).count(),
+        "pending_count": listed.filter(status=MembershipRequest.Status.pending).count(),
+        "on_hold_count": listed.filter(status=MembershipRequest.Status.on_hold).count(),
     }
 
     try:

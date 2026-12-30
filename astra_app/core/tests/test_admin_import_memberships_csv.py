@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import override
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.admin.sites import AdminSite
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase
@@ -600,6 +601,36 @@ class AdminImportMembershipsCSVTests(TestCase):
 
         self.assertEqual(decision, "SKIP")
         self.assertEqual(reason, "Request on hold, will ignore")
+
+    def test_preview_skips_an_embargoed_country_that_an_import_cannot_confirm(self) -> None:
+        ensure_membership_type("individual")
+        MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        dataset = Dataset(headers=["Email", "Start date"])
+        dataset.append(["alice@example.org", "2024-01-02"])
+        alice_user = FreeIPAUser(
+            "alice",
+            {
+                "uid": ["alice"],
+                "mail": ["alice@example.org"],
+                "memberof_group": [],
+                settings.SELF_SERVICE_ADDRESS_COUNTRY_ATTR: ["CU"],
+            },
+        )
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[alice_user]),
+            patch_freeipa_users(alice_user),
+            patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+        ):
+            resource = MembershipCSVImportResource(
+                membership_type=MembershipType.objects.get(code="individual"),
+                actor_username="alex",
+            )
+            resource.before_import(dataset)
+            row_decision = resource._decision_for_row(dataset.dict[0])
+
+        self.assertEqual(row_decision.decision, "SKIP")
+        self.assertEqual(row_decision.reason, "Embargoed country; decide it in Membership Requests")
 
     def test_preview_reason_active_membership_imports_updates_when_start_matches(self) -> None:
         ensure_membership_type("individual")

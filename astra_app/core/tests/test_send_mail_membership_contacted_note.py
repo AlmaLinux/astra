@@ -68,7 +68,15 @@ class SendMailMembershipContactedNoteTests(TestCase):
                 },
             )
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json(), {"ok": True, "sent": 1})
+        expected: dict[str, object] = {"ok": True, "sent": 1}
+        # A send that is noted on the request also says which request that was.
+        if Note.objects.filter(membership_request=membership_request, action__type="contacted").exists():
+            expected["membership_request"] = {
+                "id": membership_request.pk,
+                "status": membership_request.status,
+                "target": membership_request.requested_username or membership_request.organization_display_name,
+            }
+        self.assertEqual(resp.json(), expected)
 
     @staticmethod
     def _user(username: str) -> FreeIPAUser:
