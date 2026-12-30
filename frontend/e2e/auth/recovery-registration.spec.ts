@@ -85,6 +85,15 @@ test("public-auth-register creates a stage user and moves on to email validation
   await expect(page.getByText("Step 2 of 3: Verify your email")).toBeVisible();
   await expect(page.getByText(username, { exact: true })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // This browser registered, so it sees the address and may correct it.
+  await expect(page.getByText(`${username}@example.test`, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Change address" }).click();
+  await page.getByLabel(/^Email address/).fill(`${username}-fixed@example.test`);
+  await page.getByRole("button", { name: "Send the link there" }).click();
+
+  await expect(page.getByText(`${username}-fixed@example.test`, { exact: true })).toBeVisible();
+  await expect(page.getByText("We sent a link to the address shown below.")).toBeVisible();
 });
 
 // As a visitor following a valid password-reset token, I can open `/password-reset/confirm/?token=...`, set a new password, and supply an OTP code when the account requires it.
