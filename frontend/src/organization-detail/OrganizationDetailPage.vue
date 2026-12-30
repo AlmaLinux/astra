@@ -13,12 +13,13 @@ import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { countryDisplayName } from "../shared/countryName";
 import { getJson } from "../shared/http";
 import { formatUtcDate } from "../shared/dateFormatting";
-import { formatUsd, membershipRequestActionUrl } from "../shared/membershipPresentation";
+import { formatUsd, membershipRequestActionUrl, pendingMembershipBadge } from "../shared/membershipPresentation";
 import { fillUrlTemplate, membershipRequestDetailUrl, organizationInvoiceUrl, userProfileUrl } from "../shared/urlTemplates";
 import type {
   OrganizationDetailBootstrap,
   OrganizationDetailContactGroup,
   OrganizationDetailMembership,
+  OrganizationDetailPendingMembership,
   OrganizationDetailResponse,
 } from "./types";
 
@@ -115,8 +116,42 @@ function management(membership: OrganizationDetailMembership): MembershipEntryMa
   };
 }
 
+// The requests that would renew or change a held membership are shown with it.
+function replacingRequests(membership: OrganizationDetailMembership): OrganizationDetailPendingMembership[] {
+  return (payload.value?.organization.pending_memberships ?? []).filter(
+    (request) => request.replaces_membership_type_code === membership.membership_type.code,
+  );
+}
+
+const newRequests = computed(() => {
+  const heldCodes = new Set(payload.value?.organization.memberships.map((membership) => membership.membership_type.code));
+  return (payload.value?.organization.pending_memberships ?? []).filter(
+    (request) => !heldCodes.has(request.replaces_membership_type_code ?? ""),
+  );
+});
+
+function isRenewal(request: OrganizationDetailPendingMembership): boolean {
+  return request.membership_type.code === request.replaces_membership_type_code;
+}
+
+// What the request costs, following its number.
+function requestDuesText({ dues }: OrganizationDetailPendingMembership): string {
+  if (!dues) {
+    return "";
+  }
+  if (dues.current_usd === null) {
+    return `, ${formatUsd(dues.default_usd)}`;
+  }
+  const kept = dues.current_usd === 0 ? "the dues waived" : `the ${formatUsd(dues.current_usd)} dues`;
+  return `, keeps ${kept} if the committee confirms the agreement`;
+}
+
+function requestBadge(request: OrganizationDetailPendingMembership): { label: string; className: string } {
+  return pendingMembershipBadge(request.status, Boolean(payload.value?.organization.is_representative));
+}
+
 // The page's only statement of a paid tier's dues: descriptions are shown without them.
-// Pending requests have no dues yet (null), so they show the standard price.
+// First requests have no dues yet (null), so they show the standard price.
 function duesLabel(membershipType: MembershipTypeData, dues: number | null): string {
   const defaultDues = membershipType.annual_dues_usd;
   if (!(defaultDues > 0)) {
@@ -325,9 +360,9 @@ onMounted(async () => {
               >Request membership</a>
             </template>
 
+            <template v-for="membership in payload.organization.memberships" :key="membership.key">
             <MembershipEntryItem
-              v-for="membership in payload.organization.memberships"
-              :key="membership.key"
+              :class="{ 'border-bottom-0': replacingRequests(membership).length }"
               :membership-type="membership.membership_type"
               :description="membership.membership_type.description"
               :created-at="membership.created_at"
@@ -414,8 +449,27 @@ onMounted(async () => {
               </ConfirmModal>
             </MembershipEntryItem>
 
+            <li v-if="replacingRequests(membership).length" class="list-group-item pt-0">
+              <div
+                v-for="request in replacingRequests(membership)"
+                :key="request.key"
+                class="border rounded p-3 d-flex justify-content-between align-items-start flex-wrap"
+                style="gap: .5rem;"
+                :data-membership-request="request.request_id"
+              >
+                <div style="min-width: 0; flex: 1 1 12rem;">
+                  <div class="fw-bold">{{ isRenewal(request) ? "Renewal for another year" : `Change to ${request.membership_type.name}` }}</div>
+                  <div class="small text-muted">
+                    <a :href="membershipRequestDetailUrl(request.request_id)">Request #{{ request.request_id }}</a>{{ requestDuesText(request) }}
+                  </div>
+                </div>
+                <a :href="membershipRequestDetailUrl(request.request_id)" :class="requestBadge(request).className">{{ requestBadge(request).label }}</a>
+              </div>
+            </li>
+            </template>
+
             <MembershipPendingItem
-              v-for="pendingMembership in payload.organization.pending_memberships"
+              v-for="pendingMembership in newRequests"
               :key="pendingMembership.key"
               :entry="pendingMembership"
               :description="pendingMembership.membership_type.description"

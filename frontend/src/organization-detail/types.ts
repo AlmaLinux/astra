@@ -17,6 +17,13 @@ export interface OrganizationDetailMembership extends MembershipEntryData {
   dues_usd: number | null;
 }
 
+export interface OrganizationDetailPendingMembership extends MembershipPendingEntry {
+  // The held membership's tier the request would renew or change; null when nothing is held in its category.
+  replaces_membership_type_code: string | null;
+  // As in the committee's approve dialog: a non-null current_usd is a discount the renewal would keep.
+  dues: { default_usd: number; current_usd: number | null } | null;
+}
+
 export interface OrganizationDetailContactGroup {
   key: string;
   name: string;
@@ -50,7 +57,7 @@ export interface OrganizationDetailOrganization {
   can_request_any?: boolean;
   can_request_membership?: boolean;
   memberships: OrganizationDetailMembership[];
-  pending_memberships: MembershipPendingEntry[];
+  pending_memberships: OrganizationDetailPendingMembership[];
   representative: UserSummary;
   contact_groups: OrganizationDetailContactGroup[];
   address: OrganizationDetailAddress;

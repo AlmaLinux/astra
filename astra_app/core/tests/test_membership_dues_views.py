@@ -304,6 +304,28 @@ class MembershipDuesViewTests(MembershipDuesTestMixin, TestCase):
                 self.assertEqual(entry["dues_usd"], 5000)
                 self.assertEqual(entry["membership_type"]["annual_dues_usd"], 20000)
 
+    def test_organization_page_says_what_a_request_renews_or_changes_and_at_what_dues(self) -> None:
+        self._active_gold(dues_usd=5000)
+        login_as_freeipa(self.client, "rep1")
+
+        def requested(membership_type: MembershipType) -> tuple[str | None, dict[str, int | None] | None]:
+            membership_request = self._request(membership_type)
+            payload = self.client.get(reverse("api-organization-detail-page", args=[self.organization.pk])).json()
+            [entry] = payload["organization"]["pending_memberships"]
+            membership_request.delete()
+            return entry["replaces_membership_type_code"], entry["dues"]
+
+        self.assertEqual(requested(self.gold), ("gold", {"default_usd": 20000, "current_usd": 5000}))
+        # A tier change takes the new tier's price, not the old discount.
+        self.assertEqual(requested(self.ruby), ("gold", {"default_usd": 5000, "current_usd": None}))
+
+        Membership.objects.filter(target_organization=self.organization).update(dues_usd=None)
+        self.assertEqual(requested(self.gold), ("gold", {"default_usd": 20000, "current_usd": None}))
+
+        # Nothing held in that category: a first request, not a renewal.
+        Membership.objects.filter(target_organization=self.organization).delete()
+        self.assertEqual(requested(self.gold), (None, {"default_usd": 20000, "current_usd": None}))
+
     def test_request_queue_and_detail_carry_the_dues_to_review(self) -> None:
         self._active_gold(dues_usd=5000)
         renewal = self._request(self.gold)

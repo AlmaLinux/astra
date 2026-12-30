@@ -228,6 +228,12 @@ class OrganizationDetailVueTests(TestCase):
                     "annual_dues_usd": sponsor_type.annual_dues_usd,
                 },
                 "organization_name": "",
+                "replaces_membership_type_code": None,
+                "dues": (
+                    {"default_usd": sponsor_type.annual_dues_usd, "current_usd": None}
+                    if sponsor_type.annual_dues_usd > 0
+                    else None
+                ),
             }
         ])
 

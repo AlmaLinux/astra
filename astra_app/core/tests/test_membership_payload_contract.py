@@ -209,7 +209,8 @@ class MembershipPayloadContractTests(TestCase):
         self.assertEqual(response.status_code, 200)
         pending = response.json()["organization"]["pending_memberships"]
         self.assertTrue(pending)
-        self.assertEqual(set(pending[0].keys()), shared)
+        # The organization page adds what it needs to show a renewal with the membership it renews.
+        self.assertEqual(set(pending[0].keys()), shared | {"replaces_membership_type_code", "dues"})
 
     def test_renewal_targets_the_held_tier_on_both_surfaces(self) -> None:
         """Renewal must re-request the held tier, never the tier-change suggestion."""

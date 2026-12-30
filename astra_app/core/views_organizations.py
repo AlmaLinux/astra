@@ -33,7 +33,7 @@ from core.membership import (
     revoke_membership_group_access,
     terminate_membership,
 )
-from core.membership_dues import effective_dues_usd
+from core.membership_dues import effective_dues_usd, request_dues_payloads
 from core.membership_payloads import (
     membership_action_url_templates,
     serialize_membership_entry,
@@ -635,6 +635,10 @@ def organization_detail_page_api(request: HttpRequest, organization_id: int) -> 
     can_view = bool(review_permissions["membership_can_view"])
     can_manage = review_permissions["membership_can_manage"]
     panel = membership_panel(organization=organization)
+    held_codes_by_category = {
+        entry.membership.membership_type.category_id: entry.membership.membership_type_id for entry in panel.entries
+    }
+    request_dues = request_dues_payloads(panel.pending_requests)
 
     return JsonResponse(
         {
@@ -662,7 +666,14 @@ def organization_detail_page_api(request: HttpRequest, organization_id: int) -> 
                 ],
                 # Newest first, unlike the user profile.
                 "pending_memberships": [
-                    serialize_pending_membership_entry(membership_request)
+                    {
+                        **serialize_pending_membership_entry(membership_request),
+                        # The held membership the request would renew or change, so it is not shown as a second one.
+                        "replaces_membership_type_code": held_codes_by_category.get(
+                            membership_request.membership_type.category_id
+                        ),
+                        "dues": request_dues.get(membership_request.pk),
+                    }
                     for membership_request in reversed(panel.pending_requests)
                 ],
                 "representative": {

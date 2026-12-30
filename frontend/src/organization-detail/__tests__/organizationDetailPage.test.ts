@@ -698,6 +698,47 @@ describe("OrganizationDetailPage", () => {
     }
   });
 
+  it("shows a request about a held membership with it, not as a second one", async () => {
+    const gold = { name: "Gold Sponsor Member", code: "gold", description: "Gold tier", annual_dues_usd: 20000 };
+    const platinum = { name: "Platinum Sponsor Member", code: "platinum", description: "", annual_dues_usd: 100000 };
+
+    for (const [membership_type, dues, expected] of [
+      [gold, { default_usd: 20000, current_usd: 5000 },
+        ["Renewal for another year", "Request #9, keeps the $5,000 dues if the committee confirms the agreement"]],
+      [gold, { default_usd: 20000, current_usd: 0 },
+        ["Renewal for another year", "Request #9, keeps the dues waived if the committee confirms the agreement"]],
+      [gold, { default_usd: 20000, current_usd: null }, ["Renewal for another year", "Request #9, $20,000"]],
+      [gold, null, ["Renewal for another year", "Request #9"]],
+      [platinum, { default_usd: 100000, current_usd: null }, ["Change to Platinum Sponsor Member", "Request #9, $100,000"]],
+    ] as const) {
+      const wrapper = mountWithOrganization({
+        memberships: [{ ...goldMembership(null), membership_type: gold, dues_usd: 5000 }],
+        pending_memberships: [{
+          kind: "pending",
+          key: "pending-9",
+          request_id: 9,
+          status: "pending",
+          organization_name: "",
+          membership_type,
+          replaces_membership_type_code: "gold",
+          dues,
+        }],
+      });
+
+      await flushPromises();
+      await flushPromises();
+
+      const request = wrapper.get('[data-membership-request="9"]');
+      expect([request.get(".fw-bold").text(), request.get(".text-muted").text()]).toEqual(expected);
+      expect(request.get("a.alx-status-badge--review").text()).toBe("Under review");
+      expect(request.get(".text-muted a").attributes("href")).toBe("/membership/request/9/");
+      // The held membership and its request: nothing that reads as a second membership.
+      expect(wrapper.text().split("Request #9").length - 1).toBe(1);
+      expect(wrapper.text().split("Annual dues").length - 1).toBe(1);
+      expect(wrapper.text()).not.toContain("No membership selected");
+    }
+  });
+
   it("states the dues once, on their own line, instead of in the tier description", async () => {
     const wrapper = mountWithOrganization({
       memberships: [{
