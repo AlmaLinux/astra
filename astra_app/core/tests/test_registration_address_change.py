@@ -289,6 +289,15 @@ class AddressChangeRefusalTests(_RegistrationTestCase):
                 self.assertNotIn("stageuser_mod", self.ipa.calls)
         self._assert_unchanged()
 
+    def test_closing_registration_also_closes_the_address_change(self) -> None:
+        self._register(self.client)
+
+        with override_settings(REGISTRATION_OPEN=False):
+            response = self._change(self.client)
+
+        self.assertEqual(response.status_code, 403)
+        self._assert_unchanged()
+
     def test_each_limit_refuses_before_the_directory_is_written(self) -> None:
         for setting in (
             "AUTH_RATE_LIMIT_REGISTRATION_LIMIT",
