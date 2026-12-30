@@ -18,7 +18,7 @@ from core.elections_services.close_tally import close_election, tally_election
 from core.elections_services.emails import send_voting_credential_email
 from core.elections_services.manifest import ELECTION_TALLY_ALGORITHM_VERSION
 from core.freeipa import e2e_registry
-from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
+from core.freeipa.e2e_registry import add_e2e_users, ensure_e2e_actors, get_e2e_service_client
 from core.models import (
     AuditLogEntry,
     Ballot,
@@ -142,6 +142,7 @@ class Command(E2EResetCommand):
     def reset(self) -> dict[str, object]:
         self._clear_slice_memberships()
         self._ensure_large_electorate()
+        add_e2e_users(("alice", "bob", "closed-candidate"))
         elections_by_alias = self._upsert_slice_elections()
         ensure_user_grants(MANAGER_USERNAME, ASTRA_ADD_ELECTION)
         self._ensure_signed_coc()

@@ -558,6 +558,33 @@ def seed_e2e_user(username: str, **attrs: object) -> None:
     invalidate_users_list_cache()
 
 
+def add_e2e_users(usernames: Iterable[str]) -> None:
+    """Register bare accounts for people that seeded records name, so links to their profiles resolve.
+
+    Accounts that exist already are left as they are.
+    """
+    usernames = [_normalize_username(username) for username in usernames]
+    registry = load_e2e_registry("users")
+    for username in usernames:
+        registry.setdefault(
+            username,
+            {
+                "password": "password",
+                "user": {
+                    "uid": [username],
+                    "mail": [f"{username}@example.test"],
+                    "memberof_group": [],
+                    "timezone": ["UTC"],
+                    "fasIsPrivate": ["FALSE"],
+                },
+            },
+        )
+    store_e2e_registry("users", registry)
+    for username in usernames:
+        invalidate_user_cache(username)
+    invalidate_users_list_cache()
+
+
 def ensure_e2e_actors(usernames: Iterable[str], *, country: str = "US", sign_coc: bool = True) -> None:
     """Prepare E2E actors for self-service: declare their country and, unless told not to,
     sign the Code of Conduct, which membership actions require."""
@@ -579,6 +606,7 @@ def ensure_e2e_actors(usernames: Iterable[str], *, country: str = "US", sign_coc
 
 __all__ = [
     "E2E_FREEIPA_USERNAMES",
+    "add_e2e_users",
     "ensure_e2e_actors",
     "get_e2e_auth_client",
     "get_e2e_service_client",

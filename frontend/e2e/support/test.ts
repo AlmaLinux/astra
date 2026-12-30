@@ -7,6 +7,8 @@ import { test as base, expect, type Page } from "@playwright/test";
 
 // GET on a logout URL would end the session (and admin's is POST-only), so it is never followed.
 const UNFOLLOWED_PATH = /\/logout\/?$/;
+// Logs name the administrator, whose profile is the 404 page for everyone else.
+const HIDDEN_PROFILES = /^\/user\/admin\/$/;
 
 async function renderedSameOriginLinks(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -42,7 +44,8 @@ export const test = base.extend({
         return;
       }
       for (const url of await renderedSameOriginLinks(page)) {
-        if (UNFOLLOWED_PATH.test(new URL(url).pathname)) {
+        const { pathname } = new URL(url);
+        if (UNFOLLOWED_PATH.test(pathname) || HIDDEN_PROFILES.test(pathname)) {
           continue;
         }
         let status = statusByUrl.get(url);

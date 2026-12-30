@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.e2e_reset import E2EResetCommand, ensure_user_grants
-from core.freeipa.e2e_registry import ensure_e2e_actors, get_e2e_service_client
+from core.freeipa.e2e_registry import add_e2e_users, ensure_e2e_actors, get_e2e_service_client
 from core.membership_request_workflow import create_approved_membership_request
 from core.models import (
     Membership,
@@ -256,6 +256,12 @@ class Command(E2EResetCommand):
                 RENEWAL_REPRESENTATIVE_USERNAME,
                 INKIND_REPRESENTATIVE_USERNAME,
             ]
+        )
+
+        add_e2e_users(
+            str(definition["representative"])
+            for definition in ORGANIZATION_DEFINITIONS
+            if str(definition["representative"]).strip()
         )
 
         # Full committee rights: the in-kind renewal is reviewed in the membership request queue.
