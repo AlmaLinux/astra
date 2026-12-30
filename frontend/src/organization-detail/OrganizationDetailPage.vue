@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 
+import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import MembershipCard from "../shared/components/MembershipCard.vue";
@@ -34,7 +35,7 @@ const { isLoading, error, run } = useLatestRequest();
 const activeContactKey = ref("representative");
 // The membership whose invoice dialog is open.
 const invoiceMembershipKey = ref<string | null>(null);
-const actionMessage = ref("");
+const confirmation = ref<InstanceType<typeof ConfirmationNotice> | null>(null);
 
 const CONTACT_LABELS: Record<string, string> = {
   business: "Business",
@@ -179,8 +180,8 @@ async function load(): Promise<void> {
 }
 
 async function onMembershipChanged(message: string): Promise<void> {
-  actionMessage.value = message;
   await load();
+  await confirmation.value!.show(message);
 }
 
 function openInvoiceDialog(membership: OrganizationDetailMembership): void {
@@ -189,8 +190,8 @@ function openInvoiceDialog(membership: OrganizationDetailMembership): void {
 
 async function onInvoiceRegenerated(): Promise<void> {
   invoiceMembershipKey.value = null;
-  actionMessage.value = "Invoice generated.";
   await load();
+  await confirmation.value!.show("Invoice generated.");
 }
 
 onMounted(async () => {
@@ -200,10 +201,13 @@ onMounted(async () => {
 
 <template>
   <div data-organization-detail-vue-root>
+    <!-- Above the server-rendered title. -->
+    <Teleport to="[data-organization-detail-confirmation]">
+      <ConfirmationNotice ref="confirmation" data-test="organization-action-message" />
+    </Teleport>
     <div v-if="error" class="text-muted mb-3">{{ error }}</div>
     <div v-else-if="isLoading && !payload" class="text-muted mb-3">Loading organization details...</div>
     <template v-else-if="payload">
-      <div v-if="actionMessage" class="alert alert-success mb-3" role="status" data-test="organization-action-message">{{ actionMessage }}</div>
       <div class="card organization-hero">
         <div v-if="payload.organization.status === 'unclaimed'" class="ribbon-wrapper ribbon-lg">
           <div class="ribbon text-bg-warning">Unclaimed</div>

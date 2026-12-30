@@ -95,6 +95,14 @@ class OrganizationConfirmationTests(_ActionTestCase):
 
         self.assertSaidOnce(self.detail_url, "Details saved.")
 
+    def test_the_line_stands_above_the_organization_name(self) -> None:
+        self.assertEqual(self._edit().status_code, 200)
+
+        page = self.client.get(self.detail_url).content.decode()
+
+        self.assertLess(page.index("Details saved."), page.index("<h1"))
+        self.assertEqual(page.count("Details saved."), 1)
+
     def test_new_representative(self) -> None:
         self.assertEqual(self._edit(representative="carol").status_code, 200)
 

@@ -9,6 +9,12 @@
   {% vite_asset 'src/entrypoints/organizationDetail.ts' %}
 {% endblock %}
 
+{% block messages_above_header %}
+  {% include "core/_messages.html" %}
+  <div data-organization-detail-confirmation></div>
+{% endblock %}
+{% block messages %}{% endblock %}
+
 {% block header %}
   <div class="alx-title-row">
     <h1 class="m-0 h3">

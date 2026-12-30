@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import MembershipNotesCard from "../../membership-requests/components/MembershipNotesCard.vue";
 import OrganizationDetailPage from "../OrganizationDetailPage.vue";
 import type { OrganizationDetailBootstrap } from "../types";
@@ -561,6 +562,18 @@ describe("OrganizationDetailPage", () => {
     expect(wrapper.find('a[href="/organization/1/edit/"]').exists()).toBe(false);
   });
 
+  // The page's header, above the title, is where the server leaves room for the confirmation.
+  let confirmationSlot: HTMLElement;
+  beforeEach(() => {
+    confirmationSlot = document.createElement("div");
+    confirmationSlot.setAttribute("data-organization-detail-confirmation", "");
+    document.body.append(confirmationSlot);
+  });
+  afterEach(() => {
+    confirmationSlot.remove();
+  });
+  const confirmation = () => confirmationSlot.querySelector('[data-test="organization-action-message"]');
+
   function mountWithOrganization(organization: Record<string, unknown>, bootstrapOverrides: Partial<OrganizationDetailBootstrap> = {}) {
     vi.stubGlobal(
       "fetch",
@@ -832,6 +845,7 @@ describe("OrganizationDetailPage", () => {
     await flushPromises();
     const loadFetch = vi.mocked(fetch);
     const callsBeforeSave = loadFetch.mock.calls.length;
+    const scroll = watchScroll();
 
     await wrapper.get('[data-membership-actions="committee"] button').trigger("click");
     loadFetch.mockImplementationOnce(async () => new Response(JSON.stringify({ ok: true, changed: true })));
@@ -845,7 +859,8 @@ describe("OrganizationDetailPage", () => {
     // Then the page reloads its data.
     expect(loadFetch.mock.calls[callsBeforeSave + 1][0]).toBe(bootstrap.apiUrl);
     expect(wrapper.find("#sponsorship-expiry-modal-gold").exists()).toBe(false);
-    expect(wrapper.get('[data-test="organization-action-message"]').text()).toBe("Sponsorship updated.");
+    expect(confirmation()?.textContent?.trim()).toBe("Sponsorship updated.");
+    expectBroughtIntoView(confirmation()!, scroll);
   });
 
   it("has no dues form for tiers without dues", async () => {
@@ -910,7 +925,7 @@ describe("OrganizationDetailPage", () => {
     expect((init.headers as Record<string, string>)["X-CSRFToken"]).toBe("csrf-token");
     expect(fetchMock.mock.calls[callsBefore + 1][0]).toBe(bootstrap.apiUrl);
     expect(wrapper.find("#sponsorship-invoice-modal-gold").exists()).toBe(false);
-    expect(wrapper.get('[data-test="organization-action-message"]').text()).toBe("Invoice generated.");
+    expect(confirmation()?.textContent?.trim()).toBe("Invoice generated.");
   });
 
   it("shows why an invoice regeneration failed", async () => {
@@ -927,7 +942,7 @@ describe("OrganizationDetailPage", () => {
     await flushPromises();
 
     expect(wrapper.get("#sponsorship-invoice-modal-gold .alert-danger").text()).toBe("Too many invoice regenerations. Please try again later.");
-    expect(wrapper.find('[data-test="organization-action-message"]').exists()).toBe(false);
+    expect(confirmation()).toBeNull();
   });
 
   it("offers to generate the invoice when none is stored yet", async () => {
