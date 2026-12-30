@@ -54,7 +54,9 @@ function labelText(form: HTMLElement, { container, control }: Refused): string {
 function detail({ container, control }: Refused): string {
   const message = messagesIn(container).find((candidate) => !candidate.classList.contains("d-none"))?.textContent?.trim()
     ?? "";
-  if (control instanceof HTMLInputElement && control.type === "file" && control.accept.startsWith("image")) {
+  const isImage = control instanceof HTMLInputElement && control.type === "file" && control.accept.startsWith("image");
+  // An image refused for its size is a valid one.
+  if (isImage && !message.includes("too large")) {
     return " needs a valid image.";
   }
   const validity = isFormControl(control) ? control.validity : null;

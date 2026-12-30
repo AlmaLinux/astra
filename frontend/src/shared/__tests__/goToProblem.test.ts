@@ -63,6 +63,16 @@ describe("going to the problem", () => {
     expect(line(wrapper)).toBe("Not created yet: Accounts logo needs a valid image.");
   });
 
+  it("does not call a valid image that is too large invalid", async () => {
+    const wrapper = mountPage();
+    wrapper.vm.errors.logo = ["Image is too large (maximum 5120 KB)."];
+
+    await wrapper.vm.showRefusal(wrapper.vm.form!);
+    await flushPromises();
+
+    expect(line(wrapper)).toBe("Not created yet: Accounts logo: Image is too large (maximum 5120 KB).");
+  });
+
   it("focuses the control Select2 shows, and says how many more problems there are", async () => {
     const wrapper = mountPage();
     wrapper.vm.errors.who = ["That user is already the representative of another organization."];
