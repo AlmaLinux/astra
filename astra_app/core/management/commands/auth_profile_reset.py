@@ -230,8 +230,10 @@ class Command(E2EResetCommand):
                 "fasGitLabUsername": f"{username}-gl",
                 "fasRHBZEmail": f"bugs.{username}@example.test",
                 "fasGPGKeyId": [f"ABCDEF01234567{suffix}"],
+                # Well-formed, so that saving the keys page passes its check.
                 "ipasshpubkey": [
-                    f"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2e2e{username}Key {username}@example.test"
+                    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGUyZS1lMmUtZTJlLWUyZS1lMmUtZTJlLWUyZS1lMmUt "
+                    f"{username}@example.test"
                 ],
             }
             if username == PRIVATE_PROFILE_USERNAME:

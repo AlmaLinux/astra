@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 import requests
 from django import forms
@@ -97,10 +98,12 @@ def _apply_attr_changes(
     setattrs: list[str],
     delattrs: list[str],
     security_notice: str | None = None,
+    refused: Callable[[exceptions.ValidationError], JsonResponse | None] | None = None,
 ) -> JsonResponse:
     """Save a settings tab's attribute changes, gated on a country code unless gate_user_data is None.
 
-    `security_notice` is emailed to the owner when the save changed something.
+    `security_notice` is emailed to the owner when the save changed something. `refused` answers a
+    value FreeIPA rejects with a message for the form, or None when it can't tell what was wrong.
     """
     if not (addattrs or setattrs or delattrs):
         return JsonResponse({"ok": True, "changed": False, "skipped_fields": []})
@@ -111,6 +114,12 @@ def _apply_attr_changes(
     try:
         skipped, applied = _update_user_attrs(username, addattrs=addattrs, setattrs=setattrs, delattrs=delattrs)
     except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error
+        if (
+            refused is not None
+            and isinstance(error, exceptions.ValidationError)
+            and (response := refused(error)) is not None
+        ):
+            return response
         return _update_failed_response(error, label=label, username=username)
     if applied and security_notice is not None:
         send_account_security_notice(username=username, change=security_notice)

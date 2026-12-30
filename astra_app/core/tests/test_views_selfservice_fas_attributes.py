@@ -13,6 +13,7 @@ from core.tests.utils_test_data import (
     capture_sent_emails,
     patch_freeipa_users,
     request_with_session,
+    ssh_public_key,
 )
 from core.views_settings.profile import (
     settings_emails_api,
@@ -21,6 +22,10 @@ from core.views_settings.profile import (
     settings_socials_api,
 )
 from core.views_users import user_profile_detail_api
+
+_LAPTOP_KEY = ssh_public_key("alice@laptop")
+_DESKTOP_KEY = ssh_public_key("alice@desktop", key_type="ssh-rsa")
+_PHONE_KEY = ssh_public_key("alice@phone")
 
 
 @dataclass
@@ -1043,7 +1048,7 @@ class FASAttributesTests(TestCase):
             "/api/v1/settings/keys",
             data={
                 "fasGPGKeyId": "0123456789ABCDEF\nFEDCBA9876543210",
-                "ipasshpubkey": "ssh-ed25519 AAAA alice@laptop\nssh-rsa AAAA alice@desktop",
+                "ipasshpubkey": f"{_LAPTOP_KEY}\n{_DESKTOP_KEY}",
             },
         )
         request_with_session(req)
@@ -1060,8 +1065,8 @@ class FASAttributesTests(TestCase):
             add={
                 "fasGPGKeyId=0123456789ABCDEF",
                 "fasGPGKeyId=FEDCBA9876543210",
-                "ipasshpubkey=ssh-ed25519 AAAA alice@laptop",
-                "ipasshpubkey=ssh-rsa AAAA alice@desktop",
+                f"ipasshpubkey={_LAPTOP_KEY}",
+                f"ipasshpubkey={_DESKTOP_KEY}",
             },
             set_=set(),
             del_=set(),
@@ -1071,14 +1076,14 @@ class FASAttributesTests(TestCase):
 
         # edit
         fu._user_data["fasGPGKeyId"] = ["0123456789ABCDEF", "FEDCBA9876543210"]
-        fu._user_data["ipasshpubkey"] = ["ssh-ed25519 AAAA alice@laptop", "ssh-rsa AAAA alice@desktop"]
+        fu._user_data["ipasshpubkey"] = [_LAPTOP_KEY, _DESKTOP_KEY]
         client.user_mod.reset_mock()
 
         req2 = self.factory.post(
             "/api/v1/settings/keys",
             data={
                 "fasGPGKeyId": "0123456789ABCDEF\nAAAAAAAAAAAAAAAA",
-                "ipasshpubkey": "ssh-ed25519 AAAA alice@laptop\nssh-ed25519 AAAA alice@phone",
+                "ipasshpubkey": f"{_LAPTOP_KEY}\n{_PHONE_KEY}",
             },
         )
         request_with_session(req2)
@@ -1094,12 +1099,12 @@ class FASAttributesTests(TestCase):
             "alice",
             add={
                 "fasGPGKeyId=AAAAAAAAAAAAAAAA",
-                "ipasshpubkey=ssh-ed25519 AAAA alice@phone",
+                f"ipasshpubkey={_PHONE_KEY}",
             },
             set_=set(),
             del_={
                 "fasGPGKeyId=FEDCBA9876543210",
-                "ipasshpubkey=ssh-rsa AAAA alice@desktop",
+                f"ipasshpubkey={_DESKTOP_KEY}",
             },
         )
 
@@ -1129,8 +1134,8 @@ class FASAttributesTests(TestCase):
             {
                 "fasGPGKeyId=0123456789ABCDEF",
                 "fasGPGKeyId=AAAAAAAAAAAAAAAA",
-                "ipasshpubkey=ssh-ed25519 AAAA alice@laptop",
-                "ipasshpubkey=ssh-ed25519 AAAA alice@phone",
+                f"ipasshpubkey={_LAPTOP_KEY}",
+                f"ipasshpubkey={_PHONE_KEY}",
             },
         )
 

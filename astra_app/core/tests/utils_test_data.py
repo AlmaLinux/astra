@@ -1,3 +1,4 @@
+import base64
 import datetime
 import re
 import time
@@ -51,6 +52,12 @@ _CAMEL_CASE_KEY = re.compile(r"[a-z0-9][A-Z]")
 def no_such_user(*args: object, **kwargs: object) -> NoReturn:
     """A fake FreeIPA client's `user_show` for a uid no active user holds."""
     raise exceptions.NotFound(message="user not found", code=4001)
+
+
+def ssh_public_key(comment: str = "", *, key_type: str = "ssh-ed25519", body: bytes = b"0" * 32) -> str:
+    """A line FreeIPA takes as an SSH public key: the type, then a blob that starts with the same type."""
+    blob = len(key_type).to_bytes(4) + key_type.encode() + body
+    return f"{key_type} {base64.b64encode(blob).decode()} {comment}".rstrip()
 
 
 def no_such_group(*args: object, **kwargs: object) -> NoReturn:

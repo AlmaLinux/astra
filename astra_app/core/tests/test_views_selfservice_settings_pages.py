@@ -15,7 +15,7 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import _user_cache_key
 from core.models import RateLimitCounter
 from core.rate_limit import allow_request
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, request_with_session
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, request_with_session, ssh_public_key
 from core.views_settings.agreements import settings_agreement_sign_api
 from core.views_settings.email_validation import settings_email_validate_api, settings_email_validate_detail_api
 from core.views_settings.password import settings_password_api
@@ -446,14 +446,14 @@ class SelfServiceSettingsPagesTests(TestCase):
                 "cn": ["Alice User"],
                 "c": ["US"],
                 "fasGPGKeyId": ["0123456789ABCDEF"],
-                "ipasshpubkey": ["ssh-ed25519 AAAA... alice@example"],
+                "ipasshpubkey": [ssh_public_key("alice@example")],
             }
         )
         request = self._api_post(
             "/api/v1/settings/keys",
             {
                 "fasGPGKeyId": "0123456789ABCDEF\nFEDCBA9876543210",
-                "ipasshpubkey": "ssh-ed25519 AAAA... alice@example",
+                "ipasshpubkey": ssh_public_key("alice@example"),
             },
         )
 
@@ -480,14 +480,14 @@ class SelfServiceSettingsPagesTests(TestCase):
             {
                 "c": ["US"],
                 "fasGPGKeyId": ["0123456789ABCDEF"],
-                "ipasshpubkey": ["ssh-ed25519 AAAA... alice@example"],
+                "ipasshpubkey": [ssh_public_key("alice@example")],
             }
         )
         request = self._api_post(
             "/api/v1/settings/keys",
             {
                 "fasGPGKeyId": "0123456789ABCDEF\nFEDCBA9876543210",
-                "ipasshpubkey": "ssh-ed25519 AAAA... alice@example",
+                "ipasshpubkey": ssh_public_key("alice@example"),
             },
         )
 
@@ -655,7 +655,7 @@ class SelfServiceSettingsPagesTests(TestCase):
         FREEIPA_SERVICE_PASSWORD="pw",
         SELF_SERVICE_ADDRESS_COUNTRY_ATTR="c",
     )
-    def test_settings_keys_api_logs_invalid_field_values(self):
+    def test_settings_keys_api_logs_the_invalid_field_but_not_what_was_typed(self):
         fake_user = _fake_ipa_user(
             {
                 "givenname": ["Alice"],
@@ -663,12 +663,12 @@ class SelfServiceSettingsPagesTests(TestCase):
                 "cn": ["Alice User"],
                 "c": ["US"],
                 "fasGPGKeyId": ["0123456789ABCDEF"],
-                "ipasshpubkey": ["ssh-ed25519 AAAA... alice@example"],
+                "ipasshpubkey": [ssh_public_key("alice@example")],
             }
         )
         request = self._api_post(
             "/api/v1/settings/keys",
-            {"fasGPGKeyId": "short", "ipasshpubkey": "ssh-ed25519 AAAA... alice@example"},
+            {"fasGPGKeyId": "short", "ipasshpubkey": ssh_public_key("alice@example")},
         )
 
         with patch_freeipa_users(fake_user):
@@ -682,7 +682,8 @@ class SelfServiceSettingsPagesTests(TestCase):
         self.assertIn("fasGPGKeyId", payload["errors"])
         mocked_update.assert_not_called()
         self.assertTrue(any("Keys form validation failed" in line for line in log_ctx.output))
-        self.assertTrue(any("short" in line for line in log_ctx.output))
+        self.assertTrue(any("fasGPGKeyId" in line for line in log_ctx.output))
+        self.assertFalse(any("short" in line for line in log_ctx.output))
 
     @override_settings(
         FREEIPA_HOST="ipa.test",
@@ -835,12 +836,12 @@ class SelfServiceSettingsPagesTests(TestCase):
         fake_user = _fake_ipa_user(
             {
                 "fasGPGKeyId": ["0123456789ABCDEF"],
-                "ipasshpubkey": ["ssh-ed25519 AAAA... alice@example"],
+                "ipasshpubkey": [ssh_public_key("alice@example")],
             }
         )
         request = self._api_post(
             "/api/v1/settings/keys",
-            {"fasGPGKeyId": "0123456789ABCDEF", "ipasshpubkey": "ssh-ed25519 AAAA... alice@example"},
+            {"fasGPGKeyId": "0123456789ABCDEF", "ipasshpubkey": ssh_public_key("alice@example")},
         )
 
         with patch_freeipa_users(fake_user):

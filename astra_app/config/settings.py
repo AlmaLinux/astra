@@ -234,6 +234,8 @@ if _sentry_dsn:
     # harmless fields such as event_key.
     _SENTRY_SECRET_NAME_FRAGMENTS = (
         "password", "passwd", "token", "secret", "otp", "key", "credential", "seed", "cookie", "authorization",
+        # "attr=value" lists of a FreeIPA change, whose values can be SSH keys with their owners' comments.
+        "addattr", "delattr",
     )
     # Their frames hold request bodies and credentials under names no rule can anticipate. The last
     # five build and check two-factor secrets: the setup link, its QR code and the image of it.

@@ -67,6 +67,7 @@ def crash(request):
     logger = logging.getLogger("core.crash")
     new_password = request.POST["new_password"]
     pending = {"nonce": "NONCE-SECRET", "label": "kept-local"}
+    addattrs = ["ipasshpubkey=ssh-ed25519 KEYTEXT-SECRET someone@example.test"]
     with connection.cursor() as cursor:
         cursor.execute("SELECT %s", ["SQL-SECRET"])
     logger.info("crumb", extra={"details": {"ballot_hash": "CRUMB-SECRET"}, "note": "kept-crumb"})
@@ -406,6 +407,8 @@ class TestSentryWirePayload(unittest.TestCase):
             "SESSION-SECRET",
             "DEVICE-SECRET",
             "NONCE-SECRET",
+            # The keys being added to an account, in a frame of a failed save.
+            "KEYTEXT-SECRET",
             "SQL-SECRET",
             "CRUMB-SECRET",
             "EXTRA-SECRET",

@@ -20,7 +20,7 @@ from core.freeipa.user import FreeIPAUser
 from core.models import IPAUser
 from core.templated_email import configured_email_template_names
 from core.tests.test_views_selfservice_otp import FREEIPA_TEST_SETTINGS, _SettingsRequestMixin
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users, ssh_public_key
 from core.tokens import make_settings_email_validation_token
 from core.views_settings.email_validation import settings_email_validate_api
 from core.views_settings.otp import (
@@ -91,7 +91,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
             patch_freeipa_users(fu),
             patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)),
         ):
-            response = settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
+            response = settings_keys_api(self._keys_request(ssh_public_key("alice@example")))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(_recipients(queued), ["alice@example.org"])
@@ -100,13 +100,13 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
         self.assertIn("SSH or GPG keys", call["context"]["change"])
 
     def test_unchanged_or_failed_key_save_sends_no_notice(self) -> None:
-        fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": ["ssh-ed25519 AAAA alice@example"]})
+        fu = _alice_with({"fasstatusnote": ["US"], "ipasshpubkey": [ssh_public_key("alice@example")]})
         for name, update in (
             ("unchanged", patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], False))),
             ("failed", patch("core.views_settings._helpers._update_user_attrs", autospec=True, side_effect=RuntimeError("boom"))),
         ):
             with self.subTest(name), _captured_notices() as queued, update, patch_freeipa_users(fu):
-                settings_keys_api(self._keys_request("ssh-ed25519 BBBB other@example"))
+                settings_keys_api(self._keys_request(ssh_public_key("other@example")))
 
             queued.assert_not_called()
 
@@ -119,7 +119,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
             patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)),
         ):
             queued.side_effect = EmailTemplate.DoesNotExist("gone")
-            response = settings_keys_api(self._keys_request("ssh-ed25519 AAAA alice@example"))
+            response = settings_keys_api(self._keys_request(ssh_public_key("alice@example")))
 
         self.assertEqual(response.status_code, 200)
 
@@ -227,7 +227,7 @@ class SettingsChangeNoticeTests(_SettingsRequestMixin, TestCase):
             patch("core.views_settings._helpers._update_user_attrs", autospec=True, return_value=([], True)) as update,
         ):
             statuses = [
-                settings_keys_api(self._keys_request(f"ssh-ed25519 AAAA{index} alice@example")).status_code
+                settings_keys_api(self._keys_request(ssh_public_key(f"alice{index}@example"))).status_code
                 for index in range(31)
             ]
 

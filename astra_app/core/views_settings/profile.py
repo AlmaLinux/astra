@@ -1,10 +1,12 @@
 import logging
+from functools import partial
 from typing import Any
 
 from django import forms
 from django.conf import settings
 from django.db import transaction
 from django.http import HttpRequest, JsonResponse
+from python_freeipa import exceptions
 
 from core import signals as astra_signals
 from core.account_security import send_email_change_notice
@@ -108,7 +110,8 @@ def _form_invalid_values(form: forms.Form, *, max_value_length: int = 200) -> di
     data = form.data
     for field_name in form.errors.keys():
         name = str(field_name)
-        if name == "__all__":
+        # Key fields take pastes: no key text in the log, least of all a private one.
+        if name == "__all__" or name in {"ipasshpubkey", "fasGPGKeyId"}:
             continue
 
         if hasattr(data, "getlist"):
@@ -366,6 +369,26 @@ def _build_keys_changes(
     return addattrs, setattrs, delattrs
 
 
+def _refused_keys_response(keys_form: KeysForm, error: exceptions.ValidationError) -> JsonResponse | None:
+    """Say which key FreeIPA refused. It names only the attribute, so the keys being added are the suspects."""
+    message = str(error)
+    for field_name, ipa_name in (("ipasshpubkey", "sshpubkey"), ("fasGPGKeyId", "gpgkeyid")):
+        if ipa_name not in message:
+            continue
+        stored = set(_split_lines(str(keys_form.initial[field_name])))
+        suspects = [
+            str(number)
+            for number, key in enumerate(_split_lines(keys_form.cleaned_data[field_name]), start=1)
+            if key not in stored
+        ]
+        if not suspects:
+            return None
+        which = f"key {suspects[0]}" if len(suspects) == 1 else f"one of keys {', '.join(suspects)}"
+        keys_form.add_error(field_name, f"FreeIPA refused {which}.")
+        return form_errors_response(keys_form)
+    return None
+
+
 @json_post_only
 def settings_profile_api(request: HttpRequest) -> JsonResponse:
     fu = _settings_user(request)
@@ -555,6 +578,7 @@ def settings_keys_api(request: HttpRequest) -> JsonResponse:
 
     addattrs, setattrs, delattrs = _build_keys_changes(keys_form=keys_form, data=data)
     return _apply_attr_changes(
+        refused=partial(_refused_keys_response, keys_form),
         username=username,
         form=keys_form,
         label="keys",

@@ -20,8 +20,9 @@ from core.forms_security import (
     make_password_confirmation_field,
     make_password_field,
 )
-from core.ipa_user_attrs import split_list_field
+from core.ipa_user_attrs import _split_lines, split_list_field
 from core.models import PRIVACY_REASON_RETENTION_DAYS, AccountDeletionRequest, MembershipTerminationFeedback
+from core.ssh_keys import is_ssh_public_key
 from core.text import normalize_str
 
 # GitHub username rules (close enough for validation UX)
@@ -29,6 +30,8 @@ _GITHUB_USERNAME_RE = re.compile(r"^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}(?<!-)$")
 
 # GitLab username rules are more permissive; keep basic constraints.
 _GITLAB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9])?$")
+
+_HEX_RE = re.compile(r"[0-9A-Fa-f]+")
 
 
 def _normalize_profile_handle(value: object, *, expected_host: str) -> str:
@@ -184,6 +187,8 @@ class FasProfileCleanMixin:
     def _validate_gpg_key_ids(cls, value: str) -> str:
         # Matches baseruserfas: Str("fasgpgkeyid*", minlength=16, maxlength=40)
         items = split_list_field(value)
+        if not all(_HEX_RE.fullmatch(item) for item in items):
+            raise forms.ValidationError("Use only 0-9 and A-F.")
         if any(len(item) < 16 or len(item) > 40 for item in items):
             raise forms.ValidationError("Invalid GPG Key IDs: each value must be 16 to 40 characters")
         return "\n".join(items)
@@ -479,6 +484,16 @@ class KeysForm(FasProfileCleanMixin, StyledForm):
         widget=forms.Textarea(attrs={"rows": 6}),
         help_text="One per block/line.",
     )
+
+    def clean_ipasshpubkey(self) -> str:
+        value = self.cleaned_data.get("ipasshpubkey", "")
+        for number, line in enumerate(_split_lines(value), start=1):
+            # Only the first: what follows a wrapped or private key is one bad line after another.
+            if not is_ssh_public_key(line):
+                raise forms.ValidationError(
+                    f"Key {number} isn't an SSH public key. It should start with ssh-ed25519, ssh-rsa or ecdsa-."
+                )
+        return value
 
 
 class ReauthForm(StyledForm):
