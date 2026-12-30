@@ -133,7 +133,6 @@ test("mail-tools-send-mail-workflow", async ({ page }) => {
   await confirmSendAndExpectQueued(page, 2);
 });
 
-// As a send-mail operator, I can read the start of every line in the HTML editor (the lint gutter doesn't cover it).
 // The previews change while one types; Back must still ask about the edits, not step through them.
 for (const [name, path] of [["send-mail", "/email-tools/send-mail/"], ["election-editor", "/elections/0/edit/"]]) {
   test(`mail-tools-${name}-back-asks-after-editing`, async ({ page }) => {
@@ -160,6 +159,7 @@ for (const [name, path] of [["send-mail", "/email-tools/send-mail/"], ["election
   });
 }
 
+// As a send-mail operator, I can read the start of every line in the HTML editor (the lint gutter doesn't cover it).
 test("mail-tools-send-mail-html-editor-gutter", async ({ page }) => {
   await openSendMailWorkflow(page);
 
