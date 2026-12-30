@@ -41,6 +41,7 @@ from core.membership_request_queue import (
 )
 from core.membership_request_workflow import (
     _resolve_approval_template_name,
+    approval_email_context,
     approval_invoice_membership,
     approve_membership_request,
     approve_on_hold_membership_request,
@@ -549,7 +550,7 @@ def membership_request_approve_api(request: HttpRequest, pk: int) -> JsonRespons
     if not custom_email:
         return JsonResponse(payload)
 
-    approve_extras: dict[str, str] = {}
+    approve_extras = approval_email_context(req)
     if req.is_user_target:
         approve_extras["group_cn"] = membership_type.group_cn
 

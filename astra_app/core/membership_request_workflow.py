@@ -17,6 +17,7 @@ from core.agreements import missing_required_agreements_for_user_in_group
 from core.email_context import (
     freeform_message_email_context,
     membership_committee_email_context,
+    membership_term_email_context,
     organization_sponsor_email_context,
     user_email_context,
 )
@@ -324,6 +325,16 @@ def approval_invoice_membership(
         membership_request.membership_type, target_organization=membership_request.requested_organization
     )
     return membership if membership is not None and invoice_eligible(membership) else None
+
+
+def approval_email_context(membership_request: MembershipRequest) -> dict[str, str]:
+    """What an approval email says was granted, read from the membership the approval stored."""
+    membership = Membership.for_target(
+        membership_request.membership_type,
+        target_username=membership_request.requested_username,
+        target_organization=membership_request.requested_organization,
+    )
+    return {} if membership is None else membership_term_email_context(membership=membership)
 
 
 def previous_expires_at_for_extension(
@@ -922,6 +933,7 @@ def approve_membership_request(
                 target=target,
                 membership_type=membership_type,
                 template_name=template_name,
+                extra_context=approval_email_context(membership_request),
                 log_context={
                     "request_id": membership_request.pk,
                     "action": "approved",

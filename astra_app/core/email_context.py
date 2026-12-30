@@ -15,7 +15,7 @@ from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.public_urls import build_public_absolute_url, normalize_public_base_url
 
 if TYPE_CHECKING:
-    from core.models import Organization
+    from core.models import Membership, Organization
 
 
 logger = logging.getLogger(__name__)
@@ -129,6 +129,29 @@ def system_email_context() -> dict[str, str]:
         "password_reset_url": build_public_absolute_url(reverse("password-reset"), on_missing="empty"),
         "support_url": f"mailto:{support_email_address()}",
     }
+
+
+def membership_term_email_context(*, membership: Membership) -> dict[str, str]:
+    """The term a membership runs for, as the member's page shows it, and the link to that page."""
+    organization = membership.target_organization
+    path = (
+        reverse("user-profile", args=[membership.target_username])
+        if organization is None
+        else reverse("organization-detail", args=[organization.pk])
+    )
+    # Calendar dates in UTC, in the one style the pages use: "Mar 6, 2026".
+    start, end = (
+        f"{moment:%b} {moment.day}, {moment.year}"
+        for moment in (value.astimezone(datetime.UTC) for value in (membership.created_at, membership.expires_at))
+    )
+    context = {
+        "membership_start_date": start,
+        "membership_end_date": end,
+        "membership_url": build_public_absolute_url(path, on_missing="relative"),
+    }
+    if organization is not None:
+        context["membership_held_by_organization"] = "yes"
+    return context
 
 
 def format_email_datetime(dt: datetime.datetime | None, tz_name: str | None = None) -> str:
