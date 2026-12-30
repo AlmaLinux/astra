@@ -82,7 +82,7 @@ describe("ElectionVotePage", () => {
     expect(wrapper.get("#election-receipt-box [role='status']").text()).toBe(
       "Your vote was recorded. We emailed a receipt to voter@example.com.",
     );
-    expect(wrapper.get('#election-receipt').element.getAttribute("value")).toBe("receipt-123");
+    expect(wrapper.get<HTMLTextAreaElement>('#election-receipt').element.value).toBe("receipt-123");
     expect(wrapper.get("#election-receipt-copy").attributes("title")).toBe("Copy ballot receipt code to clipboard");
     expect(wrapper.text()).toContain("With it you can check that your ballot is recorded.");
     // A fragment is not sent to the server, so the receipt stays out of access logs.
@@ -352,7 +352,7 @@ describe("ElectionVotePage", () => {
   it("selects the visible receipt for manual copying when clipboard copy fails", async () => {
     document.cookie = "csrftoken=test-token; path=/";
     Object.defineProperty(document, "execCommand", { configurable: true, value: vi.fn(() => false) });
-    const selectMock = vi.spyOn(HTMLInputElement.prototype, "select").mockImplementation(() => {});
+    const selectMock = vi.spyOn(HTMLTextAreaElement.prototype, "select").mockImplementation(() => {});
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(

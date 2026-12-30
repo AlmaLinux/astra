@@ -41,7 +41,7 @@ const isSubmitting = ref(false);
 const receipt = ref<(VoteSubmitSuccess & { ranking: string[] }) | null>(null);
 const hasVoted = ref(false);
 const showVoteBreakdown = ref(false);
-const receiptInput = ref<HTMLInputElement | null>(null);
+const receiptInput = ref<HTMLTextAreaElement | null>(null);
 const receiptStatus = useTemplateRef<HTMLElement>("receiptStatus");
 const receiptDetails = useTemplateRef<HTMLDetailsElement>("receiptDetails");
 const form = useTemplateRef<HTMLFormElement>("form");
@@ -470,7 +470,8 @@ onUnmounted(() => window.removeEventListener("pagehide", forgetBallot));
                 </ol>
                 <FormField label="Ballot receipt code" input-id="election-receipt">
                   <div class="input-group">
-                    <input id="election-receipt" ref="receiptInput" class="form-control font-monospace" :value="receipt.ballot_hash" type="text" readonly />
+                    <!-- Wraps, so that all of the code is on view. Three rows where the browser can't size it to its text. -->
+                    <textarea id="election-receipt" ref="receiptInput" class="form-control font-monospace" :value="receipt.ballot_hash" rows="3" style="field-sizing: content; resize: none;" readonly></textarea>
                     <button id="election-receipt-copy" type="button" class="btn btn-outline-secondary" title="Copy ballot receipt code to clipboard" @click="copyReceipt">Copy</button>
                   </div>
                   <template #help>
