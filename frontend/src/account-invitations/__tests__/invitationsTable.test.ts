@@ -66,7 +66,7 @@ describe("InvitationsTable", () => {
       },
     });
 
-    expect(wrapper.find("tbody td").text()).toContain("Loading pending invitations...");
+    expect(wrapper.find("tbody td").text()).toContain("Loading waiting invitations...");
 
     await wrapper.setProps({ isLoading: false, error: "Failed to load invitations." });
     expect(wrapper.find("tbody td").text()).toContain("Failed to load invitations.");
@@ -203,26 +203,106 @@ describe("InvitationsTable", () => {
     });
   }
 
-  it("dismisses one invitation and reloads", async () => {
+  async function confirmDismiss(wrapper: ReturnType<typeof mountTable>): Promise<void> {
+    await wrapper.get('[data-test="confirm-dismiss"]').trigger("click");
+    await flushPromises();
+  }
+
+  it("asks before dismissing one invitation, and posts nothing when cancelled", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mountTable([{ ...row, organization_id: undefined, organization_name: undefined }]);
+
+    await wrapper.get('[data-test="dismiss-invitation"]').trigger("click");
+    const modal = wrapper.get(".modal");
+    expect(modal.text()).toContain("Dismiss the invitation for Alice?");
+    expect(modal.text()).toContain("still work for registering and signing in");
+    expect(modal.text()).not.toContain("claim");
+    await modal.findAll("button").find((button) => button.text() === "Cancel")!.trigger("click");
+
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("dismisses one invitation once confirmed, and says whose", async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true })));
     vi.stubGlobal("fetch", fetchMock);
     const wrapper = mountTable([row]);
 
-    await wrapper.get('button[title="Dismiss this invitation"]').trigger("submit");
-    await flushPromises();
+    await wrapper.get('[data-test="dismiss-invitation"]').trigger("click");
+    // Dismissing doesn't withdraw an organization's claim link.
+    expect(wrapper.get(".modal").text()).toContain("The link to claim Example Org keeps working.");
+    await confirmDismiss(wrapper);
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/account/invitations/10/dismiss");
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
-    expect(wrapper.text()).toContain("Invitation dismissed");
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(wrapper.text()).toContain("Invitation for Alice dismissed.");
     expect(wrapper.emitted("bulk-success")).toHaveLength(1);
+  });
+
+  it("says that an accepted invitation's link has already stopped counting", async () => {
+    const wrapper = mountTable([acceptedRow], "accepted");
+
+    await wrapper.get('[data-test="dismiss-invitation"]').trigger("click");
+
+    expect(wrapper.get(".modal").text()).toContain("stopped counting when the invitation was accepted");
+    expect(wrapper.get(".modal").text()).not.toContain("still work");
+  });
+
+  it("asks before a bulk dismissal, then dismisses only the selected rows of the shown tab", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true, dismissed: 2 })));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mountTable(
+      [10, 11, 12].map((invitation_id) => ({ ...acceptedRow, invitation_id })),
+      "accepted",
+    );
+    for (const id of [10, 12]) {
+      await wrapper.get(`tbody input[type="checkbox"][value="${id}"]`).setValue(true);
+    }
+    await wrapper.get('select[name="bulk_action"]').setValue("dismiss");
+    await wrapper.get("form#bulk-invitations-accepted-form").trigger("submit");
+
+    expect(wrapper.get(".modal").text()).toContain("Dismiss 2 invitations?");
+    expect(fetchMock).not.toHaveBeenCalled();
+    await confirmDismiss(wrapper);
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      bulk_action: "dismiss",
+      bulk_scope: "accepted",
+      selected: [10, 12],
+    });
+    expect(wrapper.text()).toContain("2 invitations dismissed.");
+  });
+
+  it("keeps the dismissal's dialog open with the reason it was refused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Permission denied." }), { status: 403 })));
+    const wrapper = mountTable([row]);
+
+    await wrapper.get('[data-test="dismiss-invitation"]').trigger("click");
+    await confirmDismiss(wrapper);
+
+    expect(wrapper.get(".modal").text()).toContain("Permission denied.");
+    expect(wrapper.text()).not.toContain("dismissed.");
+    expect(wrapper.emitted("bulk-success")).toBeUndefined();
+  });
+
+  it("shows when each invitation went out, and how often it was resent", () => {
+    const wrapper = mountTable([
+      { ...row, invitation_id: 1, send_count: 1 },
+      { ...row, invitation_id: 2, send_count: 2 },
+      { ...row, invitation_id: 3, send_count: 4 },
+      { ...row, invitation_id: 4, send_count: 0, last_sent_at: null },
+    ]);
+
+    const sent = wrapper.findAll("tbody tr").map((tr) => tr.get("[data-sent]").text());
+
+    expect(sent).toEqual(["Apr 20, 2026", "Apr 20, 2026, resent once", "Apr 20, 2026, resent 3 times", "Not sent"]);
   });
 
   it.each([
     ["a resend", async (wrapper: ReturnType<typeof mountTable>) => {
       await wrapper.get('button[title="Resend invitation email"]').trigger("submit");
-    }],
-    ["a dismissal", async (wrapper: ReturnType<typeof mountTable>) => {
-      await wrapper.get('button[title="Dismiss this invitation"]').trigger("submit");
     }],
     ["a bulk action", async (wrapper: ReturnType<typeof mountTable>) => {
       await wrapper.get('tbody input[type="checkbox"][value="10"]').setValue(true);
@@ -247,11 +327,11 @@ describe("InvitationsTable", () => {
       "accepted",
     );
 
-    expect(wrapper.text()).toContain("Accepted (multiple matches)");
+    expect(wrapper.get("tbody td:nth-child(2)").text()).toContain("Account amy");
+    expect(wrapper.get("tbody td:nth-child(2)").text()).toContain("Also matches amy2");
     expect(wrapper.findAll("tbody a[href^='/user/']").map((link) => link.attributes("href"))).toEqual([
       "/user/amy/",
       "/user/amy2/",
-      "/user/amy/",
     ]);
   });
 
@@ -299,10 +379,10 @@ describe("InvitationsTable", () => {
     await wrapper.get<HTMLInputElement>('tbody input[type="checkbox"][name="selected"][value="20"]').setValue(true);
     await wrapper.get('select[name="bulk_action"]').setValue("dismiss");
     await wrapper.get("form#bulk-invitations-accepted-form").trigger("submit");
-    await flushPromises();
+    await confirmDismiss(wrapper);
 
-    expect(wrapper.text()).toContain("Dismissed 1 invitation");
-    expect(wrapper.text()).not.toContain("Dismissed 1 invitations");
+    // One selected row is named, like a row's own button.
+    expect(wrapper.text()).toContain("Invitation for Accepted User dismissed.");
   });
 
   it("follows the background run when resending invitations in bulk", async () => {

@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import MailProgressModal from "../../mail-progress/MailProgressModal.vue";
 import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../../mail-progress/types";
 import { useMailProgress } from "../../mail-progress/useMailProgress";
+import ConfirmModal from "../../shared/components/ConfirmModal.vue";
+import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
-import { formatUtcDateTime } from "../../shared/dateFormatting";
+import { formatUtcDate } from "../../shared/dateFormatting";
 import { postJson } from "../../shared/http";
 import { plural } from "../../shared/plural";
 import { fillUrlTemplate, organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
@@ -20,17 +22,28 @@ interface Props {
   error: string | null;
   scope: "pending" | "accepted";
   buildPageHref: (pageNumber: number) => string;
+  // The applied search.
+  q?: string;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), { q: "" });
 
 const emit = defineEmits<{
   "page-change": [page: number];
+  "search": [q: string];
   "bulk-success": [];
 }>();
 
+defineSlots<{ "tabs"?(): any }>();
+
 const isProcessing = ref(false);
 const bulkError = ref("");
+const actionError = ref("");
+const bulkSuccess = ref("");
+const actionSuccess = ref("");
+const searchText = ref(props.q);
+watch(() => props.q, (q) => { searchText.value = q; });
+
 const { progress, percent, finished, failed, track, reset: resetProgress } = useMailProgress(
   props.bootstrap.mailProgressApiUrl,
   () => finishProgress(),
@@ -46,47 +59,26 @@ function finishProgress(): void {
   resetProgress();
   emit("bulk-success");
 }
-const actionError = ref("");
-const bulkSuccess = ref("");
-const actionSuccess = ref("");
 
-const scopeLabel = computed(() => (props.scope === "accepted" ? "Accepted" : "Pending"));
 const successMessage = computed(() => actionSuccess.value || bulkSuccess.value);
-
-const columns = computed(() => {
-  if (props.scope === "pending") {
-    return [
-      { key: "email", label: "Email" },
-      { key: "full-name", label: "Full name" },
-      { key: "organization", label: "Organization" },
-      { key: "note", label: "Note" },
-      { key: "invited-by", label: "Invited by" },
-      { key: "invited-at", label: "Invited at" },
-      { key: "last-sent", label: "Last sent" },
-      { key: "send-count", label: "Send count" },
-      { key: "actions", label: "Actions", align: "right" as const },
-    ];
+const scopeLabel = computed(() => (props.scope === "accepted" ? "Accepted" : "Waiting"));
+const emptyMessage = computed(() => {
+  if (props.q) {
+    return `No ${props.scope === "accepted" ? "accepted" : "waiting"} invitations match '${props.q}'.`;
   }
-
-  return [
-    { key: "email", label: "Email" },
-    { key: "full-name", label: "Full name" },
-    { key: "organization", label: "Organization" },
-    { key: "note", label: "Note" },
-    { key: "status", label: "Status" },
-    { key: "accepted-at", label: "Accepted at" },
-    { key: "actions", label: "Actions", align: "right" as const },
-  ];
+  return props.scope === "accepted" ? "No accepted invitations." : "No invitations waiting.";
 });
 
+const columns = computed(() => [
+  { key: "person", label: "Person" },
+  { key: "organization", label: "Organization" },
+  props.scope === "pending" ? { key: "sent", label: "Sent" } : { key: "accepted", label: "Accepted" },
+  { key: "actions", label: "Actions", hideLabel: true },
+]);
+
 const bulkActions = computed(() => {
-  if (props.scope === "pending") {
-    return [
-      { value: "resend", label: "Resend" },
-      { value: "dismiss", label: "Dismiss" },
-    ];
-  }
-  return [{ value: "dismiss", label: "Dismiss" }];
+  const dismiss = { value: "dismiss", label: "Dismiss..." };
+  return props.scope === "pending" ? [{ value: "resend", label: "Resend" }, dismiss] : [dismiss];
 });
 
 function rowId(row: unknown): string | number {
@@ -97,8 +89,25 @@ function invitationRow(row: unknown): AccountInvitationRow {
   return row as AccountInvitationRow;
 }
 
-function matchedUsernames(row: unknown): readonly string[] {
-  return invitationRow(row).freeipa_matched_usernames ?? [];
+function personName(row: AccountInvitationRow): string {
+  return row.full_name || row.email;
+}
+
+// The account that used the invitation, and any other account with its email address.
+function accounts(row: unknown): { used: string; others: readonly string[] } {
+  const { accepted_username: accepted = "", freeipa_matched_usernames: matched = [] } = invitationRow(row);
+  const used = accepted || (matched.length === 1 ? matched[0] : "");
+  return { used, others: matched.filter((username) => username !== used) };
+}
+
+function sentText(row: unknown): string {
+  const { send_count: sends, last_sent_at: lastSent } = invitationRow(row);
+  if (sends === 0) {
+    return "Not sent";
+  }
+  const resends = sends - 1;
+  const times = resends === 1 ? "once" : resends === 2 ? "twice" : `${resends} times`;
+  return resends > 0 ? `${formatUtcDate(lastSent)}, resent ${times}` : formatUtcDate(lastSent);
 }
 
 function clearInlineErrors(): void {
@@ -130,21 +139,69 @@ async function handleResend(invitationId: number): Promise<void> {
   emit("bulk-success");
 }
 
-async function handleDismiss(invitationId: number): Promise<void> {
+// The dismissal waiting for its confirmation: one row's button, or the bulk action's rows.
+const dismissal = ref<{ rows: AccountInvitationRow[]; bulk: boolean } | null>(null);
+const dismissError = ref("");
+
+const dismissWording = computed(() => {
+  const rows = dismissal.value?.rows ?? [];
+  const one = rows.length === 1;
+  const title = one ? `Dismiss the invitation for ${personName(rows[0])}?` : `Dismiss ${rows.length} invitations?`;
+  if (props.scope === "accepted") {
+    return {
+      title,
+      text: `${one ? "It leaves" : "They leave"} this list; no account changes. The ${one ? "link in the mail" : "links in the mails"} stopped counting when the invitation was accepted.`,
+      claim: "",
+    };
+  }
+  // Dismissal stops only the invitation's own token: registration and sign-in stay open to anyone,
+  // and an organization's claim link is signed for the organization, not for the invitation.
+  const organizations = rows.flatMap((row) => (row.organization_name ? [row.organization_name] : []));
+  return {
+    title,
+    text: `${one ? "It leaves" : "They leave"} this list and can't be resent. The ${one ? "links in the mail" : "links in the mails"} still work for registering and signing in, but Astra no longer connects that account to the invitation.`,
+    claim: organizations.length === 0
+      ? ""
+      : one ? `The link to claim ${organizations[0]} keeps working.` : "Links to claim an organization keep working.",
+  };
+});
+
+function askToDismiss(rows: AccountInvitationRow[], bulk: boolean): void {
   clearInlineErrors();
+  dismissError.value = "";
+  dismissal.value = { rows, bulk };
+}
+
+async function dismiss(): Promise<void> {
+  if (dismissal.value === null) {
+    return;
+  }
+  const { rows, bulk } = dismissal.value;
   isProcessing.value = true;
-  const result = await postJson(
-    fillUrlTemplate(props.bootstrap.dismissApiUrl, "__invitation_id__", invitationId),
-    undefined,
-    "Failed to dismiss invitation.",
-  );
+  dismissError.value = "";
+  const result = bulk
+    ? await postJson<{ dismissed: number }>(
+      props.bootstrap.bulkApiUrl,
+      { bulk_action: "dismiss", bulk_scope: props.scope, selected: rows.map((row) => row.invitation_id) },
+      "Failed to perform bulk action.",
+    )
+    : await postJson<{ dismissed?: number }>(
+      fillUrlTemplate(props.bootstrap.dismissApiUrl, "__invitation_id__", rows[0].invitation_id),
+      undefined,
+      "Failed to dismiss invitation.",
+    );
   isProcessing.value = false;
-  if (!result.ok) {
-    actionError.value = result.error;
+  if (!result.ok || result.data === null) {
+    dismissError.value = result.error;
     return;
   }
 
-  actionSuccess.value = "Invitation dismissed";
+  dismissal.value = null;
+  // The single dismissal's answer has no count.
+  const dismissed = result.data.dismissed ?? 1;
+  actionSuccess.value = rows.length === 1 && dismissed === 1
+    ? `Invitation for ${personName(rows[0])} dismissed.`
+    : `${dismissed} ${plural(dismissed, "invitation")} dismissed.`;
   emit("bulk-success");
 }
 
@@ -156,8 +213,13 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     return;
   }
 
+  if (payload.action === "dismiss") {
+    askToDismiss(props.rows.filter((row) => payload.selectedIds.includes(String(row.invitation_id))), true);
+    return;
+  }
+
   isProcessing.value = true;
-  const result = await postJson<{ dismissed?: number; mail_progress?: MailProgress }>(
+  const result = await postJson<{ mail_progress?: MailProgress }>(
     props.bootstrap.bulkApiUrl,
     {
       bulk_action: payload.action,
@@ -172,16 +234,10 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     return;
   }
 
-  if (payload.action === "resend") {
-    // Resending queues one email per invitation in the background; follow that
-    // run rather than claiming a result that has not happened yet.
-    if (result.data.mail_progress) {
-      track(result.data.mail_progress);
-    }
-  } else {
-    // The dismiss response always carries the count; `dismissed` is optional only because resend replies omit it.
-    const dismissed = result.data.dismissed ?? 0;
-    bulkSuccess.value = `Dismissed ${dismissed} ${plural(dismissed, "invitation")}`;
+  // Resending queues one email per invitation in the background; follow that
+  // run rather than claiming a result that has not happened yet.
+  if (result.data.mail_progress) {
+    track(result.data.mail_progress);
   }
   emit("bulk-success");
 }
@@ -202,17 +258,31 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     @continue="finishProgress"
   />
 
+  <ConfirmModal
+    v-if="dismissal"
+    id="dismiss-invitation-modal"
+    :title="dismissWording.title"
+    confirm-label="Dismiss"
+    confirm-test-id="confirm-dismiss"
+    :busy="isProcessing"
+    :error="dismissError"
+    @confirm="dismiss"
+    @close="dismissal = null"
+  >
+    <p class="mb-0">{{ dismissWording.text }}</p>
+    <p v-if="dismissWording.claim" class="mt-2 mb-0">{{ dismissWording.claim }}</p>
+  </ConfirmModal>
+
   <TableBase
     :rows="rows"
     :count="count"
     :current-page="currentPage"
     :is-loading="isLoading"
     :error="error"
-    :loading-message="scope === 'pending' ? 'Loading pending invitations...' : 'Loading accepted invitations...'"
+    :loading-message="`Loading ${scopeLabel.toLowerCase()} invitations...`"
     :checkbox-class="`invitation-checkbox invitation-checkbox--${scope}`"
-    :select-all-aria-label="`Select all ${scope} invitations`"
+    :select-all-aria-label="`Select all ${scopeLabel.toLowerCase()} invitations`"
     :columns="columns"
-    :empty-message="scope === 'accepted' ? 'No accepted invitations.' : 'No pending invitations.'"
     :get-row-id="rowId"
     :pagination-aria-label="`${scopeLabel} pagination`"
     :build-page-href="buildPageHref"
@@ -227,11 +297,24 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     :header-error="actionError"
     :header-success="successMessage"
     :page-size="bootstrap.pageSize"
+    stacked
     @page-change="emit('page-change', $event)"
     @bulk-submit="handleBulkAction"
   >
+    <template v-if="$slots.tabs" #tabs>
+      <slot name="tabs" />
+    </template>
+
     <template #header-meta>
-      <div class="text-muted">{{ scopeLabel }}: {{ count }}</div>
+      <SearchInput
+        v-model="searchText"
+        name="q"
+        width="min(300px, 100%)"
+        label="Search name, email or note"
+        placeholder="Search name, email or note"
+        submit-title="Search invitations"
+        @submit="emit('search', searchText.trim())"
+      />
     </template>
 
     <template #footer-meta="{ selectedCount }">
@@ -239,48 +322,33 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     </template>
 
     <template #row-cells="{ row }">
-      <td>{{ invitationRow(row).email }}</td>
-      <td>{{ invitationRow(row).full_name }}</td>
-      <td>
-        <span v-if="invitationRow(row).organization_id">
-          <a :href="organizationDetailUrl(invitationRow(row).organization_id!)">{{ invitationRow(row).organization_name }}</a>
-        </span>
-        <span v-else>-</span>
+      <td class="text-break">
+        <div class="fw-bold">{{ personName(invitationRow(row)) }}</div>
+        <div v-if="invitationRow(row).full_name" class="small text-muted">{{ invitationRow(row).email }}</div>
+        <template v-if="scope === 'accepted'">
+          <div v-if="accounts(row).used" class="small">
+            Account <a :href="userProfileUrl(accounts(row).used)">{{ accounts(row).used }}</a>
+          </div>
+          <div v-if="accounts(row).others.length" class="small">
+            {{ accounts(row).used ? "Also matches" : "Matches several accounts:" }}
+            <template v-for="(username, index) in accounts(row).others" :key="username">
+              <a :href="userProfileUrl(username)">{{ username }}</a><span v-if="index < accounts(row).others.length - 1">, </span>
+            </template>
+          </div>
+        </template>
       </td>
-      <td>{{ invitationRow(row).note }}</td>
-
-      <template v-if="scope === 'pending'">
-        <td>{{ invitationRow(row).invited_by_username }}</td>
-        <td>{{ formatUtcDateTime(invitationRow(row).invited_at) }}</td>
-        <td>{{ formatUtcDateTime(invitationRow(row).last_sent_at) || "-" }}</td>
-        <td>{{ invitationRow(row).send_count }}</td>
-      </template>
-
-      <template v-else>
-        <td>
-          <template v-if="matchedUsernames(row).length > 1">
-            Accepted (multiple matches)
-            <div class="text-muted small">
-              <template v-for="(username, idx) in matchedUsernames(row)" :key="username">
-                <a :href="userProfileUrl(username)">{{ username }}</a><span v-if="idx < matchedUsernames(row).length - 1">, </span>
-              </template>
-            </div>
-            <div v-if="invitationRow(row).accepted_username" class="text-muted small">
-              as <a :href="userProfileUrl(invitationRow(row).accepted_username!)">{{ invitationRow(row).accepted_username }}</a>
-            </div>
-          </template>
-          <template v-else>
-            Accepted
-            <div v-if="invitationRow(row).accepted_username" class="text-muted small">
-              as <a :href="userProfileUrl(invitationRow(row).accepted_username!)">{{ invitationRow(row).accepted_username }}</a>
-            </div>
-          </template>
-        </td>
-        <td>{{ formatUtcDateTime(invitationRow(row).accepted_at) }}</td>
-      </template>
-
-      <td class="text-end">
-        <form v-if="scope === 'pending'" class="d-inline" @submit.prevent="handleResend(invitationRow(row).invitation_id)">
+      <td>
+        <a v-if="invitationRow(row).organization_id" :href="organizationDetailUrl(invitationRow(row).organization_id!)">{{ invitationRow(row).organization_name }}</a>
+        <span v-else>-</span>
+        <div v-if="invitationRow(row).note" class="small text-muted">{{ invitationRow(row).note }}</div>
+      </td>
+      <td v-if="scope === 'pending'" class="small" data-stack-label="Sent" data-sent>{{ sentText(row) }}</td>
+      <td v-else class="small" data-stack-label="Accepted">
+        {{ formatUtcDate(invitationRow(row).accepted_at) }}
+        <div v-if="invitationRow(row).last_sent_at" class="text-muted">sent {{ formatUtcDate(invitationRow(row).last_sent_at) }}</div>
+      </td>
+      <td class="text-end text-nowrap stack-actions">
+        <form v-if="scope === 'pending'" class="d-inline me-2" @submit.prevent="handleResend(invitationRow(row).invitation_id)">
           <button
             type="submit"
             :disabled="isProcessing"
@@ -290,20 +358,19 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
             Resend
           </button>
         </form>
-        <form class="d-inline" @submit.prevent="handleDismiss(invitationRow(row).invitation_id)">
-          <button
-            type="submit"
-            :disabled="isProcessing"
-            class="btn btn-sm btn-outline-secondary"
-            title="Dismiss this invitation"
-          >
-            Dismiss
-          </button>
-        </form>
+        <button
+          type="button"
+          :disabled="isProcessing"
+          class="btn btn-sm btn-outline-secondary"
+          title="Dismiss this invitation"
+          data-test="dismiss-invitation"
+          @click="askToDismiss([invitationRow(row)], false)"
+        >
+          Dismiss...
+        </button>
       </td>
     </template>
 
-    <template #empty-state>{{ scope === 'accepted' ? 'No accepted invitations.' : 'No pending invitations.' }}</template>
-
+    <template #empty-state>{{ emptyMessage }}</template>
   </TableBase>
 </template>

@@ -84,6 +84,13 @@ export interface InvitationPreview {
   email_templates: Array<{ name: string; description: string }>;
 }
 
+/** The upload was refused: the file has headings, and none is the email column. */
+export interface InvitationMissingColumn {
+  found: string[];
+  required: string[];
+  optional: string[];
+}
+
 /** What the send step did with each previewed row. */
 export interface InvitationSendSummary {
   queued: number;

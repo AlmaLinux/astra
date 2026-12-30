@@ -4,11 +4,14 @@ import { computed, ref } from "vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { csvLine } from "../shared/csv";
+import { downloadFile } from "../shared/download";
 import { postForm } from "../shared/http";
 import { plural } from "../shared/plural";
 import { userProfileUrl } from "../shared/urlTemplates";
 import type {
   AccountInvitationsUploadBootstrap,
+  InvitationMissingColumn,
   InvitationPreview,
   InvitationPreviewRow,
   InvitationSendSummary,
@@ -27,6 +30,7 @@ const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(() => {
 });
 const fileErrors = ref<string[]>([]);
 const preview = ref<InvitationPreview | null>(null);
+const missingColumn = ref<InvitationMissingColumn | null>(null);
 const selectedTemplate = ref("");
 const confirmOpen = ref(false);
 const busy = ref(false);
@@ -96,13 +100,36 @@ async function upload(event: Event): Promise<void> {
   busy.value = false;
   fileErrors.value = result.errors.csv_file ?? [];
   if (!result.ok || result.data === null) {
-    if (result.error) {
+    const columns = (result.data as { missing_column?: InvitationMissingColumn } | null)?.missing_column;
+    if (columns) {
+      missingColumn.value = columns;
+    } else if (result.error) {
       alerts.value = [{ kind: "danger", text: result.error }];
     }
     return;
   }
   preview.value = result.data;
   selectedTemplate.value = result.data.email_templates[0]?.name ?? "";
+}
+
+function chooseAnotherFile(): void {
+  missingColumn.value = null;
+  if (fileInput.value) {
+    fileInput.value.value = "";
+    fileInput.value.click();
+  }
+}
+
+// Invented people at reserved domains, so an example sent by mistake reaches nobody.
+const EXAMPLE_PEOPLE: ReadonlyArray<Record<string, string>> = [
+  { email: "ada.example@example.com", full_name: "Ada Example", note: "Met at a conference" },
+  { email: "sam.sample@example.org", full_name: "Sam Sample", note: "Offered to host a mirror" },
+];
+
+function downloadExample(columns: InvitationMissingColumn): void {
+  const names = [...columns.required, ...columns.optional];
+  const lines = [names, ...EXAMPLE_PEOPLE.map((person) => names.map((name) => person[name] ?? ""))];
+  downloadFile("invitations-example.csv", `${lines.map(csvLine).join("\n")}\n`, "text/csv;charset=utf-8");
 }
 
 async function send(): Promise<void> {
@@ -133,7 +160,22 @@ function startOver(): void {
       {{ alert.text }}
     </div>
 
-    <div v-if="preview === null" class="card">
+    <div v-if="missingColumn" class="card">
+      <div class="card-body">
+        <div class="alert alert-danger text-break" role="alert">
+          <strong class="d-block">This file has no "{{ missingColumn.required[0] }}" column.</strong>
+          Found: {{ missingColumn.found.join(", ") }}. Needed: {{ missingColumn.required.join(", ") }}. Optional: {{ missingColumn.optional.join(", ") }}.
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-primary" @click="chooseAnotherFile">Choose another file</button>
+          <button type="button" class="btn btn-outline-secondary" @click="downloadExample(missingColumn)">Download an example</button>
+        </div>
+        <p class="small text-muted mt-2 mb-0">The note is only shown to the committee.</p>
+      </div>
+    </div>
+
+    <!-- Kept while the columns are explained, so "Choose another file" can open its file picker. -->
+    <div v-if="preview === null" v-show="!missingColumn" class="card">
       <div class="card-body">
         <form data-test="upload-form" novalidate @submit.prevent="upload" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
           <FormField label="CSV file" input-id="id_csv_file" required :errors="fileErrors">
@@ -155,7 +197,7 @@ function startOver(): void {
       </div>
     </div>
 
-    <template v-else>
+    <template v-if="preview">
       <div class="card mb-4">
         <div class="card-body">
           <div class="d-flex flex-wrap gap-3" data-test="preview-counts">
@@ -167,6 +209,7 @@ function startOver(): void {
           </div>
           <div class="d-flex flex-wrap gap-2 mt-3">
             <button
+              v-if="queuedCount > 0"
               type="button"
               class="btn btn-primary"
               data-test="open-send-modal"

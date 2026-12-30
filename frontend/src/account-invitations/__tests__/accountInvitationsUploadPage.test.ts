@@ -131,6 +131,70 @@ describe("AccountInvitationsUploadPage", () => {
     expect(wrapper.text()).toContain("No rows parsed.");
   });
 
+  const missingColumn = {
+    ok: false,
+    missing_column: { found: ["<b>name</b>", "phone"], required: ["email"], optional: ["full_name", "note"] },
+  };
+
+  it("says which columns a file without email has and needs, and takes another file", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(missingColumn, 400)));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap }, attachTo: document.body });
+    await uploadCsv(wrapper);
+
+    const alert = wrapper.get('[role="alert"]');
+    expect(alert.text()).toContain('This file has no "email" column.');
+    // The headings come from the file, so they are shown as text, never as markup.
+    expect(alert.text()).toContain("Found: <b>name</b>, phone. Needed: email. Optional: full_name, note.");
+    expect(wrapper.get("form[data-test='upload-form']").isVisible()).toBe(false);
+
+    const input = wrapper.get<HTMLInputElement>('input[type="file"]').element;
+    const chooser = vi.spyOn(input, "click");
+    await wrapper.findAll("button").find((button) => button.text() === "Choose another file")!.trigger("click");
+
+    expect(chooser).toHaveBeenCalledOnce();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.get("form[data-test='upload-form']").isVisible()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("offers an example file with the columns the upload reads and invented people", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(missingColumn, 400)));
+    const saved: Array<{ name: string; blob: Blob }> = [];
+    let lastBlob: Blob | null = null;
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: (blob: Blob) => { lastBlob = blob; return "blob:example"; },
+      revokeObjectURL: () => undefined,
+    }));
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push({ name: this.download, blob: lastBlob! });
+    });
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+    await uploadCsv(wrapper);
+
+    await wrapper.findAll("button").find((button) => button.text() === "Download an example")!.trigger("click");
+
+    expect(saved.map((file) => file.name)).toEqual(["invitations-example.csv"]);
+    const lines = (await saved[0].blob.text()).trim().split("\n");
+    expect(lines[0]).toBe('"email","full_name","note"');
+    // Reserved domains only, so sending the example by mistake reaches nobody.
+    expect(lines.slice(1).every((line) => /^"[^"@]+@example\.(com|org)",/.test(line))).toBe(true);
+    expect(lines.length).toBeGreaterThan(1);
+  });
+
+  it("offers no send button when the file has nobody to send to", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
+      ...previewPayload,
+      rows: previewPayload.rows.slice(2),
+      counts: { new: 0, resend: 0, existing: 1, invalid: 1, duplicate: 1 },
+    })));
+    const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });
+
+    await uploadCsv(wrapper);
+
+    expect(wrapper.find("[data-test='open-send-modal']").exists()).toBe(false);
+    expect(wrapper.find("[data-test='upload-another']").exists()).toBe(true);
+  });
+
   it("shows CSV validation errors on the file field", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, errors: { csv_file: ["CSV file must be UTF-8 encoded."] } }, 400)));
     const wrapper = mount(AccountInvitationsUploadPage, { props: { bootstrap } });

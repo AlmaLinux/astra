@@ -1,7 +1,7 @@
 {% extends 'core/base.html' %}
 {% load django_vite %}
 
-{% block title %}Account Invitations{% endblock %}
+{% block title %}Account invitations{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}
@@ -10,10 +10,13 @@
 
 {% block header %}
   <div class="alx-title-row">
-    <h1 class="m-0">Account Invitations</h1>
-    <a href="{% url 'account-invitations-upload' %}" class="btn btn-primary" title="Upload invitations from CSV">
-      Upload CSV
-    </a>
+    <h1 class="m-0">Account invitations</h1>
+    <div class="d-flex flex-wrap gap-2">
+      <div data-account-invitations-header-actions></div>
+      <a href="{% url 'account-invitations-upload' %}" class="btn btn-primary" title="Upload invitations from CSV">
+        Upload CSV
+      </a>
+    </div>
   </div>
 {% endblock %}
 

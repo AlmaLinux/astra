@@ -1,6 +1,5 @@
-import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, nextTick } from "vue";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AccountInvitationsPage from "../AccountInvitationsPage.vue";
 import type { AccountInvitationsBootstrap } from "../types";
@@ -16,173 +15,155 @@ const bootstrap: AccountInvitationsBootstrap = {
   pageSize: 25,
 };
 
-const InvitationsTableStub = defineComponent({
-  name: "InvitationsTable",
-  props: {
-    scope: { type: String, required: true },
-    buildPageHref: { type: Function, required: true },
-  },
-  template: '<button type="button" :data-scope="scope" @click="$emit(\'page-change\', scope === \'accepted\' ? 3 : 2)">{{ scope }}</button>',
-});
-
-// An empty table many pages long, answering with the page asked for (the server only clamps past the end).
-function tablePageResponse(url: unknown): Response {
-  const page = Number(new URL(String(url), "http://localhost").searchParams.get("page"));
-  return new Response(JSON.stringify({ data: [], pagination: { count: 500, page, num_pages: 20, page_size: 25 } }));
+// 60 waiting and 30 accepted invitations, one row each on screen, answering with the page asked for.
+function tableResponse(url: unknown): Response {
+  const requested = new URL(String(url), "http://localhost");
+  const accepted = requested.pathname.includes("/accepted/");
+  const page = Number(requested.searchParams.get("page"));
+  const count = accepted ? 30 : 60;
+  return new Response(JSON.stringify({
+    data: [{
+      invitation_id: accepted ? 2 : 1,
+      email: accepted ? "accepted@example.com" : "waiting@example.com",
+      full_name: "",
+      note: "",
+      invited_by_username: "committee",
+      invited_at: "2026-04-20T10:00:00",
+      send_count: 1,
+      last_sent_at: "2026-04-20T10:00:00",
+      status: accepted ? "accepted" : "pending",
+    }],
+    pagination: { count, page, num_pages: Math.ceil(count / 25), page_size: 25 },
+  }));
 }
 
 describe("AccountInvitationsPage", () => {
+  let wrapper: VueWrapper | null = null;
+  let fetchMock: ReturnType<typeof vi.fn<(url: unknown, init?: RequestInit) => Promise<Response>>>;
+
+  beforeEach(() => {
+    document.body.innerHTML = "<div data-account-invitations-header-actions></div>";
+    fetchMock = vi.fn(async (url: unknown) => tableResponse(url));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
   afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    document.body.innerHTML = "";
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("writes pending_page and accepted_page back to the URL while preserving other params", async () => {
-    const historySpy = vi.spyOn(window.history, "replaceState");
-    const fetchMock = vi.fn(async (url: unknown) => tablePageResponse(url));
-    vi.stubGlobal("fetch", fetchMock);
-    window.history.replaceState(null, "", "/membership/invitations/?filter=needs-review&accepted_page=4");
-
-    const wrapper = mount(AccountInvitationsPage, {
-      props: { bootstrap },
-      global: {
-        stubs: {
-          InvitationsTable: InvitationsTableStub,
-        },
-      },
-    });
-
+  async function mountAt(query: string): Promise<VueWrapper> {
+    window.history.replaceState(null, "", `/membership/account-invitations/${query}`);
+    wrapper = mount(AccountInvitationsPage, { props: { bootstrap }, attachTo: document.body });
     await flushPromises();
-    await flushPromises();
-
-    const buttons = wrapper.findAll("button[data-scope]");
-    await buttons[1].trigger("click");
-    await nextTick();
-    await flushPromises();
-
-    let lastCall = historySpy.mock.calls.at(-1);
-    expect(lastCall).toBeDefined();
-    expect(String(lastCall?.[2])).toContain("filter=needs-review");
-    expect(String(lastCall?.[2])).toContain("pending_page=2");
-    expect(String(lastCall?.[2])).toContain("accepted_page=4");
-
-    await buttons[0].trigger("click");
-    await nextTick();
-    await flushPromises();
-
-    lastCall = historySpy.mock.calls.at(-1);
-    expect(String(lastCall?.[2])).toContain("filter=needs-review");
-    expect(String(lastCall?.[2])).toContain("pending_page=2");
-    expect(String(lastCall?.[2])).toContain("accepted_page=3");
-  });
-
-  it("links each table's pages without losing the other table's page", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: unknown) => tablePageResponse(url)));
-    window.history.replaceState(null, "", "/membership/invitations/?pending_page=2&accepted_page=4");
-    const wrapper = mount(AccountInvitationsPage, {
-      props: { bootstrap },
-      global: { stubs: { InvitationsTable: InvitationsTableStub } },
-    });
-    await flushPromises();
-
-    const href = (scope: string, page: number) => {
-      const table = wrapper.findAllComponents(InvitationsTableStub).find((stub) => stub.props("scope") === scope)!;
-      return (table.props("buildPageHref") as (pageNumber: number) => string)(page);
-    };
-
-    expect(href("pending", 3)).toBe("/membership/invitations/?pending_page=3&accepted_page=4");
-    expect(href("accepted", 5)).toBe("/membership/invitations/?pending_page=2&accepted_page=5");
-  });
-
-  it("turns one table's page from its pagination and says which tables are empty", async () => {
-    window.history.replaceState(null, "", "/membership/invitations/");
-    vi.stubGlobal("fetch", vi.fn(async (url: unknown) =>
-      String(url).includes("/pending/") ? tablePageResponse(url) : emptyTable(),
-    ));
-    const wrapper = mount(AccountInvitationsPage, { props: { bootstrap } });
-    await flushPromises();
-    expect(wrapper.text()).toContain("No accepted invitations.");
-    expect(wrapper.text()).toContain("No pending invitations.");
-
-    await wrapper.get('a.page-link[aria-label="Next"]').trigger("click");
-    await flushPromises();
-
-    expect(window.location.search).toBe("?pending_page=2");
-  });
-
-  it("restores pending_page and accepted_page from the URL on mount", async () => {
-    const fetchMock = vi.fn(async (url: unknown) => tablePageResponse(url));
-    vi.stubGlobal("fetch", fetchMock);
-    window.history.replaceState(null, "", "/membership/invitations/?pending_page=2&accepted_page=4");
-
-    mount(AccountInvitationsPage, {
-      props: { bootstrap },
-      global: {
-        stubs: {
-          InvitationsTable: InvitationsTableStub,
-        },
-      },
-    });
-
-    await flushPromises();
-    await flushPromises();
-
-    const urls = (fetchMock.mock.calls as unknown as Array<[unknown, ...unknown[]]>).map(([url]) => String(url));
-    expect(urls.some((url) => url.includes("/pending/detail") && url.includes("page=2&"))).toBe(true);
-    expect(urls.some((url) => url.includes("/accepted/detail") && url.includes("page=4&"))).toBe(true);
-  });
-
-  function emptyTable(): Response {
-    return new Response(JSON.stringify({ data: [], pagination: { count: 0, page: 1, num_pages: 1, page_size: 25 } }));
+    return wrapper;
   }
 
-  it.each([
-    [{ pending_checked: 3, accepted_checked: 1, updated: 2 }, "Refreshed 3 pending and 1 accepted invitations; updated 2."],
-    [{ pending_checked: 0, accepted_checked: 0, updated: 0 }, "No invitations to refresh."],
-  ])("refreshes through the API, reports %o, and reloads both tables", async (counts, message) => {
-    const fetchMock = vi.fn(async (url: unknown) => {
-      if (String(url) === bootstrap.refreshApiUrl) {
-        return new Response(JSON.stringify({ ok: true, ...counts }));
-      }
-      return emptyTable();
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const wrapper = mount(AccountInvitationsPage, {
-      props: { bootstrap },
-      global: { stubs: { InvitationsTable: InvitationsTableStub } },
-    });
-    await flushPromises();
-    const callsBeforeRefresh = fetchMock.mock.calls.length;
+  // The requests made since `from`, as "pending?page=1&page_size=25".
+  function requests(from = 0): string[] {
+    return fetchMock.mock.calls.slice(from).map(([url]) => String(url).replace(/^.*\/invitations\//, "").replace("/detail", ""));
+  }
 
-    await wrapper.get('[data-test="refresh-invitations"]').trigger("click");
-    await flushPromises();
+  function tab(name: string) {
+    return wrapper!.findAll(".nav-tabs a").find((link) => link.text().startsWith(name))!;
+  }
+
+  it("shows the waiting invitations first, and the accepted ones behind their tab", async () => {
+    const page = await mountAt("");
+
+    expect(tab("Waiting").text()).toContain("60");
+    expect(tab("Accepted").text()).toContain("30");
+    expect(tab("Waiting").attributes("aria-current")).toBe("page");
+    expect(page.text()).toContain("waiting@example.com");
+    expect(page.text()).not.toContain("accepted@example.com");
+
+    await tab("Accepted").trigger("click");
     await flushPromises();
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      bootstrap.refreshApiUrl,
-      expect.objectContaining({ method: "POST", headers: expect.objectContaining({ "X-CSRFToken": "csrf-token" }) }),
-    );
-    expect(fetchMock.mock.calls.length).toBe(callsBeforeRefresh + 3);
-    expect(wrapper.get(".alert-success").text()).toBe(message);
+    expect(page.text()).toContain("accepted@example.com");
+    expect(page.text()).not.toContain("waiting@example.com");
+    expect(window.location.search).toBe("?tab=accepted");
   });
 
-  it("shows refresh failures instead of only logging them", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: unknown) =>
-        String(url) === bootstrap.refreshApiUrl
-          ? new Response(JSON.stringify({ ok: false, error: "Failed to refresh invitations" }), { status: 500 })
-          : emptyTable(),
-      ),
-    );
-    const wrapper = mount(AccountInvitationsPage, {
-      props: { bootstrap },
-      global: { stubs: { InvitationsTable: InvitationsTableStub } },
-    });
+  it("forgets the selection made in the other tab", async () => {
+    const page = await mountAt("");
+    await page.get('tbody input[type="checkbox"]').setValue(true);
+    expect(page.text()).toContain("Selected: 1");
+
+    await tab("Accepted").trigger("click");
+    await tab("Waiting").trigger("click");
+
+    expect(page.text()).not.toContain("Selected:");
+  });
+
+  it("restores the tab, the search and the page from the address", async () => {
+    const page = await mountAt("?tab=accepted&q=ada&page=2");
+
+    expect(requests()).toContain("accepted?page=2&page_size=25&q=ada");
+    // The other tab's count follows the search, from its first page.
+    expect(requests()).toContain("pending?page=1&page_size=25&q=ada");
+    expect(tab("Accepted").attributes("aria-current")).toBe("page");
+    expect(page.get<HTMLInputElement>('input[name="q"]').element.value).toBe("ada");
+    expect(window.location.search).toBe("?tab=accepted&q=ada&page=2");
+  });
+
+  it("searches both tabs from their first pages and keeps the search in the address", async () => {
+    const page = await mountAt("?page=3");
+    const before = fetchMock.mock.calls.length;
+
+    await page.get('input[name="q"]').setValue("  ada ");
+    await page.get('input[name="q"]').element.closest("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
     await flushPromises();
 
-    await wrapper.get('[data-test="refresh-invitations"]').trigger("click");
+    expect(requests(before).sort()).toEqual(["accepted?page=1&page_size=25&q=ada", "pending?page=1&page_size=25&q=ada"]);
+    expect(window.location.search).toBe("?q=ada");
+  });
+
+  it("pages through the shown tab, linking and recording the tab and search", async () => {
+    const page = await mountAt("?tab=accepted&q=ada");
+    const next = page.get('a.page-link[aria-label="Next"]');
+    expect(next.attributes("href")).toBe("/membership/account-invitations/?tab=accepted&q=ada&page=2");
+
+    await next.trigger("click");
     await flushPromises();
 
-    expect(wrapper.get(".alert-danger").text()).toBe("Failed to refresh invitations");
+    expect(requests().at(-1)).toBe("accepted?page=2&page_size=25&q=ada");
+    expect(window.location.search).toBe("?tab=accepted&q=ada&page=2");
+  });
+
+  it.each([
+    [{ pending_checked: 3, accepted_checked: 1, updated: 2 }, "Checked 3 waiting and 1 accepted invitations; updated 2."],
+    [{ pending_checked: 0, accepted_checked: 0, updated: 0 }, "No invitations to check."],
+  ])("checks for new accounts, reports %o, and reloads both tabs", async (counts, message) => {
+    fetchMock.mockImplementation(async (url: unknown) =>
+      String(url) === bootstrap.refreshApiUrl
+        ? new Response(JSON.stringify({ ok: true, ...counts }))
+        : tableResponse(url));
+    const page = await mountAt("");
+    const before = fetchMock.mock.calls.length;
+
+    const button = document.querySelector<HTMLButtonElement>("[data-account-invitations-header-actions] button")!;
+    expect(button.textContent?.trim()).toBe("Check for new accounts");
+    button.click();
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.length).toBe(before + 3);
+    expect(page.get(".alert-success").text()).toBe(message);
+  });
+
+  it("shows why checking for new accounts failed", async () => {
+    fetchMock.mockImplementation(async (url: unknown) =>
+      String(url) === bootstrap.refreshApiUrl
+        ? new Response(JSON.stringify({ ok: false, error: "Failed to refresh invitations" }), { status: 500 })
+        : tableResponse(url));
+    const page = await mountAt("");
+
+    document.querySelector<HTMLButtonElement>("[data-account-invitations-header-actions] button")!.click();
+    await flushPromises();
+
+    expect(page.get(".alert-danger").text()).toBe("Failed to refresh invitations");
   });
 });

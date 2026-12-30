@@ -1,54 +1,64 @@
 <template>
   <div class="account-invitations-page">
-    <div class="d-flex justify-content-end mb-2">
+    <!-- Beside "Upload CSV" in the server-rendered page header. -->
+    <Teleport to="[data-account-invitations-header-actions]">
       <button
         type="button"
         class="btn btn-outline-secondary"
-        data-test="refresh-invitations"
         title="Refresh invitation status from FreeIPA"
         :disabled="isRefreshing"
         @click="handleRefresh"
-      >Refresh now</button>
-    </div>
+      >Check for new accounts</button>
+    </Teleport>
     <div v-if="refreshMessage" class="alert alert-success" role="status">{{ refreshMessage }}</div>
     <div v-if="refreshError" class="alert alert-danger" role="alert">{{ refreshError }}</div>
 
+    <!-- Keyed by tab, so a selection and its messages never carry over to the other list. -->
     <InvitationsTable
+      :key="scope"
       :bootstrap="bootstrap"
-      :rows="acceptedTable.rows.value"
-      :count="acceptedTable.totalRows.value"
-      :current-page="acceptedTable.currentPage.value"
-      :is-loading="acceptedTable.isLoading.value"
-      :error="acceptedTable.error.value"
-      :build-page-href="acceptedPageHref"
-      scope="accepted"
-      @page-change="onAcceptedPageChange"
+      :rows="table.rows.value"
+      :count="table.totalRows.value"
+      :current-page="table.currentPage.value"
+      :is-loading="table.isLoading.value"
+      :error="table.error.value"
+      :build-page-href="pageHref"
+      :scope="scope"
+      :q="q"
+      @page-change="onPageChange"
+      @search="onSearch"
       @bulk-success="reloadTables"
-    />
-
-    <h3 class="mt-4 mb-2">Waiting for account creation</h3>
-    <InvitationsTable
-      :bootstrap="bootstrap"
-      :rows="pendingTable.rows.value"
-      :count="pendingTable.totalRows.value"
-      :current-page="pendingTable.currentPage.value"
-      :is-loading="pendingTable.isLoading.value"
-      :error="pendingTable.error.value"
-      :build-page-href="pendingPageHref"
-      scope="pending"
-      @page-change="onPendingPageChange"
-      @bulk-success="reloadTables"
-    />
+    >
+      <template #tabs>
+        <ul class="nav nav-tabs card-header-tabs">
+          <li v-for="tab in TABS" :key="tab.scope" class="nav-item">
+            <a
+              class="nav-link"
+              :class="{ active: scope === tab.scope }"
+              :aria-current="scope === tab.scope ? 'page' : undefined"
+              :href="routeUrl({ tab: tabParam(tab.scope), page: tables[tab.scope].currentPage.value })"
+              @click.prevent="showTab(tab.scope)"
+            >
+              {{ tab.label }}
+              <span class="badge ms-1" :class="tab.badgeClass">{{ tables[tab.scope].totalRows.value }}</span>
+            </a>
+          </li>
+        </ul>
+      </template>
+    </InvitationsTable>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { usePagedTable } from "../shared/composables/usePagedTable";
+import { useRouteState } from "../shared/composables/useRoutedList";
 import { postForm } from "../shared/http";
-import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
+import { readPageParam, syncHistory } from "../shared/routeQuery";
 import InvitationsTable from "./components/InvitationsTable.vue";
 import type { AccountInvitationRow, AccountInvitationsBootstrap } from "./types";
+
+type Scope = "pending" | "accepted";
 
 interface Props {
   bootstrap: AccountInvitationsBootstrap;
@@ -56,49 +66,75 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const TABS = [
+  { scope: "pending", label: "Waiting", badgeClass: "text-bg-secondary" },
+  { scope: "accepted", label: "Accepted", badgeClass: "text-bg-success" },
+] as const;
+
 const isRefreshing = ref(false);
 const refreshMessage = ref("");
 const refreshError = ref("");
+const scope = ref<Scope>("pending");
+const q = ref("");
 
-const initialParams = readRouteParams(window.location.href);
+// Both lists are loaded, for the tabs' counts; only the shown one is paged.
+function invitationList(url: string) {
+  return usePagedTable<AccountInvitationRow>({
+    url,
+    pageSize: props.bootstrap.pageSize,
+    extraParams: () => ({ q: q.value }),
+    errorMessage: "Failed to load invitations.",
+  });
+}
 
-const pendingTable = usePagedTable<AccountInvitationRow>({
-  url: props.bootstrap.pendingApiUrl,
-  pageSize: props.bootstrap.pageSize,
-  initialPage: readPageParam(initialParams, "pending_page"),
-  errorMessage: "Failed to load invitations.",
+const tables = {
+  pending: invitationList(props.bootstrap.pendingApiUrl),
+  accepted: invitationList(props.bootstrap.acceptedApiUrl),
+};
+const table = computed(() => tables[scope.value]);
+
+// Waiting is the default, so it stays out of the address.
+function tabParam(of: Scope): string {
+  return of === "accepted" ? of : "";
+}
+
+const { routeUrl } = useRouteState({
+  routeValues: () => ({ tab: tabParam(scope.value), q: q.value, page: table.value.currentPage.value }),
+  applyRoute: (params) => {
+    scope.value = params.get("tab") === "accepted" ? "accepted" : "pending";
+    q.value = params.get("q") || "";
+    tables.pending.currentPage.value = 1;
+    tables.accepted.currentPage.value = 1;
+    table.value.currentPage.value = readPageParam(params);
+  },
+  load: async (pushState) => {
+    await reloadTables();
+    syncHistory(routeUrl(), pushState);
+  },
 });
 
-const acceptedTable = usePagedTable<AccountInvitationRow>({
-  url: props.bootstrap.acceptedApiUrl,
-  pageSize: props.bootstrap.pageSize,
-  initialPage: readPageParam(initialParams, "accepted_page"),
-  errorMessage: "Failed to load invitations.",
-});
-
-// Each table's page lives in its own parameter; the page URL's other parameters are kept.
-function pageHref(pages: { pending_page?: number; accepted_page?: number }): string {
-  return buildRouteUrl(window.location.pathname, pages, { currentUrl: window.location.href });
+function pageHref(page: number): string {
+  return routeUrl({ page });
 }
 
-onMounted(reloadTables);
-
-async function onPendingPageChange(page: number): Promise<void> {
-  await pendingTable.reloadForPage(page);
-  syncUrl();
+async function onPageChange(page: number): Promise<void> {
+  await table.value.reloadForPage(page);
+  syncHistory(routeUrl(), false);
 }
 
-async function onAcceptedPageChange(page: number): Promise<void> {
-  await acceptedTable.reloadForPage(page);
-  syncUrl();
+function showTab(next: Scope): void {
+  if (next !== scope.value) {
+    scope.value = next;
+    syncHistory(routeUrl(), true);
+  }
 }
 
-function pendingPageHref(pageNumber: number): string {
-  return pageHref({ pending_page: pageNumber });
-}
-
-function acceptedPageHref(pageNumber: number): string {
-  return pageHref({ accepted_page: pageNumber });
+async function onSearch(nextQ: string): Promise<void> {
+  q.value = nextQ;
+  tables.pending.currentPage.value = 1;
+  tables.accepted.currentPage.value = 1;
+  await reloadTables();
+  syncHistory(routeUrl(), true);
 }
 
 type RefreshCounts = { pending_checked: number; accepted_checked: number; updated: number };
@@ -119,20 +155,16 @@ async function handleRefresh(): Promise<void> {
   }
   const { pending_checked, accepted_checked, updated } = result.data;
   refreshMessage.value = pending_checked + accepted_checked === 0
-    ? "No invitations to refresh."
-    : `Refreshed ${pending_checked} pending and ${accepted_checked} accepted invitations; updated ${updated}.`;
+    ? "No invitations to check."
+    : `Checked ${pending_checked} waiting and ${accepted_checked} accepted invitations; updated ${updated}.`;
   await reloadTables();
 }
 
 /**
- * Reload both tables after an action: a resend can turn up an accepted invitation, moving it across.
+ * Reload both lists after an action: a resend can turn up an accepted invitation, moving it across.
  */
 async function reloadTables(): Promise<void> {
-  await Promise.all([pendingTable.load(), acceptedTable.load()]);
-}
-
-function syncUrl(): void {
-  syncHistory(pageHref({ pending_page: pendingTable.currentPage.value, accepted_page: acceptedTable.currentPage.value }), false);
+  await Promise.all([tables.pending.load(), tables.accepted.load()]);
 }
 </script>
 
