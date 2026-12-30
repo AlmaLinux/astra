@@ -65,7 +65,7 @@ AlmaLinux Accounts uses a combination of (1) a directory and authentication syst
 - Bug tracker email address (Bugzilla)
 - A “private profile” setting that controls how your profile is displayed to others
 
-### Country code (required for some workflows)
+### Country of residence (required for some workflows)
 
 AlmaLinux Accounts collects your country of residence when needed for embargo/sanctions compliance checks. In particular, it is required when you submit a membership request.
 
