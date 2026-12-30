@@ -402,6 +402,25 @@ describe("MembershipAuditLogPage", () => {
     expect(String(lastCall?.[2])).toContain("organization=42");
   });
 
+  it.each([
+    [true, "Nothing found for 'Regular 32'. Searched names, usernames and organizations.", false],
+    [false, "Nothing found for 'Regular 32'. Searched usernames and organizations.", true],
+  ])("says what a fruitless search looked at (names searched: %s)", async (namesSearched, message, warns) => {
+    window.history.replaceState(null, "", "/membership/log/?q=Regular+32");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      pagination: { count: 0, page: 1, num_pages: 1, page_size: 50 },
+      data: [],
+      names_searched: namesSearched,
+    }))));
+
+    const wrapper = mount(MembershipAuditLogPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.get("tbody").text()).toBe(message);
+    expect(wrapper.text().includes("Names can't be searched right now")).toBe(warns);
+    expect(wrapper.get('input[name="q"]').attributes("aria-label")).toBe("Search name, username or organization");
+  });
+
   it("shows clear button when q exists and clears search while preserving filters", async () => {
     const historySpy = vi.spyOn(window.history, "replaceState");
     window.history.replaceState(null, "", "/membership/log/?q=alice&username=alice&organization=42");

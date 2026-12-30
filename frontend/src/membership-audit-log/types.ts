@@ -1,5 +1,6 @@
 import type { OrganizationDetailInvoice } from "../organization-detail/types";
 import type { MembershipResponse } from "../shared/components/MembershipResponseAnswer.vue";
+import type { PagedTablePayload } from "../shared/composables/usePagedTable";
 import { readDatasetPositiveInt } from "../shared/dataset";
 
 export interface MembershipAuditLogBootstrap {
@@ -38,6 +39,11 @@ export interface AuditLogRow {
   previous_expires_at: string | null;
   dues: AuditLogDuesChange | null;
   termination_reason_category: string | null;
+}
+
+export interface AuditLogPayload extends PagedTablePayload<AuditLogRow> {
+  // False when a search could not look at names (the user directory was unavailable).
+  names_searched: boolean;
 }
 
 export interface AuditLogDuesChange {
