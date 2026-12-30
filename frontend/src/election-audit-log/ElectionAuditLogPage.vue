@@ -22,6 +22,7 @@ import { formatUtcDate, formatUtcDateTime, parseDate } from "../shared/dateForma
 import { plural } from "../shared/plural";
 import VoteFlow from "../shared/components/VoteFlow.vue";
 import { getJson } from "../shared/http";
+import { vStackedTable } from "../shared/stackedTable";
 import { readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
 import { buildSankeyChart, type SankeyFlow } from "../shared/sankeyChart";
 import { userProfileUrl } from "../shared/urlTemplates";
@@ -481,7 +482,7 @@ onBeforeUnmount(() => {
                       </template>
 
                       <div v-if="item.round_rows && item.round_rows.length > 0" class="table-responsive">
-                        <table class="table table-sm table-striped mb-2">
+                        <table v-stacked-table class="table table-sm table-striped mb-2">
                           <thead>
                             <tr>
                               <th>Candidate</th>
@@ -492,13 +493,13 @@ onBeforeUnmount(() => {
                           </thead>
                           <tbody>
                             <tr v-for="row in item.round_rows" :key="row.candidate_id">
-                              <td>
+                              <td class="stack-first stack-title">
                                 <a v-if="row.candidate_username" :href="userProfileUrl(row.candidate_username)">{{ row.candidate_username }}</a>
                                 <span v-else>{{ row.candidate_id }}</span>
                               </td>
-                              <td class="text-end">{{ formatCount(row.retained_total) }}</td>
-                              <td class="text-end">{{ formatCount(row.retention_factor) }}</td>
-                              <td>
+                              <td class="text-end" data-stack-label="Retained total:">{{ formatCount(row.retained_total) }}</td>
+                              <td class="text-end" data-stack-label="Retention factor:">{{ formatCount(row.retention_factor) }}</td>
+                              <td class="stack-aside">
                                 <span v-if="row.is_elected" class="badge text-bg-success">elected</span>
                                 <span v-else-if="row.is_eliminated" class="badge text-bg-danger">eliminated</span>
                                 <span v-else class="badge text-bg-secondary">continuing</span>

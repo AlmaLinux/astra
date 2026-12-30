@@ -35,7 +35,7 @@ const table = computed(() => sankeyRoundTable(props.flows, props.electedNodes, p
         </thead>
         <tbody>
           <tr v-for="row in table.rows" :key="row.candidate">
-            <th scope="row" class="stack-title">{{ row.candidate }}</th>
+            <th scope="row" class="stack-first stack-title">{{ row.candidate }}</th>
             <td
               v-for="(votes, index) in row.votes"
               :key="table.rounds[index]"

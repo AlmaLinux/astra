@@ -13,7 +13,8 @@
 
   .table-stacked > thead th:not(.stack-select) {
     position: absolute;
-    width: 1px;
+    /* !important: a column's inline width would still widen the page. */
+    width: 1px !important;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
@@ -67,7 +68,7 @@
   }
 
   /* The order of a block: title and its aside first, then the cells as written, save one for the end. */
-  .table-stacked > tbody > tr > td.stack-first {
+  .table-stacked > tbody > tr > :is(td, th).stack-first {
     order: -2;
   }
 
