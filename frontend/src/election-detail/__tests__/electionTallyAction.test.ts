@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionTallyAction from "../ElectionTallyAction.vue";
+import ElectionTurnoutSummary from "../ElectionTurnoutSummary.vue";
 
 const props = {
   apiUrl: "/api/v1/elections/1/tally",
@@ -27,6 +28,12 @@ describe("ElectionTallyAction", () => {
   afterEach(() => {
     document.cookie = "";
     vi.restoreAllMocks();
+  });
+
+  it("counts one voter in the singular in the quorum line", () => {
+    const wrapper = mount(ElectionTurnoutSummary, { props: { stats: { ...quorumNotMet, required_participating_voter_count: 1 } } });
+
+    expect(wrapper.text()).toMatch(/Quorum:\s*1 voter and/);
   });
 
   it("says that counting emails nobody", async () => {
@@ -70,6 +77,9 @@ describe("ElectionTallyAction", () => {
 
     await wrapper.get("button.btn-primary").trigger("click");
     expect(wrapper.text()).toContain("Quorum not met: 1 of 3 required voters have participated.");
+    // A count of one is not "1 voters".
+    await wrapper.setProps({ turnoutStats: { ...quorumNotMet, participating_voter_count: 0,required_participating_voter_count: 1 } });
+    expect(wrapper.text()).toContain("Quorum not met: 0 of 1 required voter has participated.");
     await wrapper.get("#tally-confirm").setValue("Board election");
     expect(wrapper.get("#tally-submit").attributes("disabled")).toBeDefined();
     expect(wrapper.get("#tally-submit").element.parentElement?.getAttribute("title")).toBe(

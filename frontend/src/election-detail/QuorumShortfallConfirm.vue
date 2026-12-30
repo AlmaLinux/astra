@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { plural } from "../shared/plural";
 import type { ElectionTurnoutStats } from "./types";
 
 // Shown inside a conclude/tally modal when the election's quorum is unmet. The parent keeps the
@@ -18,7 +19,7 @@ const acknowledged = defineModel<boolean>({ required: true });
   <div class="alert alert-warning mb-3" role="alert">
     <strong>Quorum not met:</strong>
     {{ stats.participating_voter_count }} of {{ stats.required_participating_voter_count }}
-    required voters have participated. {{ consequence }}
+    required {{ plural(stats.required_participating_voter_count, "voter has", "voters have") }} participated. {{ consequence }}
     <div class="form-check mt-2 mb-0">
       <input :id="`${idPrefix}-confirm-without-quorum`" v-model="acknowledged" type="checkbox" class="form-check-input">
       <label class="form-check-label" :for="`${idPrefix}-confirm-without-quorum`">

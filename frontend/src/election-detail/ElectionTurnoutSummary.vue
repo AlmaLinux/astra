@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { plural } from "../shared/plural";
 import type { ElectionTurnoutStats } from "./types";
 
 defineProps<{ stats: ElectionTurnoutStats }>();
@@ -8,7 +9,7 @@ defineProps<{ stats: ElectionTurnoutStats }>();
   <div class="mb-3 text-muted">
     Quorum:
     <template v-if="stats.quorum_required">
-      {{ stats.required_participating_voter_count }} voters and
+      {{ stats.required_participating_voter_count }} {{ plural(stats.required_participating_voter_count, "voter") }} and
       {{ stats.required_participating_vote_weight_total }} vote weight
       ({{ stats.quorum_percent }}%)
       <span v-if="stats.quorum_met" class="ms-1 badge text-bg-success">met</span>
