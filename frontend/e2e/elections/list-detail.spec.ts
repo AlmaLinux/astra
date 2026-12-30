@@ -2,6 +2,7 @@ import { expect, test } from "../support/test";
 
 import { readElectionsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";
+import { expectAccessible } from "../support/axe";
 
 const resetState = readElectionsResetState();
 
@@ -78,3 +79,23 @@ test("elections-detail-tallied-results renders winners, turnout history, and fol
   await expect(actionCard.getByRole("link", { name: "Download ballots (JSON)", exact: true })).toBeVisible();
   await expect(actionCard.getByRole("link", { name: "Download audit log (JSON)", exact: true })).toBeVisible();
 });
+// As anyone using assistive technology or the keyboard, the election pages give me nothing axe objects to.
+const tallied = resetState.elections.detail_tallied_election;
+// Each page with something that only shows once it has its data.
+for (const [name, path, ready] of [
+  ["list", "/elections/", ".app-content a[href^='/elections/']"],
+  ["tallied election", tallied.route, "[data-election-detail-vue-root] .card"],
+  ["open election", resetState.elections.manager_open_election.route, "[data-election-detail-vue-root] .card"],
+  ["audit log", `${tallied.route}audit/`, "[data-election-audit-log-root] .card"],
+  ["draft editor", resetState.elections.draft_manager_election.route, "[data-election-edit-root] form"],
+  ["turnout report", resetState.routes.turnout_report, "tbody tr"],
+  ["ballot verification", "/elections/ballot/verify/", ".app-content form input:visible"],
+]) {
+  test(`elections-accessibility ${name}`, async ({ page }) => {
+    const manager = resetState.actors.manager;
+    await loginViaForm(page, manager.username, manager.password);
+    await page.goto(path);
+    await expect(page.locator(ready).first()).toBeVisible();
+    await expectAccessible(page);
+  });
+}
