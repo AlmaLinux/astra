@@ -1,5 +1,6 @@
 import type { Response } from "@playwright/test";
 
+import { expectAccessible } from "../support/axe";
 import { expect, test } from "../support/test";
 
 import { readElectionsResetState } from "./resetState";
@@ -37,4 +38,6 @@ test("elections-ballot-verify-closed-public-state shows the recorded-and-locked 
   await expect(page.getByText("This ballot is recorded and locked and will be included in the upcoming tally.", { exact: true })).toBeVisible();
   await expect(page.locator(`a[href="/elections/${electionId}/public/ballots.json"]`)).toBeVisible();
   await expect(page.locator(`a[href="/elections/${electionId}/audit/"]`)).toBeVisible();
+  await page.getByText("Check the count yourself (scripts)", { exact: true }).click();
+  await expectAccessible(page);
 });
