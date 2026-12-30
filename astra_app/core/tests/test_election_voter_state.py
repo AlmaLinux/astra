@@ -9,6 +9,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email
 
 from core.elections_services.ballots import submit_ballot
@@ -151,6 +152,33 @@ class VoterPagesAreNotKeptTests(_OpenElectionCase):
             with self.subTest(route=route):
                 response = self._get("voter1", route, *args)
                 self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)
+
+
+class WrongCredentialTests(_OpenElectionCase):
+    def test_the_answer_names_the_election_and_where_the_voters_own_credential_went(self) -> None:
+        Email.objects.update(status=POST_OFFICE_STATUS.sent)
+
+        unknown = self._submit("voter1", "no-such-credential")
+        someone_elses = self._submit("voter1", self.credentials["voter2"])
+
+        self.assertEqual(unknown.status_code, 400)
+        self.assertEqual(
+            unknown.json()["error"],
+            "This isn't your credential for this election. Each election has its own. "
+            "Use the newest email about Progress election, sent to voter1@example.com.",
+        )
+        self.assertEqual((someone_elses.status_code, someone_elses.content), (400, unknown.content))
+
+    def test_the_address_is_left_out_when_none_is_known(self) -> None:
+        Email.objects.all().delete()
+
+        response = self._submit("voter1", "no-such-credential")
+
+        self.assertEqual(
+            response.json()["error"],
+            "This isn't your credential for this election. Each election has its own. "
+            "Use the newest email about Progress election.",
+        )
 
 
 class ReceiptTests(_OpenElectionCase):

@@ -1680,7 +1680,7 @@ class ElectionVoteEndpointTests(TestCase):
                 content_type="application/json",
             )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json().get("error"), "Invalid credential.")
+        self.assertIn("This isn't your credential for this election.", response.json()["error"])
 
     def test_vote_submit_rejects_an_active_member_who_was_issued_no_credential(self) -> None:
         login_as_freeipa(self.client, "latecomer")

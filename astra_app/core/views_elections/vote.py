@@ -105,7 +105,7 @@ def election_vote_submit(request, election_id: int):
     if not username:
         return json_error("Authentication required.", status=403)
 
-    election = _get_active_election(election_id, fields=["id", "status"])
+    election = _get_active_election(election_id, fields=["id", "name", "status"])
 
     try:
         credential_public_id, ranking = _parse_vote_payload(request, election=election)
@@ -138,7 +138,13 @@ def election_vote_submit(request, election_id: int):
         return json_error("Not eligible to vote in this election.", status=403)
 
     if not hmac.compare_digest(str(user_credential.public_id), str(credential_public_id)):
-        return json_error("Invalid credential.", status=400)
+        # The same answer for an unknown credential as for someone else's: only the voter's own is read.
+        sent_to = credential_sent_to(election=election, username=username)
+        return json_error(
+            "This isn't your credential for this election. Each election has its own. "
+            f"Use the newest email about {election.name}" + (f", sent to {sent_to}." if sent_to else "."),
+            status=400,
+        )
 
     if not has_vote_bearing_membership_in_force(username=username):
         return json_error("Your membership is no longer active. You are not eligible to vote.", status=403)
