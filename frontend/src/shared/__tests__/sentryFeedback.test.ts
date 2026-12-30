@@ -176,6 +176,18 @@ describe("attachSentryFeedbackTrigger", () => {
     expect(attachTo).toHaveBeenCalledTimes(1);
   });
 
+  it("binds every contact-support link of a page that has one beside the footer's", () => {
+    const attachTo = vi.fn();
+    vi.stubGlobal("Sentry", { getFeedback: () => ({ attachTo }) });
+    const errorCardLink = buildFooterLink();
+    const footerLink = buildHiddenAnonymousFooterLink();
+
+    attachSentryFeedbackTrigger(buildRoot(), { allowScreenshot: true, surface: "page" });
+
+    expect(attachTo.mock.calls.map(([link]) => link)).toEqual([errorCardLink, footerLink]);
+    expect(document.querySelector("[data-sentry-feedback-hidden='true']")).toBeNull();
+  });
+
   it("adds no email note to the dialog when the link is no mail address", () => {
     const attachTo = vi.fn();
     vi.stubGlobal("Sentry", { getFeedback: () => ({ attachTo }) });

@@ -8,6 +8,7 @@ from core.views_auth import FreeIPALoginView
 from core.views_ses_webhook import AstraSESEventWebhookView
 from core.views_utils import anonymous_shell_view
 
+handler403 = "core.middleware.api_permission_denied"
 handler404 = "core.middleware.api_page_not_found"
 handler500 = "core.middleware.api_server_error"
 

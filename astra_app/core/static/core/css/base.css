@@ -1152,3 +1152,7 @@ a.alx-status-badge:focus-visible {
 [aria-expanded="true"] > .alx-collapse-chevron {
   transform: rotate(90deg);
 }
+
+.alx-error-card {
+  max-width: 36rem;
+}

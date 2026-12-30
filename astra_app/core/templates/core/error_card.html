@@ -1,0 +1,11 @@
+{# The body of every error page. Never add anything taken from the request or the exception. #}
+<section data-error-page class="card mx-auto alx-error-card">
+  <div class="card-body">
+    <h1 class="h3">{{ title }}</h1>
+    <p>{{ message }}</p>
+    <div class="d-flex flex-wrap" style="gap: .5rem;">
+      <a class="btn btn-primary" href="{{ home_url }}">{{ home_label }}</a>
+      <a class="btn btn-outline-secondary" href="mailto:{{ support_email }}" data-sentry-feedback-link="">Contact Support</a>
+    </div>
+  </div>
+</section>

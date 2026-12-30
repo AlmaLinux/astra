@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  {# Shown when Astra itself fails: no context processors, Vite assets or database. Paths are written out, #}
+  {# as `{% static %}` needs the collected manifest; the page reads fine even if none of the files load. #}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} - Astra</title>
+  <script src="/static/jazzmin/js/colour-mode.js"></script>
+  <link rel="stylesheet" href="/static/vendor/adminlte/css/adminlte.min.css">
+  <link rel="stylesheet" href="/static/core/css/base.css">
+</head>
+<body>
+  <main class="container py-5">
+    <p class="text-center"><img src="/static/core/images/almalinux-logo.svg" alt="AlmaLinux" height="40"></p>
+    {% include "core/error_card.html" %}
+  </main>
+</body>
+</html>

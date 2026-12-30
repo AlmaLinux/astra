@@ -1,5 +1,6 @@
 import logging
 import time
+from dataclasses import dataclass
 from typing import override
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -12,15 +13,17 @@ from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse
 from django.middleware.csp import ContentSecurityPolicyMiddleware as DjangoContentSecurityPolicyMiddleware
+from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
-from django.views.csrf import csrf_failure
-from django.views.defaults import page_not_found, server_error
+from django.views.decorators.csrf import requires_csrf_token
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
 from core.auth_throttle import release_password_guess_reservations
+from core.email_context import support_email_address
 from core.freeipa.auth_backend import (
     SESSION_CHECKED_AT_KEY,
     SESSION_CREDENTIAL_FINGERPRINT_KEY,
@@ -558,10 +561,76 @@ class ApiJsonErrorMiddleware(MiddlewareMixin):
         return None
 
 
+@dataclass(frozen=True)
+class _ErrorPage:
+    title: str
+    message: str
+
+
+_FORBIDDEN_PAGE = _ErrorPage("You can't open this page", "Your account doesn't have access to it.")
+_NOT_FOUND_PAGE = _ErrorPage("We can't find that page", "The address may be mistyped, or the page was removed.")
+_OUT_OF_DATE_PAGE = _ErrorPage("This page is out of date", "Go back, reload it and try again.")
+_SERVER_ERROR_PAGE = _ErrorPage(
+    "Something went wrong", "It's not your fault, and we have been told. Try again in a few minutes."
+)
+
+
+def _static_error_page(request: HttpRequest, page: _ErrorPage, *, status: int) -> HttpResponse:
+    """An error page that needs nothing but the template: it must render while Astra is broken."""
+    # The cookie alone tells which first button to offer; reading the session could need the database.
+    signed_in = settings.SESSION_COOKIE_NAME in request.COOKIES
+    context = {
+        "title": page.title,
+        "message": page.message,
+        "home_url": "/" if signed_in else settings.LOGIN_URL,
+        "home_label": "Go to My Profile" if signed_in else "Log in",
+        "support_email": support_email_address(),
+    }
+    # No request, so no context processors. `using` keeps the lookup from reaching the email templates.
+    return HttpResponse(render_to_string("core/error_static.html", context, using="django"), status=status)
+
+
+def _error_page(request: HttpRequest, page: _ErrorPage, *, status: int) -> HttpResponse:
+    """The error page inside the site's own shell, or the static one if that cannot be built."""
+    try:
+        # CommonMiddleware refuses some requests before `request.user` exists.
+        user = request.user if hasattr(request, "user") else AnonymousUser()
+        if user.is_authenticated:
+            # Raises while the database is down, where the shell would render without most of its menu.
+            user.get_all_permissions()
+            home_url = reverse("user-profile", args=[user.get_username()])
+            home_label = "Go to My Profile"
+        else:
+            home_url = reverse("login")
+            home_label = "Log in"
+        context = {
+            "title": page.title,
+            "message": page.message,
+            "home_url": home_url,
+            "home_label": home_label,
+            "support_email": support_email_address(),
+            # A flash message waiting for the next page must survive a missing image or a stray link.
+            "messages": (),
+        }
+        content = render_to_string("core/error.html", context, request=request, using="django")
+    except Exception:
+        logger.exception("Could not render the error page status=%s", status, extra=current_exception_log_fields())
+        return _static_error_page(request, page, status=status)
+    return HttpResponse(content, status=status)
+
+
+@requires_csrf_token
 def api_page_not_found(request: HttpRequest, exception: Exception) -> HttpResponse:
     if request.path_info.startswith("/api/"):
         return _api_error_response("Not found.", status=404)
-    return page_not_found(request, exception)
+    return _error_page(request, _NOT_FOUND_PAGE, status=404)
+
+
+@requires_csrf_token
+def api_permission_denied(request: HttpRequest, exception: Exception) -> HttpResponse:
+    if request.path_info.startswith("/api/"):
+        return _api_error_response("Permission denied.", status=403)
+    return _error_page(request, _FORBIDDEN_PAGE, status=403)
 
 
 def api_server_error(request: HttpRequest) -> HttpResponse:
@@ -569,13 +638,13 @@ def api_server_error(request: HttpRequest) -> HttpResponse:
     # handler500, so only the response body changes here.
     if request.path_info.startswith("/api/"):
         return _api_error_response("Internal server error.", status=500)
-    return server_error(request)
+    return _static_error_page(request, _SERVER_ERROR_PAGE, status=500)
 
 
 def api_csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
     if request.path_info.startswith("/api/"):
         return _api_error_response("CSRF verification failed.", status=403)
-    return csrf_failure(request, reason=reason)
+    return _error_page(request, _OUT_OF_DATE_PAGE, status=403)
 
 
 class ContentSecurityPolicyMiddleware(DjangoContentSecurityPolicyMiddleware):

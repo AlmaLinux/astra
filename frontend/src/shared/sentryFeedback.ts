@@ -73,44 +73,27 @@ function injectSupportFallbackWhenReady(
   }, 0);
 }
 
-export function attachSentryFeedbackTrigger(
-  root: HTMLElement | null,
+function bindFeedbackLink(
+  link: HTMLElement,
+  feedback: NonNullable<ReturnType<NonNullable<typeof window.Sentry>["getFeedback"]>>,
   options: SentryFeedbackTriggerOptions,
-): boolean {
-  if (root === null) {
-    return false;
+): void {
+  const wrapper = link.closest<HTMLElement>("[data-sentry-feedback-footer]");
+  wrapper?.classList.remove("d-none");
+  wrapper?.setAttribute("data-sentry-feedback-hidden", "false");
+
+  if (link.getAttribute("data-sentry-feedback-bound") === "true") {
+    return;
   }
 
-  const footerLink = document.querySelector<HTMLElement>("[data-sentry-feedback-link]");
-  if (footerLink === null) {
-    return false;
-  }
-  const footerWrapper = footerLink.closest<HTMLElement>("[data-sentry-feedback-footer]");
-
-  const feedback = window.Sentry?.getFeedback();
-  if (feedback === undefined) {
-    return false;
-  }
-
-  footerWrapper?.classList.remove("d-none");
-  footerWrapper?.setAttribute("data-sentry-feedback-hidden", "false");
-
-  if (footerLink.getAttribute("data-sentry-feedback-click-bound") !== "true") {
-    footerLink.addEventListener("click", (event: MouseEvent) => {
-      event.preventDefault();
-    });
-    footerLink.setAttribute("data-sentry-feedback-click-bound", "true");
-  }
-
-  if (footerLink.getAttribute("data-sentry-feedback-bound") === "true") {
-    return true;
-  }
-
-  feedback.attachTo(footerLink, {
+  link.addEventListener("click", (event: MouseEvent) => {
+    event.preventDefault();
+  });
+  feedback.attachTo(link, {
     autoInject: false,
     enableScreenshot: options.allowScreenshot,
     onFormOpen: () => {
-      injectSupportFallbackWhenReady(footerLink);
+      injectSupportFallbackWhenReady(link);
     },
     showBranding: false,
     showEmail: true,
@@ -121,6 +104,30 @@ export function attachSentryFeedbackTrigger(
       feedback_surface: options.surface,
     },
   });
-  footerLink.setAttribute("data-sentry-feedback-bound", "true");
+  link.setAttribute("data-sentry-feedback-bound", "true");
+}
+
+export function attachSentryFeedbackTrigger(
+  root: HTMLElement | null,
+  options: SentryFeedbackTriggerOptions,
+): boolean {
+  if (root === null) {
+    return false;
+  }
+
+  // The footer's "Contact Support", and the one on an error page.
+  const links = document.querySelectorAll<HTMLElement>("[data-sentry-feedback-link]");
+  if (links.length === 0) {
+    return false;
+  }
+
+  const feedback = window.Sentry?.getFeedback();
+  if (feedback === undefined) {
+    return false;
+  }
+
+  for (const link of links) {
+    bindFeedbackLink(link, feedback, options);
+  }
   return true;
 }
