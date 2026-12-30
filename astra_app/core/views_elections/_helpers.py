@@ -43,8 +43,8 @@ class VoteAccess:
 
     votes: int | None
     credential_issued_at: datetime.datetime | None
-    # When the viewer's current ballot was cast. Kept out of the repr, which error reports include.
-    voted_at: datetime.datetime | None = field(default=None, repr=False)
+    # Whether the viewer has a current ballot. Kept out of the repr, which error reports include.
+    has_voted: bool = field(default=False, repr=False)
 
     @property
     def can_vote(self) -> bool:
@@ -60,7 +60,7 @@ def _vote_access(*, election: Election, username: str) -> VoteAccess:
     if credential is None:
         return VoteAccess(votes=0, credential_issued_at=None)
     return VoteAccess(
-        votes=credential.weight, credential_issued_at=credential.created_at, voted_at=credential.voted_at
+        votes=credential.weight, credential_issued_at=credential.created_at, has_voted=credential.has_voted
     )
 
 

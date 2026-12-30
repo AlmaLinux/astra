@@ -91,12 +91,12 @@ def _visible_elections_queryset(*, can_manage_elections: bool):
 
 
 def _serialize_election_list_item(
-    election: Election, *, voted_at_by_election_id: dict[int, datetime.datetime | None]
+    election: Election, *, has_voted_by_election_id: dict[int, bool]
 ) -> dict[str, object]:
     return {
         # The viewer's own, and only while voting is open.
-        "can_vote": election.id in voted_at_by_election_id,
-        "has_voted": voted_at_by_election_id.get(election.id) is not None,
+        "can_vote": election.id in has_voted_by_election_id,
+        "has_voted": has_voted_by_election_id.get(election.id, False),
         "id": election.id,
         "name": election.name,
         "description": election.description,
@@ -114,7 +114,7 @@ def _serialize_election_detail_page_payload(
     can_edit_system_templates: bool,
     can_vote: bool,
     credential_issued_at: datetime.datetime | None,
-    voted_at: datetime.datetime | None,
+    has_voted: bool,
     summary_context: dict[str, object],
 ) -> dict[str, object]:
     algorithm = manifest.election_algorithm(election=election)
@@ -133,8 +133,8 @@ def _serialize_election_detail_page_payload(
         "algorithm_version": algorithm["version"],
         "eligible_group_cn": election.eligible_group_cn,
         "can_vote": can_vote,
-        # The viewer's own, to the minute the page shows.
-        "voted_at": voted_at.replace(second=0, microsecond=0).isoformat() if voted_at is not None else None,
+        # The viewer's own, and only while voting is open.
+        "has_voted": has_voted,
         # Only shown beside the Vote button, so only looked up for someone who can vote now.
         "credential_sent_to": credential_sent_to(election=election, username=viewer_username) if can_vote else None,
         "credential_issued_at": credential_issued_at.isoformat() if credential_issued_at is not None else None,
@@ -310,16 +310,16 @@ def elections_list(request):
 def elections_api(request: HttpRequest) -> JsonResponse:
     elections = list(_visible_elections_queryset(can_manage_elections=request.user.has_perm(ASTRA_ADD_ELECTION)))
     page_obj, pagination = paginate(elections, request.GET.get("page"), 30)
-    voted_at_by_election_id = dict(
+    has_voted_by_election_id = dict(
         open_vote_credentials(
             username=get_username(request), election_ids=[election.id for election in page_obj.object_list]
-        ).values_list("election_id", "voted_at")
+        ).values_list("election_id", "has_voted")
     )
 
     return JsonResponse(
         {
             "items": [
-                _serialize_election_list_item(election, voted_at_by_election_id=voted_at_by_election_id)
+                _serialize_election_list_item(election, has_voted_by_election_id=has_voted_by_election_id)
                 for election in page_obj.object_list
             ],
             "pagination": pagination,
@@ -367,7 +367,7 @@ def election_detail_page_api(request: HttpRequest, election_id: int) -> JsonResp
                 can_edit_system_templates=request.user.has_perm(ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE),
                 can_vote=vote_access.can_vote,
                 credential_issued_at=vote_access.credential_issued_at,
-                voted_at=vote_access.voted_at,
+                has_voted=vote_access.has_voted,
                 summary_context=summary_context,
             )
         }

@@ -5,7 +5,7 @@ from collections.abc import Iterable
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, OuterRef, Q, QuerySet, Subquery, Sum
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Sum
 from django.db.models.functions import TruncDay
 from post_office.models import STATUS as POST_OFFICE_STATUS
 from post_office.models import Email, RecipientDeliveryStatus
@@ -164,8 +164,9 @@ def pending_voter_credentials(*, election: Election) -> QuerySet[VotingCredentia
 def open_vote_credentials(*, username: str, election_ids: Iterable[int]) -> QuerySet[VotingCredential]:
     """The user's vote-bearing credentials in those of the elections that are open.
 
-    Each carries `voted_at`: when its current ballot was cast, or None. This links a person to a
-    ballot, so derive it only for the signed-in voter's own request, and never store, log or cache it.
+    Each carries `has_voted`: whether there is a current ballot, and nothing about it, as the time of
+    a ballot is personal. This links a person to their participation, so derive it only for the
+    signed-in voter's own request, and never store, log or cache it.
     """
     current_ballot = Ballot.objects.final().filter(
         election_id=OuterRef("election_id"), credential_public_id=OuterRef("public_id")
@@ -175,7 +176,7 @@ def open_vote_credentials(*, username: str, election_ids: Iterable[int]) -> Quer
         election_id__in=election_ids,
         election__status=Election.Status.open,
         weight__gt=0,
-    ).annotate(voted_at=Subquery(current_ballot.values("created_at")[:1]))
+    ).annotate(has_voted=Exists(current_ballot))
 
 
 @transaction.atomic

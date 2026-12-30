@@ -65,15 +65,40 @@ class _OpenElectionCase(_DraftElectionCase):
 
 
 class VotedStateTests(_OpenElectionCase):
-    def test_only_the_voter_is_told_when_they_voted(self) -> None:
+    def test_only_the_voter_is_told_that_they_voted(self) -> None:
         self._cast("voter1")
-        current = self._cast("voter1")
-        expected = current.created_at.replace(second=0, microsecond=0).isoformat()
 
-        self.assertEqual(self._detail("voter1")["voted_at"], expected)
+        self.assertIs(self._detail("voter1")["has_voted"], True)
         # Another voter, and the manager who sees everything else about the election.
-        self.assertIsNone(self._detail("voter2")["voted_at"])
-        self.assertIsNone(self._detail("admin")["voted_at"])
+        self.assertIs(self._detail("voter2")["has_voted"], False)
+        self.assertIs(self._detail("admin")["has_voted"], False)
+
+    def test_nothing_sent_to_the_voter_says_at_what_time_they_voted(self) -> None:
+        # A time of day no other timestamp of the election can share by chance.
+        cast_at = (timezone.now() + datetime.timedelta(hours=5)).replace(minute=47)
+        with patch("django.utils.timezone.now", return_value=cast_at):
+            ballot = self._cast("voter1")
+        self.assertEqual(ballot.created_at, cast_at)
+        clock = cast_at.strftime("%H:%M")
+
+        for route, args in [
+            ("elections", ()),
+            ("api-elections", ()),
+            ("election-detail", (self.election.id,)),
+            ("api-election-detail-page", (self.election.id,)),
+            ("election-vote", (self.election.id,)),
+            ("api-election-vote", (self.election.id,)),
+        ]:
+            with self.subTest(route=route):
+                self.assertNotIn(clock, self._get("voter1", route, *args).content.decode())
+        with self.subTest(route="api-ballot-verify"), patch_freeipa_users(*self.users):
+            response = self.client.post(
+                reverse("api-ballot-verify"),
+                data=json.dumps({"receipt": ballot.ballot_hash}),
+                content_type="application/json",
+            )
+            self.assertIs(response.json()["found"], True)
+            self.assertNotIn(clock, response.content.decode())
 
     def test_a_vote_changes_nothing_another_voter_is_sent(self) -> None:
         def seen() -> tuple[bytes, bytes]:
@@ -125,14 +150,14 @@ class VotedStateTests(_OpenElectionCase):
 
         item = self._list_item("voter1")
         self.assertEqual((item["can_vote"], item["has_voted"]), (False, False))
-        self.assertIsNone(self._detail("voter1")["voted_at"])
+        self.assertIs(self._detail("voter1")["has_voted"], False)
 
     def test_a_closed_election_is_silent_even_while_a_credential_still_names_its_voter(self) -> None:
         self._cast("voter1")
         Election.objects.filter(pk=self.election.pk).update(status=Election.Status.closed)
 
         self.assertFalse(self._list_item("voter1")["has_voted"])
-        self.assertIsNone(self._detail("voter1")["voted_at"])
+        self.assertIs(self._detail("voter1")["has_voted"], False)
 
     def test_the_list_looks_the_state_up_once_however_many_elections_it_shows(self) -> None:
         def add_open_elections(count: int) -> None:

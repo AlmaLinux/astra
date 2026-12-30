@@ -51,6 +51,7 @@ function openElection(overrides: Partial<ElectionInfoPayload> = {}): ElectionInf
     can_vote: false,
     credential_sent_to: null,
     credential_issued_at: null,
+    has_voted: false,
     eligibility_min_membership_age_days: 30,
     show_turnout_chart: false,
     turnout_stats: null,

@@ -239,7 +239,7 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
 
   // The voter's own pages now say so.
   await page.goto(`/elections/${electionId}/`);
-  await expect(page.getByText(/^You voted on .+ UTC\.$/)).toBeVisible();
+  await expect(page.getByText("You voted. You can change your vote until voting closes. Only the latest ballot counts.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Change your vote", exact: true })).toBeVisible();
   await page.goto("/elections/");
   await expect(page.getByText("You voted", { exact: true }).first()).toBeVisible();
