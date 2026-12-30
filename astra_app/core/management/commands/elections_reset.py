@@ -300,7 +300,8 @@ class Command(E2EResetCommand):
                     "description": "Wave 6 manager-only draft routing coverage.",
                     "url": "",
                     "start_datetime": _dt(year=2026, month=5, day=1, hour=10),
-                    "end_datetime": _dt(year=2026, month=5, day=10, hour=10),
+                    # A draft that can still start, so saving it says only that it was saved.
+                    "end_datetime": _dt(year=2099, month=5, day=10, hour=10),
                     "number_of_seats": 1,
                     "eligible_group_cn": ELECTIONS_ELIGIBLE_GROUP_CN,
                     "status": Election.Status.draft,

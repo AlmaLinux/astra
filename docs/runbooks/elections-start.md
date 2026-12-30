@@ -46,7 +46,7 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
    - Minimum membership age is correct.
 5. Confirm the voting window:
    - Start time will become "now" when you start the election.
-   - End time is set to the intended close time. The election editor takes start and end in UTC and shows your own time below each.
+   - End time is set to the intended close time. The election editor takes start and end in UTC and shows your own time below each. A draft whose end has passed cannot start: the editor says so and offers no start until the end is changed.
 6. Confirm the credential email template:
    - Use the email preview in the election editor.
    - Verify the subject and body mention the correct election name and dates.
