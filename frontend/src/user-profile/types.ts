@@ -1,7 +1,8 @@
 import type { ChatLinkConfig } from "../shared/chatLinks";
 import type { MembershipCardNotes } from "../shared/components/MembershipCard.vue";
-import type { MembershipEntryData } from "../shared/components/MembershipEntryItem.vue";
+import type { MembershipEntryData, MembershipTypeData } from "../shared/components/MembershipEntryItem.vue";
 import type { MembershipPendingEntry } from "../shared/components/MembershipPendingItem.vue";
+import type { MembershipReplacingEntry } from "../shared/components/MembershipReplacingRequest.vue";
 import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 
 export interface UserProfileSocialProfile {
@@ -73,7 +74,14 @@ export interface UserProfileMembershipSection {
   can_request_any: boolean;
   is_owner: boolean;
   entries: MembershipEntryData[];
-  pending_entries: MembershipPendingEntry[];
+  pending_entries: UserProfilePendingEntry[];
+}
+
+// An organization's request also says what it replaces (null for a first sponsorship and on personal ones).
+export interface UserProfilePendingEntry extends MembershipPendingEntry {
+  replaces_membership_type_code?: string | null;
+  replaced_membership?: { membership_type: MembershipTypeData; expires_at: string } | null;
+  dues?: MembershipReplacingEntry["dues"];
 }
 
 export interface UserProfileResponse {

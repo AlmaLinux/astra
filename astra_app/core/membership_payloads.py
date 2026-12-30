@@ -13,10 +13,11 @@ Both surfaces now build their entries here, and
 cannot silently skip the other.
 """
 
+from collections.abc import Iterable
 from typing import Final
 
 from core.membership import MembershipPanelEntry
-from core.models import MembershipRequest, MembershipType
+from core.models import Membership, MembershipRequest, MembershipType
 from core.views_utils import url_template
 
 # Every capability flag a membership entry exposes. Both surfaces must emit all
@@ -108,4 +109,26 @@ def serialize_pending_membership_entry(
         "request_id": membership_request.pk,
         "status": membership_request.status,
         "organization_name": organization_name,
+    }
+
+
+def membership_replaced_by(membership_request: MembershipRequest, held: Iterable[Membership]) -> Membership | None:
+    """The held membership the request would renew or change: the one in its category."""
+    category_id = membership_request.membership_type.category_id
+    return next((membership for membership in held if membership.membership_type.category_id == category_id), None)
+
+
+def serialize_organization_pending_entry(
+    membership_request: MembershipRequest,
+    *,
+    replaced: Membership | None,
+    dues: dict[str, int | None] | None,
+    organization_name: str = "",
+) -> dict[str, object]:
+    """An organization's pending request, with what keeps it from reading as a second membership."""
+
+    return {
+        **serialize_pending_membership_entry(membership_request, organization_name=organization_name),
+        "replaces_membership_type_code": replaced.membership_type_id if replaced else None,
+        "dues": dues,
     }

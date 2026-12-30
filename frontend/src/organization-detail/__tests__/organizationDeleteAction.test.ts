@@ -7,11 +7,25 @@ const bootstrap = {
   apiUrl: "/api/v1/organizations/7/delete",
   doneUrl: "/organizations/",
   name: "Acme Org",
+  hasMembership: true,
 };
 
 describe("OrganizationDeleteAction", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("warns of an ending membership only when there is one", async () => {
+    const dialogText = async (hasMembership: boolean) => {
+      const wrapper = mount(OrganizationDeleteAction, { props: { bootstrap: { ...bootstrap, hasMembership } } });
+      await wrapper.get("button").trigger("click");
+      return wrapper.get("#organization-delete-modal").text();
+    };
+
+    expect(await dialogText(true)).toContain("This will terminate the membership");
+    const without = await dialogText(false);
+    expect(without).not.toContain("membership");
+    expect(without).toContain("This cannot be undone.");
   });
 
   it("confirms, deletes through the API, and goes to the organizations list", async () => {

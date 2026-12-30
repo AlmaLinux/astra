@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
 from core.membership import MembershipPanel, MembershipPanelEntry
@@ -106,6 +107,25 @@ class OrganizationDetailVueTests(TestCase):
             'data-organization-detail-membership-terminate-url-template="/api/v1/membership/__membership_id__/terminate"',
         )
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/organizationDetail.ts"')
+
+    def test_the_delete_dialog_is_told_whether_a_membership_ends_with_the_organization(self) -> None:
+        sponsor_type = self._ensure_sponsor_type()
+        organization = Organization.objects.create(name="Acme Org", representative="alice")
+        login_as_freeipa(self.client, "alice")
+        user = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
+
+        def told() -> str:
+            with patch_freeipa_users(user):
+                response = self.client.get(reverse("organization-detail", args=[organization.pk]))
+            return response.content.decode().split('data-organization-delete-has-membership="')[1].split('"')[0]
+
+        self.assertEqual(told(), "false")
+        Membership.objects.create(
+            target_organization=organization,
+            membership_type=sponsor_type,
+            expires_at=timezone.now() + datetime.timedelta(days=30),
+        )
+        self.assertEqual(told(), "true")
 
     def test_representative_without_send_mail_permission_gets_no_send_mail_link(self) -> None:
         # Send Mail is permission-gated, so linking the contact emails to it would send this viewer to a 404.

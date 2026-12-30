@@ -68,6 +68,7 @@ function detailPayload({ representative, logoUrl = "" }: { representative?: stri
     logo_url: logoUrl,
     logo_formats: ["PNG", "JPEG", "GIF", "WEBP"],
     logo_max_bytes: 5 * 1024 * 1024,
+    logo_max_pixels: 1024 * 1024,
     representative_full_name: representative ? "Bob Example" : "",
     form: {
       is_bound: false,
@@ -347,8 +348,20 @@ describe("OrganizationFormPage", () => {
     const wrapper = await mountPage(createBootstrap);
 
     expect(wrapper.text()).toContain(
-      `Shown on this site, on your organization's page and in the list. PNG, JPEG, GIF or WebP, ${limit}.`,
+      `Shown on this site, on your organization's page and in the list. PNG, JPEG, GIF or WebP, ${limit}, at most 1024 x 1024 pixels, or the same area in another shape.`,
     );
+  });
+
+  it("says the logo's limit in pixels, and only promises a creator the role who can't give it away", async () => {
+    stubApi({ ...detailPayload(), logo_max_pixels: 640 * 640 });
+    const own = await mountPage(createBootstrap);
+    expect(own.text()).toContain("at most 640 x 640 pixels, or the same area in another shape.");
+    expect(own.text()).toContain("You will be listed as the initial representative.");
+    own.unmount();
+
+    stubApi(detailPayload({ representative: "" }));
+    const picking = await mountPage({ ...createBootstrap, representativeSearchUrl: editBootstrap.representativeSearchUrl });
+    expect(picking.text()).not.toContain("You will be listed as the initial representative.");
   });
 
   it("shows the current uploaded logo", async () => {

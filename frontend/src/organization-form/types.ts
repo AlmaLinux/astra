@@ -20,6 +20,7 @@ export interface OrganizationFormPayload {
   // What the logo upload accepts.
   logoFormats: string[];
   logoMaxBytes: number;
+  logoMaxPixels: number;
   representativeFullName: string;
   form: ServerForm;
 }
@@ -28,6 +29,7 @@ interface OrganizationFormApiPayload {
   logo_url: string;
   logo_formats: string[];
   logo_max_bytes: number;
+  logo_max_pixels: number;
   representative_full_name: string;
   form: ServerFormApiPayload<ServerFormField>;
 }
@@ -47,6 +49,7 @@ export async function fetchOrganizationFormPayload(apiUrl: string): Promise<Orga
     logoUrl: payload.logo_url,
     logoFormats: payload.logo_formats,
     logoMaxBytes: payload.logo_max_bytes,
+    logoMaxPixels: payload.logo_max_pixels,
     representativeFullName: payload.representative_full_name,
     form: normalizeServerForm(payload.form),
   };

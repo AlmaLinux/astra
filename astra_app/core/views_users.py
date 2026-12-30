@@ -19,10 +19,14 @@ from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import first_attr_ci, get_attr_ci, normalize_freeipa_name
 from core.freeipa_directory import normalize_user_search_query, snapshot_freeipa_users, user_matches_search_query
 from core.ipa_user_attrs import _value_to_text, split_list_field
-from core.membership import MembershipPanelEntry, membership_panel
+from core.membership import MembershipPanelEntry, get_valid_memberships_by_organization_ids, membership_panel
+from core.membership_dues import request_dues_payloads
 from core.membership_payloads import (
     membership_action_url_templates,
+    membership_replaced_by,
     serialize_membership_entry,
+    serialize_membership_type,
+    serialize_organization_pending_entry,
     serialize_pending_membership_entry,
 )
 from core.models import MembershipRequest
@@ -473,14 +477,48 @@ def _serialize_user_profile_membership_data(context: dict[str, object], request:
             )
             for entry in entries
         ],
-        "pending_entries": [
-            serialize_pending_membership_entry(
-                membership_request,
-                organization_name=membership_request.organization_display_name,
-            )
-            for membership_request in (pending_requests if is_owner or membership_can_view else [])
-        ],
+        "pending_entries": _serialize_user_profile_pending_entries(
+            pending_requests if is_owner or membership_can_view else []
+        ),
     }
+
+
+def _serialize_user_profile_pending_entries(requests: list[MembershipRequest]) -> list[dict[str, object]]:
+    """The user's requests and those of the organizations they represent.
+
+    The profile doesn't list an organization's memberships, so a renewal or tier change of one brings
+    the membership it replaces along.
+    """
+    organization_requests = [request for request in requests if request.requested_organization_id is not None]
+    held = get_valid_memberships_by_organization_ids(
+        organization_ids=[request.requested_organization_id for request in organization_requests]
+    )
+    dues = request_dues_payloads(organization_requests)
+
+    entries: list[dict[str, object]] = []
+    for membership_request in requests:
+        organization_id = membership_request.requested_organization_id
+        if organization_id is None:
+            entries.append(serialize_pending_membership_entry(membership_request))
+            continue
+        replaced = membership_replaced_by(membership_request, held[organization_id])
+        entries.append(
+            {
+                **serialize_organization_pending_entry(
+                    membership_request,
+                    replaced=replaced,
+                    dues=dues.get(membership_request.pk),
+                    organization_name=membership_request.organization_display_name,
+                ),
+                "replaced_membership": {
+                    "membership_type": serialize_membership_type(replaced.membership_type),
+                    "expires_at": replaced.expires_at.isoformat(),
+                }
+                if replaced
+                else None,
+            }
+        )
+    return entries
 
 
 def _build_user_profile_detail_payload(context: dict[str, object], request: HttpRequest) -> dict[str, object]:

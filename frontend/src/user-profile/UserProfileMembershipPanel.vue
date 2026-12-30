@@ -7,6 +7,7 @@ import MembershipEntryItem, {
   type MembershipEntryManagement,
 } from "../shared/components/MembershipEntryItem.vue";
 import MembershipPendingItem from "../shared/components/MembershipPendingItem.vue";
+import MembershipReplacingRequest from "../shared/components/MembershipReplacingRequest.vue";
 import { formatPreciseDateTime, formatUtcDate } from "../shared/dateFormatting";
 import { membershipRequestActionUrl, membershipTierClass, membershipTypeDescription } from "../shared/membershipPresentation";
 import { fillUrlTemplate, membershipRequestDetailUrl } from "../shared/urlTemplates";
@@ -115,13 +116,24 @@ function management(entry: MembershipEntryData, position: number): MembershipEnt
       <a v-if="membership.is_owner && membership.can_request_any" :href="props.membershipRequestUrl">Request membership</a>
     </li>
 
-    <MembershipPendingItem
-      v-for="entry in membership.pending_entries"
-      :key="entry.key"
-      :entry="entry"
-      :description="membershipTypeDescription(entry.membership_type)"
-      :request-url="requestDetailUrl(entry.request_id)"
-      :is-owner="membership.is_owner"
-    />
+    <template v-for="entry in membership.pending_entries" :key="entry.key">
+      <!-- A renewal or tier change of an organization's sponsorship goes with what it replaces. -->
+      <li v-if="entry.replaced_membership" class="list-group-item">
+        <div class="fw-bold">{{ entry.replaced_membership.membership_type.name }}</div>
+        <div class="small text-muted">Organization: {{ entry.organization_name }}</div>
+        <div class="small text-muted mb-2">Until {{ formatUtcDate(entry.replaced_membership.expires_at) }}</div>
+        <MembershipReplacingRequest
+          :request="{ ...entry, replaces_membership_type_code: entry.replaces_membership_type_code ?? null, dues: entry.dues ?? null }"
+          :is-owner="membership.is_owner"
+        />
+      </li>
+      <MembershipPendingItem
+        v-else
+        :entry="entry"
+        :description="membershipTypeDescription(entry.membership_type)"
+        :request-url="requestDetailUrl(entry.request_id)"
+        :is-owner="membership.is_owner"
+      />
+    </template>
   </MembershipCard>
 </template>

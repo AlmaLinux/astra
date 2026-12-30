@@ -212,6 +212,36 @@ class MembershipPayloadContractTests(TestCase):
         # The organization page adds what it needs to show a renewal with the membership it renews.
         self.assertEqual(set(pending[0].keys()), shared | {"replaces_membership_type_code", "dues"})
 
+    def test_the_representatives_profile_shows_what_an_organization_request_replaces(self) -> None:
+        MembershipType.objects.filter(code="platinum").update(annual_dues_usd=100000)
+        organization = Organization.objects.create(name="Acme", representative="carol")
+        held = Membership.objects.create(
+            target_organization=organization,
+            membership_type_id="gold",
+            expires_at=timezone.now() + datetime.timedelta(days=200),
+        )
+        MembershipRequest.objects.create(
+            requested_username="",
+            requested_organization=organization,
+            membership_type_id="platinum",
+            status=MembershipRequest.Status.pending,
+        )
+
+        payload = self._user_profile_payload(username="carol")
+
+        [entry] = payload["membership"]["pending_entries"]
+        self.assertEqual(entry["replaces_membership_type_code"], "gold")
+        self.assertEqual(entry["replaced_membership"]["membership_type"]["name"], "Gold Sponsor Member")
+        self.assertEqual(entry["replaced_membership"]["expires_at"], held.expires_at.isoformat())
+        self.assertEqual(entry["dues"], {"default_usd": 100000, "current_usd": None})
+        self.assertEqual(camel_case_key_paths(payload), [])
+
+        # Nothing held: a first request.
+        held.delete()
+        Membership.objects.filter(target_username="carol").delete()
+        [entry] = self._user_profile_payload(username="carol")["membership"]["pending_entries"]
+        self.assertIsNone(entry["replaced_membership"])
+
     def test_renewal_targets_the_held_tier_on_both_surfaces(self) -> None:
         """Renewal must re-request the held tier, never the tier-change suggestion."""
 

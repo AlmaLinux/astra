@@ -7,6 +7,8 @@ export interface OrganizationDeleteBootstrap {
   apiUrl: string;
   doneUrl: string;
   name: string;
+  // Whether a membership ends with it.
+  hasMembership: boolean;
 }
 
 const props = defineProps<{
@@ -37,8 +39,8 @@ function onDeleted(): void {
     @done="onDeleted"
     @close="isOpen = false"
   >
-    Delete organization <strong>{{ bootstrap.name }}</strong>? This will terminate the membership and remove the
-    representative from the member group. This cannot be undone. After deletion, you will be redirected to the
-    organizations list.
+    Delete organization <strong>{{ bootstrap.name }}</strong>?
+    <template v-if="bootstrap.hasMembership">This will terminate the membership and remove the representative from the member group.</template>
+    This cannot be undone. After deletion, you will be redirected to the organizations list.
   </ConfirmModal>
 </template>

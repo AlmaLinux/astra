@@ -65,8 +65,16 @@ const logoHelpText = computed(() => {
   const maxBytes = payload.value?.logoMaxBytes ?? 0;
   const megabyte = 1024 * 1024;
   const limit = maxBytes >= megabyte ? `${Math.round((maxBytes / megabyte) * 10) / 10} MB` : `${Math.round(maxBytes / 1024)} KB`;
-  return `Shown on this site, on your organization's page and in the list. ${formats.slice(0, -1).join(", ")} or ${formats.at(-1)}, up to ${limit}.`;
+  return `Shown on this site, on your organization's page and in the list. ${formats.slice(0, -1).join(", ")} or ${formats.at(-1)}, up to ${limit}, ${pixelLimit(payload.value?.logoMaxPixels ?? 0)}.`;
 });
+
+// The square the limit amounts to, when it is one; the server words its refusal the same way.
+function pixelLimit(pixels: number): string {
+  const side = Math.sqrt(pixels);
+  return Number.isInteger(side)
+    ? `at most ${side} x ${side} pixels, or the same area in another shape`
+    : `at most ${pixels.toLocaleString("en-US")} pixels`;
+}
 const representativeField = computed(() => fieldsByName.value.get("representative") ?? null);
 // The representative as loaded, kept apart from the picker's live value.
 const renderedRepresentative = ref("");
@@ -170,7 +178,8 @@ onMounted(async () => {
 
       <div v-if="isCreate" class="alert alert-info">
         Create an organization profile only if you are an employee or authorized representative of the organization applying to sponsor AlmaLinux.
-        You will be listed as the initial representative.
+        <!-- Who can pick the representative isn't promised the role. -->
+        <template v-if="!representativeField">You will be listed as the initial representative.</template>
       </div>
 
       <div class="card">

@@ -32,6 +32,7 @@
             data-organization-delete-api-url="{% url 'api-organization-delete' organization.pk %}"
             data-organization-delete-done-url="{% url 'organizations' %}"
             data-organization-delete-name="{{ organization.name }}"
+            data-organization-delete-has-membership="{{ has_membership|yesno:'true,false' }}"
           ></div>
         {% endif %}
       </div>

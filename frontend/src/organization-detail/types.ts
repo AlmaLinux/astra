@@ -1,5 +1,5 @@
 import type { MembershipEntryData } from "../shared/components/MembershipEntryItem.vue";
-import type { MembershipPendingEntry } from "../shared/components/MembershipPendingItem.vue";
+import type { MembershipReplacingEntry } from "../shared/components/MembershipReplacingRequest.vue";
 import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 import type { UserSummary } from "../shared/types";
 
@@ -15,13 +15,6 @@ export interface OrganizationDetailMembership extends MembershipEntryData {
   invoice: OrganizationDetailInvoice | null;
   // What the sponsor pays per year after any in-kind discount.
   dues_usd: number | null;
-}
-
-export interface OrganizationDetailPendingMembership extends MembershipPendingEntry {
-  // The held membership's tier the request would renew or change; null when nothing is held in its category.
-  replaces_membership_type_code: string | null;
-  // As in the committee's approve dialog: a non-null current_usd is a discount the renewal would keep.
-  dues: { default_usd: number; current_usd: number | null } | null;
 }
 
 export interface OrganizationDetailContactGroup {
@@ -57,7 +50,7 @@ export interface OrganizationDetailOrganization {
   can_request_any?: boolean;
   can_request_membership?: boolean;
   memberships: OrganizationDetailMembership[];
-  pending_memberships: OrganizationDetailPendingMembership[];
+  pending_memberships: MembershipReplacingEntry[];
   representative: UserSummary;
   contact_groups: OrganizationDetailContactGroup[];
   address: OrganizationDetailAddress;

@@ -90,6 +90,31 @@ describe("UserProfileMembershipPanel", () => {
     expect(wrapper.get("a.alx-status-badge").text()).toBe(label);
   });
 
+  it("shows an organization's renewal with the membership it replaces, not as a second one", () => {
+    const gold = { name: "Gold Sponsor Member", code: "gold", description: "", annual_dues_usd: 20000 };
+    const wrapper = mountPanel({
+      pending_entries: [{
+        kind: "pending",
+        key: "pending-17",
+        request_id: 17,
+        status: "pending",
+        organization_name: "Acme",
+        membership_type: gold,
+        replaces_membership_type_code: "gold",
+        replaced_membership: { membership_type: gold, expires_at: "2027-03-01T00:00:00Z" },
+        dues: { default_usd: 20000, current_usd: 5000 },
+      }],
+    });
+
+    const text = wrapper.text();
+    expect(text).toContain("Gold Sponsor Member");
+    expect(text).toContain("Organization: Acme");
+    expect(text).toContain("Until Mar 1, 2027");
+    expect(wrapper.get('[data-membership-request="17"]').text()).toContain("Renewal for another year");
+    expect(wrapper.get('[data-membership-request="17"]').text()).toContain("keeps the $5,000 dues");
+    expect(text).not.toContain("Annual dues");
+  });
+
   it("shows no history link without the capability, and no card for a private profile", () => {
     const noHistory = mountPanel({ can_view_history: false });
     expect(noHistory.text()).toContain("No memberships yet.");

@@ -36,8 +36,9 @@ from core.membership import (
 from core.membership_dues import effective_dues_usd, request_dues_payloads
 from core.membership_payloads import (
     membership_action_url_templates,
+    membership_replaced_by,
     serialize_membership_entry,
-    serialize_pending_membership_entry,
+    serialize_organization_pending_entry,
 )
 from core.membership_request_workflow import ignore_open_membership_requests_for_target
 from core.models import (
@@ -635,9 +636,7 @@ def organization_detail_page_api(request: HttpRequest, organization_id: int) -> 
     can_view = bool(review_permissions["membership_can_view"])
     can_manage = review_permissions["membership_can_manage"]
     panel = membership_panel(organization=organization)
-    held_codes_by_category = {
-        entry.membership.membership_type.category_id: entry.membership.membership_type_id for entry in panel.entries
-    }
+    held = [entry.membership for entry in panel.entries]
     request_dues = request_dues_payloads(panel.pending_requests)
 
     return JsonResponse(
@@ -666,14 +665,11 @@ def organization_detail_page_api(request: HttpRequest, organization_id: int) -> 
                 ],
                 # Newest first, unlike the user profile.
                 "pending_memberships": [
-                    {
-                        **serialize_pending_membership_entry(membership_request),
-                        # The held membership the request would renew or change, so it is not shown as a second one.
-                        "replaces_membership_type_code": held_codes_by_category.get(
-                            membership_request.membership_type.category_id
-                        ),
-                        "dues": request_dues.get(membership_request.pk),
-                    }
+                    serialize_organization_pending_entry(
+                        membership_request,
+                        replaced=membership_replaced_by(membership_request, held),
+                        dues=request_dues.get(membership_request.pk),
+                    )
                     for membership_request in reversed(panel.pending_requests)
                 ],
                 "representative": {
@@ -747,6 +743,7 @@ def organization_form_detail_api(request: HttpRequest, organization_id: int | No
             # What `clean_logo_upload` accepts, for the upload's hint.
             "logo_formats": ALLOWED_IMAGE_FORMATS,
             "logo_max_bytes": settings.IMAGE_UPLOAD_MAX_BYTES,
+            "logo_max_pixels": settings.IMAGE_UPLOAD_MAX_PIXELS,
             "form": form_payload(form, partial(form_field_payload, allowed_attrs=TEXT_INPUT_ATTRS)),
         }
     )
@@ -862,6 +859,8 @@ def organization_detail(request: HttpRequest, organization_id: int) -> HttpRespo
             "organization": organization,
             "can_edit_organization": _can_edit_organization(request, organization),
             "can_delete_organization": _can_delete_organization(request, organization),
+            # The delete dialog says what ends with the organization.
+            "has_membership": bool(get_valid_memberships(organization=organization)),
             "is_representative": is_representative,
             "can_send_claim_invitation": claim_invitation_context["can_send_claim_invitation"],
             "send_claim_invitation_url": claim_invitation_context["send_claim_invitation_url"],

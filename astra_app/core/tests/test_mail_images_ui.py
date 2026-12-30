@@ -168,12 +168,15 @@ class MailImagesUiTests(TestCase):
     def test_upload_refuses_an_image_with_too_many_pixels(self) -> None:
         # A small file can declare a huge canvas, so the byte cap alone does not protect the server.
         with (
-            override_settings(IMAGE_UPLOAD_MAX_PIXELS=3),
+            override_settings(IMAGE_UPLOAD_MAX_PIXELS=1),
             patch("core.views_mail_images.default_storage.save") as save,
         ):
             resp = self._post_upload({"file": SimpleUploadedFile("bomb.png", _image_bytes("PNG"))})
 
-        self.assertEqual(resp.json()["errors"], {"file": ["bomb.png: Image dimensions are too large."]})
+        self.assertEqual(
+            resp.json()["errors"],
+            {"file": ["bomb.png: Image dimensions are too large: at most 1 x 1 pixels, or the same area in another shape."]},
+        )
         save.assert_not_called()
 
     def test_upload_stores_a_png_whatever_the_client_declared(self) -> None:

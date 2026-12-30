@@ -5,7 +5,7 @@ import type { App } from "vue";
 import OrganizationDeleteAction from "../organization-detail/OrganizationDeleteAction.vue";
 import OrganizationDetailPage from "../organization-detail/OrganizationDetailPage.vue";
 import { readOrganizationDetailBootstrap } from "../organization-detail/types";
-import { readDatasetString } from "../shared/dataset";
+import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
 import { mountPage, onDomReady } from "../shared/mountPage";
 
 export function mountOrganizationDetailPage(root: HTMLElement | null): App<Element> | null {
@@ -19,7 +19,8 @@ export function mountOrganizationDeleteAction(root: HTMLElement | null): App<Ele
     const apiUrl = readDatasetString(deleteRoot.dataset.organizationDeleteApiUrl);
     const doneUrl = readDatasetString(deleteRoot.dataset.organizationDeleteDoneUrl);
     const name = readDatasetString(deleteRoot.dataset.organizationDeleteName);
-    return apiUrl && doneUrl && name ? { apiUrl, doneUrl, name } : null;
+    const hasMembership = readDatasetBoolean(deleteRoot.dataset.organizationDeleteHasMembership);
+    return apiUrl && doneUrl && name ? { apiUrl, doneUrl, name, hasMembership } : null;
   });
 }
 

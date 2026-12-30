@@ -2,6 +2,7 @@ import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
 from io import BytesIO
+from math import isqrt
 from typing import Final
 
 from django.conf import settings
@@ -30,6 +31,14 @@ def _strict_decoding() -> Iterator[None]:
             ImageFile.LOAD_TRUNCATED_IMAGES = truncated_allowed
 
 
+def _pixel_limit_text(pixels: int) -> str:
+    """The pixel limit as people think of image sizes: the square it amounts to, when it is one."""
+    side = isqrt(pixels)
+    if side * side != pixels:
+        return f"at most {pixels:,} pixels"
+    return f"at most {side} x {side} pixels, or the same area in another shape"
+
+
 def normalized_png(upload: UploadedFile, *, max_edge: int | None = None) -> bytes:
     """Validate an uploaded image and return it re-encoded as a PNG.
 
@@ -43,7 +52,9 @@ def normalized_png(upload: UploadedFile, *, max_edge: int | None = None) -> byte
         with _strict_decoding():
             img = Image.open(upload, formats=ALLOWED_IMAGE_FORMATS)
             if img.width * img.height > settings.IMAGE_UPLOAD_MAX_PIXELS:
-                raise InvalidImageError("Image dimensions are too large.")
+                raise InvalidImageError(
+                    f"Image dimensions are too large: {_pixel_limit_text(settings.IMAGE_UPLOAD_MAX_PIXELS)}."
+                )
 
             img = ImageOps.exif_transpose(img)
             if img.mode not in {"RGB", "RGBA"}:
