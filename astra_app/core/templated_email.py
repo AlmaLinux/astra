@@ -772,7 +772,7 @@ def placeholder_context_from_sources(*sources: str) -> dict[str, str]:
     for s in sources:
         for m in _VAR_PATTERN.finditer(s):
             names.add(m.group(1))
-    return {name: TemplatePlaceholder(f"-{name}-") for name in sorted(names)}
+    return {name: TemplatePlaceholder(f"-{name}-") for name in sorted(names - _BUILTIN_NAMES)}
 
 
 class EmailTemplateLoader(Loader):

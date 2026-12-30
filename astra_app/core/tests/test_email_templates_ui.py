@@ -225,6 +225,22 @@ class EmailTemplatesUiTests(TestCase):
         self.assertNotIn("list_url", payload)
         self.assertNotIn("page_title", payload)
 
+    def test_template_editor_offers_no_variables_of_the_template_language_itself(self) -> None:
+        login_as_freeipa(self.client, "reviewer")
+        template = EmailTemplate.objects.create(
+            name="built-ins",
+            html_content="{% block content %}{{ block.super }}{% endblock %}<p>{{ username }} {{ True }} {{ None }}</p>",
+            content="{% for name in names %}{{ forloop.counter }} {{ False }}{% endfor %}",
+        )
+
+        with patch_freeipa_users(self._reviewer()):
+            resp = self.client.get(reverse("api-email-template-editor", kwargs={"template_id": template.pk}))
+
+        offered = [variable["name"] for variable in resp.json()["compose"]["available_variables"]]
+        self.assertNotIn("block", offered)
+        self.assertEqual(set(offered) & {"True", "False", "None", "forloop"}, set())
+        self.assertIn("username", offered)
+
     def _post_as(self, user: FreeIPAUser, url: str, data: dict[str, str] | None = None):
         login_as_freeipa(self.client, user.username)
         with patch_freeipa_users(user):
