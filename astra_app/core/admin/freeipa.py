@@ -6,7 +6,7 @@ from typing import Any, override
 from django import forms
 from django.conf import settings
 from django.contrib import admin, messages
-from django.contrib.admin.utils import unquote
+from django.contrib.admin.utils import get_deleted_objects, unquote
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
@@ -14,7 +14,7 @@ from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from python_freeipa import ClientMeta, exceptions
 
-from core.account_deletion import delete_account
+from core.account_deletion import account_memberships, account_permission_grants, delete_account
 from core.account_security import send_email_change_notice
 from core.admin._base import FreeIPAModelAdmin
 from core.admin._helpers import (
@@ -432,6 +432,21 @@ class IPAUserAdmin(FreeIPAModelAdmin):
     def delete_model(self, request, obj) -> None:
         # Same path as self-service deletion so memberships and grants never outlive the account.
         delete_account(self._object_key(obj), actor_username=get_username(request))
+
+    @override
+    def get_deleted_objects(self, objs, request):
+        deleted, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        # Keyed by the username, so Django can't find them as related objects.
+        usernames = [self._object_key(obj) for obj in objs]
+        for queryset in (account_memberships(usernames), account_permission_grants(usernames)):
+            related, related_count, related_perms, related_protected = get_deleted_objects(
+                queryset, request, self.admin_site
+            )
+            deleted += related
+            model_count.update(related_count)
+            perms_needed |= related_perms
+            protected += related_protected
+        return deleted, model_count, perms_needed, protected
 
     @override
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None) -> Any:

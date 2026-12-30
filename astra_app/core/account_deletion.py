@@ -1,7 +1,9 @@
 import logging
+from collections.abc import Collection
 
 from django.contrib.auth.models import User
 from django.contrib.sessions.models import Session
+from django.db.models import QuerySet
 from django.utils import timezone
 from python_freeipa import exceptions
 
@@ -77,6 +79,19 @@ def invalidate_sessions_for_freeipa_username(username: str, *, keep_session_key:
     return invalidated
 
 
+def account_memberships(usernames: Collection[str]) -> QuerySet[Membership]:
+    """The memberships that end with these accounts."""
+    return Membership.objects.filter(target_username__in=usernames)
+
+
+def account_permission_grants(usernames: Collection[str]) -> QuerySet[FreeIPAPermissionGrant]:
+    """The permission grants deleted with these accounts (grants to groups stay)."""
+    return FreeIPAPermissionGrant.objects.filter(
+        principal_type=FreeIPAPermissionGrant.PrincipalType.user,
+        principal_name__in=usernames,
+    )
+
+
 def delete_account(username: str, *, actor_username: str | None = None) -> int:
     """Delete a FreeIPA account and end everything Astra keyed to its username.
 
@@ -94,14 +109,11 @@ def delete_account(username: str, *, actor_username: str | None = None) -> int:
 
     # Terminate before deleting the account: a failed FreeIPA revoke must leave the account
     # (and the retryable request) in place rather than a membership with no owner.
-    for membership in Membership.objects.filter(target_username=username):
+    for membership in account_memberships([username]):
         if terminate_membership(membership=membership, actor_username=actor_username or CUSTOS) is None:
             raise RuntimeError(f"Could not revoke the {membership.membership_type.code} membership of {username}.")
 
-    FreeIPAPermissionGrant.objects.filter(
-        principal_type=FreeIPAPermissionGrant.PrincipalType.user,
-        principal_name=username,
-    ).delete()
+    account_permission_grants([username]).delete()
 
     # Personal data goes with the account. Before the FreeIPA delete, so a storage failure leaves
     # the request retryable instead of a photo nobody can claim; the cache keys identify users by name.

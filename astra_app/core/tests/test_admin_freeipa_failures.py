@@ -12,6 +12,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages import get_messages
 from django.core.cache import cache
 from django.db import DatabaseError
+from django.http import HttpResponse
 from django.test import TestCase
 from django.urls import reverse
 from post_office.models import Email
@@ -20,7 +21,15 @@ from python_freeipa import exceptions
 from core.admin.freeipa import IPAFASAgreementAdmin, IPAGroupAdmin, IPAUserAdmin
 from core.freeipa.agreement import FreeIPAFASAgreement
 from core.freeipa.user import FreeIPAUser
-from core.models import IPAFASAgreement, IPAGroup, IPAUser, Membership, MembershipLog, Organization
+from core.models import (
+    FreeIPAPermissionGrant,
+    IPAFASAgreement,
+    IPAGroup,
+    IPAUser,
+    Membership,
+    MembershipLog,
+    Organization,
+)
 from core.tests.fake_freeipa_client import fake_freeipa_client
 from core.tests.utils_test_data import (
     FAR_FUTURE,
@@ -70,6 +79,41 @@ class AdminUserDeletionTests(_AdminTestCase):
         self.assertEqual(self.freeipa.groups[membership_type.group_cn]["member_user"], [])
         self.assertFalse(Membership.objects.filter(target_username="bob").exists())
         self.assertTrue(MembershipLog.objects.filter(target_username="bob", actor_username="alice").exists())
+
+    def test_the_delete_question_lists_what_goes_with_the_person(self) -> None:
+        self.freeipa.add_user("carol")
+        membership_type = ensure_membership_type("individual")
+        membership = Membership.objects.create(
+            expires_at=FAR_FUTURE, target_username="bob", membership_type=membership_type
+        )
+        grant = grant_permission("bob", "astra.add_election")
+        # Granted to a group of the same name: stays.
+        FreeIPAPermissionGrant.objects.create(
+            permission="astra.view_membership", principal_type="group", principal_name="bob"
+        )
+
+        def questions(username: str) -> dict[str, HttpResponse]:
+            return {
+                "one": self.client.get(reverse("admin:core_ipauser_delete", args=[username])),
+                "selected": self.client.post(
+                    reverse("admin:core_ipauser_changelist"),
+                    {"action": "delete_selected", "_selected_action": [username]},
+                ),
+            }
+
+        for case, response in questions("bob").items():
+            with self.subTest(person="with both", case=case):
+                self.assertEqual(
+                    dict(response.context["model_count"]),
+                    {"users": 1, "memberships": 1, "Permission Grants": 1},
+                )
+                self.assertContains(response, reverse("admin:core_membership_change", args=[membership.pk]))
+                self.assertContains(response, reverse("admin:core_freeipapermissiongrant_change", args=[grant.pk]))
+                self.assertContains(response, "membership audit log")
+        for case, response in questions("carol").items():
+            with self.subTest(person="with neither", case=case):
+                self.assertEqual(dict(response.context["model_count"]), {"users": 1})
+        self.assertIn("bob", self.freeipa.users)
 
     def test_a_refused_deletion_keeps_the_account_and_says_why(self) -> None:
         for case, failures, representative, reason in (

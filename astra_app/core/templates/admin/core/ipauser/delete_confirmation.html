@@ -1,0 +1,6 @@
+{% extends "admin/delete_confirmation.html" %}
+
+{% block content %}
+  {% include "admin/core/ipauser/_delete_account_keeps.html" %}
+  {{ block.super }}
+{% endblock %}
