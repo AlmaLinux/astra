@@ -84,9 +84,10 @@ test("groups-detail-agreement-badge-stays-inside-its-card-on-a-phone", async ({ 
   expect(badgeBox!.x + badgeBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width);
 });
 
-// As a Team Lead on a phone, I can read a long username in full and open that profile.
+// As a Team Lead on a phone, I can read a long username or group name in full and open it.
 test("groups-detail-member-buttons-leave-a-long-username-whole-on-a-phone", async ({ page }) => {
   const username = "maximiliana-alexandra-hohenste";
+  const memberGroup = "wave5-detail-grandchild-group";
   await page.setViewportSize({ width: 390, height: 844 });
   await loginViaForm(page, SPONSOR.username, SPONSOR.password);
   await page.route(`**/api/v1/groups/${GROUPS.detailFocus}/members*`, (route) => route.fulfill({ json: {
@@ -95,20 +96,28 @@ test("groups-detail-member-buttons-leave-a-long-username-whole-on-a-phone", asyn
       items: [{ username, full_name: "Maximiliana-Alexandra von Hohenstein", avatar_url: "", is_leader: false }],
       pagination: { count: 1, page: 1, num_pages: 1, page_size: 30 },
     },
-    member_groups: { items: [] },
+    member_groups: { items: [{ cn: memberGroup }] },
   } }));
   await page.goto(groupDetailUrl(GROUPS.detailFocus));
 
-  const card = userCard(page, cardByHeading(page, /^Members$/), username);
+  const members = cardByHeading(page, /^Members$/);
+  const card = userCard(page, members, username);
   const name = card.getByRole("link", { name: username, exact: true });
   await expect(name).toBeVisible();
-  await name.scrollIntoViewIfNeeded();
-  // Every line of the name is the link itself: nothing lies over it and nothing is cut off.
-  const covered = await name.evaluate((link) => [...link.getClientRects()].flatMap((line) =>
-    [line.left + 1, line.left + line.width / 2, line.right - 1].filter(
-      (x) => document.elementFromPoint(x, line.top + line.height / 2) !== link,
-    )));
-  expect(covered).toEqual([]);
+  const groupName = members.getByRole("heading", { name: memberGroup, exact: true });
+  for (const text of [name, groupName]) {
+    await text.scrollIntoViewIfNeeded();
+    // Every line of the name can be hit: nothing lies over it.
+    const covered = await text.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()].flatMap((line) =>
+        [line.left + 1, line.left + line.width / 2, line.right - 1].filter(
+          (x) => document.elementFromPoint(x, line.top + line.height / 2) !== element,
+        ));
+    });
+    expect(covered).toEqual([]);
+  }
   await expect(card.getByRole("button")).toHaveCount(2);
   const [cardBox, nameBox] = [(await card.boundingBox())!, (await name.boundingBox())!];
   expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);

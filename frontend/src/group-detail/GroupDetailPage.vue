@@ -26,6 +26,7 @@ import {
   type GroupMemberGroupItem,
 } from "./types";
 import GroupJoinLine from "./GroupJoinLine.vue";
+import ActionCard from "../shared/components/ActionCard.vue";
 import { plural } from "../shared/plural";
 import { groupChoices, userChoices } from "../shared/selectChoices";
 import { fillUrlTemplate, groupDetailUrl } from "../shared/urlTemplates";
@@ -168,14 +169,6 @@ function buildLeadersPageHref(pageNumber: number): string {
 
 function groupEditHref(groupName: string): string {
   return fillUrlTemplate(props.bootstrap.editUrlTemplate, "__group_name__", groupName);
-}
-
-function groupActionButtonStyle(index: number): Record<string, string> {
-  return {
-    top: ".35rem",
-    right: index === 0 ? ".35rem" : `${0.35 + index * 2.25}rem`,
-    zIndex: "10",
-  };
 }
 
 function agreementDetailHref(agreementCn: string): string {
@@ -688,27 +681,12 @@ function confirmModalBody(): string {
             @page-change="onLeaderPageChange"
           >
             <template #item="{ item }">
-              <div v-if="isLeaderGroup(asLeaderItem(item))" class="position-relative mb-4">
-                <button
-                  v-for="(action, index) in sponsorGroupActions(asLeaderGroup(item).cn)"
-                  :key="action.key"
-                  type="button"
-                  :aria-label="action.ariaLabel"
-                  :title="action.title"
-                  :class="`${action.buttonClass} position-absolute`"
-                  :style="groupActionButtonStyle(index)"
-                  :disabled="action.disabled"
-                  @click="action.onClick"
-                >
-                  <i :class="action.iconClass" />
-                </button>
-                <a :href="groupDetailUrl(asLeaderGroup(item).cn)" class="card" style="text-decoration: none; color: inherit;">
-                  <div class="card-body">
-                    <h5 class="card-title">{{ asLeaderGroup(item).cn }}</h5>
-                    <p class="card-text small text-muted">Group</p>
-                  </div>
+              <ActionCard v-if="isLeaderGroup(asLeaderItem(item))" :actions="sponsorGroupActions(asLeaderGroup(item).cn)">
+                <a :href="groupDetailUrl(asLeaderGroup(item).cn)" class="d-block ms-1" style="text-decoration: none; color: inherit;">
+                  <h5 class="card-title float-none mb-1">{{ asLeaderGroup(item).cn }}</h5>
+                  <div class="small text-muted">Group</div>
                 </a>
-              </div>
+              </ActionCard>
               <WidgetUser
                 v-else
                 :username="asLeaderUser(item).username"
@@ -750,27 +728,12 @@ function confirmModalBody(): string {
             @page-change="onMemberPageChange"
           >
             <template #item="{ item }">
-              <div v-if="isMemberGridGroup(asMemberGridItem(item))" class="position-relative mb-4">
-                <button
-                  v-for="(action, index) in memberGroupActions(asMemberGridGroup(item).cn)"
-                  :key="action.key"
-                  type="button"
-                  :aria-label="action.ariaLabel"
-                  :title="action.title"
-                  :class="`${action.buttonClass} position-absolute`"
-                  :style="groupActionButtonStyle(index)"
-                  :disabled="action.disabled"
-                  @click="action.onClick"
-                >
-                  <i :class="action.iconClass" />
-                </button>
-                <a :href="groupDetailUrl(asMemberGridGroup(item).cn)" class="card" style="text-decoration: none; color: inherit;">
-                  <div class="card-body d-flex flex-column">
-                    <h5 class="card-title">{{ asMemberGridGroup(item).cn }}</h5>
-                    <p class="card-text small text-muted mb-0">Group</p>
-                  </div>
+              <ActionCard v-if="isMemberGridGroup(asMemberGridItem(item))" :actions="memberGroupActions(asMemberGridGroup(item).cn)">
+                <a :href="groupDetailUrl(asMemberGridGroup(item).cn)" class="d-block ms-1" style="text-decoration: none; color: inherit;">
+                  <h5 class="card-title float-none mb-1">{{ asMemberGridGroup(item).cn }}</h5>
+                  <div class="small text-muted">Group</div>
                 </a>
-              </div>
+              </ActionCard>
               <WidgetUser
                 v-else
                 :username="asMemberGridUser(item).username"
