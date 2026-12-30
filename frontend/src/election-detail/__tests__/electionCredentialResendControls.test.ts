@@ -2,6 +2,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
+import CodeEditorField from "../../email-tools/CodeEditorField.vue";
 import ElectionCredentialResendControls from "../ElectionCredentialResendControls.vue";
 import type { ElectionCredentialResendBootstrap, ElectionMailProgress } from "../types";
 
@@ -480,11 +481,19 @@ describe("ElectionCredentialResendControls", () => {
     await writer.get("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
 
-    // The editor is open straight away, and the invitation it starts from is not sent as that template.
-    expect(writer.find('input[name="subject"]').exists()).toBe(true);
-    await writer.get("[data-testid='send-credentials-confirm']").trigger("click");
+    // The editor is open straight away and empty: the invitation would be refused after the close.
+    const subject = writer.get<HTMLInputElement>('input[name="subject"]');
+    expect(subject.element.value).toBe("");
+    const confirm = writer.get("[data-testid='send-credentials-confirm']");
+    expect(confirm.attributes("disabled")).toBeDefined();
+
+    await subject.setValue("Counting soon");
+    const textEditor = writer.findAllComponents(CodeEditorField).find((field) => field.props("name") === "text_content")!;
+    textEditor.vm.$emit("update:modelValue", "The votes are being counted.");
+    await nextTick();
+    await confirm.trigger("click");
     await flushPromises();
-    expect(sentBody(fetchMock).email_template_id).toBeNull();
+    expect(sentBody(fetchMock)).toMatchObject({ email_template_id: null, subject_template: "Counting soon" });
   });
 
   it("closes the modal without sending when cancel is clicked", async () => {

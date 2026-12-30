@@ -130,7 +130,7 @@ const chosenEmail = computed(() => {
   ));
 });
 
-// Cut short, the HTML version would show little but its header, so the text version stands in.
+// The HTML version is what most voters see, so the text stands in only where there is none.
 const previewDocument = computed(() => {
   if (previewError.value) return htmlPreviewDocument(PREVIEW_UNAVAILABLE_HTML);
   const { html, text } = preview.value;
@@ -138,6 +138,10 @@ const previewDocument = computed(() => {
 });
 
 const canSend = computed(() => offeredEmails.value.length > 0 || props.bootstrap.canEditSystemTemplates);
+const hasText = computed(() => {
+  const { html, text } = compose.values();
+  return `${html}${text}`.trim() !== "";
+});
 
 function loadEmail(email: ElectionVoterEmail): void {
   compose.load({ subject: email.subject, html: email.html_content, text: email.text_content }, email.template_id);
@@ -176,11 +180,16 @@ async function open(next: ElectionEmailSendRequest): Promise<void> {
       loadEmail(first);
       return;
     }
-    // Nothing stored fits, so the text has to be written. No template is named: the one it
-    // starts from doesn't fit either.
+    // Nothing stored fits, so the text has to be written. No template is named: the one the
+    // payload starts from doesn't fit either.
     isEditing.value = props.bootstrap.canEditSystemTemplates;
-    compose.load({ subject: payload.subject, html: payload.html_content, text: payload.text_content }, null);
-    void compose.refreshPreview();
+    if (isOpen.value) {
+      compose.load({ subject: payload.subject, html: payload.html_content, text: payload.text_content }, null);
+      void compose.refreshPreview();
+    } else {
+      // After the close that starting text, the invitation, would be refused for its credential.
+      compose.load({ subject: "", html: "", text: "" }, null);
+    }
   } catch {
     templateLoadError.value = "Unable to load the email template right now.";
     isLoadingTemplate.value = false;
@@ -358,7 +367,7 @@ async function send(): Promise<void> {
             data-testid="send-credentials-confirm"
             type="button"
             class="btn btn-primary"
-            :disabled="isSubmitting"
+            :disabled="isSubmitting || !hasText"
             @click="send"
           >
             <span v-if="isSubmitting">Sending...</span>
