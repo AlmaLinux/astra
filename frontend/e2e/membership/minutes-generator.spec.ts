@@ -57,8 +57,8 @@ test.describe("membership minutes generator", () => {
     // Outcome breakdown and all three category sections are present.
     await expect(content).toContainText("Outcome of requests:");
     await expect(content).toContainText("Further information requested:");
-    await expect(content).toContainText("Requests declined:");
-    await expect(content).toContainText("Requests accepted:");
+    await expect(content).toContainText("Requests rejected:");
+    await expect(content).toContainText("Requests approved:");
     await expect(content).toContainText("Review existing individual applicants");
     await expect(content).toContainText("mirror applications");
     await expect(content).toContainText("Review pending sponsor applications.");
