@@ -4,6 +4,11 @@ from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
 from core.api_pagination import paginate
+from core.freeipa_directory import (
+    normalize_user_search_query,
+    snapshot_freeipa_users,
+    user_matches_search_query,
+)
 from core.membership_dues import payable_dues_usd
 from core.membership_response_display import membership_request_response_items
 from core.models import MembershipLog, MembershipTerminationFeedback
@@ -35,9 +40,27 @@ def _parse_membership_audit_log_request(
     return page, page_size, q, username, organization_id
 
 
+def _usernames_matching_name(q: str) -> tuple[set[str], bool]:
+    """The usernames whose name matches `q`, and whether names could be searched at all.
+
+    One listing answers for the whole log. The names are redacted as the viewer sees them, so a
+    search can't reveal a private user's name.
+    """
+    users = snapshot_freeipa_users()
+    query = normalize_user_search_query(q)
+    matches = {
+        user.username.lower()
+        for user in users
+        if user_matches_search_query(normalized_query=query, username=user.username, full_name=user.full_name)
+    }
+    # A working directory always lists someone, the viewer at least.
+    return matches, bool(users)
+
+
 def _membership_audit_log_queryset(
     *,
     q: str,
+    name_matches: set[str],
     username: str,
     organization_id: int | None,
 ):
@@ -65,6 +88,10 @@ def _membership_audit_log_queryset(
             | Q(invoice_number__icontains=q)
             | Q(old_representative__icontains=q)
             | Q(new_representative__icontains=q)
+            | Q(target_username__in=name_matches)
+            | Q(actor_username__in=name_matches)
+            | Q(old_representative__in=name_matches)
+            | Q(new_representative__in=name_matches)
         )
     return logs.order_by("-created_at")
 
@@ -191,12 +218,18 @@ def membership_audit_log_detail_api(request: HttpRequest) -> JsonResponse:
     except ValueError as exc:
         return json_error(str(exc), status=400)
 
+    name_matches, names_searched = _usernames_matching_name(q) if q else (set(), True)
     logs = _membership_audit_log_queryset(
         q=q,
+        name_matches=name_matches,
         username=username,
         organization_id=organization_id,
     )
     page_obj, pagination = paginate(logs, page, page_size)
     return JsonResponse(
-        {"data": [_serialize_membership_audit_log_row(log) for log in page_obj], "pagination": pagination}
+        {
+            "data": [_serialize_membership_audit_log_row(log) for log in page_obj],
+            "pagination": pagination,
+            "names_searched": names_searched,
+        }
     )

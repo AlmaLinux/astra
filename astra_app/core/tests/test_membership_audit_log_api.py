@@ -1,6 +1,8 @@
 import datetime
+from unittest.mock import Mock, patch
 
 from django.conf import settings
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -131,7 +133,8 @@ class MembershipAuditLogApiTests(TestCase):
             groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP],
         )
 
-        with patch_freeipa_users(reviewer):
+        cache.clear()
+        with patch_freeipa_users(reviewer), patch("core.freeipa_directory._user_find_rows", return_value=[]):
             resp_username = self.client.get(
                 reverse("api-membership-audit-log-detail"),
                 data={**self._page_query(), "username": "alice"},
@@ -159,6 +162,72 @@ class MembershipAuditLogApiTests(TestCase):
         self.assertEqual(resp_query.status_code, 200)
         self.assertEqual(resp_query.json()["pagination"]["count"], 1)
         self.assertEqual(resp_query.json()["data"][0]["action"], MembershipLog.Action.terminated)
+
+    def _search(self, *, q: str, directory: list[dict[str, object]]) -> tuple[dict[str, object], Mock]:
+        """The audit log API's answer to `q`, with `directory` as the FreeIPA user listing."""
+        cache.clear()
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
+        with (
+            patch_freeipa_users(reviewer),
+            patch("core.freeipa_directory._user_find_rows", return_value=directory) as user_find,
+        ):
+            response = self.client.get(
+                reverse("api-membership-audit-log-detail"), data={**self._page_query(), "q": q}
+            )
+        self.assertEqual(response.status_code, 200)
+        return response.json(), user_find
+
+    def test_membership_audit_log_search_finds_people_and_organizations_by_name(self) -> None:
+        org = Organization.objects.create(name="Acme Hosting")
+        for actor, target in (("reviewer", "regular32"), ("regular32", "other"), ("reviewer", "private32")):
+            MembershipLog.objects.create(
+                actor_username=actor,
+                target_username=target,
+                membership_type_id="individual",
+                action=MembershipLog.Action.approved,
+                expires_at=FAR_FUTURE,
+            )
+        MembershipLog.objects.create(
+            actor_username="reviewer",
+            target_organization=org,
+            membership_type_id="individual",
+            action=MembershipLog.Action.representative_changed,
+            new_representative="regular32",
+        )
+        directory = [
+            {"uid": ["regular32"], "displayname": ["Regular Thirtytwo"]},
+            # Their name is not shown to anyone else, so searching it must not reveal them.
+            {"uid": ["private32"], "displayname": ["Regular Thirtytwo"], "fasIsPrivate": ["TRUE"]},
+        ]
+
+        by_name, user_find = self._search(q="regular thirtytwo", directory=directory)
+
+        self.assertTrue(by_name["names_searched"])
+        self.assertEqual(
+            sorted((row["actor_username"], row["target"]["name"]) for row in by_name["data"]),
+            [("regular32", "other"), ("reviewer", "Acme Hosting"), ("reviewer", "regular32")],
+        )
+        # One listing for the whole search, not a lookup per row.
+        user_find.assert_called_once()
+
+        self.assertEqual(self._search(q="acme", directory=directory)[0]["pagination"]["count"], 1)
+        self.assertEqual(self._search(q="private32", directory=directory)[0]["pagination"]["count"], 1)
+        self.assertEqual(self._search(q="nobody here", directory=directory)[0]["pagination"]["count"], 0)
+
+    def test_membership_audit_log_search_still_takes_usernames_without_a_directory(self) -> None:
+        MembershipLog.objects.create(
+            actor_username="reviewer",
+            target_username="regular32",
+            membership_type_id="individual",
+            action=MembershipLog.Action.approved,
+            expires_at=FAR_FUTURE,
+        )
+
+        payload, _user_find = self._search(q="regular32", directory=[])
+
+        self.assertFalse(payload["names_searched"])
+        self.assertEqual(payload["pagination"]["count"], 1)
 
     def test_membership_audit_log_detail_api_gives_each_action_its_own_details(self) -> None:
         from core.models import MembershipTerminationFeedback
@@ -267,8 +336,13 @@ class MembershipAuditLogApiTests(TestCase):
         login_as_freeipa(self.client, "reviewer")
         reviewer = make_freeipa_user("reviewer", groups=[settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP])
         # A sponsor quoting an invoice number, or a former representative, must lead back to the log.
+        cache.clear()
         for q, expected in (("2026-123456", invoice_log), ("carol", representative_log)):
-            with self.subTest(q=q), patch_freeipa_users(reviewer):
+            with (
+                self.subTest(q=q),
+                patch_freeipa_users(reviewer),
+                patch("core.freeipa_directory._user_find_rows", return_value=[]),
+            ):
                 response = self.client.get(
                     reverse("api-membership-audit-log-detail"),
                     data={**self._page_query(), "q": q},
