@@ -248,15 +248,34 @@ describe("MembershipManageModal", () => {
     expect(terminate.element.parentElement?.getAttribute("title")).toBe("Type the organization name to confirm first.");
 
     await form.get('input[name="confirm"]').setValue("acme org");
+    expect(terminate.attributes("disabled")).toBeDefined();
+    expect(terminate.element.parentElement?.getAttribute("title")).toBe("Give a reason first.");
+    await form.get('textarea[name="reason"]').setValue("The mirror has been offline since October.");
     expect(terminate.attributes("disabled")).toBeUndefined();
-    expect(terminate.element.parentElement?.getAttribute("title")).toBe("Terminate this membership now");
+    expect(terminate.element.parentElement?.getAttribute("title")).toBe("End this membership now");
 
     await form.trigger("submit");
     await flushPromises();
 
     expect(fetchMock.mock.calls[0][0]).toBe(baseProps.terminateUrl);
-    expect(Object.fromEntries(postedBody(fetchMock).entries())).toEqual({ confirm: "acme org" });
+    expect(Object.fromEntries(postedBody(fetchMock).entries())).toEqual({
+      confirm: "acme org",
+      reason: "The mirror has been offline since October.",
+    });
     expect(wrapper.emitted("done")).toEqual([["Sponsorship terminated."]]);
+  });
+
+  it("says what ending does, when, and that no email goes out", async () => {
+    const wrapper = mountModal();
+    const form = await openTermination(wrapper);
+
+    expect(wrapper.text()).toContain(
+      "Acme Org loses the Gold Sponsor Member membership today instead of on Nov 18, 2026. This can't be undone.",
+    );
+    expect(wrapper.get(".alert-info").text()).toBe("Astra doesn't email Acme Org about this. Let them know yourself.");
+    expect(form.text()).toContain("Recorded as a committee note.");
+    expect(form.text()).toContain("Type the organization name to confirm");
+    expect(form.get("button[type=submit]").text()).toBe("End membership");
   });
 
   it("says a wrong name does not match once the field is left, and follows the typing after that", async () => {
@@ -298,6 +317,7 @@ describe("MembershipManageModal", () => {
     const form = await openTermination(wrapper);
 
     await form.get('input[name="confirm"]').setValue("alice");
+    await form.get('textarea[name="reason"]').setValue("Asked to leave.");
     await form.trigger("submit");
     await flushPromises();
 
@@ -331,6 +351,7 @@ describe("MembershipManageModal", () => {
 
     stubFetch(500, { ok: false, error: "Failed to remove the FreeIPA group access, so the membership was not terminated." });
     await form.get('input[name="confirm"]').setValue("Acme Org");
+    await form.get('textarea[name="reason"]').setValue("Unpaid.");
     await form.trigger("submit");
     await flushPromises();
 

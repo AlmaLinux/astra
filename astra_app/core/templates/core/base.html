@@ -64,30 +64,21 @@
             <li class="nav-item dropdown">
               <a class="nav-link" data-bs-toggle="dropdown" href="#" aria-haspopup="true" aria-expanded="false" aria-label="Notifications" title="View notifications">
                 <i class="far fa-bell"></i>
-                {% if membership_requests_pending_count > 0 %}
-                  <span class="badge text-bg-danger navbar-badge">{{ membership_requests_pending_count }}</span>
-                {% elif membership_requests_on_hold_count > 0 %}
-                  <span class="badge text-bg-warning navbar-badge">{{ membership_requests_on_hold_count }}</span>
-                {% elif account_invitations_accepted_count > 0 %}
-                  <span class="badge text-bg-success navbar-badge">{{ account_invitations_accepted_count }}</span>
-                {% endif %}
+                {# Hidden rather than left out, so shared/reviewCounts.ts can update them after a decision. #}
+                <span data-review-badge="bell" data-invitations="{{ account_invitations_accepted_count }}" class="badge {% if membership_requests_pending_count %}text-bg-danger{% elif membership_requests_on_hold_count %}text-bg-warning{% elif account_invitations_accepted_count %}text-bg-success{% else %}d-none{% endif %} navbar-badge">{% if membership_requests_pending_count %}{{ membership_requests_pending_count }}{% elif membership_requests_on_hold_count %}{{ membership_requests_on_hold_count }}{% else %}{{ account_invitations_accepted_count }}{% endif %}</span>
               </a>
               <div class="dropdown-menu dropdown-menu-lg dropdown-menu-end" data-alx-follow-theme>
                 <span class="dropdown-header">Notifications</span>
                 <div class="dropdown-divider"></div>
-                {% if membership_requests_pending_count > 0 %}
-                  <a href="{% url 'membership-requests' %}" class="dropdown-item">
-                    <i class="fas fa-user-check me-2"></i> Pending requests
-                    <span class="float-end text-muted small">{{ membership_requests_pending_count }}</span>
-                  </a>
-                {% endif %}
+                <a href="{% url 'membership-requests' %}" data-review-item="pending" class="dropdown-item{% if not membership_requests_pending_count %} d-none{% endif %}">
+                  <i class="fas fa-user-check me-2"></i> Pending requests
+                  <span class="float-end text-muted small" data-review-count>{{ membership_requests_pending_count }}</span>
+                </a>
 
-                {% if membership_requests_on_hold_count > 0 %}
-                  <a href="{% url 'membership-requests' %}" class="dropdown-item">
-                    <i class="fas fa-user-clock me-2"></i> On hold requests
-                    <span class="float-end text-muted small">{{ membership_requests_on_hold_count }}</span>
-                  </a>
-                {% endif %}
+                <a href="{% url 'membership-requests' %}" data-review-item="on_hold" class="dropdown-item{% if not membership_requests_on_hold_count %} d-none{% endif %}">
+                  <i class="fas fa-user-clock me-2"></i> On hold requests
+                  <span class="float-end text-muted small" data-review-count>{{ membership_requests_on_hold_count }}</span>
+                </a>
 
                 {% if account_invitations_accepted_count > 0 %}
                   <a href="{% url 'account-invitations' %}" class="dropdown-item">
@@ -96,11 +87,9 @@
                   </a>
                 {% endif %}
 
-                {% if membership_requests_pending_count == 0 and membership_requests_on_hold_count == 0 and account_invitations_accepted_count == 0 %}
-                  <span class="dropdown-item text-muted">
-                    <i class="far fa-bell me-2"></i> No new notifications
-                  </span>
-                {% endif %}
+                <span data-review-none class="dropdown-item text-muted{% if membership_requests_pending_count or membership_requests_on_hold_count or account_invitations_accepted_count %} d-none{% endif %}">
+                  <i class="far fa-bell me-2"></i> No new notifications
+                </span>
               </div>
             </li>
           {% endif %}
@@ -222,11 +211,11 @@
                         <p class="d-flex align-items-start justify-content-between">
                           <span class="me-2">Requests</span>
                           {% if membership_requests_pending_count %}
-                            <span class="badge text-bg-danger ms-2 align-self-start">{{ membership_requests_pending_count }}</span>
+                            <span data-review-badge="sidebar" class="badge text-bg-danger ms-2 align-self-start">{{ membership_requests_pending_count }}</span>
                           {% elif membership_requests_on_hold_count %}
-                            <span class="badge text-bg-warning ms-2 align-self-start">{{ membership_requests_on_hold_count }}</span>
+                            <span data-review-badge="sidebar" class="badge text-bg-warning ms-2 align-self-start">{{ membership_requests_on_hold_count }}</span>
                           {% else %}
-                            <span class="badge text-bg-success ms-2 align-self-start">0</span>
+                            <span data-review-badge="sidebar" class="badge text-bg-success ms-2 align-self-start">0</span>
                           {% endif %}
                         </p>
                       </a>

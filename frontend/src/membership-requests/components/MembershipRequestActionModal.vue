@@ -5,6 +5,7 @@ import DuesAmountInput from "../../shared/components/DuesAmountInput.vue";
 import FormField from "../../shared/components/FormField.vue";
 import GuardedButton from "../../shared/components/GuardedButton.vue";
 import VueModal from "../../shared/components/VueModal.vue";
+import { countryDisplayName } from "../../shared/countryName";
 import { postForm, postJson } from "../../shared/http";
 import { duesAmountError } from "../../shared/membershipPresentation";
 import type {
@@ -53,6 +54,15 @@ const isSubmitting = ref(false);
 // Digits, or "" for the standard price.
 const duesInput = ref("");
 const duesReason = ref("");
+const embargoChecked = ref(false);
+
+// The embargoed country this approval has to be confirmed for, "" for any other action.
+const embargoedCountry = computed(() => {
+  const action = props.action;
+  return action?.actionKind === "approve" || action?.actionKind === "approve_on_hold"
+    ? countryDisplayName(action.embargoedCountryCode ?? "")
+    : "";
+});
 
 const showsDues = computed(() => props.action?.actionKind === "approve" && Boolean(props.action.dues));
 
@@ -82,6 +92,7 @@ watch(
     isSubmitting.value = false;
     duesInput.value = props.action?.dues?.current_usd?.toString() ?? "";
     duesReason.value = "";
+    embargoChecked.value = false;
   },
   { immediate: true },
 );
@@ -134,7 +145,7 @@ const customEmailLabel = computed(() => {
   if (!props.action?.sendMailUrl || isBulkAction.value) {
     return "";
   }
-  return `${submitLabel.value} with custom email`;
+  return props.action.actionKind === "rfi" ? "Send question by custom email" : `${submitLabel.value} and write email`;
 });
 
 const submitClass = computed(() => {
@@ -239,9 +250,6 @@ const bodyText = computed(() => {
   if (!props.action) {
     return "";
   }
-  if (props.action.actionKind === "approve") {
-    return `Approve ${props.action.membershipType} request from ${props.action.requestTarget}?`;
-  }
   if (props.action.actionKind === "ignore") {
     return `Ignore ${props.action.membershipType} request from ${props.action.requestTarget}? This does not approve the membership, nor does it notify the user.`;
   }
@@ -271,6 +279,9 @@ function blockedReasonFor(customEmail: boolean): string {
   if (duesChanged.value && !duesReason.value.trim()) {
     return "Give a reason for the dues change first.";
   }
+  if (embargoedCountry.value && !embargoChecked.value) {
+    return "Confirm that you checked the embargo first.";
+  }
   return "";
 }
 
@@ -290,6 +301,9 @@ function buildRequestBody(trimmedMessage: string, customEmail = false): FormData
   }
   if (customEmail) {
     formData.append("custom_email", "1");
+  }
+  if (embargoedCountry.value && embargoChecked.value) {
+    formData.append("embargo_confirmed", "1");
   }
   // Unchanged dues are left to the server, which carries a renewal's waiver.
   if (duesChanged.value) {
@@ -331,6 +345,7 @@ async function submitCustomEmail(): Promise<void> {
     requestStatus: action.requestStatus,
     actionKind: action.actionKind,
     payload: result.data,
+    action,
   });
   emit("close");
 }
@@ -364,7 +379,7 @@ async function submitAction(): Promise<void> {
       return;
     }
     // The server carries on past failures, so the page refreshes its tables and reports them.
-    payload = { warning: bulkResultWarning("approve", bulkRequestIds.length, result.data) };
+    payload = { warning: bulkResultWarning("approve", bulkRequestIds.length, result.data, props.action.bulkRequestNames) };
     bulkSuccess = bulkResultSuccess("approve", bulkRequestIds.length, result.data);
   } else {
     const result = await postForm<MembershipRequestCustomEmailResponse>(props.action.actionUrl, buildRequestBody(trimmedMessage), "Failed to process request.");
@@ -383,6 +398,7 @@ async function submitAction(): Promise<void> {
     actionKind: props.action.actionKind,
     payload,
     bulkSuccess,
+    action: props.action,
   });
   emit("close");
 }
@@ -397,7 +413,16 @@ async function submitAction(): Promise<void> {
     footer-class="justify-content-between"
     @close="emit('close')"
   >
-    <div class="alert alert-light border py-2 px-3 small" role="note">
+    <div v-if="embargoedCountry" class="alert alert-warning" role="alert">
+      <strong>Compliance warning:</strong>
+      the declared country of residence, {{ embargoedCountry }}, is on the list of embargoed countries.
+    </div>
+
+    <p v-if="action?.actionKind === 'approve'">
+      Approve the {{ action.membershipType }} request #{{ action.requestId }} from
+      <strong>{{ action.requestTargetLabel || action.requestTarget }}</strong>?
+    </p>
+    <div v-else class="alert alert-light border py-2 px-3 small" role="note">
       <div>Confirming action for:</div>
       <template v-if="isBulkAction">
         <div><strong>{{ action?.bulkRequestIds?.length }}</strong> selected requests</div>
@@ -460,6 +485,16 @@ async function submitAction(): Promise<void> {
         />
       </FormField>
       <div v-if="helpText" class="text-muted small mt-2">{{ helpText }}</div>
+    </div>
+
+    <div v-if="embargoedCountry" class="form-check mb-3">
+      <input
+        id="membership-request-action-embargo"
+        v-model="embargoChecked"
+        type="checkbox"
+        class="form-check-input embargo-check"
+      >
+      <label class="form-check-label" for="membership-request-action-embargo">I have checked this with the committee</label>
     </div>
 
     <div v-if="error" class="alert alert-danger py-2 px-3 mb-0" role="alert">{{ error }}</div>

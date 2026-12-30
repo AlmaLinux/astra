@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 
 import { fillUrlTemplate } from "../../shared/urlTemplates";
 import type { MembershipRequestActionIntent, MembershipRequestRow, MembershipRequestsBootstrap } from "../types";
-import { membershipRequestTargetContext } from "../types";
+import { membershipRequestTargetContext, membershipRequestTargetName, membershipRequestTargetSentenceName } from "../types";
 
 const props = defineProps<{
   row: MembershipRequestRow;
@@ -42,6 +42,9 @@ function openAction(
     actionKind,
     actionUrl: actionUrl(template),
     requestTarget: requester.value,
+    requestTargetName: membershipRequestTargetSentenceName(props.row.target),
+    requestTargetLabel: membershipRequestTargetName(props.row.target),
+    embargoedCountryCode: props.row.embargoed_country_code,
     membershipType: props.row.membership_type.name,
     ...(sendsEmail && props.bootstrap.sendMailUrl ? { sendMailUrl: props.bootstrap.sendMailUrl } : {}),
     ...(actionKind === "approve" && props.bootstrap.canSetDues && props.row.dues ? { dues: props.row.dues } : {}),

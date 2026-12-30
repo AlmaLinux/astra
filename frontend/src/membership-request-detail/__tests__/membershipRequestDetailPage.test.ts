@@ -19,6 +19,7 @@ const bootstrap: MembershipRequestDetailBootstrap = {
   sendMailUrl: "/email-tools/send-mail/",
   rescindUrl: "/api/v1/membership/request/42/rescind",
   resubmitUrl: "/api/v1/membership/request/42/resubmit",
+  writeEmailUrl: "/api/v1/membership/request/42/write-email",
 };
 
 function headerContact(): HTMLAnchorElement | null {
@@ -740,6 +741,58 @@ describe("MembershipRequestDetailPage", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(wrapper.get(".alert-warning").text()).toBe("No recipient is available for a custom email.");
+  });
+
+  it.each([
+    ["rejected", "Rejected, but regular20 hasn't been told. No email was sent."],
+    ["on_hold", "On hold, but regular20 hasn't been told. No email was sent."],
+  ])("says that nobody was told of a %s request, and opens its email", async (untold, text) => {
+    const sendMail = {
+      type: "users",
+      to: "regular20",
+      template: "membership-request-rejected",
+      context: {},
+      reply_to: "",
+      cc: [],
+      action_status: untold,
+      attachments: [],
+    };
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => new Response(JSON.stringify(
+      url === bootstrap.writeEmailUrl
+        ? { ok: true, send_mail: sendMail }
+        : {
+            viewer: { mode: "committee" },
+            request: {
+              id: 42,
+              status: untold,
+              requested_at: "2026-04-26T10:00:00+00:00",
+              requested_by: { show: false, username: "", full_name: "", deleted: false },
+              requested_for: { show: true, kind: "user", name: "", full_name: "Regular 20 User", username: "regular20", organization_id: null, deleted: false },
+              membership_type: { name: "Mirror" },
+              responses: [],
+            },
+            committee: { reopen: { show: false }, untold_decision: untold, review_counts: null, actions: { can_send_mail: true, show_on_hold_approve: false } },
+          },
+    )));
+    vi.stubGlobal("fetch", fetchMock);
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const wrapper = mount(MembershipRequestDetailPage, {
+      props: { bootstrap },
+      global: { stubs: { MembershipNotesCard: true, MembershipRequestDetailActions: true } },
+    });
+    await flushPromises();
+
+    const banner = wrapper.get('[data-test="untold-decision"]');
+    expect(banner.get("span").text()).toBe(text);
+
+    await banner.get("button").trigger("click");
+    await flushPromises();
+
+    expect(assign).toHaveBeenCalledWith(
+      `/email-tools/send-mail/?type=users&to=regular20&template=membership-request-rejected&action_status=${untold}`,
+    );
+    vi.unstubAllGlobals();
   });
 
   function selfServicePayload(status: string, canRescind: boolean): Response {

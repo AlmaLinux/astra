@@ -179,6 +179,7 @@ def _custom_email_response(
         payload["warning"] = " ".join(
             filter(None, (str(payload.get("warning", "")), "No recipient is available for a custom email."))
         )
+        payload["email_queued"] = False
         return JsonResponse(payload)
 
     membership_type = membership_request.membership_type

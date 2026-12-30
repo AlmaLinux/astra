@@ -3,6 +3,8 @@ import { onMounted, ref } from "vue";
 
 import { usePagedTable, type PagedTablePayload } from "../shared/composables/usePagedTable";
 import { buildRouteUrl, readPageParam, readRouteParams, syncHistory } from "../shared/routeQuery";
+import { showReviewCounts } from "../shared/reviewCounts";
+import DecisionNotice from "./components/DecisionNotice.vue";
 import MembershipRequestActionModal from "./components/MembershipRequestActionModal.vue";
 import PendingRequestsSection from "./components/PendingRequestsSection.vue";
 import OnHoldRequestsSection from "./components/OnHoldRequestsSection.vue";
@@ -13,7 +15,7 @@ import type {
   MembershipRequestsBootstrap,
   PendingFilterOption,
 } from "./types";
-import { membershipRequestTargetContext } from "./types";
+import { decisionNotice, membershipRequestTargetContext, requestNames } from "./types";
 
 type TableScope = "pending" | "on_hold";
 
@@ -69,10 +71,20 @@ function syncUrl(): void {
 }
 
 const activeAction = ref<MembershipRequestActionIntent | null>(null);
+const decision = ref<InstanceType<typeof DecisionNotice> | null>(null);
+
+// The menu was rendered before the queues were read, and before any action on this page.
+function showMenuCounts(): void {
+  const pending = filterOptions.value.find((option) => option.value === "all")?.count;
+  if (pending !== undefined && !pendingTable.error.value && !onHoldTable.error.value) {
+    showReviewCounts({ pending_count: pending, on_hold_count: onHoldTable.totalRows.value });
+  }
+}
 
 async function refreshTables(): Promise<void> {
   await Promise.all([pendingTable.load(), onHoldTable.load()]);
   syncUrl();
+  showMenuCounts();
 }
 
 onMounted(refreshTables);
@@ -80,11 +92,13 @@ onMounted(refreshTables);
 async function refreshPendingTable(): Promise<void> {
   await pendingTable.load();
   syncUrl();
+  showMenuCounts();
 }
 
 async function refreshOnHoldTable(): Promise<void> {
   await onHoldTable.load();
   syncUrl();
+  showMenuCounts();
 }
 
 async function refreshByScope(scope: TableScope): Promise<void> {
@@ -150,6 +164,7 @@ function onBulkApproveOnHold(payload: BulkApproveOnHoldPayload): void {
     requestTarget: membershipRequestTargetContext(firstRow.target),
     membershipType: firstRow.membership_type.name,
     bulkRequestIds: selectedRows.map((row) => row.request_id),
+    bulkRequestNames: requestNames(selectedRows),
   };
 }
 
@@ -163,7 +178,12 @@ async function onActionModalSuccess(payload: MembershipActionSuccessEventDetail)
   if (payload.bulkSuccess) {
     bulkSuccess.value = { on_hold: payload.bulkSuccess };
   }
+  decision.value?.clear();
   await refreshByScopes(scopesForMembershipAction(payload));
+  const notice = decisionNotice(payload);
+  if (notice) {
+    await decision.value?.show(notice);
+  }
 }
 
 async function onPendingFilterChange(filter: string): Promise<void> {
@@ -184,6 +204,7 @@ async function onOnHoldPageChange(page: number): Promise<void> {
 
 function onBulkStart(): void {
   bulkSuccess.value = {};
+  decision.value?.clear();
 }
 
 async function onBulkSuccess(payload: { scope: TableScope; message: string }): Promise<void> {
@@ -194,6 +215,7 @@ async function onBulkSuccess(payload: { scope: TableScope; message: string }): P
 
 <template>
   <div data-membership-requests-vue-root>
+    <DecisionNotice ref="decision" link-request />
     <div v-if="actionWarning" class="alert alert-warning" role="status" data-test="membership-requests-action-warning">{{ actionWarning }}</div>
     <PendingRequestsSection
       :bootstrap="bootstrap"

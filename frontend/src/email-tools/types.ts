@@ -276,6 +276,14 @@ export interface SendMailBootstrap {
   attachmentsUploadUrl: string;
   mailProgressApiUrl: string;
   mailProgressAckApiUrl: string;
+  membershipRequestsUrl: string;
+}
+
+// The membership request a sent email was noted on; `target` is a username or an organization's name.
+export interface SendMailMembershipRequest {
+  id: number;
+  status: string;
+  target: string;
 }
 
 function normalizeEmailTemplatesPayload(payload: EmailTemplatesApiPayload): EmailTemplatesPayload {
@@ -434,6 +442,7 @@ export function readSendMailBootstrap(root: HTMLElement): SendMailBootstrap | nu
   const attachmentsUploadUrl = readDatasetString(root.dataset.sendMailAttachmentsUploadUrl);
   const mailProgressApiUrl = readDatasetString(root.dataset.sendMailProgressApiUrl);
   const mailProgressAckApiUrl = readDatasetString(root.dataset.sendMailProgressAckApiUrl);
+  const membershipRequestsUrl = readDatasetString(root.dataset.sendMailMembershipRequestsUrl);
 
   if (!detailUrl || !recipientsUrl || !sendUrl || !previewUrl || !templateSaveUrlTemplate || !templateSaveAsUrl || !attachmentsUploadUrl) {
     return null;
@@ -449,5 +458,6 @@ export function readSendMailBootstrap(root: HTMLElement): SendMailBootstrap | nu
     attachmentsUploadUrl,
     mailProgressApiUrl,
     mailProgressAckApiUrl,
+    membershipRequestsUrl,
   };
 }

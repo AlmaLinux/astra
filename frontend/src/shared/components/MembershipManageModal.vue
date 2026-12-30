@@ -2,7 +2,7 @@
 import { computed, ref, useTemplateRef } from "vue";
 
 import { useFormValidation } from "../composables/useFormValidation";
-import { formatDateInputValue } from "../dateFormatting";
+import { formatDateInputValue, formatUtcDate } from "../dateFormatting";
 import { postForm } from "../http";
 import { duesAmountError } from "../membershipPresentation";
 import { typedConfirmationMatches } from "../typedConfirmation";
@@ -60,6 +60,7 @@ const dues = ref(savedDues);
 const duesReason = ref("");
 const terminationOpen = ref(false);
 const terminationConfirm = ref("");
+const terminationReason = ref("");
 
 const isSubmitting = ref(false);
 const generalErrors = ref<string[]>([]);
@@ -86,6 +87,12 @@ const saveBlocker = computed(() => {
 });
 
 const terminationMatches = computed(() => typedConfirmationMatches(terminationConfirm.value, props.targetName));
+const terminationBlocker = computed(() => {
+  if (!terminationMatches.value) {
+    return `Type the ${props.targetNoun} to confirm first.`;
+  }
+  return terminationReason.value.trim() ? "" : "Give a reason first.";
+});
 const terminationInput = useTemplateRef<HTMLInputElement>("terminationInput");
 
 /** A wrong name is invalid like an empty one, so the field shows its message once it is left. */
@@ -96,6 +103,7 @@ function checkTerminationName(): void {
 function closeTermination(): void {
   terminationOpen.value = false;
   terminationConfirm.value = "";
+  terminationReason.value = "";
 }
 
 async function submit(url: string, body: FormData, successMessage: (data: Record<string, unknown>) => string): Promise<void> {
@@ -141,6 +149,7 @@ function terminate(event: Event): void {
   }
   const body = new FormData();
   body.append("confirm", terminationConfirm.value);
+  body.append("reason", terminationReason.value);
   void submit(props.terminateUrl, body, () => (isSponsorship.value ? "Sponsorship terminated." : "Membership terminated."));
 }
 </script>
@@ -231,26 +240,53 @@ function terminate(event: Event): void {
 
           <div class="mt-4 pt-3 border-top">
             <div class="border border-danger rounded p-3 bg-body-tertiary">
-              <div class="fw-bold text-danger mb-1">Danger zone</div>
-              <div class="small text-muted mb-3">Ends this membership early.</div>
+              <template v-if="!terminationOpen">
+                <div class="fw-bold text-danger mb-1">Danger zone</div>
+                <div class="small text-muted mb-3">Ends this membership early.</div>
 
-              <div class="d-flex justify-content-end">
-                <button
-                  type="button"
-                  class="btn btn-outline-danger"
-                  data-terminate-action="open"
-                  :aria-expanded="terminationOpen"
-                  :aria-controls="`${modalId}-terminate-section`"
-                  title="Show termination confirmation"
-                  @click="terminationOpen = true"
-                >Terminate membership&hellip;</button>
-              </div>
+                <div class="d-flex justify-content-end">
+                  <button
+                    type="button"
+                    class="btn btn-outline-danger"
+                    data-terminate-action="open"
+                    aria-expanded="false"
+                    title="Show termination confirmation"
+                    @click="terminationOpen = true"
+                  >Terminate membership&hellip;</button>
+                </div>
+              </template>
 
-              <div v-if="terminationOpen" class="mt-3" :id="`${modalId}-terminate-section`">
-                <div class="alert alert-danger mb-3">This will end the membership early and cannot be undone.</div>
+              <div v-else :id="`${modalId}-terminate-section`">
+                <div class="fw-bold text-danger mb-2">End this membership now</div>
+                <p>
+                  {{ targetName }} loses the {{ membershipType.name }} membership today<template v-if="expiresAt">
+                    instead of on {{ formatUtcDate(expiresAt) }}</template>. This can't be undone.
+                </p>
 
                 <form data-manage-form="terminate" class="m-0" novalidate @submit.prevent="terminate" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
-                  <FormField label="Type the name to confirm" :input-id="`${modalId}-terminate-confirm-input`" required :errors="fieldErrors.confirm">
+                  <FormField
+                    label="Reason"
+                    :input-id="`${modalId}-terminate-reason`"
+                    required
+                    :errors="fieldErrors.reason"
+                    help-text="Recorded as a committee note."
+                  >
+                    <textarea
+                      :id="`${modalId}-terminate-reason`"
+                      v-model="terminationReason"
+                      name="reason"
+                      class="form-control"
+                      :class="{ 'is-invalid': fieldErrors.reason }"
+                      rows="3"
+                      required
+                    />
+                  </FormField>
+
+                  <div class="alert alert-info">
+                    Astra doesn't email {{ targetName }} about this. Let them know yourself.
+                  </div>
+
+                  <FormField :label="`Type the ${targetNoun} to confirm`" :input-id="`${modalId}-terminate-confirm-input`" required :errors="fieldErrors.confirm">
                     <input
                       :id="`${modalId}-terminate-confirm-input`"
                       ref="terminationInput"
@@ -262,7 +298,7 @@ function terminate(event: Event): void {
                       autocomplete="off"
                       required
                     >
-                    <div class="invalid-feedback">Does not match. Type the name to enable termination (case-insensitive).</div>
+                    <div class="invalid-feedback">Does not match. Type the {{ targetNoun }} to enable the button (case-insensitive).</div>
                   </FormField>
 
                   <div class="d-flex justify-content-end">
@@ -270,17 +306,16 @@ function terminate(event: Event): void {
                       type="button"
                       class="btn btn-outline-secondary"
                       data-terminate-action="cancel"
-                      title="Cancel termination and collapse this section"
                       @click="closeTermination"
-                    >Cancel termination</button>
+                    >Cancel</button>
                     <GuardedButton
                       type="submit"
                       class="btn btn-danger ms-2"
                       :id="`${modalId}-terminate-submit`"
-                      :blocked-reason="terminationMatches ? '' : `Type the ${targetNoun} to confirm first.`"
+                      :blocked-reason="terminationBlocker"
                       :busy="isSubmitting"
-                      title="Terminate this membership now"
-                    >Terminate membership</GuardedButton>
+                      title="End this membership now"
+                    >End membership</GuardedButton>
                   </div>
                 </form>
               </div>

@@ -103,7 +103,7 @@ describe("MembershipRequestActionModal", () => {
     });
 
     await wrapper.get("#membership-request-action-text").setValue("  Not eligible  ");
-    await buttonByText(wrapper, "Reject with custom email")!.trigger("click");
+    await buttonByText(wrapper, "Reject and write email")!.trigger("click");
     await flushPromises();
 
     expect(wrapper.find("form").exists()).toBe(false);
@@ -179,7 +179,7 @@ describe("MembershipRequestActionModal", () => {
       },
     });
 
-    await buttonByText(wrapper, "Reject with custom email")!.trigger("click");
+    await buttonByText(wrapper, "Reject and write email")!.trigger("click");
     await flushPromises();
 
     expect(assign).not.toHaveBeenCalled();
@@ -199,7 +199,7 @@ describe("MembershipRequestActionModal", () => {
       },
     });
 
-    await buttonByText(wrapper, "Reject with custom email")!.trigger("click");
+    await buttonByText(wrapper, "Reject and write email")!.trigger("click");
     await flushPromises();
 
     expect(wrapper.get('[role="alert"]').text()).toBe("Request not found.");
@@ -281,13 +281,13 @@ describe("MembershipRequestActionModal", () => {
 
     // The standard email needs something to ask; a custom email is written in Send Mail.
     expectBlocked(wrapper, "Send question", "Enter your question first.");
-    expectEnabled(wrapper, "Send question with custom email");
+    expectEnabled(wrapper, "Send question by custom email");
     await wrapper.get("#membership-request-action-text").setValue("Please share your mirror URL.");
     expectEnabled(wrapper, "Send question");
 
     // Submitting disables every button, so the custom-email path is checked last.
     await wrapper.get("#membership-request-action-text").setValue("");
-    await buttonByText(wrapper, "Send question with custom email")!.trigger("click");
+    await buttonByText(wrapper, "Send question by custom email")!.trigger("click");
     await flushPromises();
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(Object.fromEntries((init.body as FormData).entries())).toEqual({ custom_email: "1" });
@@ -309,7 +309,7 @@ describe("MembershipRequestActionModal", () => {
   it("offers no custom email without a Send Mail URL or for bulk actions", () => {
     for (const action of [rejectAction, { ...rejectAction, sendMailUrl: "/email-tools/send-mail/", bulkRequestIds: [1, 2, 3] }]) {
       const wrapper = mount(MembershipRequestActionModal, { props: { action } });
-      expect(wrapper.text()).not.toContain("with custom email");
+      expect(wrapper.text()).not.toMatch(/write email|custom email/);
     }
   });
 
@@ -374,7 +374,7 @@ describe("MembershipRequestActionModal", () => {
 
       await wrapper.get("#membership-request-action-dues").setValue("20000");
       await wrapper.get("#membership-request-action-dues-reason").setValue("In-kind agreement ended");
-      await buttonByText(wrapper, "Approve with custom email")!.trigger("click");
+      await buttonByText(wrapper, "Approve and write email")!.trigger("click");
       await flushPromises();
 
       expect(Object.fromEntries(sentBody(fetchMock).entries())).toEqual({
@@ -405,7 +405,7 @@ describe("MembershipRequestActionModal", () => {
       await wrapper.get("#membership-request-action-dues-reason").setValue("Typo");
 
       expectBlocked(wrapper, "Approve", "The annual dues can't exceed the standard price of $20,000.");
-      expectBlocked(wrapper, "Approve with custom email", "The annual dues can't exceed the standard price of $20,000.");
+      expectBlocked(wrapper, "Approve and write email","The annual dues can't exceed the standard price of $20,000.");
     });
 
     it("has no dues field for approvers who cannot set dues", () => {

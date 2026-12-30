@@ -285,8 +285,9 @@ describe("OrganizationDetailPage", () => {
     expect(terminate.attributes("disabled")).toBeDefined();
     expect(terminate.element.parentElement?.getAttribute("title")).toBe("Type the organization name to confirm first.");
     await wrapper.get("#sponsorship-expiry-modal-gold-terminate-confirm-input").setValue("acme org");
+    await wrapper.get('#sponsorship-expiry-modal-gold textarea[name="reason"]').setValue("Unpaid.");
     expect(terminate.attributes("disabled")).toBeUndefined();
-    expect(terminate.element.parentElement?.getAttribute("title")).toBe("Terminate this membership now");
+    expect(terminate.element.parentElement?.getAttribute("title")).toBe("End this membership now");
     expect((wrapper.get("#sponsorship-expiry-modal-gold-expires-on").element as HTMLInputElement).value).toBe("2026-04-30");
     expect(wrapper.text()).toContain("Manage membership: Gold Sponsor Member for Acme Org");
 

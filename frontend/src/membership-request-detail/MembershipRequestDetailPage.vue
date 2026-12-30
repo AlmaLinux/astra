@@ -10,13 +10,17 @@ import { applyFieldErrors, getJson, postForm } from "../shared/http";
 import { formatUtcDate, formatUtcDateTime } from "../shared/dateFormatting";
 import { organizationDetailUrl, userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
+import { showReviewCounts } from "../shared/reviewCounts";
+import DecisionNotice from "../membership-requests/components/DecisionNotice.vue";
 import MembershipNotesCard from "../membership-requests/components/MembershipNotesCard.vue";
 import MembershipRequestDetailActions from "../membership-requests/components/MembershipRequestDetailActions.vue";
 import {
   buildSendMailUrl,
+  decisionNotice,
   inKindDuesSummary,
   isInKindRenewal,
   type MembershipActionSuccessEventDetail,
+  type MembershipRequestCustomEmailResponse,
 } from "../membership-requests/types";
 import type { MembershipRequestDetailBootstrap, MembershipRequestDetailPayload } from "./types";
 
@@ -35,6 +39,20 @@ const actionMessage = ref("");
 const actionWarning = ref("");
 const rescindConfirmOpen = ref(false);
 const isRescinding = ref(false);
+const decision = ref<InstanceType<typeof DecisionNotice> | null>(null);
+const isWritingEmail = ref(false);
+
+// "Rejected, but regular20 hasn't been told." until the committee's own email has gone out.
+const untoldLead = computed(() => {
+  const untold = payload.value?.committee?.untold_decision;
+  const target = payload.value?.request.requested_for;
+  if (!untold || !target) {
+    return "";
+  }
+  const word = { approved: "Approved", rejected: "Rejected", on_hold: "On hold" }[untold] ?? untold;
+  const name = target.kind === "organization" ? target.name : target.username;
+  return `${word}, but ${name} hasn't been told.`;
+});
 
 const selfServiceForm = computed(() => payload.value?.self_service?.form ?? null);
 const answerForm = ref<HTMLFormElement | null>(null);
@@ -95,6 +113,14 @@ function targetLabel(): string {
   return target.kind === "organization" ? target.name : userLabel(target.username, target.full_name);
 }
 
+function targetSentenceName(): string {
+  const target = payload.value?.request.requested_for;
+  if (!target) {
+    return "";
+  }
+  return target.kind === "organization" ? target.name : target.full_name || target.username;
+}
+
 function actorUrl(): string {
   const actor = payload.value?.request.requested_by;
   if (!actor?.username || actor.deleted) {
@@ -129,6 +155,9 @@ async function load(): Promise<void> {
     const additional = loaded.self_service?.form?.fields.find((field) => field.name === "q_additional_information");
     hiddenFieldName.value = additional && !additional.value ? additional.name : "";
     payload.value = loaded;
+    if (loaded.committee?.review_counts) {
+      showReviewCounts(loaded.committee.review_counts);
+    }
   } catch {
     error.value = "Unable to load membership request details right now.";
   } finally {
@@ -138,7 +167,33 @@ async function load(): Promise<void> {
 
 async function onCommitteeActionSuccess(detail: MembershipActionSuccessEventDetail): Promise<void> {
   actionWarning.value = detail.payload?.warning ?? "";
+  actionMessage.value = "";
+  decision.value?.clear();
   await load();
+  const notice = decisionNotice(detail);
+  if (notice) {
+    await decision.value?.show(notice);
+  }
+}
+
+async function writeEmail(): Promise<void> {
+  if (isWritingEmail.value) {
+    return;
+  }
+  isWritingEmail.value = true;
+  actionError.value = "";
+  const result = await postForm<MembershipRequestCustomEmailResponse>(
+    props.bootstrap.writeEmailUrl,
+    new FormData(),
+    "Unable to open the email right now.",
+  );
+  if (result.ok && result.data?.send_mail) {
+    // Stays busy: the page is about to leave.
+    window.location.assign(buildSendMailUrl(props.bootstrap.sendMailUrl, result.data.send_mail));
+    return;
+  }
+  isWritingEmail.value = false;
+  actionError.value = result.data?.warning ?? result.error;
 }
 
 async function reopenIgnoredRequest(): Promise<void> {
@@ -149,6 +204,8 @@ async function reopenIgnoredRequest(): Promise<void> {
 
   isReopening.value = true;
   actionError.value = "";
+  actionMessage.value = "";
+  decision.value?.clear();
   const result = await postForm(reopenUrl, new FormData(), "Unable to reopen membership request right now.");
   isReopening.value = false;
   if (!result.ok) {
@@ -156,6 +213,7 @@ async function reopenIgnoredRequest(): Promise<void> {
     return;
   }
   await load();
+  actionMessage.value = "The request has been reopened.";
 }
 
 async function rescindRequest(): Promise<void> {
@@ -225,6 +283,21 @@ onMounted(async () => {
       <div v-if="actionError" class="alert alert-danger" role="alert">{{ actionError }}</div>
       <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
       <div v-if="actionWarning" class="alert alert-warning" role="status">{{ actionWarning }}</div>
+      <DecisionNotice ref="decision" />
+      <div
+        v-if="untoldLead"
+        class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2"
+        data-test="untold-decision"
+      >
+        <span><strong>{{ untoldLead }}</strong> No email was sent.</span>
+        <button
+          v-if="payload.committee?.actions?.can_send_mail"
+          type="button"
+          class="btn btn-sm btn-outline-secondary"
+          :disabled="isWritingEmail"
+          @click="writeEmail"
+        >Write email</button>
+      </div>
       <Teleport v-if="contactUrl" to="[data-membership-request-detail-header-actions]">
         <a :href="contactUrl" class="btn btn-sm btn-outline-primary">Contact</a>
       </Teleport>
@@ -424,6 +497,8 @@ onMounted(async () => {
               :request-status="payload.request.status"
               :membership-type-name="payload.request.membership_type.name"
               :request-target="targetLabel()"
+              :request-target-name="targetSentenceName()"
+              :embargoed-country-code="payload.committee.compliance_warning?.country_code"
               :approve-url="bootstrap.approveUrl"
               :approve-on-hold-url="bootstrap.approveOnHoldUrl"
               :reject-url="bootstrap.rejectUrl"

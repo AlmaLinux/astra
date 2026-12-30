@@ -434,14 +434,14 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
     {
       username: "regular19",
       rowButton: "Approve request",
-      customButton: "Approve with custom email",
+      customButton: "Approve and write email",
       template: "membership-request-approved-mirror",
       notice: "This request has already been approved. No email has been sent yet.",
     },
     {
       username: "regular20",
       rowButton: "Reject request",
-      customButton: "Reject with custom email",
+      customButton: "Reject and write email",
       message: "The mirror could not be reached during review.",
       template: "membership-request-rejected",
       notice: "This request has already been rejected. No email has been sent yet.",
@@ -449,7 +449,7 @@ test("committee-custom-email-actions hand approve reject and rfi off to Send Mai
     {
       username: "regular21",
       rowButton: "Ask for info on request",
-      customButton: "Send question with custom email",
+      customButton: "Send question by custom email",
       message: "Please share the rsync endpoint for your mirror.",
       template: "membership-request-rfi",
       notice: "This request has already been placed on hold. No email has been sent yet.",

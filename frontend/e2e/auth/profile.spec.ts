@@ -47,14 +47,16 @@ test("auth-profile-membership-operator sees the management modal and typed-name 
   await expect(modal.getByRole("button", { name: /save changes/i })).toBeVisible();
 
   await modal.getByRole("button", { name: /terminate membership/i }).click();
-  const confirmInput = modal.getByLabel("Type the name to confirm");
-  const terminateButton = modal.getByRole("button", { name: /^terminate membership$/i });
+  const confirmInput = modal.getByLabel("Type the username to confirm");
+  const endButton = modal.getByRole("button", { name: "End membership", exact: true });
 
-  await expect(terminateButton).toBeDisabled();
+  await expect(endButton).toBeDisabled();
   await confirmInput.fill("wrong-name");
-  await expect(terminateButton).toBeDisabled();
+  await expect(endButton).toBeDisabled();
   await confirmInput.fill("regular03");
-  await expect(terminateButton).toBeEnabled();
+  await expect(endButton).toBeDisabled();
+  await modal.getByLabel("Reason").fill("No longer contributing.");
+  await expect(endButton).toBeEnabled();
 });
 // Runs in the browser. Clicking the toggle in the same task lets the caller measure the very
 // first frame of the expand transition.

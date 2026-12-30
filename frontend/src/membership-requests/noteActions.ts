@@ -1,3 +1,4 @@
+import { countryDisplayName } from "../shared/countryName";
 import { formatUtcDate } from "../shared/dateFormatting";
 import { formatUsd, terminationReasonLabel } from "../shared/membershipPresentation";
 
@@ -8,6 +9,8 @@ export interface NoteAction {
   value?: string;
   // contacted: which email went out.
   kind?: string;
+  // request_approved: the embargoed country the approval was confirmed for.
+  embargoed_country?: string;
   // dues_changed.
   new_dues_usd?: number;
   default_dues_usd?: number;
@@ -69,6 +72,11 @@ function normalized(value: string | undefined): string {
 
 export function noteActionLabel(action: NoteAction): string {
   switch (action.type) {
+    case "request_approved":
+      if (action.embargoed_country) {
+        return `Request approved, embargoed country checked with the committee (${countryDisplayName(action.embargoed_country)})`;
+      }
+      break;
     case "vote":
       return VOTE_DISPLAY[normalized(action.value)]?.[0] ?? "Voted";
     case "contacted":

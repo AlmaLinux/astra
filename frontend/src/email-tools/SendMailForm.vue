@@ -22,6 +22,7 @@ import {
   toComposeFieldSpec,
   type SendMailBootstrap,
   type SendMailField,
+  type SendMailMembershipRequest,
   type SendMailPayload,
   type SendMailRecipientPreviewApiPayload,
 } from "./types";
@@ -122,6 +123,12 @@ const sendConfirmOpen = ref(false);
 const sending = ref(false);
 const successMessage = ref("");
 const sendError = ref("");
+// The request whose decision the email just sent told of.
+const toldRequest = ref<SendMailMembershipRequest | null>(null);
+const toldStatus = computed(() => {
+  const status = toldRequest.value?.status ?? "";
+  return status === "on_hold" ? "on hold" : status;
+});
 
 const recipientCount = computed(() => payload.value.recipientPreview.recipientCount);
 const isLargeRun = computed(() => recipientCount.value > payload.value.confirmRecipientThreshold);
@@ -354,12 +361,16 @@ async function confirmSend(): Promise<void> {
   // Cleared first, so a field refused again is marked again (see useFormValidation).
   applyErrors({});
   problem.value = null;
-  const result = await postForm<{ sent: number }>(props.bootstrap.sendUrl, body);
+  const result = await postForm<{ sent: number; membership_request?: SendMailMembershipRequest }>(
+    props.bootstrap.sendUrl,
+    body,
+  );
   sending.value = false;
   sendConfirmOpen.value = false;
   applyErrors(result.errors);
   if (!result.ok) {
     successMessage.value = "";
+    toldRequest.value = null;
     sendError.value = result.error;
     await showRefusal(formEl.value!);
     return;
@@ -367,8 +378,13 @@ async function confirmSend(): Promise<void> {
 
   const sent = result.data!.sent;
   sendError.value = "";
-  successMessage.value = isOrgClaim ? "Queued 1 email." : `Sending ${sent} ${plural(sent, "email")}.`;
   const current = payload.value;
+  // Only for the email a decision was waiting for: the page was opened to write it.
+  toldRequest.value = (current.actionStatus && result.data!.membership_request) || null;
+  successMessage.value = "";
+  if (!toldRequest.value) {
+    successMessage.value = isOrgClaim ? "Queued 1 email." : `Sending ${sent} ${plural(sent, "email")}.`;
+  }
   // The operator has now emailed the requester about the decision.
   current.actionStatus = "";
   if (sent > 0) {
@@ -436,6 +452,10 @@ onBeforeUnmount(cancelScheduledLoad);
       <input type="hidden" name="extra_context_json" :id="field('extra_context_json')?.id || 'id_extra_context_json'" :value="stringFieldValue('extra_context_json')">
 
       <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+      <div v-if="toldRequest" class="alert alert-success d-flex flex-wrap justify-content-between gap-2" role="status">
+        <span><strong>Email sent to {{ toldRequest.target }}.</strong> Their request #{{ toldRequest.id }} is {{ toldStatus }}.</span>
+        <a class="alert-link" :href="bootstrap.membershipRequestsUrl">Back to requests</a>
+      </div>
       <div v-if="sendError" class="alert alert-danger" role="alert">{{ sendError }}</div>
       <div v-if="actionNotice" class="alert alert-success" role="alert">{{ actionNotice }}</div>
       <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">

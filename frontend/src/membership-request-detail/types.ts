@@ -1,6 +1,7 @@
 import type { MembershipRequestActor, MembershipRequestDues, MembershipRequestSendMail } from "../membership-requests/types";
 import type { MembershipResponse } from "../shared/components/MembershipResponseAnswer.vue";
 import { readDatasetBoolean, readDatasetString } from "../shared/dataset";
+import type { ReviewCounts } from "../shared/reviewCounts";
 
 export interface MembershipRequestDetailBootstrap {
   apiUrl: string;
@@ -17,6 +18,7 @@ export interface MembershipRequestDetailBootstrap {
   sendMailUrl: string;
   rescindUrl: string;
   resubmitUrl: string;
+  writeEmailUrl: string;
 }
 
 export interface MembershipRequestDetailTarget {
@@ -74,6 +76,10 @@ export interface MembershipRequestDetailPayload {
       country_code: string;
       country_label: string;
     } | null;
+    // The status of a decision whose custom email nobody has sent yet, else null.
+    untold_decision: string | null;
+    // The menu's numbers, for those who decide requests.
+    review_counts: ReviewCounts | null;
     // A Send Mail handoff to the requester; null without permission to send mail.
     contact: MembershipRequestSendMail | null;
     dues:MembershipRequestDues | null;
@@ -114,5 +120,6 @@ export function readMembershipRequestDetailBootstrap(root: HTMLElement): Members
     sendMailUrl: readDatasetString(root.dataset.membershipRequestDetailSendMailUrl),
     rescindUrl: readDatasetString(root.dataset.membershipRequestDetailRescindUrl),
     resubmitUrl: readDatasetString(root.dataset.membershipRequestDetailResubmitUrl),
+    writeEmailUrl: readDatasetString(root.dataset.membershipRequestDetailWriteEmailUrl),
   };
 }

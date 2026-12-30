@@ -32,6 +32,7 @@ import {
   inKindDuesSummary,
   isInKindRenewal,
   membershipRequestTargetName,
+  requestNames,
 } from "../types";
 import MembershipNotesCard from "./MembershipNotesCard.vue";
 import MembershipRequestRowActions from "./MembershipRequestRowActions.vue";
@@ -141,7 +142,8 @@ async function applyBulkAction(action: string, requestIds: number[]): Promise<vo
   ignoreIds.value = [];
   const applied = action === "accept" ? "approve" : (action as BulkAction);
   emit("bulk-success", { scope: props.scope, message: bulkResultSuccess(applied, requestIds.length, result.data!) });
-  bulkError.value = bulkResultWarning(applied, requestIds.length, result.data!);
+  // The rows still show the queue as it was selected from: the reload is not back yet.
+  bulkError.value = bulkResultWarning(applied, requestIds.length, result.data!, requestNames(props.rows));
 }
 
 function noteUrl(template: string, row: MembershipRequestRow): string {
@@ -238,6 +240,9 @@ function hasDetails(row: MembershipRequestRow): boolean {
                 :data-membership-request-dues="row.request_id"
                 :title="inKindDuesSummary(row.dues)"
               >In-kind</span>
+              <span v-if="row.embargoed_country_code" class="badge text-bg-warning">
+                <i class="fas fa-triangle-exclamation me-1" aria-hidden="true"></i>Embargoed country
+              </span>
               <span class="small text-muted">
                 <a :href="membershipRequestDetailUrl(row.request_id)" :aria-label="`Request #${row.request_id}`">#{{ row.request_id }}</a>,
                 <span :title="formatUtcDateTime(row.requested_at)">{{ formatUtcDate(row.requested_at) }}</span>

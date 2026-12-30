@@ -9,6 +9,8 @@ const props = defineProps<{
   requestStatus: string;
   membershipTypeName: string;
   requestTarget: string;
+  requestTargetName?: string;
+  embargoedCountryCode?: string;
   approveUrl: string;
   approveOnHoldUrl: string;
   rejectUrl: string;
@@ -39,6 +41,8 @@ function openAction(
     actionKind,
     actionUrl,
     requestTarget: props.requestTarget,
+    requestTargetName: props.requestTargetName,
+    embargoedCountryCode: props.embargoedCountryCode,
     membershipType: props.membershipTypeName,
     ...(sendsEmail && props.sendMailUrl ? { sendMailUrl: props.sendMailUrl } : {}),
     ...(actionKind === "approve" && props.dues ? { dues: props.dues } : {}),

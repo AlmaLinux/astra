@@ -146,6 +146,7 @@ const bootstrap: SendMailBootstrap = {
   attachmentsUploadUrl: "/api/v1/email-tools/send-mail/attachments",
   mailProgressApiUrl: "/api/v1/mail-progress?kind=send_mail",
   mailProgressAckApiUrl: "/api/v1/mail-progress/ack",
+  membershipRequestsUrl: "/membership/requests/",
 };
 
 type FetchHandler = (url: string, init?: RequestInit) => Response | Promise<Response>;
@@ -374,6 +375,23 @@ describe("SendMailPage", () => {
     expect(wrapper.get(".alert-success").text()).toBe("Sending 2 emails.");
     expect(wrapper.text()).not.toContain("This request has already been approved.");
     expect(callsTo(fetchMock, bootstrap.mailProgressApiUrl).length).toBeGreaterThan(progressPolls);
+  });
+
+  it("says whom a decision's email told, and leads back to the requests", async () => {
+    stubApi({
+      [bootstrap.sendUrl]: () =>
+        jsonResponse({ ok: true, sent: 1, membership_request: { id: 15560, status: "approved", target: "regular19" } }),
+    });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    const banner = wrapper.get(".alert-success");
+    expect(banner.get("span").text()).toBe("Email sent to regular19. Their request #15560 is approved.");
+    expect(banner.get("a").attributes("href")).toBe("/membership/requests/");
+    expect(wrapper.text()).not.toContain("Sending 1 email.");
   });
 
   it("warns about a large run in the modal and tells the server it was confirmed", async () => {
