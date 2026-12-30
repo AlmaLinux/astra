@@ -198,21 +198,23 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         # ModelInstanceLoader trying to resolve an instance via the model's
         # default id field (which is not in the CSV).
         import_id_fields = ()
-        # The preview template styles the last three columns by their position.
+        # Who, what the file says and what will happen come first, so they are
+        # visible without scrolling. The preview template styles the term and the
+        # reason by their position.
         fields = (
-            "name",
-            "email",
-            "active_member",
-            "csv_membership_type",
-            "committee_notes",
             "matched_username",
-            "match_method",
-            "matched_email",
             "membership_start_date",
             "membership_end_date",
             "membership_term",
             "decision",
             "decision_reason",
+            "name",
+            "email",
+            "active_member",
+            "csv_membership_type",
+            "committee_notes",
+            "match_method",
+            "matched_email",
         )
         import_order = fields
         # FreeIPA operations can't be rolled back, so using a single DB

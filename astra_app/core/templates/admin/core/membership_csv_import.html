@@ -18,7 +18,6 @@
       font-size: 14px;
       line-height: 1.35;
       width: 100%;
-      table-layout: fixed;
       background-color: var(--bs-body-bg);
       color: var(--bs-body-color);
     }
@@ -27,8 +26,12 @@
     table.import-preview td {
       padding: 0.5rem;
       vertical-align: top;
-      word-break: break-word;
       color: var(--bs-body-color);
+    }
+
+    /* The term is a sentence; keep it from being squeezed into a few letters. */
+    table.import-preview td.import-term {
+      min-width: 16rem;
     }
 
     table.import-preview td ins {
@@ -254,6 +257,7 @@
                       <input id="id_select_all_matches" type="checkbox">
                     </div>
 
+                    <div class="table-responsive">
                     <table class="import-preview">
                       <thead>
                         <tr>
@@ -284,7 +288,7 @@
                               {% endif %}
                             </td>
                             {% for field in row.diff %}
-                              <td>{{ field }}</td>
+                              <td{% if forloop.counter == 4 %} class="import-term"{% endif %}>{{ field }}</td>
                             {% endfor %}
                           </tr>
                         {% empty %}
@@ -294,6 +298,7 @@
                         {% endfor %}
                       </tbody>
                     </table>
+                    </div>
 
                   </div>
                 </div>
@@ -307,6 +312,7 @@
                     <div class="card-title">Skipped</div>
                   </div>
                   <div class="card-body">
+                    <div class="table-responsive">
                     <table class="import-preview">
                       <thead>
                         <tr>
@@ -333,9 +339,9 @@
                               {% endif %}
                             </td>
                             {% for field in row.diff %}
-                              {% if forloop.revcounter == 3 and row.instance.date_error %}
-                                <td class="text-danger">{{ field }}</td>
-                              {% elif forloop.last and row.instance.date_error == row.instance.decision_reason %}
+                              {% if forloop.counter == 4 %}
+                                <td class="import-term{% if row.instance.date_error %} text-danger{% endif %}">{{ field }}</td>
+                              {% elif forloop.counter == 6 and row.instance.date_error == row.instance.decision_reason %}
                                 <td></td>{# The Membership column already says why. #}
                               {% else %}
                                 <td>{{ field }}</td>
@@ -349,6 +355,7 @@
                         {% endfor %}
                       </tbody>
                     </table>
+                    </div>
 
                   </div>
                 </div>

@@ -1385,7 +1385,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 self.client.post(reverse("admin:core_membershipcsvimportlink_process_import"), data=confirm_data)
 
-        self.assertContains(preview, '<td class="text-danger">', count=3)
+        self.assertContains(preview, '<td class="import-term text-danger">', count=3)
         self.assertEqual(
             {name: terms[name] for name in ("bob", "carol", "frank")},
             {
