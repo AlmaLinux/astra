@@ -264,7 +264,7 @@ export interface TemplateUses {
  * carry the server's message as their value.
  */
 export interface SendMailLoadError {
-  code: "template_not_found" | "invalid_manual_recipients" | "recipients" | "attachments";
+  code: "template_not_found" | "recipients" | "attachments";
   value: string;
 }
 
@@ -272,8 +272,6 @@ export function sendMailLoadErrorMessage(error: SendMailLoadError): string {
   switch (error.code) {
     case "template_not_found":
       return `Email template not found: "${error.value}".`;
-    case "invalid_manual_recipients":
-      return `Invalid manual recipient list: ${error.value}`;
     default:
       return error.value;
   }

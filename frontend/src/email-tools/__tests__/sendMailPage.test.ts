@@ -233,7 +233,6 @@ describe("SendMailPage", () => {
       [detailUrl]: () => jsonResponse({
         load_errors: [
           { code: "template_not_found", value: "gone" },
-          { code: "invalid_manual_recipients", value: "jim@" },
           { code: "attachments", value: "Two attachments have the same file name. Rename one of them." },
         ],
         selected_recipient_mode: initialPayload.selectedRecipientMode,
@@ -257,7 +256,6 @@ describe("SendMailPage", () => {
     expect(callsTo(fetchMock, detailUrl)).toHaveLength(1);
     expect(wrapper.findAll(".alert-danger").map((alert) => alert.text())).toEqual([
       'Email template not found: "gone".',
-      "Invalid manual recipient list: jim@",
       "Two attachments have the same file name. Rename one of them.",
     ]);
     expect(wrapper.get("#send-mail-form").attributes("action")).toBeUndefined();
@@ -318,16 +316,26 @@ describe("SendMailPage", () => {
     expect(sent!.get("text_content")).toBe("Hello {{ email }}");
   });
 
-  it("warns about invalid manual addresses instead of loading them", async () => {
+  it("loads the typed addresses and names the one left out", async () => {
     vi.useFakeTimers();
-    const fetchMock = stubApi({});
+    const fetchMock = stubApi({
+      [bootstrap.recipientsUrl]: () => jsonResponse({
+        ...loadedRecipients,
+        recipient_preview: {
+          ...loadedRecipients.recipient_preview,
+          recipient_count: 2,
+          left_out: [{ row: null, username: null, address: "not-an-address" }],
+        },
+      }),
+    });
 
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
-    await wrapper.get("#id_manual_to").setValue("ann@example.com, not-an-email");
+    await wrapper.get("#id_manual_to").setValue("ann@example.com, not-an-address, ben@example.com");
     await vi.advanceTimersByTimeAsync(500);
 
-    expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(0);
-    expect(wrapper.get("#send-mail-recipients-inline-warning").text()).toBe("Invalid email address(es): not-an-email");
+    expect(callsTo(fetchMock, bootstrap.recipientsUrl)).toHaveLength(1);
+    expect(wrapper.text()).toContain("2 recipients. 1 address left out: 'not-an-address'.");
+    expect(wrapper.find("#send-mail-recipients-inline-warning").exists()).toBe(false);
   });
 
   it("reports why the server could not load recipients", async () => {
@@ -567,7 +575,6 @@ describe("SendMailPage", () => {
     ["", "", "Select a group, or switch to CSV recipients."],
     ["csv", "", "Upload a CSV, or switch to Group recipients."],
     ["manual", "", "Add one or more email addresses, or switch to Group/CSV recipients."],
-    ["manual", "bad@", "Invalid email address(es): bad@"],
     ["users", "", "Select one or more users, or switch to Group/CSV recipients."],
   ])("does not offer to send in %s mode with %j typed", async (selectedRecipientMode, manualTo, warning) => {
     const wrapper = mountForm(withFields({ manual_to: manualTo }, { selectedRecipientMode }));

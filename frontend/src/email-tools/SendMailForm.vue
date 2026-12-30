@@ -225,8 +225,6 @@ function recipientsProblem(): { message: string; kind: string } | null {
     message = "Upload a CSV, or switch to Group recipients.";
   } else if (recipientMode.value === "manual" && !manualTo.value.trim()) {
     message = "Add one or more email addresses, or switch to Group/CSV recipients.";
-  } else if (recipientMode.value === "manual" && invalidAddresses(manualTo.value).length) {
-    message = `Invalid email address(es): ${invalidAddresses(manualTo.value).join(", ")}`;
   } else if (recipientMode.value === "users" && userUsernames.value.length === 0) {
     message = "Select one or more users, or switch to Group/CSV recipients.";
   }
@@ -300,7 +298,7 @@ function selectRecipientMode(mode: string): void {
     group: Boolean(groupCn.value),
     users: userUsernames.value.length > 0,
     csv: csvFileChosen.value || payload.value.hasSavedCsvRecipients,
-    manual: Boolean(manualTo.value.trim()) && invalidAddresses(manualTo.value).length === 0,
+    manual: Boolean(manualTo.value.trim()),
   }[mode];
   if (hasInput) {
     scheduleRecipientsLoad(0);
@@ -324,12 +322,6 @@ function onUsersChanged(): void {
 }
 
 function onManualInput(): void {
-  const invalid = invalidAddresses(manualTo.value);
-  if (invalid.length) {
-    cancelScheduledLoad();
-    showWarning(`Invalid email address(es): ${invalid.join(", ")}`);
-    return;
-  }
   hideWarning();
   if (manualTo.value.trim()) {
     scheduleRecipientsLoad(400);
@@ -490,7 +482,7 @@ onBeforeUnmount(cancelScheduledLoad);
         <a class="alert-link" :href="bootstrap.membershipRequestsUrl">Back to requests</a>
       </div>
       <div v-if="sendError" class="alert alert-danger" role="alert">{{ sendError }}</div>
-      <div v-if="actionNotice" class="alert alert-success" role="alert">{{ actionNotice }}</div>
+      <div v-if="actionNotice" class="alert alert-warning" role="alert">{{ actionNotice }}</div>
       <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
         <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
       </div>

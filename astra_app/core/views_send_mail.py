@@ -328,16 +328,16 @@ def _parse_username_list(raw: str) -> list[str]:
     return out
 
 
-def _parse_email_list(raw: str) -> list[str]:
+def _split_addresses(raw: str) -> list[str]:
     # Be liberal in what we accept here: users often paste addresses
     # separated by commas, whitespace/newlines, or semicolons.
-    tokens = re.split(r"[,\s;]+", raw)
-    emails: list[str] = []
-    for token in tokens:
-        if not token:
-            continue
-        validate_email(token)
-        emails.append(token)
+    return [token for token in re.split(r"[,\s;]+", raw) if token]
+
+
+def _parse_email_list(raw: str) -> list[str]:
+    emails = _split_addresses(raw)
+    for email in emails:
+        validate_email(email)
     return emails
 
 
@@ -461,10 +461,8 @@ class SendMailForm(StyledForm):
             raise forms.ValidationError(f"Invalid Reply-To address list: {e}") from e
 
     def clean_manual_to(self) -> list[str]:
-        try:
-            return _parse_email_list(self.cleaned_data["manual_to"])
-        except Exception as e:
-            raise forms.ValidationError(f"Invalid manual recipient list: {e}") from e
+        # Not validated here: an address that can't be mailed leaves out only itself, and is named.
+        return _split_addresses(self.cleaned_data["manual_to"])
 
     def clean_extra_context_json(self) -> dict[str, str]:
         raw = self.cleaned_data["extra_context_json"]
@@ -613,8 +611,14 @@ def _recipients_for_mode(
     elif recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL:
         if not manual_to:
             raise ValueError("Add one or more recipient email addresses.")
-        recipients = [{**dict.fromkeys(_USER_VAR_NAMES, ""), "email": email} for email in manual_to]
-        preview = _preview_from_recipients(recipients=recipients, var_names=_USER_VAR_NAMES)
+        recipients = []
+        left_out: list[LeftOut] = []
+        for email in manual_to:
+            if _is_deliverable(email):
+                recipients.append({**dict.fromkeys(_USER_VAR_NAMES, ""), "email": email})
+            else:
+                left_out.append({"row": None, "username": None, "address": email})
+        preview = _preview_from_recipients(recipients=recipients, var_names=_USER_VAR_NAMES, left_out=left_out)
     elif recipient_mode == SendMailForm.RECIPIENT_MODE_CSV:
         if csv_file is not None:
             preview, recipients, var_names = _parse_csv_upload(csv_file)
@@ -823,7 +827,7 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
 
     if selected_recipient_mode:
         try:
-            manual_to = _parse_email_list(to_raw) if selected_recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL else None
+            manual_to = _split_addresses(to_raw) if selected_recipient_mode == SendMailForm.RECIPIENT_MODE_MANUAL else None
             preview, _recipients = _recipients_for_mode(
                 request,
                 recipient_mode=selected_recipient_mode,
@@ -832,8 +836,6 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
                 manual_to=manual_to,
                 extra_context=extra_context,
             )
-        except ValidationError:
-            load_errors.append({"code": "invalid_manual_recipients", "value": to_raw})
         except ValueError as error:
             load_errors.append({"code": "recipients", "value": str(error)})
 

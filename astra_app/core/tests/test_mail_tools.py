@@ -139,6 +139,19 @@ class RecipientCheckTests(_MailToolsTestCase):
             ],
         )
 
+    def test_a_typed_address_that_cannot_be_mailed_leaves_out_only_itself(self) -> None:
+        self._as("reviewer")
+
+        response = self.client.post(
+            reverse("api-send-mail-recipients"),
+            {"recipient_mode": "manual", "manual_to": "ann@example.com; not-an-address, ben@example.com"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.json())
+        preview = response.json()["recipient_preview"]
+        self.assertEqual(preview["recipient_count"], 2)
+        self.assertEqual(preview["left_out"], [{"row": None, "username": None, "address": "not-an-address"}])
+
     def test_addresses_listed_twice_are_named_and_still_get_both_mails(self) -> None:
         self._as("reviewer")
 

@@ -24,6 +24,10 @@ function leftOutName(entry: LeftOutRecipient): string {
   if (entry.username !== null) {
     return `${entry.username} (${address})`;
   }
+  // A typed address has neither a person nor a row to name it by.
+  if (entry.row === null) {
+    return address;
+  }
   return `${entry.address ? address : "no address"} (row ${entry.row})`;
 }
 
@@ -41,9 +45,11 @@ const leftOut = computed(() => {
   if (!entries.length) {
     return "";
   }
-  const unit = entries[0]!.row === null
-    ? plural(entries.length, "person", "people")
-    : plural(entries.length, "row");
+  const first = entries[0]!;
+  let unit = plural(entries.length, "row");
+  if (first.row === null) {
+    unit = first.username === null ? plural(entries.length, "address", "addresses") : plural(entries.length, "person", "people");
+  }
   return `${entries.length} ${unit} left out: ${named(entries, leftOutName)}.`;
 });
 

@@ -723,7 +723,10 @@ class SendMailTests(TestCase):
         payload = self._send_mail_initial_payload(resp)
         self.assertEqual(payload["selected_recipient_mode"], "manual")
         self.assertEqual(payload["recipient_preview"]["recipient_count"], 0)
-        self.assertEqual(payload["load_errors"], [{"code": "invalid_manual_recipients", "value": "not-an-email"}])
+        self.assertEqual(
+            payload["recipient_preview"]["left_out"], [{"row": None, "username": None, "address": "not-an-email"}]
+        )
+        self.assertEqual(payload["load_errors"], [])
 
     def test_get_shows_membership_action_notice(self) -> None:
         login_as_freeipa(self.client, "reviewer")
@@ -1842,7 +1845,7 @@ class SendMailTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("manual_to", response.json()["errors"])
+        self.assertEqual(response.json()["error"], "No recipients to send to.")
         queue_composed_mock.assert_not_called()
         queue_templated_mock.assert_not_called()
         self.assertFalse(AccountInvitation.objects.filter(email="invalid-email").exists())
