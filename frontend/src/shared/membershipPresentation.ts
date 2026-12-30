@@ -29,6 +29,11 @@ export function membershipLogActionLabel(action: string): string {
   return MEMBERSHIP_LOG_ACTION_LABELS[normalized] || normalized.replace(/_/g, " ");
 }
 
+// The member's own pages avoid "rescind": they withdraw a request.
+export function memberLogActionLabel(action: string): string {
+  return action === "rescinded" ? "Withdrawn" : membershipLogActionLabel(action);
+}
+
 // Mirrors MembershipTerminationFeedback.ReasonCategory.
 const TERMINATION_REASON_LABELS: Record<string, string> = {
   privacy: "Privacy",

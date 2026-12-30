@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 
 import { formatUtcDate, formatUtcDateTime } from "../shared/dateFormatting";
-import { membershipLogActionLabel } from "../shared/membershipPresentation";
+import { memberLogActionLabel } from "../shared/membershipPresentation";
 import { fillUrlTemplate } from "../shared/urlTemplates";
 import ReasonDialog from "./ReasonDialog.vue";
 import SectionNotices from "./SectionNotices.vue";
@@ -42,7 +42,8 @@ async function leaveMembership(event: Event, entry: SettingsMembership): Promise
   // Closed before the refetch, so it can't be submitted a second time meanwhile.
   leavingCode.value = null;
   // Memberships also decide the warnings on the privacy tab.
-  await page.reloadWith(membership, [{ level: "success", text: "Membership terminated." }], ["membership", "privacy"]);
+  const left = `You left on ${formatUtcDate(new Date().toISOString())}.`;
+  await page.reloadWith(membership, [{ level: "success", text: left }], ["membership", "privacy"]);
 }
 </script>
 
@@ -71,8 +72,11 @@ async function leaveMembership(event: Event, entry: SettingsMembership): Promise
       <template #flush>
         <ul class="list-group list-group-flush">
           <li v-for="entry in membership.data.history" :key="`${entry.membershipTypeName}-${entry.createdAt}-${entry.action}`" class="list-group-item d-flex justify-content-between align-items-start flex-column flex-md-row">
-            <div><strong>{{ entry.membershipTypeName }}</strong><div class="small text-muted mt-1">{{ formatUtcDateTime(entry.createdAt) }}</div></div>
-            <span class="badge text-bg-secondary mt-2 mt-md-0">{{ membershipLogActionLabel(entry.action) }}</span>
+            <div>
+              <strong>{{ entry.membershipTypeName }}</strong>
+              <div class="small text-muted mt-1">{{ entry.endedByMember ? `You left on ${formatUtcDate(entry.createdAt)}` : formatUtcDateTime(entry.createdAt) }}</div>
+            </div>
+            <span v-if="!entry.endedByMember" class="badge text-bg-secondary mt-2 mt-md-0">{{ memberLogActionLabel(entry.action) }}</span>
           </li>
           <li v-if="membership.data.history.length === 0" class="list-group-item text-muted">No membership history is available yet.</li>
         </ul>

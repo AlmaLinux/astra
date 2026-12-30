@@ -7,7 +7,8 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.tests.utils_test_data import login_as_freeipa, patch_freeipa_users
+from core.models import MembershipLog
+from core.tests.utils_test_data import ensure_membership_type, login_as_freeipa, patch_freeipa_users
 
 
 class SettingsShellApiTests(TestCase):
@@ -348,3 +349,39 @@ class SettingsShellApiTests(TestCase):
         written = str(updates).lower()
         self.assertNotIn("faslocale", written)
         self.assertNotIn("fastimezone", written)
+
+
+class SettingsMembershipHistoryApiTests(TestCase):
+    """The member's own history, which leaves out what only concerns the committee."""
+
+    def _log(self, action: str, *, actor: str) -> None:
+        MembershipLog.objects.create(
+            actor_username=actor,
+            target_username="alice",
+            membership_type_id="individual",
+            action=action,
+        )
+
+    def test_history_hides_ignored_and_reopened_and_says_who_ended_a_membership(self) -> None:
+        ensure_membership_type("individual")
+        self._log(MembershipLog.Action.requested, actor="alice")
+        self._log(MembershipLog.Action.ignored, actor="reviewer")
+        self._log(MembershipLog.Action.reopened, actor="reviewer")
+        self._log(MembershipLog.Action.terminated, actor="reviewer")
+        self._log(MembershipLog.Action.terminated, actor="alice")
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "fasstatusnote": ["US"]})
+
+        with (
+            patch_freeipa_users(alice),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
+            patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=membership')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [(entry["action"], entry["ended_by_member"]) for entry in response.json()["membership"]["history"]],
+            [("terminated", True), ("terminated", False), ("requested", False)],
+        )

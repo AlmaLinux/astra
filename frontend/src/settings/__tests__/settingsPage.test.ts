@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import SettingsPage from "../SettingsPage.vue";
 import SettingsTabs from "../SettingsTabs.vue";
@@ -616,6 +616,11 @@ describe("SettingsTabs", () => {
   }
 
   it("leaves a membership from the dialog and refetches", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const fetchMock = stubFetch([{ ok: false, errors: { current_password: ["Unable to verify your current password."] } }, 400], [{ ok: true }]);
     const wrapper = mountWith({
       activeTab: "membership",
@@ -647,7 +652,7 @@ describe("SettingsTabs", () => {
     await exitForm.trigger("submit");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Membership terminated.");
+    expect(wrapper.text()).toContain("You left on May 4, 2026.");
     expect(wrapper.text()).toContain("You do not have any active memberships.");
   });
 
@@ -2025,7 +2030,7 @@ describe("Settings saving, avatar and account state", () => {
       membership: {
         reasonRetentionDays: 30,
         activeMemberships: [],
-        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action: "expiry_changed" }],
+        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action: "expiry_changed", endedByMember: false }],
       },
     });
     const [, history] = pane(wrapper, "membership").findAll(".card");
@@ -2034,5 +2039,28 @@ describe("Settings saving, avatar and account state", () => {
     expect(history.text()).toContain("Mar 6, 2026");
     expect(history.text()).not.toContain("No membership history");
     expect(history.text()).not.toContain("expiry_changed");
+  });
+
+  it("words the member's own exit and withdrawal as theirs", () => {
+    const entry = { membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z" };
+    const wrapper = mountWith({
+      activeTab: "membership",
+      membership: {
+        reasonRetentionDays: 30,
+        activeMemberships: [],
+        history: [
+          { ...entry, action: "terminated", endedByMember: true },
+          { ...entry, action: "terminated", endedByMember: false },
+          { ...entry, action: "rescinded", endedByMember: false },
+        ],
+      },
+    });
+    const [, history] = pane(wrapper, "membership").findAll(".card");
+    const [left, ended, withdrawn] = history.findAll("li");
+
+    expect(left.text()).toContain("You left on Mar 6, 2026");
+    expect(left.text()).not.toContain("Terminated");
+    expect(ended.text()).toContain("Terminated");
+    expect(withdrawn.text()).toContain("Withdrawn");
   });
 });

@@ -60,7 +60,7 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
 
   await dialog.getByRole("button", { name: "Leave membership", exact: true }).click();
 
-  await expect(page.locator("#main").getByText("Membership terminated.", { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText(`You left on ${formatDate(new Date().toISOString())}.`, { exact: true })).toBeVisible();
   await expect(dialog).toHaveCount(0);
   await expect(activeList.getByRole("button", { name: "Leave membership", exact: true })).toHaveCount(0);
   await expect(activeList.getByText("You do not have any active memberships.", { exact: true })).toBeVisible();
@@ -68,5 +68,5 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
   await expect(historyHeading).toBeVisible();
   const terminationItem = historyItems.first();
   await expect(terminationItem).toContainText(settingsMembership.active_membership.membership_type_name);
-  await expect(terminationItem).toContainText("Terminated");
+  await expect(terminationItem).toContainText(`You left on ${formatDate(new Date().toISOString())}`);
 });

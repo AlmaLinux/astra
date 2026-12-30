@@ -134,6 +134,7 @@ export interface SettingsPayload {
       membershipTypeName: string;
       createdAt: string;
       action: string;
+      endedByMember: boolean;
     }>;
   };
 }
@@ -228,7 +229,7 @@ interface SettingsApiPayload {
       expires_at: string;
       termination_form: SettingsFormApiPayload;
     }>;
-    history: Array<{ membership_type_name: string; created_at: string; action: string }>;
+    history: Array<{ membership_type_name: string; created_at: string; action: string; ended_by_member: boolean }>;
   };
 }
 
@@ -326,6 +327,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
         membershipTypeName: entry.membership_type_name,
         createdAt: entry.created_at,
         action: entry.action,
+        endedByMember: entry.ended_by_member,
       })),
     },
   };
