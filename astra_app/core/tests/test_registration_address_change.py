@@ -5,6 +5,9 @@ Everyone else must observe exactly the same for a pending, an active and an unkn
 
 import logging
 import re
+import traceback
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, override
 from unittest.mock import patch
 from urllib.parse import unquote
@@ -12,6 +15,7 @@ from urllib.parse import unquote
 from django.conf import settings
 from django.contrib.messages import get_messages
 from django.core.cache import cache
+from django.db import connections
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -24,6 +28,32 @@ _ADDRESS = "maximiliana@example.test"
 _NEW_ADDRESS = "maxi.h@example.test"
 
 
+@contextmanager
+def _every_log_record() -> Iterator[list[logging.LogRecord]]:
+    """Every record of every logger, where Sentry hooks in: most loggers here don't reach the root."""
+    records: list[logging.LogRecord] = []
+    original = logging.Logger.callHandlers
+
+    def collect(logger: logging.Logger, record: logging.LogRecord) -> None:
+        records.append(record)
+        original(logger, record)
+
+    with patch.object(logging.Logger, "callHandlers", collect):
+        yield records
+
+
+@contextmanager
+def _registration_held(username: str) -> Iterator[None]:
+    """Hold the registration's lock as another request would, on a connection of its own."""
+    other = connections["default"].copy()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", [f"registration:{username}"])
+        yield
+    finally:
+        other.close()
+
+
 class _Directory:
     """The FreeIPA calls registration makes, counted, over stage and active users."""
 
@@ -34,6 +64,13 @@ class _Directory:
         self.active: set[str] = set()
         self.calls: list[str] = []
         self.mod_error: Exception | None = None
+        # Active accounts made by activation: their address, and those switched off.
+        self.account_mail: dict[str, str] = {}
+        self.disabled: set[str] = set()
+        # What `user_mod` raises, by the attribute written.
+        self.user_mod_errors: dict[str, Exception] = {}
+        # Runs as activation reaches FreeIPA, after whatever the app checked before it.
+        self.before_activation: Callable[[str], None] | None = None
 
     def user_show(self, username: str, **kwargs: object) -> dict[str, object]:
         self.calls.append("user_show")
@@ -74,11 +111,22 @@ class _Directory:
 
     def stageuser_activate(self, username: str, **kwargs: object) -> dict[str, object]:
         self.calls.append("stageuser_activate")
-        del self.stage[username]
+        if self.before_activation is not None:
+            self.before_activation(username)
+        self.account_mail[username] = self.stage.pop(username)["mail"][0]
         self.active.add(username)
         return {}
 
-    def user_mod(self, username: str, **kwargs: object) -> dict[str, object]:
+    def user_mod(self, username: str, **kwargs: Any) -> dict[str, object]:
+        for attribute in kwargs:
+            if attribute in self.user_mod_errors:
+                raise self.user_mod_errors[attribute]
+        if "o_mail" in kwargs:
+            self.account_mail[username] = kwargs["o_mail"]
+        return {}
+
+    def user_disable(self, username: str, **kwargs: object) -> dict[str, object]:
+        self.disabled.add(username)
         return {}
 
     def pwpolicy_show(self, **kwargs: object) -> dict[str, object]:
@@ -360,21 +408,139 @@ class AddressChangeRefusalTests(_RegistrationTestCase):
                 new_hits = {key for key, count in self._counters().items() if count > before.get(key, 0)}
                 self.assertFalse([key for key in new_hits if "mail." in key or "registration_global" in key])
 
-    def test_no_address_reaches_the_log(self) -> None:
+    def test_a_failed_change_logs_no_address_and_raises_no_error_event(self) -> None:
         self._register(self.client)
-        self.ipa.mod_error = exceptions.DuplicateEntry(f"{_NEW_ADDRESS} is taken", 4002)
+        failures = (
+            exceptions.DuplicateEntry(f"{_NEW_ADDRESS} is taken", 4002),
+            exceptions.ValidationError(f"invalid 'email': {_NEW_ADDRESS}", 3009),
+            exceptions.FreeIPAError(f"refused {_NEW_ADDRESS}", 1),
+            exceptions.BadRequest(f"cannot write {_NEW_ADDRESS}", 3000),
+        )
 
-        with self.assertLogs("core.views_registration", level=logging.DEBUG) as logs:
-            self._change(self.client)
+        with _every_log_record() as records:
+            for error in failures:
+                self.ipa.mod_error = error
+                self.assertEqual(self._change(self.client).status_code, 400)
             self.ipa.mod_error = None
             self.mail.side_effect = RuntimeError(f"cannot send to {_NEW_ADDRESS}")
             self.assertEqual(self._change(self.client).status_code, 502)
 
-        # The message and every structured field, which Sentry receives too.
-        for record in logs.records:
+        self.assertTrue(records)
+        for record in records:
+            # The message, the traceback and every structured field, which Sentry receives too.
             shipped = f"{record.getMessage()} {vars(record)}"
+            if record.exc_info:
+                shipped += "".join(traceback.format_exception(*record.exc_info))
             self.assertNotIn(_NEW_ADDRESS, shipped)
             self.assertNotIn(_ADDRESS, shipped)
+            # An error becomes a Sentry event, which carries the request body with the address.
+            self.assertLess(record.levelno, logging.ERROR, record.getMessage())
+
+    def test_a_failed_lookup_raises_no_error_event(self) -> None:
+        self._register(self.client)
+
+        with (
+            _every_log_record() as records,
+            patch.object(self.ipa, "stageuser_show", side_effect=exceptions.FreeIPAError("boom", 1)),
+        ):
+            self.assertEqual(self._change(self.client).status_code, 503)
+
+        # The retry wrapper's own record is left to it.
+        errors = [r for r in records if r.name in {"core.views_registration", "django.request"} and r.levelno >= logging.ERROR]
+        self.assertEqual([r.getMessage() for r in errors], [])
+
+    def test_freeipa_saying_nothing_changed_still_sends_the_link(self) -> None:
+        self._register(self.client)
+        self.ipa.mod_error = exceptions.BadRequest("no modifications to be performed", 4202)
+
+        self.assertEqual(self._change(self.client).status_code, 200)
+        self.assertEqual(self.mail.call_count, 2)
+
+    def test_a_change_waits_its_turn_behind_an_activation(self) -> None:
+        self._register(self.client)
+        token = self._last_token()
+        before = self._counters()
+
+        with _registration_held("maxi-hohenstein"):
+            change = self._change(self.client)
+            activation = self._activate(token, post=True)
+
+        self.assertEqual((change.status_code, activation.status_code), (409, 409))
+        self.assertNotIn("stageuser_mod", self.ipa.calls)
+        self.assertNotIn("stageuser_activate", self.ipa.calls)
+        self.assertEqual(self.mail.call_count, 1)
+        new_hits = {key for key, count in self._counters().items() if count > before.get(key, 0)}
+        self.assertFalse([key for key in new_hits if "mail." in key or "registration_global" in key])
+        # Nothing is left held.
+        self.assertEqual(self._change(self.client).status_code, 200)
+
+
+class ProvenAddressTests(_RegistrationTestCase):
+    """An activated account gets the address whose link was opened, whatever happens meanwhile."""
+
+    def _token_then_change_during_activation(self) -> str:
+        self._register(self.client)
+        token = self._last_token()
+
+        def change(username: str) -> None:
+            self.ipa.stage[username]["mail"] = ["stranger@example.test"]
+
+        self.ipa.before_activation = change
+        return token
+
+    def test_the_account_gets_the_address_of_the_link(self) -> None:
+        token = self._token_then_change_during_activation()
+
+        self.assertEqual(self._activate(token, post=True).status_code, 200)
+
+        self.assertEqual(self.ipa.account_mail["maxi-hohenstein"], _ADDRESS)
+        self.assertEqual(self.ipa.disabled, set())
+
+    def test_the_address_is_written_even_when_the_password_is_refused(self) -> None:
+        token = self._token_then_change_during_activation()
+        self.ipa.user_mod_errors["o_userpassword"] = exceptions.FreeIPAError("boom", 1)
+
+        self.assertEqual(self._activate(token, post=True).status_code, 200)
+
+        self.assertEqual(self.ipa.account_mail["maxi-hohenstein"], _ADDRESS)
+        self.assertEqual(self.ipa.disabled, set())
+
+    def test_an_account_whose_address_cannot_be_written_is_disabled(self) -> None:
+        token = self._token_then_change_during_activation()
+        self.ipa.user_mod_errors["o_mail"] = exceptions.FreeIPAError(f"refused {_ADDRESS}", 1)
+
+        with _every_log_record() as records:
+            response = self._activate(token, self.client, post=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.ipa.disabled, {"maxi-hohenstein"})
+        warnings = [str(message) for message in get_messages(response.wsgi_request)]
+        self.assertNotIn("Forgot password", " ".join(warnings))
+        self.assertIn("contact support", " ".join(warnings))
+        self.assertNotIn(_ADDRESS, " ".join(f"{r.getMessage()} {vars(r)}" for r in records))
+
+    def test_an_address_freeipa_already_has_disables_nothing(self) -> None:
+        self._register(self.client)
+        token = self._last_token()
+        self.ipa.user_mod_errors["o_userpassword"] = exceptions.FreeIPAError("boom", 1)
+        self.ipa.user_mod_errors["o_mail"] = exceptions.BadRequest("no modifications to be performed", 4202)
+
+        self.assertEqual(self._activate(token, post=True).status_code, 200)
+
+        self.assertEqual(self.ipa.disabled, set())
+
+    def test_opening_the_first_link_after_a_correction_is_ordinary(self) -> None:
+        self._register(self.client)
+        old_token = self._last_token()
+        self._change(self.client)
+
+        with _every_log_record() as records:
+            self.assertEqual(self._activate(old_token).status_code, 400)
+
+        [mismatch] = [r for r in records if r.name == "core.views_registration"]
+        self.assertEqual(mismatch.levelno, logging.INFO)
+        self.assertIn("maxi-hohenstein", mismatch.getMessage())
+        self.assertNotIn("@", mismatch.getMessage())
 
 
 class OutsiderTests(_RegistrationTestCase):

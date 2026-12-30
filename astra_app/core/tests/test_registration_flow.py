@@ -1776,7 +1776,9 @@ class RegistrationFailureTests(TestCase):
                 response = self._activate(ipa_client, password_error=error)
 
                 self.assertEqual(response.json(), {"ok": True})
-                ipa_client.user_mod.assert_called_once_with("alice", o_userpassword=self._PASSWORD["password"])
+                ipa_client.user_mod.assert_called_once_with(
+                    "alice", o_userpassword=self._PASSWORD["password"], o_mail="alice@example.com"
+                )
                 [message] = [str(m) for m in get_messages(response.wsgi_request)]
                 self.assertIn(expected, message)
 
@@ -1785,7 +1787,11 @@ class RegistrationFailureTests(TestCase):
             with self.subTest(error=type(error).__name__):
                 self.client = Client()
 
-                response = self._activate(self._ipa_client(user_mod=Mock(side_effect=error)))
+                def _refuse_the_password(username: str, **kwargs: object) -> None:
+                    if "o_userpassword" in kwargs:
+                        raise error
+
+                response = self._activate(self._ipa_client(user_mod=Mock(side_effect=_refuse_the_password)))
 
                 # Trying again cannot work: the stage user is gone and the username is taken.
                 self.assertEqual(response.json(), {"ok": True})

@@ -312,7 +312,7 @@ class StaleRequestMiddleware:
 
         response = HttpResponse(status=503)
         response["Retry-After"] = str(settings.REQUEST_QUEUE_MAX_SECONDS)
-        return _without_django_error_log(response)
+        return without_django_error_log(response)
 
     @staticmethod
     def _waited_too_long(request: HttpRequest) -> bool:
@@ -684,10 +684,11 @@ class FreeIPAUnavailableMiddleware(MiddlewareMixin):
         return _freeipa_unavailable_response(request)
 
 
-def _without_django_error_log(response: HttpResponse) -> HttpResponse:
-    """Mark a 503 sent on purpose as already logged.
+def without_django_error_log(response: HttpResponse) -> HttpResponse:
+    """Mark a 5xx sent on purpose as already logged.
 
-    `django.request` logs every 5xx as an error, so a flood would raise one alert per refused request.
+    `django.request` logs every 5xx as an error: a flood would raise one alert per refused request,
+    and each event carries the request body.
     """
     response._has_been_logged = True
     return response
@@ -695,7 +696,7 @@ def _without_django_error_log(response: HttpResponse) -> HttpResponse:
 
 def _freeipa_unavailable_response(request: HttpRequest) -> HttpResponse:
     if _wants_json_response(request):
-        return _without_django_error_log(
+        return without_django_error_log(
             json_error("AlmaLinux Accounts is temporarily unavailable. Please try again later.", status=503)
         )
 
@@ -708,4 +709,4 @@ def _freeipa_unavailable_response(request: HttpRequest) -> HttpResponse:
         "<p>AlmaLinux Accounts is temporarily unavailable. Please try again later.</p>"
         "</main></body></html>"
     )
-    return _without_django_error_log(HttpResponse(html, status=503))
+    return without_django_error_log(HttpResponse(html, status=503))

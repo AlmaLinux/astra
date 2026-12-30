@@ -1,6 +1,7 @@
 import logging
 import re
 import time
+from contextlib import AbstractContextManager
 from functools import partial
 from smtplib import SMTPRecipientsRefused
 from urllib.parse import quote
@@ -23,11 +24,12 @@ from core.auth_throttle import emit_rate_limit_denial_log, freeipa_cost_budget_e
 from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import is_freeipa_availability_error
-from core.freeipa.client import build_freeipa_client, with_freeipa_service_client_retry
+from core.freeipa.client import build_freeipa_client, is_freeipa_noop, with_freeipa_service_client_retry
 from core.freeipa.stageuser import CREATION_TIME_ATTR, stage_creation_timestamp, stage_user_expires_at
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache, parse_freeipa_datetime
 from core.logging_extras import exception_log_fields
+from core.middleware import without_django_error_log
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import (
     allow_request,
@@ -42,7 +44,13 @@ from core.rate_limit import (
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
-from core.views_utils import json_anonymous_only, json_error, json_methods_only, request_data
+from core.views_utils import (
+    advisory_xact_lock,
+    json_anonymous_only,
+    json_error,
+    json_methods_only,
+    request_data,
+)
 
 from .forms_registration import (
     USERNAME_RE,
@@ -85,6 +93,7 @@ REGISTRATION_ADDRESS_NOT_CHANGEABLE_MESSAGE = "This registration can't be change
 REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE = "Your address could not be changed, please try again later."
 REGISTRATION_ADDRESS_CHANGED_MESSAGE = "We sent a link to the address shown below."
 REGISTRATION_EMAIL_SEND_FAILED_MESSAGE = "We could not send you the address validation email, please retry later"
+REGISTRATION_BUSY_MESSAGE = "This registration is being changed. Please try again in a moment."
 
 # Which registration this browser made: its username and creation time, never the address.
 _MARKER_SESSION_KEY = "_registration_marker"
@@ -183,6 +192,11 @@ def _link_ttl_seconds(stage_data: dict[str, object]) -> int:
     if expires_at is None:
         return ttl_seconds
     return min(ttl_seconds, int((expires_at - timezone.now()).total_seconds()))
+
+
+def _registration_lock(username: str) -> AbstractContextManager[bool]:
+    """One change of a pending registration at a time; yields False if another holds it."""
+    return advisory_xact_lock(f"registration:{username.lower()}", wait=False)
 
 
 def _marked_creation_time(request: HttpRequest, username: str) -> str | None:
@@ -722,13 +736,26 @@ def address_api(request: HttpRequest) -> HttpResponse:
     if _resend_budget_spent(request, username=username, endpoint="register-address"):
         return json_error(RESEND_THROTTLED_MESSAGE, status=429)
 
+    with _registration_lock(username) as locked:
+        if not locked:
+            return json_error(REGISTRATION_BUSY_MESSAGE, status=409)
+        return _change_marked_address(request, form=form, username=username, created=created)
+
+
+def _change_marked_address(
+    request: HttpRequest, *, form: RegistrationAddressForm, username: str, created: str
+) -> HttpResponse:
+    email = form.cleaned_data["email"]
     try:
         stage_data = _load_marked_stage_data(username, created)
     except Exception as exc:
         if is_freeipa_availability_error(exc):
             raise
         logger.warning("Registration address lookup failed username=%s", username, extra=exception_log_fields(exc))
-        return json_error(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
+        # An error event would carry the request body, with the address.
+        return without_django_error_log(
+            json_error(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
+        )
     ttl_seconds = 0 if stage_data is None else _link_ttl_seconds(stage_data)
     if stage_data is None or ttl_seconds <= 0:
         return json_error(REGISTRATION_ADDRESS_NOT_CHANGEABLE_MESSAGE, status=403)
@@ -743,8 +770,12 @@ def address_api(request: HttpRequest) -> HttpResponse:
     def _change_address(client: ClientMeta) -> exceptions.FreeIPAError | None:
         try:
             client.stageuser_mod(username, o_mail=email)
-        except (exceptions.DuplicateEntry, exceptions.ValidationError) as refusal:
-            # A refusal, not a failure: returned so it is not logged with the address in it.
+        except (exceptions.Unauthorized, exceptions.PasswordExpired):
+            raise
+        except exceptions.FreeIPAError as refusal:
+            if is_freeipa_availability_error(refusal):
+                raise
+            # Returned, as the retry wrapper logs what is raised, message and all.
             return refusal
         return None
 
@@ -762,12 +793,19 @@ def address_api(request: HttpRequest) -> HttpResponse:
             )
             form.add_error(None, REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE)
             return form_errors_response(form)
-        if refusal is not None:
+        if refusal is not None and not is_freeipa_noop(refusal):
             _refund_registration_mail(email=email, invited=invited)
             if isinstance(refusal, exceptions.DuplicateEntry):
                 form.add_error("email", f"The email address '{email}' is already taken.")
-            else:
+            elif isinstance(refusal, exceptions.ValidationError):
                 form.add_error("email", str(refusal))
+            else:
+                logger.warning(
+                    "Registration address change refused username=%s",
+                    username,
+                    extra={"error_type": type(refusal).__name__},
+                )
+                form.add_error(None, REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE)
             return form_errors_response(form)
 
     try:
@@ -780,11 +818,12 @@ def address_api(request: HttpRequest) -> HttpResponse:
             invitation_token=invitation_token,
         )
     except Exception as exc:  # noqa: BLE001  the address is changed; "Send it again" can follow
-        # The type only: a mail error's message names the address.
-        logger.error(
+        # The type only, as a mail error's message names the address. A warning, as an error event
+        # would carry the request body.
+        logger.warning(
             "Registration address change email failed username=%s", username, extra={"error_type": type(exc).__name__}
         )
-        return json_error(REGISTRATION_EMAIL_SEND_FAILED_MESSAGE, status=502)
+        return without_django_error_log(json_error(REGISTRATION_EMAIL_SEND_FAILED_MESSAGE, status=502))
     messages.success(request, REGISTRATION_ADDRESS_CHANGED_MESSAGE)
     return JsonResponse({"ok": True})
 
@@ -804,7 +843,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
         return json_error("The token is invalid, please register again.", status=400)
 
     username = normalize_str(token.get("u"))
-    token_email = normalize_str(token.get("e")).lower()
+    proven_email = normalize_str(token.get("e"))
     invitation_token = normalize_str(token.get("i"))
 
     # One valid link can be replayed endlessly, each time costing a stage-user lookup.
@@ -814,6 +853,53 @@ def activate_api(request: HttpRequest) -> HttpResponse:
     if cost_error is not None:
         return json_error(cost_error[1], status=cost_error[0])
 
+    activate = partial(
+        _activate_registration,
+        request,
+        username=username,
+        proven_email=proven_email,
+        invitation_token=invitation_token,
+    )
+    if request.method == "GET":
+        return activate()
+    # An address change must not come between the comparison and the activation.
+    with _registration_lock(username) as locked:
+        if not locked:
+            return json_error(REGISTRATION_BUSY_MESSAGE, status=409)
+        return activate()
+
+
+def _secure_activated_address(client: ClientMeta, username: str, proven_email: str) -> bool:
+    """After a failed write, don't leave an account usable with an address nobody proved.
+
+    False when the address could not be written; the account is then disabled.
+    """
+    try:
+        client.user_mod(username, o_mail=proven_email)
+        return True
+    except Exception as exc:  # noqa: BLE001  the account is disabled instead
+        if is_freeipa_noop(exc):
+            return True
+        # Types only, here and below: the messages may name the address.
+        logger.error(
+            "Activated account's address could not be written, disabling username=%s",
+            username,
+            extra={"error_type": type(exc).__name__},
+        )
+    try:
+        client.user_disable(username)
+    except Exception as exc:  # noqa: BLE001  logged for an operator to disable it
+        logger.error(
+            "Activated account could not be disabled username=%s",
+            username,
+            extra={"error_type": type(exc).__name__},
+        )
+    return False
+
+
+def _activate_registration(
+    request: HttpRequest, *, username: str, proven_email: str, invitation_token: str
+) -> HttpResponse:
     try:
         client, stage_data = _load_registration_stage_data(username, include_client=True)
     except Exception as exc:
@@ -842,13 +928,9 @@ def activate_api(request: HttpRequest) -> HttpResponse:
         user_email = (raw[0] if raw else None)
     else:
         user_email = raw
-    if normalize_str(user_email).lower() != token_email:
-        logger.error(
-            "Registration token email mismatch username=%s token_email=%s user_email=%s",
-            username,
-            token_email,
-            user_email,
-        )
+    if normalize_str(user_email).lower() != proven_email.lower():
+        # Ordinary: the first link, opened after the address was corrected.
+        logger.info("Registration token email mismatch username=%s", username)
         return json_error("The username and the email address don't match the token you used, please register again.", status=400)
 
     form = PasswordSetForm(
@@ -868,21 +950,28 @@ def activate_api(request: HttpRequest) -> HttpResponse:
             invalidate_user_cache(username)
             invalidate_users_list_cache()
 
-            # Set password as a privileged client.
+            # Set password as a privileged client. With it, the address the link proved: the
+            # stage user's may have changed since it was compared.
             try:
-                client.user_mod(username, o_userpassword=password)
+                client.user_mod(username, o_userpassword=password, o_mail=proven_email)
             except Exception as e:
                 # Activating again cannot work, as the stage user is gone; a password reset does.
-                logger.exception(
+                logger.error(
                     "Activation succeeded but the password could not be set username=%s",
                     username,
-                    extra=exception_log_fields(e),
+                    extra={"error_type": type(e).__name__},
                 )
-                messages.warning(
-                    request,
-                    "Your account has been created, but your password could not be set. "
-                    'Use "Forgot password?" to choose one.',
-                )
+                if _secure_activated_address(client, username, proven_email):
+                    warning = (
+                        "Your account has been created, but your password could not be set. "
+                        'Use "Forgot password?" to choose one.'
+                    )
+                else:
+                    warning = (
+                        "Your account has been created, but it could not be set up completely. "
+                        "Please contact support."
+                    )
+                messages.warning(request, warning)
                 return JsonResponse({"ok": True})
 
             # Try to un-expire it by changing it "as the user".

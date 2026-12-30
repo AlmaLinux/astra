@@ -367,6 +367,11 @@ def _get_current_viewer_username() -> str | None:
     return None
 
 
+def is_freeipa_noop(exc: Exception) -> bool:
+    """FreeIPA refuses a write of what is already there."""
+    return isinstance(exc, exceptions.BadRequest) and "no modifications to be performed" in str(exc).lower()
+
+
 def with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], fn: Callable[[ClientMeta], T]) -> T:
     """Run `fn` with the service client; the single place FreeIPA RPC failures are logged.
 
@@ -391,7 +396,7 @@ def with_freeipa_service_client_retry[T](get_client: Callable[[], ClientMeta], f
             clear_freeipa_service_client_cache()
             freeipa_breaker.record_failure()
 
-        if isinstance(exc, exceptions.BadRequest) and "no modifications to be performed" in str(exc).lower():
+        if is_freeipa_noop(exc):
             logger.info("FreeIPA service account operation was a no-op: %s", exc, extra=current_exception_log_fields())
         elif isinstance(exc, exceptions.PasswordExpired):
             logger.exception("FreeIPA service account password expired: %s", exc, extra=current_exception_log_fields())
