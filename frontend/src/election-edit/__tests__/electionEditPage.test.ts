@@ -320,7 +320,34 @@ describe("ElectionEditPage", () => {
     await wrapper.get("form#election-edit-form").trigger("submit");
     await flushPromises();
 
-    expect(assign).toHaveBeenCalledWith("/elections/9/edit/");
+    // The new page is told what happened, to say it itself (see the next test).
+    expect(assign).toHaveBeenCalledWith("/elections/9/edit/#saved");
+  });
+
+  it("says a first save once, and a later save replaces that message", async () => {
+    window.history.replaceState(null, "", "/elections/9/edit/#saved");
+    stubFetch(editBootstrap, editPayload(), savingRoute);
+    wrapper = await mountPage(editBootstrap);
+    const said = () => wrapper!.findAll(".alert-success").map((alert) => alert.text());
+
+    expect(said()).toEqual(["Draft saved."]);
+    // A reload doesn't say it again.
+    expect(window.location.hash).toBe("");
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+    expect(said()).toEqual(["Draft saved."]);
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("says only the warning after a first save that can't start", async () => {
+    window.history.replaceState(null, "", "/elections/9/edit/#saved");
+    stubFetch(editBootstrap, editPayload({ problems: END_PROBLEM }));
+    wrapper = await mountPage(editBootstrap);
+
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+    expect(warning().text()).toContain("Draft saved, but it can't start yet:");
+    window.history.replaceState(null, "", "/");
   });
 
   it("puts save rejections on the fields and rows they belong to", async () => {

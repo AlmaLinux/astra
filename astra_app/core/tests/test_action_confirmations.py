@@ -262,7 +262,7 @@ class EmailTemplateConfirmationTests(_ActionTestCase):
 
 
 class ElectionConfirmationTests(_ActionTestCase):
-    """The editor leaves its page after creating or deleting a draft, not after saving one."""
+    """Only a deletion is said by the next page; the editor says its own saves."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -290,10 +290,11 @@ class ElectionConfirmationTests(_ActionTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["election"]["id"]
 
-    def test_first_save(self) -> None:
+    def test_first_save_leaves_the_saying_to_the_editor(self) -> None:
+        # A server message would stay beside the editor's own after the next save.
         election_id = self._save(0)
 
-        self.assertSaidOnce(reverse("election-edit", args=[election_id]), "Draft saved.")
+        self.assertEqual(self._said_on(reverse("election-edit", args=[election_id])), [])
 
     def test_later_saves_stay_on_the_page(self) -> None:
         election = self._draft()

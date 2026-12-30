@@ -93,6 +93,9 @@ const FIELD_NAMES = [
   "name", "description", "url", "start_datetime", "end_datetime", "number_of_seats", "quorum", "eligible_group_cn",
   "subject", "html_content", "text_content",
 ];
+// A first save moves to the draft's own page, which says it. Not a server message: that would stay
+// beside the next save's own.
+const SAVED_HASH = "#saved";
 const successMessage = ref("");
 // What keeps the saved draft from starting, and why the last save did not take the URL.
 const draftProblems = ref<string[]>([]);
@@ -511,7 +514,7 @@ async function save(): Promise<boolean> {
   }
   await guard.markSaved(sent);
   if (!isEdit.value) {
-    leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id));
+    leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id) + SAVED_HASH);
     return true;
   }
   applySaveErrors(null, "");
@@ -543,6 +546,11 @@ function onStarted(): void {
 
 onMounted(async () => {
   if (await loadEditor()) {
+    if (window.location.hash === SAVED_HASH) {
+      successMessage.value = "Draft saved.";
+      // So that a reload doesn't say it again.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
     void refreshEligibleCount();
   }
 });
@@ -648,7 +656,8 @@ onMounted(async () => {
           <div class="card">
             <div class="card-body">
               <button type="submit" class="btn btn-primary w-100" title="Save changes as a draft" :disabled="saving">Save Draft</button>
-              <FormProblemLine :problem="problem" prefix="Not saved yet" class="d-block mt-2" />
+              <!-- A block only with words in it, so that it takes no room between the buttons. -->
+              <FormProblemLine :problem="problem" prefix="Not saved yet" :class="{ 'd-block mt-2': problem }" />
 
               <div v-if="!isEdit" class="alert alert-info py-2 m-2">
                 Save the draft to enable starting the election.

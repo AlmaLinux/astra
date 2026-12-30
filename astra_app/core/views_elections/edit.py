@@ -336,9 +336,6 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
                         return json_error(_NOT_DRAFT_ERROR, status=400)
                     draft.save(update_fields=[*update_fields, "updated_at"])
                 _save_candidates_and_groups(draft, candidate_formset, group_formset)
-            # A first save moves to the draft's own page; later ones stay, and the editor says it.
-            if election is None:
-                messages.success(request, "Draft saved.")
             saved: dict[str, object] = {"ok": True, "election": {"id": draft.id}}
             # What a partial draft did not take or cannot start with.
             if problems := wrong_values(details_form):
