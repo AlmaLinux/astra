@@ -29,6 +29,17 @@ describe("renderMinutesHtml", () => {
     expect(html).toContain("Requests still pending: 0");
   });
 
+  it("calls a decided request approved or rejected", () => {
+    const data = emptyData();
+    data.summary = { received_or_updated: 3, earlier_pending: 0, rfi: 0, declined: 1, accepted: 2, pending: 0 };
+    const html = renderMinutesHtml(data, REQUEST_URL_TEMPLATE);
+    expect(html).toContain("<li>Requests rejected: 1</li>");
+    expect(html).toContain("<li>Requests approved: 2</li>");
+    expect(html).toContain("<li>Rejected requests:");
+    expect(html).toContain("<li>Approved requests:");
+    expect(html).not.toMatch(/accepted|declined/i);
+  });
+
   it("renders 'None' for empty subsections", () => {
     const html = renderMinutesHtml(emptyData(), REQUEST_URL_TEMPLATE);
     expect(html).toContain("Review existing individual applicants");

@@ -12,6 +12,7 @@ import LeaveDialog from "../shared/components/LeaveDialog.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
 import { applyFieldErrors, postForm } from "../shared/http";
+import { committeeRequestStatusLabel } from "../shared/membershipPresentation";
 import { plural } from "../shared/plural";
 import { announcePick, vSelect2Invalid } from "../shared/select2";
 import { fieldAttrs, fieldClass, type ServerFormOption } from "../shared/serverForm";
@@ -128,10 +129,7 @@ const successMessage = ref("");
 const sendError = ref("");
 // The request whose decision the email just sent told of.
 const toldRequest = ref<SendMailMembershipRequest | null>(null);
-const toldStatus = computed(() => {
-  const status = toldRequest.value?.status ?? "";
-  return status === "on_hold" ? "on hold" : status;
-});
+const toldStatus = computed(() => committeeRequestStatusLabel(toldRequest.value?.status ?? "").toLowerCase());
 
 const recipientCount = computed(() => payload.value.recipientPreview.recipientCount);
 const isLargeRun = computed(() => recipientCount.value > payload.value.confirmRecipientThreshold);

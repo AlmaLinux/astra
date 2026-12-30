@@ -1385,7 +1385,7 @@ def resubmit_membership_request(
     membership_request = lock_membership_request(membership_request.pk)
 
     if membership_request.status != MembershipRequest.Status.on_hold:
-        raise ValidationError("Only on-hold requests can be resubmitted")
+        raise ValidationError("This request is not waiting for an answer")
 
     normalized_existing_responses = normalize_membership_request_responses(responses=membership_request.responses)
     normalized_updated_responses = normalize_membership_request_responses(responses=updated_responses)
@@ -1458,7 +1458,7 @@ def rescind_membership_request(
     now = rescinded_at or timezone.now()
 
     if membership_request.status not in MembershipRequest.OPEN_STATUSES:
-        raise ValidationError("Only pending or on-hold requests can be withdrawn")
+        raise ValidationError("This request can no longer be withdrawn")
 
     membership_request.status = MembershipRequest.Status.rescinded
     membership_request.decided_at = now

@@ -37,8 +37,8 @@ const SECTION_CONFIG: Partial<Record<string, SectionConfig>> = {
 
 const SUBSECTION_LABELS = {
   rfi: "Further information requested:",
-  declined: "Declined requests:",
-  accepted: "Accepted requests:",
+  declined: "Rejected requests:",
+  accepted: "Approved requests:",
 } as const;
 
 interface RequestListOptions {
@@ -94,8 +94,8 @@ export function renderMinutesHtml(data: MinutesData, requestUrlTemplate: string)
     `<li>Number of earlier pending requests: ${summary.earlier_pending}</li>` +
     `<li>Outcome of requests:<ul>` +
     `<li>Further information requested: ${summary.rfi}</li>` +
-    `<li>Requests declined: ${summary.declined}</li>` +
-    `<li>Requests accepted: ${summary.accepted}</li>` +
+    `<li>Requests rejected: ${summary.declined}</li>` +
+    `<li>Requests approved: ${summary.accepted}</li>` +
     `<li>Requests still pending: ${summary.pending}</li>` +
     `</ul></li>` +
     `</ul></li>`;

@@ -267,9 +267,12 @@ describe("MembershipRequestFormPage", () => {
 
   it("shows what a tier change replaces and what it costs", async () => {
     document.body.innerHTML = "<h1 data-membership-request-form-heading>Request membership</h1>";
+    document.title = "Acme Org - Request membership - Astra";
     const { wrapper } = await mountPage(heldSponsorship("platinum"));
 
     expect(document.querySelector("h1")!.textContent).toBe("Change membership: Acme Org");
+    // The browser tab says what the heading says.
+    expect(document.title).toBe("Change membership: Acme Org - Astra");
     expect(tableRows(wrapper)).toEqual([
       ["", "Now", "After approval"],
       ["Tier", "Gold Sponsor Member Until Dec 29, 2027", "Platinum Sponsor MemberOne year from the approval"],

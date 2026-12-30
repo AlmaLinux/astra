@@ -68,6 +68,28 @@ describe("UserProfileMembershipPanel", () => {
     expect(requestLinks({ is_owner: false })).toBe(0);
   });
 
+  // Anyone else who sees the requests here is the committee.
+  it.each([
+    [true, "pending", "Under review"],
+    [true, "on_hold", "Action required"],
+    [false, "pending", "Pending"],
+    [false, "on_hold", "On hold"],
+  ])("words a waiting request for its reader (owner: %s, %s)", (is_owner, status, label) => {
+    const wrapper = mountPanel({
+      is_owner,
+      pending_entries: [{
+        kind: "pending",
+        key: "pending-17",
+        request_id: 17,
+        status,
+        organization_name: "",
+        membership_type: { name: "Mirror", code: "mirror", description: "", annual_dues_usd: 0 },
+      }],
+    });
+
+    expect(wrapper.get("a.alx-status-badge").text()).toBe(label);
+  });
+
   it("shows no history link without the capability, and no card for a private profile", () => {
     const noHistory = mountPanel({ can_view_history: false });
     expect(noHistory.text()).toContain("No memberships yet.");

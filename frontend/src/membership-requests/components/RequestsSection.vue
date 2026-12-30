@@ -80,9 +80,9 @@ const SECTION_WORDS = {
   },
 };
 
-// The pending queue's approve option is posted as "accept"; the server normalises it.
+// The approve option is posted as "accept"; the server normalises it.
 const BULK_ACTIONS = [
-  { value: "accept", label: "Accept" },
+  { value: "accept", label: "Approve" },
   { value: "reject", label: "Reject" },
   { value: "ignore", label: "Ignore" },
 ];

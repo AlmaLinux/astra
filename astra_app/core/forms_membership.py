@@ -240,7 +240,7 @@ class MembershipRequestForm(StyledForm):
     def clean_membership_type(self) -> MembershipType:
         membership_type: MembershipType = self.cleaned_data["membership_type"]
         if membership_type.category_id in self._pending_membership_category_ids:
-            raise ValidationError("You already have a pending request in that category.")
+            raise ValidationError("You already have an open request in that category.")
         if membership_type.code in self._blocked_membership_type_codes:
             raise ValidationError("You already have a valid membership of that type.")
         return membership_type

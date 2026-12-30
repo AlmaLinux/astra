@@ -114,6 +114,7 @@ describe("MembershipAuditLogPage", () => {
     expect(rowText[2]).toContain("$20,000 → $5,000");
     expect(rowText[3]).toContain("Not a sponsor");
     expect(rowText[4]).toContain("Which products?");
+    expect(rowText[4]).toContain("On hold");
     expect(rowText[5]).toContain("Privacy");
     // Each detail belongs to its own row only.
     expect(rowText[0]).not.toMatch(/→|\$|Not a sponsor|Privacy/);

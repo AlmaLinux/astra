@@ -350,7 +350,7 @@ def _already_pending_response(existing_request: MembershipRequest) -> JsonRespon
     return JsonResponse(
         {
             "ok": False,
-            "error": "A membership request is already pending for that category.",
+            "error": "You already have an open request in that category.",
             "existing_request_id": existing_request.pk,
         },
         status=409,

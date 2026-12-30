@@ -5,16 +5,38 @@ const MEMBERSHIP_TIER_CLASSES: Record<string, string> = {
   ruby: "membership-ruby",
 };
 
-// One label per MembershipLog.Action.
-const MEMBERSHIP_LOG_ACTION_LABELS: Record<string, string> = {
-  requested: "Requested",
-  on_hold: "On Hold",
-  resubmitted: "Resubmitted",
+// The words for a request's state, for the committee and for whoever the request is for.
+const COMMITTEE_STATUS_LABELS: Record<string, string> = {
+  pending: "Pending",
+  on_hold: "On hold",
   approved: "Approved",
   rejected: "Rejected",
   ignored: "Ignored",
-  reopened: "Reopened",
   rescinded: "Rescinded",
+};
+
+// The member reads plainer words. "ignored" has none of its own.
+const MEMBER_STATUS_LABELS: Record<string, string> = {
+  ...COMMITTEE_STATUS_LABELS,
+  pending: "Under review",
+  on_hold: "Action required",
+  rescinded: "Withdrawn",
+};
+
+export function committeeRequestStatusLabel(status: string): string {
+  return COMMITTEE_STATUS_LABELS[status] ?? status.replace(/_/g, " ");
+}
+
+export function memberRequestStatusLabel(status: string): string {
+  return MEMBER_STATUS_LABELS[status] ?? status.replace(/_/g, " ");
+}
+
+// One label per MembershipLog.Action; those that leave a request in a state share its word.
+const MEMBERSHIP_LOG_ACTION_LABELS: Record<string, string> = {
+  ...COMMITTEE_STATUS_LABELS,
+  requested: "Requested",
+  resubmitted: "Resubmitted",
+  reopened: "Reopened",
   representative_changed: "Representative changed",
   expiry_changed: "Expiry changed",
   dues_changed: "Dues changed",
@@ -29,9 +51,8 @@ export function membershipLogActionLabel(action: string): string {
   return MEMBERSHIP_LOG_ACTION_LABELS[normalized] || normalized.replace(/_/g, " ");
 }
 
-// The member's own pages avoid "rescind": they withdraw a request.
 export function memberLogActionLabel(action: string): string {
-  return action === "rescinded" ? "Withdrawn" : membershipLogActionLabel(action);
+  return MEMBER_STATUS_LABELS[action] ?? membershipLogActionLabel(action);
 }
 
 // Mirrors MembershipTerminationFeedback.ReasonCategory.
@@ -79,7 +100,8 @@ export function membershipRequestActionUrl(membershipRequestUrl: string, members
 export function pendingMembershipBadge(status: string, isOwner: boolean): { label: string; className: string } {
   const normalizedStatus = String(status || "").trim().toLowerCase();
   const isOnHold = normalizedStatus === "on_hold";
-  const label = isOnHold ? (isOwner ? "Action required" : "On hold") : "Under review";
+  // Anyone but the owner who is shown a waiting request is on the committee.
+  const label = isOwner ? memberRequestStatusLabel(normalizedStatus) : committeeRequestStatusLabel(normalizedStatus);
   const statusClass = isOnHold ? "alx-status-badge--action" : "alx-status-badge--review";
   const legacyClass = isOnHold ? "membership-action-required" : "membership-under-review";
 

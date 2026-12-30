@@ -22,8 +22,9 @@ const fieldLabels: Record<string, string> = {
 };
 
 const accountDeletionStatusLabels: Record<string, string> = {
-  pending_review: "Pending review",
-  pending_privilege_check: "Pending privilege check",
+  // Which check staff are doing isn't the member's concern.
+  pending_review: "Under review",
+  pending_privilege_check: "Under review",
   approved: "Approved",
   rejected: "Rejected",
   cancelled: "Cancelled",
@@ -58,7 +59,7 @@ async function requestAccountDeletion(event: Event, form: SettingsForm): Promise
   await page.reloadWith(privacy, [
     result.created
       ? { level: "success", text: "Your account deletion request has been submitted for review." }
-      : { level: "info", text: "Your existing account deletion request is still pending review." },
+      : { level: "info", text: "Your existing account deletion request is still under review." },
   ]);
 }
 </script>
@@ -93,7 +94,7 @@ async function requestAccountDeletion(event: Event, form: SettingsForm): Promise
           <div class="text-muted">Staff review every request. Some records are kept for legal, security, election or audit reasons.</div>
           <template v-if="privacy.data.activeDeletionRequest">
             <div class="alert alert-info mt-3 mb-2" role="alert">Your current deletion request status is <strong>{{ accountDeletionStatusLabel(privacy.data.activeDeletionRequest.status) }}</strong>.</div>
-            <div class="text-muted">{{ activeDeletionRequestCanBeCancelled() ? 'This request is still pending. You can cancel it here if you no longer want your account deleted.' : 'This request is already in progress. Contact support if you need help with the review.' }}</div>
+            <div class="text-muted">{{ activeDeletionRequestCanBeCancelled() ? 'You can cancel it here if you no longer want your account deleted.' : 'This request is already in progress. Contact support if you need help with the review.' }}</div>
           </template>
         </div>
         <form v-if="privacy.data.activeDeletionRequest && activeDeletionRequestCanBeCancelled()" class="flex-shrink-0" @submit.prevent="page.submitAndReload(privacy, bootstrap.routeConfig.accountDeletionCancelUrl, $event, null, 'Your account deletion request has been cancelled.')">

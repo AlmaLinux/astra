@@ -677,7 +677,7 @@ describe("SettingsTabs", () => {
     expect(postedBody(fetchMock).get("reason_category")).toBe("privacy");
     expect(wrapper.find("#delete-account-modal").exists()).toBe(false);
     expect(wrapper.text()).toContain("Your account deletion request has been submitted for review.");
-    expect(wrapper.text()).toContain("Pending review");
+    expect(wrapper.text()).toContain("Under review");
     expect(wrapper.text()).not.toContain("Request deletion...");
 
     await wrapper.get('[data-settings-tab-pane="privacy"] .card.border-danger form').trigger("submit");
@@ -1995,9 +1995,10 @@ describe("Settings saving, avatar and account state", () => {
   });
 
   it.each([
-    ["pending_privilege_check", "Pending privilege check", true, "You can cancel it here"],
+    ["pending_review", "Under review", true, "You can cancel it here"],
+    ["pending_privilege_check", "Under review", true, "You can cancel it here"],
     ["approved", "Approved", false, "already in progress"],
-  ])("offers cancelling a %s deletion request only while it is pending", (status, label, cancellable, words) => {
+  ])("offers cancelling a %s deletion request only while it is under review", (status, label, cancellable, words) => {
     const wrapper = mountWith({
       activeTab: "privacy",
       privacy: { ...buildPayload().privacy, activeDeletionRequest: { status }, accountDeletionForm: form() },
@@ -2006,6 +2007,8 @@ describe("Settings saving, avatar and account state", () => {
 
     expect(privacy.text()).toContain(`status is ${label}.`);
     expect(privacy.text()).toContain(words);
+    // The member never reads the committee's word.
+    expect(privacy.text()).not.toMatch(/pending/i);
     expect(privacy.findAll("button").some((button) => button.text() === "Cancel deletion request")).toBe(cancellable);
     expect(privacy.text()).not.toContain("Request deletion...");
   });
@@ -2039,6 +2042,24 @@ describe("Settings saving, avatar and account state", () => {
     expect(history.text()).toContain("Mar 6, 2026");
     expect(history.text()).not.toContain("No membership history");
     expect(history.text()).not.toContain("expiry_changed");
+  });
+
+  it.each([
+    ["on_hold", "Action required"],
+    ["approved", "Approved"],
+    ["rejected", "Rejected"],
+    ["rescinded", "Withdrawn"],
+  ])("words a %s history entry for the member", (action, label) => {
+    const wrapper = mountWith({
+      activeTab: "membership",
+      membership: {
+        reasonRetentionDays: 30,
+        activeMemberships: [],
+        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action, endedByMember: false }],
+      },
+    });
+
+    expect(pane(wrapper, "membership").findAll(".card")[1].get(".badge").text()).toBe(label);
   });
 
   it("words the member's own exit and withdrawal as theirs", () => {

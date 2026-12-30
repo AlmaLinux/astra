@@ -8,6 +8,7 @@ import MembershipResponseAnswer from "../shared/components/MembershipResponseAns
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { applyFieldErrors, getJson, postForm } from "../shared/http";
 import { formatUtcDate, formatUtcDateTime } from "../shared/dateFormatting";
+import { committeeRequestStatusLabel, memberRequestStatusLabel } from "../shared/membershipPresentation";
 import { organizationDetailUrl, userProfileUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import { showReviewCounts } from "../shared/reviewCounts";
@@ -48,9 +49,8 @@ const untoldLead = computed(() => {
   if (!untold) {
     return "";
   }
-  const word = { approved: "Approved", rejected: "Rejected", on_hold: "On hold" }[untold] ?? untold;
   const { organizationName, username } = subject();
-  return `${word}, but ${organizationName || username} hasn't been told.`;
+  return `${committeeRequestStatusLabel(untold)}, but ${organizationName || username} hasn't been told.`;
 });
 
 const selfServiceForm = computed(() => payload.value?.self_service?.form ?? null);
@@ -62,29 +62,11 @@ const hiddenFieldName = ref("");
 const requestFields = computed(
   () => selfServiceForm.value?.fields.filter((field) => field.name !== "answer" && field.name !== hiddenFieldName.value) ?? [],
 );
-const statusDisplayMap: Record<string, string> = {
-  pending: "Pending",
-  approved: "Approved",
-  rejected: "Rejected",
-  on_hold: "On Hold",
-  ignored: "Ignored",
-  rescinded: "Rescinded",
-};
-// The member reads their own request in plainer words than the committee's.
-const memberStatusDisplayMap: Record<string, string> = { pending: "Under review", rescinded: "Withdrawn" };
-
 const isMemberView = computed(() => payload.value?.viewer.mode === "self_service");
 
 const statusDisplay = computed(() => {
   const status = payload.value?.request.status ?? "";
-  if (!status) {
-    return "";
-  }
-  return (
-    (isMemberView.value ? memberStatusDisplayMap[status] : undefined) ??
-    statusDisplayMap[status] ??
-    status.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())
-  );
+  return isMemberView.value ? memberRequestStatusLabel(status) : committeeRequestStatusLabel(status);
 });
 
 const requestedForLabel = computed(() => {

@@ -260,7 +260,7 @@ class MembershipRequestsFlowTests(TestCase):
             resp.json(),
             {
                 "ok": False,
-                "error": "A membership request is already pending for that category.",
+                "error": "You already have an open request in that category.",
                 "existing_request_id": existing.pk,
             },
         )

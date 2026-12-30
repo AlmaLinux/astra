@@ -7,6 +7,7 @@ import { useFormValidation } from "../shared/composables/useFormValidation";
 import { formatUtcDate } from "../shared/dateFormatting";
 import { applyFieldErrors, errorMessage, postForm } from "../shared/http";
 import { formatUsd } from "../shared/membershipPresentation";
+import { setPageTitle } from "../shared/pageTitle";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { membershipRequestDetailUrl } from "../shared/urlTemplates";
 import {
@@ -46,11 +47,18 @@ const pageTitle = computed(() => {
   }
   return `${isRenewal.value ? "Renew" : "Change"} membership: ${payload.value?.targetName}`;
 });
-// The heading is the shell's, above this app.
+// The heading and the tab title are the shell's, outside this app.
+const shellTitle = document.title;
 watchEffect(() => {
   const heading = document.querySelector("[data-membership-request-form-heading]");
   if (heading && payload.value) {
     heading.textContent = pageTitle.value;
+  }
+  if (chosenType.value?.held) {
+    setPageTitle(pageTitle.value);
+  } else {
+    // The shell's own title also names the organization.
+    document.title = shellTitle;
   }
 });
 

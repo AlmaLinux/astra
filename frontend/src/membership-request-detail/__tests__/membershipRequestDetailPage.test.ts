@@ -517,7 +517,7 @@ describe("MembershipRequestDetailPage", () => {
 
     const detailLabels = wrapper.findAll("dt").map((node) => node.text());
 
-    expect(wrapper.text()).toContain("On Hold");
+    expect(wrapper.text()).toContain("Action required");
     expect(detailLabels).toContain("Organization");
     expect(detailLabels).not.toContain("Requested for");
     expect(wrapper.text()).toContain("Your answer is needed");
@@ -857,6 +857,36 @@ describe("MembershipRequestDetailPage", () => {
     );
   }
 
+  it.each([
+    ["committee", "pending", "Pending"],
+    ["committee", "on_hold", "On hold"],
+    ["committee", "approved", "Approved"],
+    ["committee", "rejected", "Rejected"],
+    ["committee", "ignored", "Ignored"],
+    ["committee", "rescinded", "Rescinded"],
+    ["self_service", "pending", "Under review"],
+    ["self_service", "on_hold", "Action required"],
+    ["self_service", "approved", "Approved"],
+    ["self_service", "rejected", "Rejected"],
+    ["self_service", "rescinded", "Withdrawn"],
+  ])("tells the %s reader the state %s as %s", async (mode, status, label) => {
+    const body = await selfServicePayload(status, false).json();
+    body.viewer.mode = mode;
+    if (mode === "committee") {
+      delete body.self_service;
+      body.committee = { reopen: { show: false }, review_counts: null };
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body))));
+    const wrapper = mount(MembershipRequestDetailPage, {
+      props: { bootstrap },
+      global: { stubs: { MembershipNotesCard: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.findAll("dd")[0].text()).toBe(label);
+    vi.unstubAllGlobals();
+  });
+
   it("rescinds through the API after confirmation and refetches the detail", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(selfServicePayload("pending", true))
@@ -982,7 +1012,7 @@ describe("MembershipRequestDetailPage", () => {
   it("shows the API error when rescinding fails", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(selfServicePayload("pending", true))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "Only pending or on-hold requests can be withdrawn." }), { status: 400 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "This request can no longer be withdrawn." }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(MembershipRequestDetailPage, {
@@ -995,7 +1025,7 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(wrapper.get(".alert-danger").text()).toBe("Only pending or on-hold requests can be withdrawn.");
+    expect(wrapper.get(".alert-danger").text()).toBe("This request can no longer be withdrawn.");
     expect(wrapper.find("#rescind-confirm-modal").exists()).toBe(false);
   });
 });

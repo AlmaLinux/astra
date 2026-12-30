@@ -35,6 +35,7 @@ describe("OrganizationDetailPage", () => {
             id: 1,
             name: "Acme Org",
             status: "active",
+            is_representative: true,
             website: "https://example.com",
             logo_url: "",
             memberships: [
@@ -589,6 +590,28 @@ describe("OrganizationDetailPage", () => {
     });
   }
 
+  // Anyone else who sees the requests here is the committee.
+  it.each([
+    [true, "pending", "Under review"],
+    [true, "on_hold", "Action required"],
+    [false, "pending", "Pending"],
+    [false, "on_hold", "On hold"],
+  ])("words a waiting request for its reader (representative: %s, %s)", async (is_representative, status, label) => {
+    const request = {
+      kind: "pending",
+      key: "pending-17",
+      request_id: 17,
+      status,
+      organization_name: "",
+      membership_type: { name: "Silver Sponsor Member", code: "silver", description: "", annual_dues_usd: 0 },
+    };
+    const wrapper = mountWithOrganization({ is_representative, memberships: [], pending_memberships: [request] });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.get("a.alx-status-badge").text()).toBe(label);
+  });
+
   it.each([
     ["US", ["Durham", "United States"]],
     ["XX", ["Durham", "XX"]],
@@ -731,6 +754,7 @@ describe("OrganizationDetailPage", () => {
       [platinum, { default_usd: 100000, current_usd: null }, ["Change to Platinum Sponsor Member", "Request #9, $100,000"]],
     ] as const) {
       const wrapper = mountWithOrganization({
+        is_representative: true,
         memberships: [{ ...goldMembership(null), membership_type: gold, dues_usd: 5000 }],
         pending_memberships: [{
           kind: "pending",

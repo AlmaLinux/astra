@@ -533,7 +533,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         if open_request is not None and open_request.status == MembershipRequest.Status.pending:
             return row_decision(
                 decision="IMPORT",
-                reason="Active request, will be accepted",
+                reason="Active request, will be approved",
                 username=username,
                 match_method=match_method,
             )

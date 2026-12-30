@@ -461,7 +461,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
             data={"q_contributions": "New"},
         )
         self.assertEqual(resp_post.status_code, 400)
-        self.assertEqual(resp_post.json()["errors"], {"__all__": ["Only on-hold requests can be resubmitted"]})
+        self.assertEqual(resp_post.json()["errors"], {"__all__": ["This request is not waiting for an answer"]})
 
         req.refresh_from_db()
         self.assertEqual(req.status, MembershipRequest.Status.pending)
