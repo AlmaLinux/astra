@@ -20,7 +20,6 @@ from core.csv_import_utils import (
 )
 from core.freeipa.user import FreeIPAEmailIndex, FreeIPAUser
 from core.models import Organization
-from core.organization_representative_transition import notify_representative_change
 from core.public_urls import build_public_absolute_url
 from core.text import normalize_str
 
@@ -561,10 +560,6 @@ class OrganizationCSVImportResource(OrganizationPreviewRowMixin, CSVImportResour
 
         if instance.pk is not None:
             self._imported_organization_ids[self._row_cache_key(row)] = instance.pk
-            if instance.representative != self._actor_username:
-                notify_representative_change(
-                    organization=instance, old_representative="", new_representative=instance.representative
-                )
 
     @override
     def after_import(self, dataset: Dataset, result: Any, **kwargs: Any) -> None:

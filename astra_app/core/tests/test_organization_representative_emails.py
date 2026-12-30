@@ -212,7 +212,8 @@ class RepresentativeEmailTests(TestCase):
                 self.assertEqual(response.status_code, 200, response.content)
                 self.assertEqual(_sent(), expected)
 
-    def test_an_import_tells_the_representatives_it_names_except_the_importer(self) -> None:
+    def test_an_import_sends_nothing(self) -> None:
+        # One import can name many representatives; it must not turn into a mass mail.
         dataset = Dataset(headers=["name", "business_contact_name", "business_contact_email",
                                    "pr_marketing_contact_name", "pr_marketing_contact_email",
                                    "technical_contact_name", "technical_contact_email", "website",
@@ -231,4 +232,4 @@ class RepresentativeEmailTests(TestCase):
 
         self.assertFalse(result.has_errors())
         self.assertEqual(Organization.objects.count(), 2)
-        self.assertEqual(_sent(), {"bob@example.org": _ADDED})
+        self.assertEqual(_sent(), {})
