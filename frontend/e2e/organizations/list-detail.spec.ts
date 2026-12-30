@@ -183,6 +183,9 @@ test("organizations-detail-renewal-cta offers the representative a same-tier ren
     new RegExp(`/organization/${renewalOrg.organization_id}/membership/request/\\?membership_type=gold$`),
   );
   await expect(page.locator("[data-membership-request-form-root]")).toBeVisible();
+  await expect(page.getByRole("heading", { name: `Renew membership: ${renewalOrg.name}`, exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "After approval", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Request Gold", exact: true })).toBeVisible();
 });
 
 // As a privileged operator, I can delete an organization through the detail-page confirmation modal.

@@ -14,10 +14,10 @@ test("membership-create-individual submits a new individual request and opens th
 
   await page.goto(resetState.routes.create);
   await expect(page.locator("[data-membership-request-form-root]")).toBeVisible();
-  await page.getByLabel("Membership type").selectOption("mirror");
+  await page.locator('input[name="membership_type"][value="mirror"]').check();
   await expect(page.getByLabel(/domain name of the mirror/i)).toBeVisible();
   await expect(page.getByLabel(/link to your pull request/i)).toBeVisible();
-  await page.getByLabel("Membership type").selectOption("individual");
+  await page.locator('input[name="membership_type"][value="individual"]').check();
   await page
     .getByLabel(/summary of your contributions/i)
     .fill("I contributed docs and CI improvements for the Wave 7 browser slice.");
@@ -25,7 +25,8 @@ test("membership-create-individual submits a new individual request and opens th
 
   // The submit API answers with the new request's id, and the form opens its detail.
   await expect(page).toHaveURL(/\/membership\/request\/\d+\/?$/);
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
+  await expect(page.getByText("We received your request.")).toBeVisible();
 
   await page.goto(actor.profile_route);
   await expect(profileRequestLink(page, /under review/i)).toBeVisible();
@@ -41,12 +42,12 @@ test("membership-duplicate-individual hides the unavailable individual category 
 
   await page.goto(resetState.routes.create);
   await expect(page.locator("[data-membership-request-form-root]")).toBeVisible();
-  await expect(page.getByLabel("Membership type").locator("option[value='individual']")).toHaveCount(0);
+  await expect(page.locator('input[name="membership_type"][value="individual"]')).toHaveCount(0);
   await page.goto(actor.profile_route);
 
   await profileRequestLink(page, /under review/i).click();
   await expect(page).toHaveURL(endingWith(detailRoute));
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
 });
 
 // As a user, I can open the membership request form, choose a membership type, and see conditional question sets.
@@ -59,7 +60,7 @@ test("membership-organization-target-form submits an organization-target request
 
   await page.goto(organization.request_route);
   await expect(page.locator("[data-membership-request-form-root]")).toBeVisible();
-  await page.getByLabel("Membership type").selectOption("gold");
+  await page.locator('input[name="membership_type"][value="gold"]').check();
   await expect(page.locator('[data-test="questions-sponsorship"]')).toBeVisible();
   await page.locator("#id_q_sponsorship_details").fill(
     "We sponsor release engineering and community events for the Wave 7 browser slice.",
@@ -68,7 +69,7 @@ test("membership-organization-target-form submits an organization-target request
 
   // The submit API answers with the new request's id, and the form opens its detail.
   await expect(page).toHaveURL(/\/membership\/request\/\d+\/?$/);
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
 
   await page.goto(organization.detail_route);
   await expect(page.getByRole("listitem").filter({ hasText: /Gold Sponsor/ })).toContainText("Under review");

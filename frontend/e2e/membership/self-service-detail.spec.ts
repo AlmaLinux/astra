@@ -30,7 +30,7 @@ test("membership-organization-target-detail-links exposes the requested-for orga
 
   await page.goto(organizationRequest.detail_route);
   await expect(page.locator("[data-membership-request-detail-root]")).toBeVisible();
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: organization.name, exact: true })).toHaveAttribute(
     "href",
     organization.detail_route,
@@ -55,22 +55,28 @@ test("membership-resubmit-on-hold-mirror validates and resubmits an on-hold mirr
   await expect(page.locator("[data-membership-request-detail-root]")).toBeVisible();
   await expect(page.getByText("On Hold", { exact: true })).toBeVisible();
 
+  // The seeded question was not mailed, so the page points to the email.
+  await expect(page.getByRole("heading", { name: "Your answer is needed", exact: true })).toBeVisible();
+  await expect(page.getByText("The question is in the email we sent you.", { exact: true })).toBeVisible();
+  await page.getByText("Change what you wrote in the request", { exact: true }).click();
+
   // Required fields' labels end with a visually hidden "Required", so match the start of the name.
+  const answerField = page.getByLabel(/^Your answer/);
   const domainField = page.getByLabel(/^Domain/);
   const pullRequestField = page.getByLabel(/^Pull request/);
   await expect(domainField).toHaveValue("https://mirror.regular34.example.test");
   await expect(pullRequestField).toHaveValue("https://github.com/AlmaLinux/mirrors/pull/404");
+  await answerField.fill("Updated mirror details for committee review.");
   await domainField.fill("not a url");
   await pullRequestField.fill("https://github.com/AlmaLinux/mirrors/pull/444");
-  await page.getByRole("button", { name: /submit request/i }).click();
+  await page.getByRole("button", { name: "Send answer", exact: true }).click();
   await expect(page.locator(".invalid-feedback").first()).toBeVisible();
 
   await domainField.fill("https://mirror.regular34.example.test");
   await pullRequestField.fill("https://github.com/AlmaLinux/mirrors/pull/445");
-  await page.getByLabel(/additional information/i).fill("Updated mirror details for committee review.");
-  await page.getByRole("button", { name: /submit request/i }).click();
+  await page.getByRole("button", { name: "Send answer", exact: true }).click();
   await expect(page.locator("#main").getByText("Your request has been resubmitted for review.")).toBeVisible();
-  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
 });
 
 // As a user with a pending request, I can open the self-service detail route, review submitted responses, and rescind the request.
@@ -82,12 +88,12 @@ test("membership-rescind-pending-individual rescinds a pending request from the 
 
   await page.goto(resetState.requests.rescind_pending.detail_route);
   await expect(page.locator("[data-membership-request-detail-root]")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Rescind request$/i }).first()).toBeVisible();
+  await expect(page.getByText("Need to change something? Withdraw this request and send a new one.")).toBeVisible();
 
-  await page.getByRole("button", { name: /^Rescind request$/i }).first().click();
-  await page.locator("#rescind-confirm-modal").getByRole("button", { name: /^Rescind request$/i }).click();
+  await page.getByRole("button", { name: "Withdraw request", exact: true }).click();
+  await page.locator("#rescind-confirm-modal").getByRole("button", { name: "Withdraw request", exact: true }).click();
 
-  await expect(page.locator("#main").getByText("Your request has been rescinded.")).toBeVisible();
-  await expect(page.getByText("Rescinded", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Rescind request$/i })).toHaveCount(0);
+  await expect(page.locator("#main").getByText("Your request has been withdrawn.")).toBeVisible();
+  await expect(page.getByText("Withdrawn", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Withdraw request", exact: true })).toHaveCount(0);
 });
