@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
+import VoteFlow from "../shared/components/VoteFlow.vue";
 import { buildSankeyChart } from "../shared/sankeyChart";
 import { readJsonScript } from "../shared/jsonScript";
 import type { DebugSankeyBootstrap, DebugSankeyFlow } from "./types";
@@ -12,8 +13,8 @@ const props = defineProps<{
 const flows = ref<DebugSankeyFlow[]>([]);
 const electedNodes = ref<string[]>([]);
 const eliminatedNodes = ref<string[]>([]);
-const chartCanvas = ref<HTMLCanvasElement | null>(null);
 let sankeyChart: { destroy?: () => void } | null = null;
+const root = ref<HTMLElement | null>(null);
 
 function destroySankeyChart(): void {
   sankeyChart?.destroy?.();
@@ -28,7 +29,7 @@ async function renderSankeyChart(): Promise<void> {
 
   await nextTick();
 
-  const canvas = chartCanvas.value;
+  const canvas = root.value?.querySelector("canvas");
   if (!canvas) {
     return;
   }
@@ -49,15 +50,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div data-debug-sankey-vue-root>
-    <div v-if="flows.length > 0" class="chart mb-3">
-      <canvas
-        id="debug-sankey-chart"
-        ref="chartCanvas"
-        aria-label="Sankey debug view"
-        role="img"
-      ></canvas>
-    </div>
+  <div ref="root" data-debug-sankey-vue-root>
+    <VoteFlow
+      v-if="flows.length > 0"
+      class="mb-3"
+      :flows="flows"
+      :elected-nodes="electedNodes"
+      :eliminated-nodes="eliminatedNodes"
+      canvas-id="debug-sankey-chart"
+      canvas-label="Sankey debug view"
+    />
     <p v-else class="text-muted mb-3">No Sankey data available.</p>
   </div>
 </template>

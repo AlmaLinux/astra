@@ -695,7 +695,6 @@ describe("ElectionAuditLogPage", () => {
 
     expect(wrapper.text()).toContain("Elected:");
     expect(wrapper.text()).toContain("Empty seats: 1");
-    expect(wrapper.find(".chart.election-sankey-chart").exists()).toBe(true);
     expect(wrapper.find("#tally-sankey-chart").exists()).toBe(true);
     expect(wrapper.find("#tally-sankey-chart").attributes()).toMatchObject({
       "data-sankey-chart": "",

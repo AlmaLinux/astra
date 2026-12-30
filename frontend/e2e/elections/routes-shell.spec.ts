@@ -115,6 +115,20 @@ test("elections-audit-log-finished-shell renders jump links and the tally Sankey
   await expect(page.getByText("Quota (final)", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download ballots (JSON)", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Download audit log (JSON)", exact: true })).toBeVisible();
-  await expect(page.locator("#tally-sankey-chart")).toBeVisible();
+  const chart = page.locator("#tally-sankey-chart");
+  const rounds = page.getByRole("table", { name: "Vote flow by round" });
+  await expect(chart).toBeVisible();
   await expect(page.getByRole("link", { name: "Back to top", exact: true })).toBeVisible();
+
+  // Wide: the chart fills a box of a set height, and the table is only there to be read out.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(async () => Math.round((await chart.boundingBox())!.height)).toBe(400);
+  await expect(rounds).toHaveCount(1);
+  expect((await rounds.locator("xpath=..").boundingBox())!.width).toBeLessThanOrEqual(1);
+
+  // Phone: the table replaces the chart.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(chart).toBeHidden();
+  await expect(rounds.getByRole("columnheader", { name: "Round 1", exact: true })).toBeVisible();
+  await expect(rounds.getByRole("cell", { name: "Elected", exact: true }).first()).toBeVisible();
 });

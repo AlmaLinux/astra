@@ -19,6 +19,7 @@ import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { useRouteState } from "../shared/composables/useRoutedList";
 import { formatUtcDate, formatUtcDateTime, parseDate } from "../shared/dateFormatting";
 import { plural } from "../shared/plural";
+import VoteFlow from "../shared/components/VoteFlow.vue";
 import { getJson } from "../shared/http";
 import { readPageParam, routeQuery, syncHistory } from "../shared/routeQuery";
 import { buildSankeyChart, type SankeyFlow } from "../shared/sankeyChart";
@@ -463,14 +464,13 @@ onBeforeUnmount(() => {
                         </template>
                         <p v-if="summary && summary.empty_seats > 0" class="mt-2"><strong>Empty seats:</strong> {{ summary.empty_seats }}</p>
                         <div v-if="summary && summary.sankey_flows.length > 0" class="mt-3">
-                          <div class="chart election-sankey-chart">
-                            <canvas
-                              id="tally-sankey-chart"
-                              data-sankey-chart
-                              aria-label="Vote flow by round"
-                              role="img"
-                            ></canvas>
-                          </div>
+                          <VoteFlow
+                            :flows="summary.sankey_flows as SankeyFlow[]"
+                            :elected-nodes="summary.sankey_elected_nodes"
+                            :eliminated-nodes="summary.sankey_eliminated_nodes"
+                            canvas-id="tally-sankey-chart"
+                            canvas-label="Vote flow by round"
+                          />
                         </div>
                       </template>
 

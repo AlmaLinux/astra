@@ -11,18 +11,6 @@
   {{ block.super }}
   {% vite_asset 'src/entrypoints/electionAuditLog.ts' %}
   <style>
-    .election-sankey-chart {
-      width: 100%;
-      height: min(300px, 60vw);
-      max-height: 300px;
-    }
-
-    .election-sankey-chart canvas {
-      width: 100% !important;
-      height: min(300px, 60vw) !important;
-      max-height: 300px;
-    }
-
     canvas {
       -moz-user-select: none;
       -webkit-user-select: none;

@@ -74,6 +74,56 @@ function formatVotes(value: number): string {
   return Number(value).toFixed(4);
 }
 
+export interface SankeyRoundRow {
+  candidate: string;
+  // Aligned with the table's rounds, as the chart's tooltips word them.
+  votes: string[];
+  result: "Elected" | "Eliminated" | "Not elected" | "";
+}
+
+export interface SankeyRoundTable {
+  rounds: string[];
+  rows: SankeyRoundRow[];
+}
+
+const RESULT_ORDER: SankeyRoundRow["result"][] = ["Elected", "Not elected", "Eliminated", ""];
+
+/** What the chart draws, as a table: each candidate's votes per round and how the count ended for them. */
+export function sankeyRoundTable(flows: SankeyFlow[], electedNodes: string[], eliminatedNodes: string[]): SankeyRoundTable {
+  const incoming = new Map<string, number>();
+  const outgoing = new Map<string, number>();
+  for (const flow of flows) {
+    outgoing.set(flow.from, (outgoing.get(flow.from) ?? 0) + flow.flow);
+    incoming.set(flow.to, (incoming.get(flow.to) ?? 0) + flow.flow);
+  }
+
+  // A candidate with no votes at all has no flow, only the node that says how they ended.
+  const nodeIds = new Set([...incoming.keys(), ...outgoing.keys(), ...electedNodes, ...eliminatedNodes]);
+  nodeIds.delete("Voters");
+  const nodes = [...nodeIds].map((id) => ({ id, ...splitNode(id) }));
+  const rounds = [...new Set(nodes.map((node) => node.roundName))].sort((a, b) => roundIndex(a) - roundIndex(b));
+  const elected = new Set(electedNodes.map((id) => splitNode(id).candidate));
+  const eliminated = new Set(eliminatedNodes.map((id) => splitNode(id).candidate));
+
+  const rows = [...new Set(nodes.map((node) => node.candidate))].map((candidate) => {
+    const totals = rounds.map((roundName) => {
+      const node = nodes.find((other) => other.candidate === candidate && other.roundName === roundName);
+      return node ? Math.max(incoming.get(node.id) ?? 0, outgoing.get(node.id) ?? 0) : 0;
+    });
+    const result: SankeyRoundRow["result"] = candidate === NO_NEXT_CHOICE ? ""
+      : elected.has(candidate) ? "Elected"
+        : eliminated.has(candidate) ? "Eliminated" : "Not elected";
+    return { candidate, totals, result };
+  });
+  rows.sort((a, b) => (
+    RESULT_ORDER.indexOf(a.result) - RESULT_ORDER.indexOf(b.result)
+    || (b.totals.at(-1) ?? 0) - (a.totals.at(-1) ?? 0)
+    || a.candidate.localeCompare(b.candidate)
+  ));
+
+  return { rounds, rows: rows.map(({ candidate, totals, result }) => ({ candidate, votes: totals.map(formatVotes), result })) };
+}
+
 function buildSankeyPresentation(flows: SankeyFlow[], electedNodes: string[], eliminatedNodes: string[]) {
   const candidateNames = new Set<string>();
   const nodeIds = new Set<string>();
@@ -233,6 +283,8 @@ export function buildSankeyChart(
     type: "sankey",
     data: { datasets: [dataset] },
     options: {
+      // The box it sits in sets the height; a fixed ratio would squash it on a narrow screen.
+      maintainAspectRatio: false,
       plugins: {
         legend: {
           display: false,
