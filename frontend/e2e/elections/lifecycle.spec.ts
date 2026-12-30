@@ -217,20 +217,34 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   await submitResponse;
 
   const receiptInput = page.locator("#election-receipt");
-  await expect(page.locator("#election-vote-result")).toContainText("Your vote was recorded.");
-  await expect(receiptInput).toBeVisible();
+  await expect(page.locator("#election-receipt-box [role='status']")).toContainText("Your vote was recorded.");
+  await expect(page.locator("[data-cast-ranking] li")).toHaveCount(2);
   await expect(receiptInput).toHaveValue(/[a-f0-9]{64}/);
 
-  const receiptValue = await receiptInput.inputValue();
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(page.locator("#election-vote-result")).toContainText("Ballot receipt code copied to clipboard.");
+  await page.getByRole("button", { name: "Copy ranking and all codes", exact: true }).click();
+  await expect(page.locator("#election-vote-result")).toContainText("Ranking and codes copied to clipboard.");
+
+  // Change the vote at once: the ranking is still there.
+  await page.getByRole("button", { name: "Change your vote", exact: true }).click();
+  await page.getByRole("button", { name: "Submit replacement ballot", exact: true }).click();
+  await expect(receiptInput).toHaveValue(/[a-f0-9]{64}/);
+  const receiptValue = await receiptInput.inputValue();
   await expect(page.locator("#election-receipt-verify")).toHaveAttribute("href", `${resetState.routes.ballot_verify}#receipt=${receiptValue}`);
+
+  // The voter's own pages now say so.
+  await page.goto(`/elections/${electionId}/`);
+  await expect(page.getByText(/^You voted on .+ UTC\.$/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Change your vote", exact: true })).toBeVisible();
+  await page.goto("/elections/");
+  await expect(page.getByText("You voted", { exact: true }).first()).toBeVisible();
 
   // Verifying while the election is still open: the result must not link to pages that only exist once
   // voting ends (the shared link check fails the test on any link that doesn't resolve).
   // The link opens a new tab, so follow its URL in this page.
   await page.goto(`${resetState.routes.ballot_verify}#receipt=${receiptValue}`);
-  await expect(page.locator("#main")).toContainText("still open");
+  await expect(page.locator("[data-ballot-answer] strong")).toHaveText("This ballot is recorded. The votes haven't been counted yet.");
   // The page took the receipt out of the address bar.
   expect(new URL(page.url()).hash).toBe("");
 });

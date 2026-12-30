@@ -5,7 +5,7 @@ import json
 from unittest.mock import patch
 
 from django.db import connection
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -219,3 +219,22 @@ class VotePageCandidateTests(_OpenElectionCase):
             [(row["description"], row["url"]) for row in candidates],
             [("I run a mirror.", "https://example.org/me")],
         )
+
+
+class OpenBallotCheckTests(_OpenElectionCase):
+    def test_a_replaced_ballot_answers_exactly_like_a_current_one(self) -> None:
+        replaced = self._cast("voter1")
+        current = self._cast("voter1")
+
+        anonymous = Client()
+        answers = [
+            anonymous.post(
+                reverse("api-ballot-verify"),
+                data=json.dumps({"receipt": ballot.ballot_hash}),
+                content_type="application/json",
+            )
+            for ballot in (replaced, current)
+        ]
+
+        self.assertEqual(answers[0].status_code, answers[1].status_code)
+        self.assertEqual(answers[0].content, answers[1].content)

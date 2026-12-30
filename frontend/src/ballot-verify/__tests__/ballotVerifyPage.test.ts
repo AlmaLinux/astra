@@ -145,6 +145,89 @@ describe("BallotVerifyPage", () => {
     expect(wrapper.text()).not.toContain("Final ballot submission");
   });
 
+  const UNCOUNTED = "This ballot is recorded. The votes haven't been counted yet.";
+
+  it.each([
+    ["counted", "tallied", false, "alert-success", "This ballot was counted."],
+    ["replaced", "tallied", true, "alert-warning", "This ballot was not counted. A later one replaced it."],
+    ["open", "open", null, "alert-info", UNCOUNTED],
+    ["closed", "closed", false, "alert-info", UNCOUNTED],
+    ["closed, replaced", "closed", true, "alert-info", UNCOUNTED],
+  ])("says what matters about a %s ballot in a coloured box above the details", async (_label, status, replaced, colour, headline) => {
+    stubApi({ ...foundBallot, election_status: status, is_superseded: replaced });
+
+    const wrapper = await verify("a".repeat(64));
+
+    const answer = wrapper.get("[data-ballot-answer]");
+    expect(answer.classes()).toContain(colour);
+    expect(answer.get("strong").text()).toBe(headline);
+    expect(answer.text()).toContain("It was recorded on Apr 10, 2026 for Board election.");
+    // The box of an uncounted ballot reads the same whether or not a later one replaced it.
+    if (headline === UNCOUNTED) {
+      expect(answer.text()).toBe(`${UNCOUNTED} It was recorded on Apr 10, 2026 for Board election.`);
+    }
+  });
+
+  it("tells what to do about a replaced ballot, and what a counted answer cannot prove", async () => {
+    stubApi({ ...foundBallot, is_superseded: true });
+    const replaced = await verify("a".repeat(64));
+    expect(replaced.get("[data-ballot-answer]").text()).toContain(
+      "The same voter voted again before the close, and only the latest ballot counts. Check the code from your newest receipt email.",
+    );
+
+    stubApi(foundBallot);
+    const counted = await verify("a".repeat(64));
+    expect(counted.get("[data-ballot-answer]").text()).toContain(
+      "The server reports this ballot as counted in the final tally. This page cannot prove that: to check the stored ranking and weight yourself, run verify-ballot-chain.py with your own ranking.",
+    );
+  });
+
+  it("puts the field first, then the answer, with everything else closed under two headings", async () => {
+    stubApi(foundBallot);
+
+    const wrapper = await verify("a".repeat(64));
+
+    const order = wrapper.findAll("form, [data-ballot-answer], details > summary");
+    expect(order.map((part) => (part.element.tagName === "SUMMARY" ? part.text() : part.element.tagName))).toEqual([
+      "FORM",
+      "DIV",
+      "Details and public ledger",
+      "Check the count yourself (scripts)",
+    ]);
+    expect(wrapper.findAll("details").every((section) => !(section.element as HTMLDetailsElement).open)).toBe(true);
+    const [details, scripts] = wrapper.findAll("details").map((section) => section.text());
+    for (const text of [
+      "Yes: a ballot with this receipt code is recorded for this election.",
+      "Election status: tallied",
+      "Submission date: Apr 10, 2026",
+      "Ballot status: Final ballot submission",
+      "Public ballots ledger (JSON)",
+      "Audit log",
+      "Copy/paste constants for local verification",
+      "It includes the election ID, candidate username-to-ID mapping, and where to find your voting credential.",
+      "set election_id to the same value and enter your own ranking and the weight from your receipt email.",
+    ]) {
+      expect(details).toContain(text);
+    }
+    for (const text of [
+      "It does not show your selections, your identity, or exact timestamps.",
+      "After the election closes, we will publish an anonymized ballots ledger and a public audit log",
+      "your receipt details produce the receipt code you were given. It says nothing about what the server stored.",
+      "Only this script checks the stored ranking.",
+      "the published audit log matches what was recorded in Rekor under Astra's key.",
+    ]) {
+      expect(scripts).toContain(text);
+    }
+  });
+
+  it("offers the scripts and their explanation before any lookup", async () => {
+    const wrapper = mount(BallotVerifyPage, { props: { bootstrap } });
+
+    expect(wrapper.findAll("summary").map((summary) => summary.text())).toEqual(["Check the count yourself (scripts)"]);
+    expect(wrapper.find('a[href="/static/verify-ballot-chain.py"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("The 64 characters from your receipt email.");
+  });
+
   it("says that a malformed receipt code is not one, rather than that no ballot has it", async () => {
     stubApi({
       ...foundBallot, is_valid_receipt: false, found: false, election: null,
@@ -154,16 +237,19 @@ describe("BallotVerifyPage", () => {
     const wrapper = await verify("abc");
 
     expect(wrapper.get(".alert-danger").text()).toContain("Invalid ballot receipt code.");
-    expect(wrapper.text()).not.toContain("No ballot with this receipt code was found.");
+    expect(wrapper.text()).not.toContain("No ballot has this receipt code.");
   });
 
-  it("renders the tightened missing-receipt warning", async () => {
+  it("says what to check when no ballot has the code", async () => {
     stubApi({ ...foundBallot, found: false, election: null, election_status: "", submitted_date: "" });
 
     const wrapper = await verify("c".repeat(64));
 
-    expect(wrapper.text()).toContain("No ballot with this receipt code was found.");
-    expect(wrapper.text()).not.toContain("No ballot with this ballot receipt code was found.");
+    const answer = wrapper.get("[data-ballot-answer]");
+    expect(answer.classes()).toContain("alert-danger");
+    expect(answer.get("strong").text()).toBe("No ballot has this receipt code.");
+    expect(answer.text()).toContain("Check that you copied all 64 characters, or use the code from your newest receipt email.");
+    expect(wrapper.text()).not.toContain("Details and public ledger");
   });
 
   it("shows the API's reason when verification is rate limited", async () => {
@@ -172,7 +258,7 @@ describe("BallotVerifyPage", () => {
     const wrapper = await verify("e".repeat(64));
 
     expect(wrapper.get(".alert-danger").text()).toBe("Too many verification requests. Please wait a moment and try again.");
-    expect(wrapper.text()).not.toContain("No ballot with this receipt code was found.");
+    expect(wrapper.find("[data-ballot-answer]").exists()).toBe(false);
   });
 
   it("clears the result without asking the API when the receipt is emptied", async () => {

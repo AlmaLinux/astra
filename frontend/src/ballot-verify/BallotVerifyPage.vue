@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import type { BallotVerifyBootstrap, BallotVerifyResponse } from "./types";
 import FormField from "../shared/components/FormField.vue";
@@ -77,6 +77,27 @@ function hasPublicVerification(electionStatus: string): boolean {
   return electionStatus === "closed" || electionStatus === "tallied";
 }
 
+// What matters about a recorded ballot. Until the votes are counted the box is the same for every
+// ballot, so it cannot hint that one was replaced.
+const answer = computed(() => {
+  if (result.value?.election_status !== "tallied") {
+    return { tone: "alert-info", headline: "This ballot is recorded. The votes haven't been counted yet.", advice: "" };
+  }
+  if (result.value.is_superseded) {
+    return {
+      tone: "alert-warning",
+      headline: "This ballot was not counted. A later one replaced it.",
+      advice:
+        " The same voter voted again before the close, and only the latest ballot counts. Check the code from your newest receipt email.",
+    };
+  }
+  return {
+    tone: "alert-success",
+    headline: "This ballot was counted.",
+    advice:
+      " The server reports this ballot as counted in the final tally. This page cannot prove that: to check the stored ranking and weight yourself, run verify-ballot-chain.py with your own ranking.",
+  };
+});
 </script>
 
 <template>
@@ -89,25 +110,8 @@ function hasPublicVerification(electionStatus: string): boolean {
           </div>
 
           <div class="card-body">
-            <p class="text-muted">
-              Enter the 64-character ballot receipt code you received after submitting your ballot. This page confirms whether a ballot with that code is recorded. It does not show your selections, your identity, or exact timestamps.
-            </p>
-
-            <p class="text-muted">
-              After the election closes, we will publish an anonymized ballots ledger and a public audit log so the final result can be independently verified. The result is counted with Meek STV; see <a :href="bootstrap.algorithmUrl">Election algorithm</a> for the rules and how to check them.
-            </p>
-
-            <div class="alert alert-info" role="alert">
-              <strong>Local verification scripts</strong>
-              <ul>
-                <li><a :href="bootstrap.verifyBallotHashUrl" download>Download verify-ballot-hash.py</a>: your receipt details produce the receipt code you were given. It says nothing about what the server stored.</li>
-                <li><a :href="bootstrap.verifyBallotChainUrl" download>Download verify-ballot-chain.py</a>: after the election closes, the published ballots form one unbroken chain that matches the recorded start and close, and your own ballot is in it with the ranking and weight you cast. Only this script checks the stored ranking.</li>
-                <li><a :href="bootstrap.verifyAuditLogUrl" download>Download verify-audit-log.py</a>: after the election closes, the published audit log matches what was recorded in Rekor under Astra's key.</li>
-              </ul>
-            </div>
-
             <form class="mb-4" novalidate @submit.prevent="load">
-              <FormField label="Ballot receipt code" input-id="id_receipt">
+              <FormField label="Ballot receipt code" input-id="id_receipt" help-text="The 64 characters from your receipt email.">
                 <input
                   id="id_receipt"
                   v-model="receipt"
@@ -129,33 +133,33 @@ function hasPublicVerification(electionStatus: string): boolean {
               <div v-if="!result.is_valid_receipt" class="alert alert-danger" role="alert">
                 <strong>Invalid ballot receipt code.</strong> Please enter a 64-character lowercase hex value.
               </div>
-              <div v-else-if="!result.found" class="alert alert-warning" role="alert">
-                <strong>No ballot with this receipt code was found.</strong>
+              <div v-else-if="!result.found" class="alert alert-danger" role="alert" data-ballot-answer>
+                <strong>No ballot has this receipt code.</strong> <span class="d-block">Check that you copied all 64 characters, or use the code from your newest receipt email.</span>
               </div>
-              <div v-else class="card">
-                <div class="card-body">
-                  <h5>Ballot status</h5>
-                  <div class="alert alert-success mb-3" role="alert">
-                    Yes: a ballot with this receipt code is recorded for this election.
-                  </div>
+              <template v-else>
+                <div class="alert" :class="answer.tone" role="alert" data-ballot-answer>
+                  <strong>{{ answer.headline }}</strong> <span class="d-block">It was recorded on {{ formatUtcDate(result.submitted_date) }} for {{ result.election?.name }}.{{ answer.advice }}</span>
+                </div>
 
-                  <h5>Tally status</h5>
-                  <p v-if="result.election_status === 'open'">
-                    This election is still open, so the final tally is not available yet. We will not report whether any ballot is included in the final tally until after the election closes.
-                  </p>
-                  <template v-else-if="result.election_status === 'closed'">
-                    <p v-if="result.is_superseded">
-                      This ballot was replaced by a later submission from the same voter and will not be included in the upcoming tally.
+                <details class="mb-3">
+                  <summary class="mb-2" style="color: var(--bs-link-color)">Details and public ledger</summary>
+                  <h5>Ballot status</h5>
+                  <p>Yes: a ballot with this receipt code is recorded for this election.</p>
+
+                  <!-- For a counted ballot, the box above says it. -->
+                  <template v-if="result.election_status !== 'tallied' || result.is_superseded">
+                    <h5>Tally status</h5>
+                    <p v-if="result.election_status === 'open'">
+                      This election is still open, so the final tally is not available yet. We will not report whether any ballot is included in the final tally until after the election closes.
                     </p>
-                    <p v-else>This ballot is recorded and locked and will be included in the upcoming tally.</p>
-                  </template>
-                  <template v-else-if="result.election_status === 'tallied'">
-                    <p v-if="result.is_superseded">
+                    <template v-else-if="result.election_status === 'closed'">
+                      <p v-if="result.is_superseded">
+                        This ballot was replaced by a later submission from the same voter and will not be included in the upcoming tally.
+                      </p>
+                      <p v-else>This ballot is recorded and locked and will be included in the upcoming tally.</p>
+                    </template>
+                    <p v-else-if="result.election_status === 'tallied'">
                       This ballot was replaced by a later submission from the same voter and was not included in the final tally.
-                    </p>
-                    <p v-else>
-                      The server reports this ballot as counted in the final tally. This page cannot prove that: to check the stored
-                      ranking and weight yourself, run verify-ballot-chain.py with your own ranking.
                     </p>
                   </template>
 
@@ -187,14 +191,34 @@ function hasPublicVerification(electionStatus: string): boolean {
                     <p class="text-muted">
                       Copy/paste the block below into <strong><a :href="bootstrap.verifyBallotHashUrl" download>verify-ballot-hash.py</a></strong>. It includes the election ID, candidate username-to-ID mapping, and where to find your voting credential. You still need to enter your own vote choices in the script (vote choices are secret and are not shown on this page).
                     </p>
-                    <pre class="bg-body-tertiary text-body p-3"><code>{{ buildVerificationSnippet(result.election, result.candidates) }}</code></pre>
+                    <pre class="bg-body-tertiary text-body p-3" style="white-space: pre-wrap; overflow-wrap: anywhere"><code>{{ buildVerificationSnippet(result.election, result.candidates) }}</code></pre>
                     <p class="text-muted">
                       For <strong>verify-ballot-chain.py</strong>, set <code>election_id</code> to the same value and enter your own ranking and the weight from your receipt email.
                     </p>
                   </template>
-                </div>
-              </div>
+                </details>
+              </template>
             </template>
+
+            <details>
+              <summary class="mb-2" style="color: var(--bs-link-color)">Check the count yourself (scripts)</summary>
+              <p class="text-muted">
+                Enter the 64-character ballot receipt code you received after submitting your ballot. This page confirms whether a ballot with that code is recorded. It does not show your selections, your identity, or exact timestamps.
+              </p>
+
+              <p class="text-muted">
+                After the election closes, we will publish an anonymized ballots ledger and a public audit log so the final result can be independently verified. The result is counted with Meek STV; see <a :href="bootstrap.algorithmUrl">Election algorithm</a> for the rules and how to check them.
+              </p>
+
+              <div class="alert alert-info">
+                <strong>Local verification scripts</strong>
+                <ul>
+                  <li><a :href="bootstrap.verifyBallotHashUrl" download>Download verify-ballot-hash.py</a>: your receipt details produce the receipt code you were given. It says nothing about what the server stored.</li>
+                  <li><a :href="bootstrap.verifyBallotChainUrl" download>Download verify-ballot-chain.py</a>: after the election closes, the published ballots form one unbroken chain that matches the recorded start and close, and your own ballot is in it with the ranking and weight you cast. Only this script checks the stored ranking.</li>
+                  <li><a :href="bootstrap.verifyAuditLogUrl" download>Download verify-audit-log.py</a>: after the election closes, the published audit log matches what was recorded in Rekor under Astra's key.</li>
+                </ul>
+              </div>
+            </details>
           </div>
         </div>
       </div>
