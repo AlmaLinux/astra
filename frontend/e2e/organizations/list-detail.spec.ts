@@ -368,6 +368,51 @@ test("organizations-inkind-renewal-review keeps discounted renewals out of bulk 
   await expect(page.locator('[data-membership-dues="gold"]')).toHaveText("Annual dues: $5,000 (discounted from $20,000)");
 });
 
+// On a phone Save is screens away from what it refuses.
+test("organizations-form-refusal goes to the field, says it beside Save and keeps the edit", async ({ page }) => {
+  const resetState = readOrganizationsResetState();
+  const observer = resetState.actors.representative_observer;
+  const detailPath = `/organization/${resetState.organizations.my_org.organization_id}/`;
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, observer.username, observer.password);
+  await page.goto(`${detailPath}edit/`);
+  const website = page.locator('input[name="website"]');
+  await website.fill("example dot org");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.scrollIntoViewIfNeeded();
+  await expect(website).not.toBeInViewport();
+  await save.click();
+
+  await expect(website).toBeFocused();
+  await expect(website).toBeInViewport();
+  // One message, ours: nothing on the page adds the browser's own beside it.
+  await expect(page.locator("[data-form-field]").filter({ has: website }).locator(".invalid-feedback:visible"))
+    .toHaveText(["Enter a full address, starting with https://"]);
+  const line = page.getByRole("status").filter({ hasText: "Not saved yet" });
+  await expect(line).toContainText("needs a full address.");
+  await line.getByRole("link").click();
+  await expect(website).toBeInViewport();
+
+  // Cancel would drop the edit, and so would a reload.
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  const question = page.getByRole("dialog", { name: "Leave without saving?" });
+  await expect(question).toContainText("will be lost.");
+  await question.getByRole("button", { name: "Keep editing" }).click();
+  await expect(question).toBeHidden();
+
+  const browserQuestion = page.waitForEvent("dialog");
+  void page.evaluate(() => window.location.reload());
+  const dialog = await browserQuestion;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+  await expect(website).toHaveValue("example dot org");
+
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  await question.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page).toHaveURL(new RegExp(`${detailPath}$`));
+});
+
 // The footer is a flex row: AdminLTE's float clearing must not count as an item and pull Save inwards.
 test("organizations-form-footer ends Save at the footer's right edge", async ({ page }) => {
   const resetState = readOrganizationsResetState();
