@@ -148,6 +148,7 @@ const composeCard = ref<InstanceType<typeof ComposeCard> | null>(null);
 const check = computed(() => (recipientCount.value ? compose.check.value : null));
 const hasMistake = computed(() => Boolean(check.value?.errors.length));
 const hasUnknown = computed(() => Boolean(check.value?.unknown_variables.length));
+const canFix = computed(() => !hasMistake.value && Boolean(check.value?.unknown_variables.some((unknown) => unknown.suggestion)));
 
 /** Replaces the mistyped names with the suggested ones, inside template tags only. */
 function fixVariables(): void {
@@ -654,6 +655,7 @@ onBeforeUnmount(cancelScheduledLoad);
                 @go-to="(part, line) => composeCard?.goTo(part, line)"
               />
               <FormProblemLine :problem="problem" prefix="Not sent yet" />
+              <button v-if="canFix" type="button" class="btn btn-primary" title="Use the suggested variable names" @click="fixVariables">Fix it</button>
               <div>
                 <GuardedButton
                   id="send-mail-send-btn"

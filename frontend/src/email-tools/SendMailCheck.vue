@@ -33,7 +33,6 @@ function variable(name: string): string {
 const inAll = computed(() => (
   props.recipientCount === 1 ? "in the email" : `in all ${props.recipientCount} emails`
 ));
-const fixable = computed(() => props.check.unknown_variables.some((unknown) => unknown.suggestion !== null));
 </script>
 
 <template>
@@ -52,9 +51,11 @@ const fixable = computed(() => props.check.unknown_variables.some((unknown) => u
     <div v-if="check.unknown_variables.length" class="alert alert-warning w-100 mb-0" role="alert">
       <div v-for="unknown in check.unknown_variables" :key="unknown.name">
         <b>{{ variable(unknown.name) }} isn't a variable here.</b> It will be left empty {{ inAll }}.
-        <template v-if="unknown.suggestion">Did you mean <code>{{ variable(unknown.suggestion) }}</code>?</template>
+        <template v-if="unknown.suggestion">
+          Did you mean
+          <button type="button" class="btn btn-link alert-link p-0 align-baseline" @click="emit('fix')">{{ variable(unknown.suggestion) }}</button>?
+        </template>
       </div>
-      <button v-if="fixable" type="button" class="btn btn-primary mt-2" @click="emit('fix')">Fix it</button>
     </div>
     <div v-if="check.empty_variables.length" class="w-100 text-center text-muted">
       <div v-for="empty in check.empty_variables" :key="empty.name">
