@@ -143,6 +143,9 @@ describe("ElectionVotePage", () => {
     const ranking = () => wrapper.get<HTMLInputElement>("#election-ranking-input").element.value;
     const toggle = () => wrapper.get("[data-candidate-statement-toggle]");
     const panel = () => wrapper.get(`#${toggle().attributes("aria-controls")}`);
+    // A click report may carry an element's id, which must not say whose statement was open.
+    expect(toggle().attributes("aria-controls")).not.toContain("11");
+    expect(toggle().attributes("aria-controls")).not.toContain("12");
     await wrapper.get('[data-action="election-add"][data-candidate-id="12"]').trigger("click");
 
     // Only a candidate with something to read opens.

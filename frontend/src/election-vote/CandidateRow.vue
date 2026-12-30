@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, useId } from "vue";
 
 import ExternalLink from "../shared/components/ExternalLink.vue";
 import { userLabel } from "../shared/userLabel";
@@ -16,7 +16,8 @@ const props = defineProps<{
 const emit = defineEmits<{ (event: "toggle"): void }>();
 
 const hasStatement = computed(() => Boolean(props.candidate.description || props.candidate.url));
-const panelId = computed(() => `election-candidate-statement-${props.candidate.id}`);
+// Not the candidate's id: a click report may carry it, and it would say whose statement was open.
+const panelId = useId();
 </script>
 
 <template>
