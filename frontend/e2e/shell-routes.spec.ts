@@ -194,7 +194,9 @@ test("shell-routes-accessibility organization representative picker", async ({ p
   await loginViaForm(page, "admin", "admin-password");
   await page.goto(`${myOrganization()}edit/`);
   await page.getByRole("tab", { name: "Representative" }).click();
-  await expect(page.locator(".select2-selection:visible").first()).toBeVisible();
+  // Emptied, the picker's text box has no pick to be named after.
+  await page.locator(".select2-selection__clear:visible").click();
+  await page.keyboard.press("Escape");
   await expectAccessible(page);
 });
 
