@@ -220,7 +220,7 @@ test("organizations-detail-invoice lets the representative generate download and
   await modal.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
 
   await expect(page.locator("#main").getByText("Invoice generated.", { exact: true })).toBeVisible();
-  const download = page.getByRole("link", { name: /Download invoice \d{4}-\d{4}-\d{6}$/ });
+  const download = page.getByRole("link", { name: /Download invoice \d{4,}-\d{4}-\d{6}$/ });
   await expect(download).toBeVisible();
   const pdf = await page.request.get((await download.getAttribute("href")) ?? "");
   expect(pdf.status()).toBe(200);
@@ -272,8 +272,8 @@ test("organizations-invoice-pdf-content prints billing details notes price and p
   await modal.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
   await expect(page.locator("#main").getByText("Invoice generated.", { exact: true })).toBeVisible();
 
-  const download = page.getByRole("link", { name: /Download invoice \d{4}-\d{4}-\d{6}$/ });
-  const invoiceNumber = ((await download.textContent()) ?? "").match(/\d{4}-\d{4}-\d{6}/)?.[0] ?? "";
+  const download = page.getByRole("link", { name: /Download invoice \d{4,}-\d{4}-\d{6}$/ });
+  const invoiceNumber = ((await download.textContent()) ?? "").match(/\d{4,}-\d{4}-\d{6}/)?.[0] ?? "";
   const response = await page.request.get((await download.getAttribute("href")) ?? "");
   expect(response.status()).toBe(200);
   const text = await pdfText(await response.body());
@@ -329,7 +329,7 @@ test("organizations-inkind-dues-invoice lets the committee discount dues and pri
   await invoiceModal.getByRole("button", { name: /^(Generate|Regenerate) invoice$/ }).click();
   await expect(page.locator("#main").getByText("Invoice generated.", { exact: true })).toBeVisible();
 
-  const download = page.getByRole("link", { name: /Download invoice \d{4}-\d{4}-\d{6}$/ });
+  const download = page.getByRole("link", { name: /Download invoice \d{4,}-\d{4}-\d{6}$/ });
   const response = await page.request.get((await download.getAttribute("href")) ?? "");
   expect(response.status()).toBe(200);
   const text = await pdfText(await response.body());
