@@ -83,7 +83,9 @@ class VotedStateTests(_OpenElectionCase):
             )
 
         before = seen()
-        self._cast("voter1")
+        # All the others: whichever row a query that forgot the voter landed on would show.
+        for username in self.credentials.keys() - {"voter2"}:
+            self._cast(username)
 
         self.assertEqual(seen(), before)
 
