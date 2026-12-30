@@ -32,6 +32,7 @@ const props = defineProps<{
 
 const election = ref<ElectionInfoPayload | null>(null);
 const candidateRows = ref<ElectionCandidateItem[]>([]);
+const actionMessage = ref("");
 const currentCandidatePage = ref(1);
 const { error, run: runInfo } = useLatestRequest();
 const { isLoading: candidatesLoading, error: candidatesError, run: runCandidates } = useLatestRequest();
@@ -103,6 +104,11 @@ function exclusionGroupMessage(group: ElectionExclusionGroup): string {
 
 function descriptionLines(value: string): string[] {
   return value.split(/\r?\n/);
+}
+
+async function onElectionChanged(done: string): Promise<void> {
+  actionMessage.value = done;
+  await load();
 }
 
 function applyUpdate(patch: Partial<ElectionInfoPayload>): void {
@@ -213,6 +219,7 @@ onBeforeUnmount(() => {
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
 
     <template v-else-if="election">
+      <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
       <div data-election-detail-status-card>
         <div class="card">
           <div class="card-body">
@@ -243,7 +250,7 @@ onBeforeUnmount(() => {
       </div>
 
       <Teleport to="[data-election-detail-actions]">
-        <ElectionActionCard :bootstrap="bootstrap" :election="election" @refresh="load" @update="applyUpdate" />
+        <ElectionActionCard :bootstrap="bootstrap" :election="election" @refresh="onElectionChanged" @update="applyUpdate" />
       </Teleport>
 
       <Teleport to="[data-election-detail-counting]">

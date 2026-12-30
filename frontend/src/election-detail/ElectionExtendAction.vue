@@ -14,7 +14,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (event: "extended"): void;
+  (event: "extended", done: string): void;
 }>();
 
 const currentEnd = computed(() => viewerDateTime(props.endDatetime, props.viewerTimezone));
@@ -39,7 +39,7 @@ function open(): void {
 
 function onExtended(): void {
   isOpen.value = false;
-  emit("extended");
+  emit("extended", "Election extended.");
 }
 </script>
 

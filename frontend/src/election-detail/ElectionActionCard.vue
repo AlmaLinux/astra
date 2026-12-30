@@ -16,8 +16,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  // The election changed on the server; reload it.
-  (event: "refresh"): void;
+  // The election changed on the server; reload it. `done` says what was done, unless a dialog already did.
+  (event: "refresh", done: string): void;
   // The server answered with these new field values.
   (event: "update", patch: Partial<ElectionInfoPayload>): void;
 }>();
@@ -63,7 +63,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
           :end-datetime="election.end_datetime"
           :viewer-timezone="election.viewer_timezone"
           :api-url="bootstrap.manage.extendApiUrl"
-          @extended="emit('refresh')"
+          @extended="emit('refresh', $event)"
         />
         <ElectionConcludeAction
           :election-name="election.name"
@@ -74,7 +74,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
           :conclude-api-url="bootstrap.manage.concludeApiUrl"
           :auto-end-api-url="bootstrap.manage.autoEndApiUrl"
           @update:auto-end-enabled="emit('update', { auto_end_enabled: $event })"
-          @concluded="emit('refresh')"
+          @concluded="emit('refresh', $event)"
         />
       </template>
 
@@ -84,7 +84,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
         :auto-start-enabled="Boolean(election.auto_start_enabled)"
         :start-datetime="election.start_datetime"
         @update:auto-start-enabled="emit('update', { auto_start_enabled: $event })"
-        @started="emit('refresh')"
+        @started="emit('refresh', '')"
       />
 
       <ElectionTallyAction
@@ -92,7 +92,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
         :election-name="election.name"
         :turnout-stats="election.turnout_stats"
         :api-url="bootstrap.manage.tallyApiUrl"
-        @tallied="emit('refresh')"
+        @tallied="emit('refresh', $event)"
       />
     </template>
   </div>

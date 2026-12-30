@@ -24,7 +24,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: "update:autoEndEnabled", enabled: boolean): void;
   // Closing changes the whole page (voter list, emails, artifacts), not just this card.
-  (event: "concluded"): void;
+  // `done` is empty after a failed tally, which its own dialog has already reported.
+  (event: "concluded", done: string): void;
 }>();
 
 // The automatic end waits for quorum and only closes: tallying stays manual.
@@ -54,12 +55,13 @@ function onConcluded(data: Record<string, unknown>): void {
     tallyError.value = data.tally_error;
     return;
   }
-  emit("concluded");
+  const election = data.election as { status?: string } | undefined;
+  emit("concluded", election?.status === "tallied" ? "Election closed and tallied." : "Election closed.");
 }
 
 function continueAfterTallyError(): void {
   tallyError.value = "";
-  emit("concluded");
+  emit("concluded", "");
 }
 </script>
 

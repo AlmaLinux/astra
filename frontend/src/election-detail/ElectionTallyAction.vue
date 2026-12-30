@@ -14,7 +14,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   // Tallying publishes the results and artifacts across the whole page, not just this card.
-  (event: "tallied"): void;
+  (event: "tallied", done: string): void;
 }>();
 
 const isOpen = ref(false);
@@ -27,7 +27,7 @@ const {
 
 function onTallied(): void {
   isOpen.value = false;
-  emit("tallied");
+  emit("tallied", "Election tallied.");
 }
 </script>
 

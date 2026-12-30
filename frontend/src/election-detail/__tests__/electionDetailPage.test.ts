@@ -212,13 +212,16 @@ describe("ElectionDetailSummaryPage", () => {
     expect(document.querySelector("[data-election-detail-voters] [data-election-credential-resend-vue-root]")).not.toBeNull();
   });
 
-  it("concludes the election and updates the page in place", async () => {
+  it.each([
+    ["closed", "Election closed."],
+    ["tallied", "Election closed and tallied."],
+  ])("concludes the election (%s) and updates the page in place", async (status, message) => {
     const fetchMock = stubManagerFetch(
       [
         openElection({ auto_start_enabled: false, auto_end_enabled: false }),
         openElection({ status: "closed", election_is_finished: true, auto_start_enabled: false, auto_end_enabled: false }),
       ],
-      { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status: "closed" }, tally_error: null } },
+      { [manage.concludeApiUrl]: { ok: true, election: { id: 1, status }, tally_error: null } },
     );
     const wrapper = await mountManagerPage();
 
@@ -230,6 +233,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.text()).toContain("Closed");
     expect(actionButton("Tally Election")).toBeDefined();
+    expect(wrapper.get('.alert-success[role="status"]').text()).toBe(message);
   });
 
   it("tallies the election and updates the page in place", async () => {
@@ -256,6 +260,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.text()).toContain("Tallied");
     expect(document.querySelector("[data-election-detail-wide-sections]")?.textContent).toContain("Alice Example");
+    expect(wrapper.get('.alert-success[role="status"]').text()).toBe("Election tallied.");
   });
 
   it("loads and renders summary, winners, and candidates", async () => {
@@ -676,5 +681,6 @@ describe("ElectionDetailSummaryPage", () => {
 
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === bootstrap.infoApiUrl)).toHaveLength(2);
     expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC → Apr 12, 2026, 10:00 UTC");
+    expect(wrapper.get('.alert-success[role="status"]').text()).toBe("Election extended.");
   });
 });
