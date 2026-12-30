@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { membershipTypeDescription } from "../membershipPresentation";
+import { committeeRequestStatusLabel, memberRequestStatusLabel, membershipTypeDescription } from "../membershipPresentation";
+
+describe("request status labels", () => {
+  it("tells the member a request the committee ignored is closed, and the committee that it is ignored", () => {
+    expect(memberRequestStatusLabel("ignored")).toBe("Closed");
+    expect(committeeRequestStatusLabel("ignored")).toBe("Ignored");
+  });
+});
 
 describe("membershipTypeDescription", () => {
   it("appends the annual dues to the description for paid tiers", () => {

@@ -148,8 +148,14 @@ const customEmailLabel = computed(() => {
   return props.action.actionKind === "rfi" ? "Send question by custom email" : `${submitLabel.value} and write email`;
 });
 
-// A dialog's main button is blue, unless it refuses.
-const submitClass = computed(() => (props.action?.actionKind === "reject" ? "btn btn-danger" : "btn btn-primary"));
+// A dialog's main button is blue, unless it approves or refuses.
+const submitClass = computed(() => {
+  const kind = props.action?.actionKind;
+  if (kind === "reject") {
+    return "btn btn-danger";
+  }
+  return kind === "approve" || kind === "approve_on_hold" ? "btn btn-success" : "btn btn-primary";
+});
 
 const presets = computed(() => {
   if (!props.action) {

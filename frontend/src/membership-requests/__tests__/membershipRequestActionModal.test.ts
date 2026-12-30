@@ -159,7 +159,7 @@ describe("MembershipRequestActionModal", () => {
     });
 
     await wrapper.get("#membership-request-action-text").setValue("Verified");
-    await wrapper.get(".btn.btn-primary").trigger("click");
+    await wrapper.get(".btn.btn-success").trigger("click");
     await flushPromises();
 
     const [success] = wrapper.emitted("success")![0] as [{ payload: { warning: string } }];

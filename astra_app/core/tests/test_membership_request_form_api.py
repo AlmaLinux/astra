@@ -523,6 +523,8 @@ class MembershipRequestSentPageTests(TestCase):
             "The Membership Committee will read it and answer by email to alice@example.org.</div>",
             page,
         )
+        self.assertLess(page.index("We received your request."), page.index("<h1"))
+        self.assertEqual(page.count("We received your request."), 1)
 
     def test_names_no_address_when_there_is_none(self) -> None:
         page = self._send_and_open({})

@@ -201,7 +201,7 @@ describe("MembershipRequestsPage bulk actions", () => {
     await apply(wrapper, "on_hold", "accept", [21, 22]);
 
     await wrapper.get("#membership-request-action-text").setValue("Reviewed the answer.");
-    await wrapper.get(".modal .btn.btn-primary").trigger("click");
+    await wrapper.get(".modal .btn.btn-success").trigger("click");
     await flushPromises();
 
     expect(section(wrapper, "on_hold").get('.alert-success[role="status"]').text()).toBe("Approved 2 requests.");

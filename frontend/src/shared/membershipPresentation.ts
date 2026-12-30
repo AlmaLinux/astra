@@ -15,11 +15,12 @@ const COMMITTEE_STATUS_LABELS: Record<string, string> = {
   rescinded: "Rescinded",
 };
 
-// The member reads plainer words. "ignored" has none of its own.
+// The member reads plainer words.
 const MEMBER_STATUS_LABELS: Record<string, string> = {
   ...COMMITTEE_STATUS_LABELS,
   pending: "Under review",
   on_hold: "Action required",
+  ignored: "Closed",
   rescinded: "Withdrawn",
 };
 

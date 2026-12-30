@@ -9,6 +9,9 @@
   {% vite_asset 'src/entrypoints/membershipRequestDetail.ts' %}
 {% endblock %}
 
+{% block messages_above_header %}{% include "core/_messages.html" %}{% endblock %}
+{% block messages %}{% endblock %}
+
 {% block header %}
   <div class="alx-title-row">
     <h1 class="m-0">{% if viewer_mode == 'self_service' %}Your membership request{% else %}Membership request{% endif %} #{{ membership_request.pk }}</h1>

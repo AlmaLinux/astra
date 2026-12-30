@@ -117,6 +117,35 @@ describe("MembershipRequestDetailPage", () => {
     expect(wrapper.text()).not.toContain(requestedAt);
   });
 
+  it.each([
+    ["rejected", "Rejected on Dec 29, 2026 by regular01"],
+    ["ignored", "Ignored on Dec 29, 2026 by regular01"],
+  ])("says to the committee when and by whom the request was %s", async (status, shown) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      viewer: { mode: "committee" },
+      request: {
+        id: 42,
+        status,
+        requested_at: "2026-12-26T10:00:00+00:00",
+        decided_at: "2026-12-29T10:00:00+00:00",
+        decided_by_username: "regular01",
+        requested_by: { show: false, username: "", full_name: "", deleted: false },
+        requested_for: { show: false, kind: "user", name: "", full_name: "", username: "", organization_id: null, deleted: false },
+        membership_type: { name: "Mirror" },
+        responses: [],
+      },
+      committee: { reopen: { show: false }, actions: { can_send_mail: true, show_on_hold_approve: false } },
+    }))));
+
+    const wrapper = mount(MembershipRequestDetailPage, {
+      props: { bootstrap },
+      global: { stubs: { MembershipNotesCard: true, MembershipRequestDetailActions: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-test="request-card"] dd').text()).toBe(shown);
+  });
+
   it("posts to the reopen endpoint with CSRF, refetches detail, and renders warning/deleted markers", async () => {
     const fetchMock = vi
       .fn()

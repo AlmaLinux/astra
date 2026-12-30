@@ -322,6 +322,8 @@
       <div class="{% if request.user.is_authenticated %}container-fluid{% else %}container{% endif %}">
         <div class="row mb-2">
           <div class="col-sm-12">
+            {# For a page whose notice reads before its title; it then empties the messages block. #}
+            {% block messages_above_header %}{% endblock %}
             {% block header %}{% endblock %}
           </div>
         </div>
@@ -330,22 +332,7 @@
 
     <div class="app-content">
       <div class="{% if request.user.is_authenticated %}container-fluid{% else %}container{% endif %}">
-        {% for message in messages %}
-          {% with tags=message.tags|default:'info' %}
-            {% if 'error' in tags %}
-              {% with cls='danger' %}
-                <div class="alert alert-{{ cls }}">{{ message }}</div>
-              {% endwith %}
-            {% elif 'debug' in tags %}
-              {% with cls='secondary' %}
-                <div class="alert alert-{{ cls }}">{{ message }}</div>
-              {% endwith %}
-            {% else %}
-              <div class="alert alert-{{ tags }}">{{ message }}</div>
-            {% endif %}
-          {% endwith %}
-        {% empty %}
-        {% endfor %}
+        {% block messages %}{% include "core/_messages.html" %}{% endblock %}
 
         {% block content %}{% endblock %}
       </div>

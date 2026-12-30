@@ -401,3 +401,28 @@ class MembershipRequestDetailApiTests(TestCase):
             payload["committee"]["compliance_warning"],
             {"country_code": "IR", "country_label": "Iran (IR)"},
         )
+
+    def test_web_addresses_inside_an_answer_are_links_and_the_rest_stays_text(self) -> None:
+        answer = "Packages (see https://github.com/example/repo).\njavascript:alert(1) <b>http://example.org/a_(b)</b>"
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice",
+            membership_type_id="mirror",
+            responses=[{"Additional information": answer}],
+        )
+        login_as_freeipa(self.client, "alice")
+
+        with patch_freeipa_users(make_freeipa_user("alice")):
+            response = self.client.get(reverse("api-membership-request-detail", args=[membership_request.pk]))
+
+        first = "https://github.com/example/repo"
+        second = "http://example.org/a_(b)"
+        self.assertEqual(
+            response.json()["request"]["responses"][0]["segments"],
+            [
+                {"kind": "text", "text": "Packages (see "},
+                {"kind": "link", "text": first, "url": first},
+                {"kind": "text", "text": ").\njavascript:alert(1) <b>"},
+                {"kind": "link", "text": second, "url": second},
+                {"kind": "text", "text": "</b>"},
+            ],
+        )

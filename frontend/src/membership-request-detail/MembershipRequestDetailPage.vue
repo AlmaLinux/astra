@@ -66,7 +66,16 @@ const isMemberView = computed(() => payload.value?.viewer.mode === "self_service
 
 const statusDisplay = computed(() => {
   const status = payload.value?.request.status ?? "";
-  return isMemberView.value ? memberRequestStatusLabel(status) : committeeRequestStatusLabel(status);
+  if (isMemberView.value) {
+    return memberRequestStatusLabel(status);
+  }
+  // Only a decided request has a date; the committee also reads who decided it.
+  const { decided_at: decidedAt, decided_by_username: decidedBy } = payload.value?.request ?? {};
+  const label = committeeRequestStatusLabel(status);
+  if (!decidedAt) {
+    return label;
+  }
+  return `${label} on ${formatUtcDate(decidedAt)}${decidedBy ? ` by ${decidedBy}` : ""}`;
 });
 
 const requestedForLabel = computed(() => {
@@ -413,7 +422,7 @@ onMounted(async () => {
             <!-- The member's answers belong to the same list; the committee's sit under their own heading. -->
             <template v-for="responseRow in isMemberView ? payload.request.responses : []" :key="responseRow.question">
               <dt class="col-sm-3">{{ responseRow.question }}</dt>
-              <dd class="col-sm-9"><MembershipResponseAnswer :segments="responseRow.segments" /></dd>
+              <dd class="col-sm-9 text-break" style="white-space: pre-wrap;"><MembershipResponseAnswer :segments="responseRow.segments" /></dd>
             </template>
           </dl>
 
@@ -423,7 +432,7 @@ onMounted(async () => {
             <dl class="row mb-0">
               <template v-for="responseRow in payload.request.responses" :key="responseRow.question">
                 <dt class="col-sm-3">{{ responseRow.question }}</dt>
-                <dd class="col-sm-9"><MembershipResponseAnswer :segments="responseRow.segments" /></dd>
+                <dd class="col-sm-9 text-break" style="white-space: pre-wrap;"><MembershipResponseAnswer :segments="responseRow.segments" /></dd>
               </template>
             </dl>
           </template>
