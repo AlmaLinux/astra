@@ -84,7 +84,7 @@ def apply_freeipa_min_length(form: forms.Form, *field_names: str, username: str 
 
 def make_otp_field(
     *,
-    label: str = "One-Time Password",
+    label: str = "One-time password",
     required: bool = False,
     help_text: str = "",
     autocomplete: str | None = None,

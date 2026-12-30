@@ -87,7 +87,7 @@ test("committee-queue-narrow fits a phone and offers ignore through a keyboard m
   const queue = await gotoCommitteeQueue(page);
   const requestId = findRequestId(queue.pendingRows, "regular02", "mirror");
   const card = requestCard(requestsSection(page, "pending"), requestId);
-  const noteTitle = card.getByRole("heading", { name: "Membership Committee Notes" });
+  const noteTitle = card.getByRole("heading", { name: "Membership Committee notes" });
 
   await expect(noteTitle).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
@@ -210,7 +210,7 @@ test("committee-request-detail covers compliance warning notes contact and reope
 
   await requestIdLink(pending, detailRequestId).click();
   await expect(page.locator("[data-membership-request-detail-vue-root]")).toBeVisible();
-  await expect(page.getByRole("heading", { name: `Membership Request #${detailRequestId}` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `Membership request #${detailRequestId}` })).toBeVisible();
   await expect(page.locator('a[href="/user/regular06/"]').first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Contact", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Contact", exact: true })).toHaveAttribute("href", /email-tools\/send-mail/);

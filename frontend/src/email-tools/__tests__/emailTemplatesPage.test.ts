@@ -49,7 +49,7 @@ describe("EmailTemplatesPage", () => {
     expect(wrapper.text()).toContain("Loading email templates...");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Email Templates");
+    expect(wrapper.text()).toContain("Email templates");
     expect(wrapper.find('a[href="/email-tools/templates/new/"]').text()).toContain("New template");
     expect(wrapper.find('a[href="/email-tools/templates/1/"]').exists()).toBe(true);
     expect(wrapper.text()).toContain("editable-template");

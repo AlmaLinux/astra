@@ -221,7 +221,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(reload).not.toHaveBeenCalled();
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.text()).toContain("Open");
-    expect(actionButton("Extend Election")).toBeDefined();
+    expect(actionButton("Extend election")).toBeDefined();
     expect(document.querySelector("[data-election-detail-voters] [data-election-credential-resend-vue-root]")).not.toBeNull();
   });
 
@@ -238,14 +238,14 @@ describe("ElectionDetailSummaryPage", () => {
     );
     const wrapper = await mountManagerPage();
 
-    actionButton("Conclude Election").click();
+    actionButton("Conclude election").click();
     await flushPromises();
     await confirmByName("conclude");
 
     expect(reload).not.toHaveBeenCalled();
     expect(infoCallCount(fetchMock)).toBe(2);
     expect(wrapper.text()).toContain("Closed");
-    expect(actionButton("Tally Election")).toBeDefined();
+    expect(actionButton("Tally election")).toBeDefined();
     expect(wrapper.get('.alert-success[role="status"]').text()).toBe(message);
   });
 
@@ -265,7 +265,7 @@ describe("ElectionDetailSummaryPage", () => {
     );
     const wrapper = await mountManagerPage();
 
-    actionButton("Tally Election").click();
+    actionButton("Tally election").click();
     await flushPromises();
     await confirmByName("tally");
 
@@ -717,7 +717,7 @@ describe("ElectionDetailSummaryPage", () => {
     expect(wrapper.text()).toContain("Apr 1, 2026, 10:00 UTC to Apr 10, 2026, 10:00 UTC");
 
     const actions = document.querySelector<HTMLElement>("[data-election-detail-actions]");
-    const extendButton = [...(actions?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Extend Election");
+    const extendButton = [...(actions?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.trim() === "Extend election");
     extendButton?.click();
     await flushPromises();
     const confirm = document.querySelector<HTMLInputElement>("#extend-confirm");

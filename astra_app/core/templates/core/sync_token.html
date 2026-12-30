@@ -2,14 +2,14 @@
 
 {% load django_vite %}
 
-{% block title %}Sync OTP Token{% endblock %}
+{% block title %}Sync OTP token{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}
   {% vite_asset 'src/entrypoints/authRecovery.ts' %}
 {% endblock %}
 
-{% block header %}<h1 class="m-0">Sync OTP Token</h1>{% endblock %}
+{% block header %}<h1 class="m-0">Sync OTP token</h1>{% endblock %}
 
 {% block sentry_replay_integration %}{% endblock %}
 

@@ -115,7 +115,7 @@ export function attachSentryFeedbackTrigger(
     return false;
   }
 
-  // The footer's "Contact Support", and the one on an error page.
+  // The footer's "Contact support", and the one on an error page.
   const links = document.querySelectorAll<HTMLElement>("[data-sentry-feedback-link]");
   if (links.length === 0) {
     return false;

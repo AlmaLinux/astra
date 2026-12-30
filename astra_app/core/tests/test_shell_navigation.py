@@ -268,7 +268,7 @@ class PageHeaderTitleTests(_ShellTestCase):
             (
                 self.committee,
                 own_url,
-                f"Membership Request #{own.pk}",
+                f"Membership request #{own.pk}",
                 ("Back to requests", reverse("membership-requests")),
                 "Membership Management",
             ),

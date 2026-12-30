@@ -147,7 +147,7 @@ describe("UserProfileSummary", () => {
 
     expect(wrapper.text()).not.toContain("Country");
     expect(wrapper.text()).not.toContain("United States");
-    expect(wrapper.text()).not.toContain("Edit Profile");
+    expect(wrapper.text()).not.toContain("Edit profile");
   });
 
   it("shows the avatar, and no clock or time zone for a profile without one", () => {
@@ -162,7 +162,7 @@ describe("UserProfileSummary", () => {
 
     expect(wrapper.findAll('img[src="https://img.example.test/alice.png"]')).toHaveLength(2);
     expect(wrapper.text()).not.toContain("Timezone");
-    expect(wrapper.text()).not.toContain("Current Time");
+    expect(wrapper.text()).not.toContain("Current time");
   });
 
   it.each([

@@ -170,7 +170,7 @@ function externalLinkTarget(href: string | null): string | undefined {
         </div>
 
         <div v-if="bootstrap.is_self && settingsProfileUrl" class="mt-3">
-          <a class="btn btn-primary w-100" :href="settingsProfileUrl" title="Edit your profile">Edit Profile</a>
+          <a class="btn btn-primary w-100" :href="settingsProfileUrl" title="Edit your profile">Edit profile</a>
         </div>
       </div>
 
@@ -197,7 +197,7 @@ function externalLinkTarget(href: string | null): string | undefined {
           </li>
           <li id="user-timezone" class="list-group-item" :data-timezone="bootstrap.timezone_name">
             <div class="d-flex justify-content-between align-items-center">
-              <strong class="profile-attr-label" title="Current Time"><i class="far fa-clock" /> Current Time</strong>
+              <strong class="profile-attr-label" title="Current time"><i class="far fa-clock" /> Current time</strong>
               <div id="user-time" class="profile-attr-value text-end">{{ currentTimeLabel }}</div>
             </div>
           </li>
@@ -263,14 +263,14 @@ function externalLinkTarget(href: string | null): string | undefined {
         </li>
 
         <li v-if="bootstrap.gpg_keys.length" class="list-group-item">
-          <strong class="profile-attr-label" title="GPG Keys"><i class="fas fa-key" /> GPG Keys</strong>
+          <strong class="profile-attr-label" title="GPG keys"><i class="fas fa-key" /> GPG keys</strong>
           <div class="mt-2 profile-pre-list">
             <pre v-for="key in bootstrap.gpg_keys" :key="key" class="mb-1">{{ key }}</pre>
           </div>
         </li>
 
         <li v-if="bootstrap.ssh_keys.length" class="list-group-item">
-          <strong class="profile-attr-label" title="SSH Keys"><i class="fas fa-key" /> SSH Keys</strong>
+          <strong class="profile-attr-label" title="SSH keys"><i class="fas fa-key" /> SSH keys</strong>
           <div class="mt-2 profile-pre-list">
             <pre v-for="key in bootstrap.ssh_keys" :key="key" class="mb-1">{{ key }}</pre>
           </div>

@@ -40,7 +40,7 @@ function onExtended(): void {
       title="Extend the election end date if needed"
       @click="open"
     >
-      Extend Election
+      Extend election
     </button>
 
     <ConfirmElectionActionModal

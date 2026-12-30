@@ -148,7 +148,7 @@ function groupAvatar(group: NoteGroup): { src: string; class: string; style?: st
   }
   const avatarUrl = details.value?.avatar_urls[group.username.toLowerCase()];
   if (avatarUrl) {
-    return { src: avatarUrl, class: "direct-chat-img rounded-circle", style: "object-fit:cover;", alt: "User Avatar" };
+    return { src: avatarUrl, class: "direct-chat-img rounded-circle", style: "object-fit:cover;", alt: "User avatar" };
   }
   return { src: LOGO_URL, class: "direct-chat-img", alt: "user image" };
 }
@@ -188,7 +188,7 @@ function membershipRequestHref(group: NoteGroup): string {
         style="cursor: pointer;"
         @click="onToggle()"
       >
-        <h3 class="card-title membership-notes-title">Membership Committee Notes</h3>
+        <h3 class="card-title membership-notes-title">Membership Committee notes</h3>
         <div class="card-tools">
           <span
             :class="['badge', isSummaryUnavailable ? 'text-bg-warning' : 'text-bg-primary']"

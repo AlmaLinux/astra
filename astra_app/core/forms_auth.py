@@ -95,10 +95,10 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
 
 class ExpiredPasswordChangeForm(PasswordConfirmationMixin, StyledForm):
     username = forms.CharField(label="Username", required=True)
-    current_password = make_password_field(label="Current Password")
+    current_password = make_password_field(label="Current password")
     otp = make_otp_field()
-    new_password = make_password_field(label="New Password")
-    confirm_new_password = make_password_confirmation_field(label="Confirm New Password")
+    new_password = make_password_field(label="New password")
+    confirm_new_password = make_password_confirmation_field(label="Confirm new password")
 
     @override
     def clean(self) -> dict[str, object]:

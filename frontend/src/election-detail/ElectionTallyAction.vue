@@ -39,7 +39,7 @@ function onTallied(): void {
       title="Tally the closed election"
       @click="isOpen = true"
     >
-      Tally Election
+      Tally election
     </button>
 
     <ConfirmElectionActionModal
@@ -48,7 +48,7 @@ function onTallied(): void {
       title="Tally election?"
       :election-name="electionName"
       :api-url="apiUrl"
-      submit-label="Tally Election"
+      submit-label="Tally election"
       busy-label="Tallying..."
       submit-title="Tally the closed election"
       cancel-title="Close dialog without tallying"

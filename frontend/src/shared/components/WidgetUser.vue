@@ -28,7 +28,7 @@ const profileUrl = computed(() => userProfileUrl(props.username));
             height="50"
             class="rounded-circle shadow-sm"
             style="object-fit: cover;"
-            alt="User Avatar"
+            alt="User avatar"
           >
           <span
             v-else

@@ -684,7 +684,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
         otp = form.cleaned_data["otp"] or None
 
         if has_otp and not otp:
-            form.add_error("otp", "One-Time Password is required for this account.")
+            form.add_error("otp", "One-time password is required for this account.")
             return _password_reset_confirm_rejection(form, token_string=token_string)
 
         post_error = _password_reset_confirm_post_error(request, username=username, has_otp=has_otp)

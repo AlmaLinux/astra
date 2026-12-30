@@ -250,7 +250,7 @@ export function trendsChartsFromApi(
       periodBucket: expirationsPeriodBucket,
       datasets: [
         {
-          label: "Upcoming Expirations",
+          label: "Upcoming expirations",
           data: expirationsRows.map((row) => point(row.period_start_ms, row.count)),
         },
       ],

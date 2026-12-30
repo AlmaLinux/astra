@@ -48,7 +48,7 @@ onMounted(loadPayload);
       <div class="col-lg-12">
         <div class="card card-outline card-primary">
           <div class="card-header d-flex align-items-center">
-            <h3 class="card-title mb-0">Email Templates</h3>
+            <h3 class="card-title mb-0">Email templates</h3>
             <a class="btn btn-primary btn-sm ms-auto" :href="bootstrap.createUrl" title="Create a new email template">New template</a>
           </div>
           <div class="card-body p-0">

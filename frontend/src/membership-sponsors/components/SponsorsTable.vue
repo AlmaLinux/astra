@@ -43,7 +43,7 @@ interface ColumnState {
 const columnState = ref<ColumnState[]>([
   { key: "organization", label: "Organization", visible: true },
   { key: "representative", label: "Representative", visible: true },
-  { key: "sponsorship_level", label: "Sponsorship Level", visible: true },
+  { key: "sponsorship_level", label: "Sponsorship level", visible: true },
   { key: "dues", label: "Dues", visible: true },
   { key: "expires", label: "Expires", visible: true },
 ]);
@@ -89,7 +89,7 @@ function buildCsv(rows: SponsorRow[]): string {
   const visibleColumns = columnState.value.filter((column) => column.visible);
   // The dues cell splits in two so spreadsheets get the amount as a plain number.
   const labels = visibleColumns.flatMap((column) => {
-    return column.key === "dues" ? ["Amount (USD)", "Amount Adjustment Reason"] : [column.label];
+    return column.key === "dues" ? ["Amount (USD)", "Amount adjustment reason"] : [column.label];
   });
   const lines = rows.map((row) => {
     const values = visibleColumns.flatMap((column): Array<string | number> => {

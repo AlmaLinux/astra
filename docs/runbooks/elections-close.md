@@ -62,7 +62,7 @@ The private `election_closed` payload records `voters_unreached` next to `emails
    - If there are unresolved credential leaks, phishing, or system outages, consider extending rather than closing.
 
 ### 2) Close the election from the UI
-1. On the election detail page, click `Conclude Election`.
+1. On the election detail page, click `Conclude election`.
 2. In the confirmation modal:
    - Read the consequences carefully.
    - If quorum is unmet, tick the quorum confirmation. It applies to the close and, unless you skip the tally, to the tally too.

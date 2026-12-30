@@ -171,7 +171,7 @@ const answer = computed(() => {
                     </ul>
                   </template>
 
-                  <h5>Ballot Information</h5>
+                  <h5>Ballot information</h5>
                   <ul>
                     <li><strong>Election:</strong> <a v-if="result.election" :href="electionDetailUrl(result.election.id)">{{ result.election.name }}</a></li>
                     <li><strong>Election status:</strong> {{ result.election_status }}</li>

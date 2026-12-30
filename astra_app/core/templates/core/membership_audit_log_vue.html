@@ -1,7 +1,7 @@
 {% extends 'core/base.html' %}
 {% load django_vite %}
 
-{% block title %}Membership Audit Log{% endblock %}
+{% block title %}Membership audit log{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}
@@ -10,7 +10,7 @@
 
 {% block header %}
   <h1 class="m-0">
-    Membership Audit Log
+    Membership audit log
     {% if filter_label %}: {{ filter_label }}{% endif %}
   </h1>
 {% endblock %}

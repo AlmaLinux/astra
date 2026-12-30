@@ -122,7 +122,7 @@ describe("MembershipNotesCard", () => {
       expect.arrayContaining(["card", "card-primary", "card-outline", "direct-chat", "direct-chat-primary", "collapsed-card"]),
     );
     expect(wrapper.find(".membership-notes-header-compact").exists()).toBe(true);
-    expect(wrapper.find(".membership-notes-title").text()).toContain("Membership Committee Notes");
+    expect(wrapper.find(".membership-notes-title").text()).toContain("Membership Committee notes");
     expect(wrapper.find('[data-membership-notes-count="10"]').classes()).toContain("text-bg-primary");
     expect(wrapper.find('[data-membership-notes-approvals="10"]').classes()).toContain("text-bg-warning");
     expect(wrapper.find('[data-membership-notes-disapprovals="10"]').classes()).toContain("text-bg-danger");

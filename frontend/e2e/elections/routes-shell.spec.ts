@@ -28,8 +28,8 @@ test("elections-detail-operator-actions loads credential resend controls and vot
   await page.goto(resetState.scenarios["elections-detail-operator-actions"].route_target);
 
   await expect(page.locator("[data-election-detail-vue-root]")).toBeVisible();
-  await expect(page.locator("[data-election-extend-action-vue-root]").getByRole("button", { name: "Extend Election", exact: true })).toBeVisible();
-  await expect(page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Conclude Election", exact: true })).toBeVisible();
+  await expect(page.locator("[data-election-extend-action-vue-root]").getByRole("button", { name: "Extend election", exact: true })).toBeVisible();
+  await expect(page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Conclude election", exact: true })).toBeVisible();
   await expect(page.locator("[data-election-tally-action-vue-root]")).toHaveCount(0);
   await expect(page.locator("[data-election-action-card-vue-root]").getByTestId("send-reminder-pending-voters"))
     .toHaveText(/Remind \d+ voters?/);

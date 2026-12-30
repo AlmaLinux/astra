@@ -88,7 +88,7 @@ onMounted(loadPayload);
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title mb-0">How To Use Images in Email Templates</h3>
+          <h3 class="card-title mb-0">How to use images in email templates</h3>
         </div>
         <div class="card-body">
           <div class="mb-2">Upload images for use in email templates.</div>
@@ -162,7 +162,7 @@ onMounted(loadPayload);
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title mb-0">Stored Images</h3>
+          <h3 class="card-title mb-0">Stored images</h3>
         </div>
         <div class="card-body p-0 table-responsive">
           <table class="table table-striped mb-0">

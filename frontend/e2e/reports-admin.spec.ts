@@ -58,7 +58,7 @@ test("reports-admin-audit-sponsors-stats", async ({ page }) => {
   await expect(page.getByRole("button", { name: "365 days", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "All time", exact: true })).toBeVisible();
   await expect(page.getByText("Accounts", { exact: true })).toBeVisible();
-  await expect(page.getByText("Pending Requests", { exact: true })).toBeVisible();
+  await expect(page.getByText("Pending requests", { exact: true })).toBeVisible();
   await expect(page.locator('[data-chart-loading="membership-types"]')).toHaveCount(0);
   await page.getByRole("button", { name: "30 days", exact: true }).click();
   await expect(page.getByRole("button", { name: "30 days", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -158,7 +158,7 @@ test("reports-admin-account-deletion-object-tools", async ({ page }) => {
   await dialog.getByRole("button", { name: "Submit deletion request", exact: true }).click();
 
   await expect(page.getByText("Your current deletion request status is")).toBeVisible();
-  await expect(page.getByText("Pending review", { exact: true })).toBeVisible();
+  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
 
   await logoutViaForm(page);
   await loginViaForm(page, "admin", "admin-password");

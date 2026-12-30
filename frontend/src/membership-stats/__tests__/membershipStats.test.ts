@@ -198,7 +198,7 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Member Renewal by Join Month (12-Month Cohorts)");
+    expect(wrapper.text()).toContain("Member renewal by join month (12-month cohorts)");
     expect(wrapper.text()).toContain("Months followed");
     expect(wrapper.text()).toContain("No join-month cohorts have reached the 12-month renewal window yet.");
     expect(wrapper.find("#retention-cohorts-chart").exists()).toBe(false);
@@ -455,9 +455,9 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Active Memberships Over Time (by Membership Type)");
+    expect(wrapper.text()).toContain("Active memberships over time (by membership type)");
     expect(wrapper.text()).toContain(
-      "Affects approval time cards, Requests Trend, Decision Outcomes, and Active Memberships Over Time.",
+      "Affects approval time cards, Requests trend, Decision outcomes, and Active memberships over time.",
     );
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toContain(
       "/api/v1/stats/membership/charts/active-memberships/detail?days=365",
@@ -550,7 +550,7 @@ describe("MembershipStatsPage", () => {
       },
     ]);
     expect(charts.expirations_upcoming.datasets).toEqual([
-      { label: "Upcoming Expirations", data: [{ x: 1772323200000, y: 5 }] },
+      { label: "Upcoming expirations", data: [{ x: 1772323200000, y: 5 }] },
     ]);
     expect(charts.requests_trend.periodBucket).toBe("week");
     expect(charts.decisions_trend.periodBucket).toBe("week");
@@ -575,7 +575,7 @@ describe("MembershipStatsPage", () => {
       (call) => call[1]?.type === "bar" && call[1]?.data?.datasets?.[0]?.label === "approved",
     )?.[1];
     const expirationsConfig = chartCtor.mock.calls.find(
-      (call) => call[1]?.type === "bar" && call[1]?.data?.datasets?.[0]?.label === "Upcoming Expirations",
+      (call) => call[1]?.type === "bar" && call[1]?.data?.datasets?.[0]?.label === "Upcoming expirations",
     )?.[1];
     const retentionConfig = chartCtor.mock.calls.filter((call) => call[1]?.type === "bar").at(-1)?.[1];
 
@@ -606,7 +606,7 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
 
     const expirationsConfig = chartCtor.mock.calls.findLast(
-      (call) => call[1]?.data?.datasets?.[0]?.label === "Upcoming Expirations",
+      (call) => call[1]?.data?.datasets?.[0]?.label === "Upcoming expirations",
     )?.[1];
     const title = expirationsConfig?.options?.plugins?.tooltip?.callbacks?.title;
     expect(title([{ parsed: { x: Date.UTC(2026, 0, 15, 12) } }])).toBe("Jan 15, 2026");
@@ -649,7 +649,7 @@ describe("MembershipStatsPage", () => {
     expect(expirationsConfig?.options?.scales?.x).toMatchObject({ type: "time", time: { unit: "month" } });
     expect(expirationsConfig?.data?.datasets).toEqual([
       expect.objectContaining({
-        label: "Upcoming Expirations",
+        label: "Upcoming expirations",
         data: [{ x: 1769904000000, y: 5 }],
       }),
     ]);

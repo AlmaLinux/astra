@@ -19,10 +19,10 @@ Treat tally as operationally irreversible. Even if files are removed later, resu
 
 ## Procedure
 
-### Option A: Tally during "Conclude Election" (preferred when ending voting)
+### Option A: Tally during "Conclude election" (preferred when ending voting)
 If the election is still `open` and you are concluding it now:
 1. Use the close runbook.
-2. In the `Conclude Election` modal, do not select "Close election, but do not tally votes".
+2. In the `Conclude election` modal, do not select "Close election, but do not tally votes".
 3. Submit.
 4. Confirm the refreshed page shows status `tallied`.
 

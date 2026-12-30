@@ -630,7 +630,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             row_decision = resource._decision_for_row(dataset.dict[0])
 
         self.assertEqual(row_decision.decision, "SKIP")
-        self.assertEqual(row_decision.reason, "Embargoed country; decide it in Membership Requests")
+        self.assertEqual(row_decision.reason, "Embargoed country; decide it in Membership requests")
 
     def test_preview_reason_active_membership_imports_updates_when_start_matches(self) -> None:
         ensure_membership_type("individual")

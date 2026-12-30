@@ -215,7 +215,7 @@ onMounted(async () => {
         <div class="card-body">
           <OrganizationFormField :field="field('street')" label="Street" />
           <OrganizationFormField :field="field('city')" label="City" />
-          <OrganizationFormField :field="field('state')" label="State / Province / Region" />
+          <OrganizationFormField :field="field('state')" label="State / province / region" />
           <OrganizationFormField :field="field('postal_code')" label="Postal code" />
           <OrganizationFormField :field="field('country_code')" label="Country" type="select" />
           <OrganizationFormField

@@ -24,7 +24,7 @@ test("elections-edit-manage-candidates-exclusion-groups-and-email opens the draf
   await loginViaForm(page, manager.username, manager.password);
   await page.goto(resetState.routes.edit_draft);
 
-  await expect(page.getByRole("heading", { name: "Election edit", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Edit election", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Add candidate", exact: true }).click();
   await selectFromSelect2(page, "candidates-0-freeipa_username", "regular18");
   await selectFromSelect2(page, "candidates-0-nominated_by", "regular19");
@@ -81,7 +81,7 @@ test("elections-edit-template-saving-needs-send-mail offers no template saving t
 
   await loginViaForm(page, manager.username, manager.password);
   await page.goto(resetState.routes.edit_draft);
-  await expect(page.getByRole("heading", { name: "Election edit", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Edit election", exact: true })).toBeVisible();
 
   await expect(page.locator('select[name="email_template_id"]')).toBeVisible();
   await expect(page.locator('[data-compose-action="save"]')).toHaveCount(0);
@@ -137,7 +137,7 @@ test("elections-start-large-electorate-progress reports credential delivery prog
   await expect(counts).toContainText(`${electorateSize} of ${electorateSize} credential emails queued`);
 
   await continueButton.click();
-  await expect(page.getByRole("button", { name: "Conclude Election", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Conclude election", exact: true })).toBeVisible();
 });
 
 // As an election operator, I can close an open election with or without immediate tally.
@@ -147,7 +147,7 @@ test("elections-close-and-tally-modal exercises the typed-confirm conclude and t
   await loginViaForm(page, manager.username, manager.password);
   await page.goto(resetState.routes.open_detail);
 
-  await page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Conclude Election", exact: true }).click();
+  await page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Conclude election", exact: true }).click();
   await expect(page.locator("#conclude-submit")).toBeDisabled();
   await page.getByText("Close election, but do not tally votes", { exact: true }).click();
   await expect(page.locator("#conclude-skip-tally")).toBeChecked();
@@ -159,7 +159,7 @@ test("elections-close-and-tally-modal exercises the typed-confirm conclude and t
   await page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Cancel", exact: true }).click();
 
   await page.goto(resetState.elections.past_list_election.route);
-  await page.locator("[data-election-tally-action-vue-root]").getByRole("button", { name: "Tally Election", exact: true }).click();
+  await page.locator("[data-election-tally-action-vue-root]").getByRole("button", { name: "Tally election", exact: true }).click();
   await expect(page.locator("#tally-submit")).toBeDisabled();
   await page.locator("#tally-confirm").fill(resetState.elections.past_list_election.name);
   await expect(page.locator("#tally-submit")).toBeEnabled();

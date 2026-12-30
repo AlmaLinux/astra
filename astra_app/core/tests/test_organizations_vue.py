@@ -70,8 +70,8 @@ class OrganizationsVueTests(TestCase):
         self.assertContains(response, 'data-organizations-create-url="/organizations/create/"')
         self.assertContains(response, 'src="http://localhost:5173/src/entrypoints/organizations.ts"')
         self.assertContains(response, "Loading organizations...")
-        self.assertNotContains(response, "AlmaLinux Sponsor Members")
-        self.assertNotContains(response, "Mirror Sponsor Members")
+        self.assertNotContains(response, "AlmaLinux sponsor members")
+        self.assertNotContains(response, "Mirror sponsor members")
         self.assertNotContains(response, "Create organization")
 
     def test_organizations_api_returns_split_card_payload_for_regular_user(self) -> None:

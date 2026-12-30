@@ -58,7 +58,7 @@ describe("MailImagesPage", () => {
     expect(wrapper.text()).toBe("Loading images...");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("How To Use Images in Email Templates");
+    expect(wrapper.text()).toContain("How to use images in email templates");
     expect(wrapper.text()).toContain(`<img src="{% inline_image 'https://cdn.example/mail-images/path/to/image.png' %}" />`);
     expect(wrapper.find("#mail-images-upload-files").exists()).toBe(true);
     expect(wrapper.text()).toContain("mail-images/");

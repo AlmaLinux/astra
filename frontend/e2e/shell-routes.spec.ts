@@ -57,7 +57,7 @@ test("shell-routes-users-search-and-static-links", async ({ page }) => {
 
   const supportLink = page.locator('footer a[href^="mailto:"]');
   await expect(supportLink).toBeVisible();
-  await expect(supportLink).toHaveText("Contact Support");
+  await expect(supportLink).toHaveText("Contact support");
   await expect(supportLink).toHaveAttribute("href", /^mailto:/);
 
   await page.getByRole("link", { name: "Privacy Policy", exact: true }).click();

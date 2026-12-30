@@ -29,7 +29,7 @@ Extending the election changes the voting deadline. It does not alter recorded b
 
 ### 2) Extend the election in the UI
 1. Open the election detail page.
-2. Click `Extend Election`.
+2. Click `Extend election`.
 3. In the modal:
    - Set `New end (UTC)`. Your own local time is shown below it.
    - Confirm it is later than the current end.

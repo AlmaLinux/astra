@@ -55,7 +55,7 @@ class MailImagesUiTests(TestCase):
         self.assertContains(resp, f'data-mail-images-api-url="{reverse("api-email-images-detail")}"')
         self.assertContains(resp, 'data-mail-images-upload-url="/api/v1/email-tools/images/upload"')
         self.assertContains(resp, 'data-mail-images-delete-url="/api/v1/email-tools/images/delete"')
-        self.assertNotContains(resp, "How To Use Images in Email Templates")
+        self.assertNotContains(resp, "How to use images in email templates")
         self.assertContains(resp, "Loading images...")
 
     def test_images_detail_api_returns_data_only_payload(self) -> None:

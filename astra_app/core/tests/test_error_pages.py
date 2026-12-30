@@ -41,7 +41,7 @@ class ErrorPageTests(TestCase):
         self.addCleanup(patcher.stop)
 
     def _assert_error_page(self, response, status: int, words: tuple[str, str], home: tuple[str, str]) -> str:
-        """The page says `words` and offers `home` (label, URL) and Contact Support."""
+        """The page says `words` and offers `home` (label, URL) and Contact support."""
         self.assertEqual(response.status_code, status)
         html = unescape(response.content.decode())
         card = re.search(r"<section data-error-page.*?</section>", html, re.DOTALL)
@@ -55,7 +55,7 @@ class ErrorPageTests(TestCase):
         self.assertIn(message, card[0])
         label, url = home
         self.assertEqual(links[label], url)
-        self.assertTrue(links["Contact Support"].startswith("mailto:"))
+        self.assertTrue(links["Contact support"].startswith("mailto:"))
         self.assertIn(f"<title>{title} - Astra</title>", html)
         return html
 

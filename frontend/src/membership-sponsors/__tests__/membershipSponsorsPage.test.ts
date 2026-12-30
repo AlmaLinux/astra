@@ -166,7 +166,7 @@ describe("MembershipSponsorsPage", () => {
     await flushPromises();
 
     const headers = wrapper.findAll("thead th").map((th) => th.text());
-    expect(headers.indexOf("Dues")).toBe(headers.indexOf("Sponsorship Level") + 1);
+    expect(headers.indexOf("Dues")).toBe(headers.indexOf("Sponsorship level") + 1);
     const [discounted, fullPrice] = wrapper.findAll("[data-sponsor-dues]");
     expect(discounted.text()).toContain("$5,000");
     expect(discounted.get("[data-sponsor-dues-reason]").text()).toBe('Hosting "in-kind"');
@@ -178,7 +178,7 @@ describe("MembershipSponsorsPage", () => {
     await wrapper.get("[data-export-copy]").trigger("click");
     await flushPromises();
     const lines = String(writeText.mock.calls[0]?.[0]).split("\n");
-    expect(lines[0]).toBe('"Organization","Representative","Sponsorship Level","Amount (USD)","Amount Adjustment Reason","Expires"');
+    expect(lines[0]).toBe('"Organization","Representative","Sponsorship level","Amount (USD)","Amount adjustment reason","Expires"');
     expect(lines[1]).toBe('"Sponsor Org","","Gold Sponsor","5000","Hosting ""in-kind""","2026-04-28 (5 days left)"');
     expect(lines[2]).toBe('"Sponsor Org","","Gold Sponsor","20000","","2026-04-28 (5 days left)"');
 
@@ -187,7 +187,7 @@ describe("MembershipSponsorsPage", () => {
     expect(wrapper.find("[data-sponsor-dues]").exists()).toBe(false);
     await wrapper.get("[data-export-copy]").trigger("click");
     await flushPromises();
-    expect(String(writeText.mock.calls[1]?.[0]).split("\n")[0]).toBe('"Organization","Representative","Sponsorship Level","Expires"');
+    expect(String(writeText.mock.calls[1]?.[0]).split("\n")[0]).toBe('"Organization","Representative","Sponsorship level","Expires"');
   });
 
   describe("export of every sponsor", () => {

@@ -500,7 +500,7 @@ function hasNoRetentionCohorts(): boolean {
             </button>
           </div>
           <small class="text-muted ms-3">
-            Affects approval time cards, Requests Trend, Decision Outcomes, and Active Memberships Over Time.
+            Affects approval time cards, Requests trend, Decision outcomes, and Active memberships over time.
           </small>
         </div>
       </div>
@@ -528,7 +528,7 @@ function hasNoRetentionCohorts(): boolean {
         <div class="info-box">
           <span class="info-box-icon text-bg-info"><i class="fas fa-id-card"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Active Individual Members</span>
+            <span class="info-box-text">Active individual members</span>
             <span class="info-box-number" data-stat-key="active_individual_memberships">
               <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.active_individual_memberships }}</template>
@@ -541,7 +541,7 @@ function hasNoRetentionCohorts(): boolean {
         <div class="info-box">
           <span class="info-box-icon text-bg-warning"><i class="fas fa-hourglass-half"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Pending Requests</span>
+            <span class="info-box-text">Pending requests</span>
             <span class="info-box-number" data-stat-key="pending_requests">
               <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.pending_requests }}</template>
@@ -554,7 +554,7 @@ function hasNoRetentionCohorts(): boolean {
         <div class="info-box">
           <span class="info-box-icon text-bg-secondary"><i class="fas fa-pause-circle"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">On Hold Requests</span>
+            <span class="info-box-text">On hold requests</span>
             <span class="info-box-number" data-stat-key="on_hold_requests">
               <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.on_hold_requests }}</template>
@@ -658,7 +658,7 @@ function hasNoRetentionCohorts(): boolean {
         <div class="info-box">
           <span class="info-box-icon text-bg-warning"><i class="fas fa-user-clock"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Lapsed Then Renewed</span>
+            <span class="info-box-text">Lapsed then renewed</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_then_renewed_count">
               <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[1].data) }}</template>
@@ -671,7 +671,7 @@ function hasNoRetentionCohorts(): boolean {
         <div class="info-box">
           <span class="info-box-icon text-bg-danger"><i class="fas fa-user-times"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Lapsed (Not Renewed)</span>
+            <span class="info-box-text">Lapsed (not renewed)</span>
             <span class="info-box-number" data-stat-key="retention_lapsed_not_renewed_count">
               <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[2].data) }}</template>
@@ -684,7 +684,7 @@ function hasNoRetentionCohorts(): boolean {
     <div class="row">
       <div class="col-lg-6">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Membership Types (Active)</h3></div>
+          <div class="card-header"><h3 class="card-title">Membership types (active)</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.membershipTypes" class="d-flex align-items-center justify-content-center" data-chart-loading="membership-types" style="position: absolute; inset: 0">
               <div class="text-center">
@@ -700,7 +700,7 @@ function hasNoRetentionCohorts(): boolean {
       <div class="col-lg-6">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Requests Trend</h3>
+            <h3 class="card-title">Requests trend</h3>
             <div class="card-tools">
               <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
             </div>
@@ -722,7 +722,7 @@ function hasNoRetentionCohorts(): boolean {
       <div class="col-12">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Active Memberships Over Time (by Membership Type)</h3>
+            <h3 class="card-title">Active memberships over time (by membership type)</h3>
             <div class="card-tools">
               <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
             </div>
@@ -744,7 +744,7 @@ function hasNoRetentionCohorts(): boolean {
       <div class="col-lg-6">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Decision Outcomes</h3>
+            <h3 class="card-title">Decision outcomes</h3>
             <div class="card-tools">
               <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
             </div>
@@ -763,7 +763,7 @@ function hasNoRetentionCohorts(): boolean {
 
       <div class="col-lg-6">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Upcoming Expirations</h3></div>
+          <div class="card-header"><h3 class="card-title">Upcoming expirations</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.expirations" class="d-flex align-items-center justify-content-center" data-chart-loading="expirations-upcoming" style="position: absolute; inset: 0">
               <div class="text-center">
@@ -780,7 +780,7 @@ function hasNoRetentionCohorts(): boolean {
     <div class="row">
       <div class="col-lg-6">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Country of Residence Distribution (All Active FreeIPA Users)</h3></div>
+          <div class="card-header"><h3 class="card-title">Country of residence distribution (all active FreeIPA users)</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.nationalityAll" class="d-flex align-items-center justify-content-center" data-chart-loading="nationality-all-users" style="position: absolute; inset: 0">
               <div class="text-center">
@@ -795,7 +795,7 @@ function hasNoRetentionCohorts(): boolean {
 
       <div class="col-lg-6">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Country of Residence Distribution (Active Individual Members)</h3></div>
+          <div class="card-header"><h3 class="card-title">Country of residence distribution (active individual members)</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.nationalityMembers" class="d-flex align-items-center justify-content-center" data-chart-loading="nationality-active-members" style="position: absolute; inset: 0">
               <div class="text-center">
@@ -812,7 +812,7 @@ function hasNoRetentionCohorts(): boolean {
     <div class="row">
       <div class="col-12">
         <div class="card">
-          <div class="card-header"><h3 class="card-title">Member Renewal by Join Month (12-Month Cohorts)</h3></div>
+          <div class="card-header"><h3 class="card-title">Member renewal by join month (12-month cohorts)</h3></div>
           <div class="card-body" style="position: relative; min-height: 320px">
             <div v-if="chartLoading.retention" class="d-flex align-items-center justify-content-center" data-chart-loading="retention-cohorts" style="position: absolute; inset: 0">
               <div class="text-center">

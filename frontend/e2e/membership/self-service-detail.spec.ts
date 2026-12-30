@@ -54,7 +54,7 @@ test("membership-resubmit-on-hold-mirror validates and resubmits an on-hold mirr
 
   await page.goto(resetState.requests.resubmit_on_hold.detail_route);
   await expect(page.locator("[data-membership-request-detail-root]")).toBeVisible();
-  await expect(page.getByText("On Hold", { exact: true })).toBeVisible();
+  await expect(page.getByText("Action required", { exact: true })).toBeVisible();
 
   // The seeded question was not mailed, so the page points to the email.
   await expect(page.getByRole("heading", { name: "Your answer is needed", exact: true })).toBeVisible();

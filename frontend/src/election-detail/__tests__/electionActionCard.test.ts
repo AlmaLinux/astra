@@ -139,16 +139,16 @@ describe("ElectionActionCard", () => {
   it("shows no manager actions without the manager URLs", () => {
     const wrapper = mount(ElectionActionCard, { props: { bootstrap, election: electionPayload() } });
 
-    expect(wrapper.text()).not.toContain("Extend Election");
-    expect(wrapper.text()).not.toContain("Conclude Election");
+    expect(wrapper.text()).not.toContain("Extend election");
+    expect(wrapper.text()).not.toContain("Conclude election");
   });
 
   // The actions follow the status the API reports, not the one the page shell was rendered with.
   it.each([
-    ["draft", ["Start Election"], ["Extend Election", "Conclude Election", "Tally Election"]],
-    ["open", ["Extend Election", "Conclude Election"], ["Start Election", "Tally Election"]],
-    ["closed", ["Tally Election"], ["Start Election", "Extend Election", "Conclude Election"]],
-    ["tallied", [], ["Start Election", "Extend Election", "Conclude Election", "Tally Election"]],
+    ["draft", ["Start Election"], ["Extend election", "Conclude election", "Tally election"]],
+    ["open", ["Extend election", "Conclude election"], ["Start Election", "Tally election"]],
+    ["closed", ["Tally election"], ["Start Election", "Extend election", "Conclude election"]],
+    ["tallied", [], ["Start Election", "Extend election", "Conclude election", "Tally election"]],
   ])("shows the manager actions of a %s election", (status, shown, hidden) => {
     const wrapper = mount(ElectionActionCard, {
       props: {

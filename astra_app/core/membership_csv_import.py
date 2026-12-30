@@ -403,11 +403,11 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 extra=current_exception_log_fields(),
             )
             return replace(
-                row_decision, decision="SKIP", reason="Country can't be read; decide it in Membership Requests"
+                row_decision, decision="SKIP", reason="Country can't be read; decide it in Membership requests"
             )
         if embargo is None:
             return row_decision
-        return replace(row_decision, decision="SKIP", reason="Embargoed country; decide it in Membership Requests")
+        return replace(row_decision, decision="SKIP", reason="Embargoed country; decide it in Membership requests")
 
     def _evaluate_row(self, row: Any) -> _RowDecision:
         membership_type = self._membership_type

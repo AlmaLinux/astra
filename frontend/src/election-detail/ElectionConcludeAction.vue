@@ -69,7 +69,7 @@ function continueAfterTallyError(): void {
   <div data-election-conclude-action-vue-root>
     <p v-if="autoEndError" class="alert alert-danger" role="alert">{{ autoEndError }}</p>
     <div class="btn-group w-100" role="group" aria-label="Election end actions">
-      <button type="button" class="btn btn-danger" title="Conclude the election and stop voting" @click="isOpen = true">Conclude Election</button>
+      <button type="button" class="btn btn-danger" title="Conclude the election and stop voting" @click="isOpen = true">Conclude election</button>
       <ElectionAutomationToggle
         kind="end"
         :enabled="autoEndEnabled"
@@ -93,7 +93,7 @@ function continueAfterTallyError(): void {
       title="Conclude election?"
       :election-name="electionName"
       :api-url="concludeApiUrl"
-      submit-label="Conclude Election"
+      submit-label="Conclude election"
       busy-label="Concluding..."
       submit-title="Conclude the election and stop voting"
       cancel-title="Close dialog without concluding"

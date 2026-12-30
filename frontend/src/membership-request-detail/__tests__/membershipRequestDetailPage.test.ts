@@ -30,7 +30,7 @@ describe("MembershipRequestDetailPage", () => {
   // What membership_request_detail.html renders around the app: the title, and a slot for Contact.
   beforeEach(() => {
     document.body.innerHTML =
-      "<h1>Membership Request #42</h1><div data-membership-request-detail-header-actions></div>";
+      "<h1>Membership request #42</h1><div data-membership-request-detail-header-actions></div>";
   });
 
   afterEach(() => {

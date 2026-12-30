@@ -48,7 +48,7 @@ async function onSubmit(event: Event): Promise<void> {
           </div>
           <form v-else-if="page" novalidate @submit.prevent="onSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <div class="card-body">
-              <h1 class="h4 mb-3">Synchronize OTP Token</h1>
+              <h1 class="h4 mb-3">Synchronize OTP token</h1>
               <p class="text-muted">Enter two consecutive OTP codes from your authenticator device.</p>
 
               <ServerFormFields :form="page.form" :labels="fieldLabels" :help-texts="fieldHelpTexts" />

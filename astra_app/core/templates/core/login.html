@@ -49,7 +49,7 @@
           {% endwith %}
 
           <div class="mb-3">
-            <label class="form-label" for="id_otp">One-Time Password</label>
+            <label class="form-label" for="id_otp">One-time password</label>
             <input type="text" name="otp" class="form-control" id="id_otp" placeholder="Only if you have one" autocomplete="one-time-code">
             {% if form.otp.errors %}<div class="text-danger">{{ form.otp.errors }}</div>{% endif %}
           </div>
@@ -70,7 +70,7 @@
             <a href="{% url 'password-reset' %}">Forgot password?</a>
             <a href="{% url 'otp-sync' %}">Sync token</a>
           </div>
-          <button type="submit" class="btn btn-primary ms-auto" title="Sign in to your account">Log In</button>
+          <button type="submit" class="btn btn-primary ms-auto" title="Sign in to your account">Log in</button>
         </div>
       </form>
     </div>

@@ -19,10 +19,10 @@ const RECIPIENT_DELIVERY_STATUS_LABELS: Record<number, string> = {
   30: "Opened",
   40: "Clicked",
   50: "Deferred",
-  60: "Soft Bounced",
-  65: "Undetermined Bounced",
-  70: "Hard Bounced",
-  80: "Spam Complaint",
+  60: "Soft bounced",
+  65: "Undetermined bounced",
+  70: "Hard bounced",
+  80: "Spam complaint",
   90: "Unsubscribed",
 };
 // post_office's Log statuses: sent/failed plus the recipient delivery codes.

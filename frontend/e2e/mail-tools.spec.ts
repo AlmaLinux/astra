@@ -213,7 +213,7 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
 
   await expect(page).toHaveURL(/\/email-tools\/templates\/?$/);
   await expect(page.locator("[data-email-templates-root]")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Email Templates", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Email templates", exact: true })).toBeVisible();
 
   const templateName = `wave7-template-${Date.now()}`;
   await page.getByRole("link", { name: "New template", exact: true }).click();
@@ -255,7 +255,7 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
   await page.goto("/email-tools/images/");
   await expect(page).toHaveURL(/\/email-tools\/images\/?$/);
   await expect(page.locator("[data-mail-images-root]")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "How To Use Images in Email Templates", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How to use images in email templates", exact: true })).toBeVisible();
   await expect(page.getByText(/Inline \(embedded\) image/i)).toBeVisible();
   await expect(page.getByText(/External URL/i)).toBeVisible();
 

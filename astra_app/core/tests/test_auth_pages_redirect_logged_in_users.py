@@ -36,7 +36,7 @@ class AuthPagesRedirectLoggedInUsersTests(TestCase):
         profile_url = reverse("user-profile", kwargs={"username": "alice"})
         self.assertTrue(resp.redirect_chain)
         self.assertEqual(resp.redirect_chain[-1], (profile_url, 302))
-        self.assertContains(resp, "Contact Support")
+        self.assertContains(resp, "Contact support")
         self.assertContains(resp, "mailto:support-test@example.com")
         self.assertNotContains(resp, ">Support<", html=False)
         self.assertNotContains(resp, "Report a bug")

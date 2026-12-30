@@ -33,7 +33,7 @@ const RFI_PRESETS: Array<{ label: string; value: string }> = [
     value: "Please provide additional details about your involvement with the AlmaLinux community, including any contributions, participation, or other relevant activities.",
   },
   {
-    label: "Incomplete Mirror PR",
+    label: "Incomplete mirror PR",
     value: "Please review the status of your mirror pull request and address any outstanding issues so we can continue our review.",
   },
 ];

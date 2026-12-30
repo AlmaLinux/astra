@@ -131,7 +131,7 @@ async function onMirrorSearch(): Promise<void> {
     <div class="card">
       <div class="card-header">
         <div class="d-flex align-items-center justify-content-between" style="gap: .75rem;">
-          <h3 class="card-title mb-0">AlmaLinux Sponsor Members</h3>
+          <h3 class="card-title mb-0">AlmaLinux sponsor members</h3>
           <SearchInput
             v-model="sponsorQ"
             name="q_sponsor"
@@ -168,7 +168,7 @@ async function onMirrorSearch(): Promise<void> {
     <div class="card">
       <div class="card-header">
         <div class="d-flex align-items-center justify-content-between" style="gap: .75rem;">
-          <h3 class="card-title mb-0">Mirror Sponsor Members</h3>
+          <h3 class="card-title mb-0">Mirror sponsor members</h3>
           <SearchInput
             v-model="mirrorQ"
             name="q_mirror"

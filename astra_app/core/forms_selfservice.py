@@ -190,7 +190,7 @@ class FasProfileCleanMixin:
         if not all(_HEX_RE.fullmatch(item) for item in items):
             raise forms.ValidationError("Use only 0-9 and A-F.")
         if any(len(item) < 16 or len(item) > 40 for item in items):
-            raise forms.ValidationError("Invalid GPG Key IDs: each value must be 16 to 40 characters")
+            raise forms.ValidationError("Invalid GPG key IDs: each value must be 16 to 40 characters")
         return "\n".join(items)
 
     def clean_fasWebsiteUrl(self) -> str:
@@ -254,12 +254,12 @@ class FasProfileCleanMixin:
 class ProfileForm(FasProfileCleanMixin, StyledForm):
     # Core identity fields
     givenname = forms.CharField(
-        label="First Name",
+        label="First name",
         required=True,
         widget=forms.TextInput(attrs={"autocomplete": "given-name"}),
     )
     sn = forms.CharField(
-        label="Last Name",
+        label="Last name",
         required=True,
         widget=forms.TextInput(attrs={"autocomplete": "family-name"}),
     )
@@ -355,7 +355,7 @@ class ProfileForm(FasProfileCleanMixin, StyledForm):
 
 class SocialsForm(FasProfileCleanMixin, StyledForm):
     fasWebsiteUrl = forms.CharField(
-        label="Website or Blog URL",
+        label="Website or blog URL",
         required=False,
         widget=forms.Textarea(attrs={"rows": 2}),
     )
@@ -366,7 +366,7 @@ class SocialsForm(FasProfileCleanMixin, StyledForm):
     )
 
     fasIRCNick = forms.CharField(
-        label="Chat Nicknames",
+        label="Chat nicknames",
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
         help_text=(
@@ -380,13 +380,13 @@ class SocialsForm(FasProfileCleanMixin, StyledForm):
     )
 
     fasGitHubUsername = forms.CharField(
-        label="GitHub Username",
+        label="GitHub username",
         required=False,
         max_length=255,
         widget=forms.TextInput(attrs={"autocomplete": "username"}),
     )
     fasGitLabUsername = forms.CharField(
-        label="GitLab Username",
+        label="GitLab username",
         required=False,
         max_length=255,
         widget=forms.TextInput(attrs={"autocomplete": "username"}),
@@ -394,8 +394,8 @@ class SocialsForm(FasProfileCleanMixin, StyledForm):
 
 
 class EmailsForm(FasProfileCleanMixin, StyledForm):
-    mail = forms.EmailField(label="E-mail Address", required=True)
-    fasRHBZEmail = forms.EmailField(label="Red Hat Bugzilla Email", required=False, max_length=255)
+    mail = forms.EmailField(label="E-mail address", required=True)
+    fasRHBZEmail = forms.EmailField(label="Red Hat Bugzilla email", required=False, max_length=255)
 
     def _refuse_new_disposable(self, field: str, address: str) -> str:
         # An address the account already has stays usable, or its owner couldn't save the other field.
@@ -473,13 +473,13 @@ class AccountDeletionRequestForm(StyledForm):
 
 class KeysForm(FasProfileCleanMixin, StyledForm):
     fasGPGKeyId = forms.CharField(
-        label="GPG Key IDs",
+        label="GPG key IDs",
         required=False,
         widget=forms.Textarea(attrs={"rows": 3}),
         help_text="One per line.",
     )
     ipasshpubkey = forms.CharField(
-        label="SSH Public Keys",
+        label="SSH public keys",
         required=False,
         widget=forms.Textarea(attrs={"rows": 6}),
         help_text="One per block/line.",
@@ -524,7 +524,7 @@ OTP_WRONG_CODE_MESSAGE = "That code is wrong or has expired. Enter the current o
 
 class OTPConfirmForm(StyledForm):
     code = forms.CharField(
-        label="Verification Code",
+        label="Verification code",
         required=True,
         help_text="Generate a code in your authenticator app and enter it here.",
     )
@@ -551,9 +551,9 @@ class OTPTokenRenameForm(StyledForm):
 
 
 class PasswordChangeFreeIPAForm(PasswordConfirmationMixin, StyledForm):
-    current_password = make_password_field(label="Current Password")
+    current_password = make_password_field(label="Current password")
     otp = make_otp_field(
         help_text="If your account has OTP enabled, enter your current OTP.",
     )
-    new_password = make_password_field(label="New Password")
-    confirm_new_password = make_password_confirmation_field(label="Confirm New Password")
+    new_password = make_password_field(label="New password")
+    confirm_new_password = make_password_confirmation_field(label="Confirm new password")

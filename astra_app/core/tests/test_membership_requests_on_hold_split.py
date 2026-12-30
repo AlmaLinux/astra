@@ -59,7 +59,7 @@ class MembershipRequestsOnHoldSplitTests(TestCase):
             resp = self.client.get(reverse("membership-requests"))
 
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Membership Requests")
+        self.assertContains(resp, "Membership requests")
         self.assertContains(resp, 'data-membership-requests-root')
         self.assertContains(resp, reverse("api-membership-requests-pending"))
         self.assertContains(resp, reverse("api-membership-requests-on-hold"))

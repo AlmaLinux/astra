@@ -63,8 +63,8 @@ describe("OrganizationsPage", () => {
     expect(wrapper.text()).toContain("Create an organization profile only if you are an employee");
     expect(wrapper.text()).toContain("Create organization");
     expect(wrapper.text()).not.toContain("You are its representative");
-    expect(wrapper.text()).toContain("AlmaLinux Sponsor Members");
-    expect(wrapper.text()).toContain("Mirror Sponsor Members");
+    expect(wrapper.text()).toContain("AlmaLinux sponsor members");
+    expect(wrapper.text()).toContain("Mirror sponsor members");
     expect(wrapper.text()).toContain("Sponsor Org");
     expect(wrapper.text()).toContain("Mirror Org");
     expect(wrapper.find('a[href="/organization/10/"]').exists()).toBe(false);

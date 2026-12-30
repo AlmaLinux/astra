@@ -74,8 +74,8 @@ test("organizations-sponsor-search-mirror-stability narrows the sponsor card wit
 test("organizations-list-pagination-and-create-cta paginates sponsor and mirror cards independently for a user without an organization", async ({ page }) => {
   const resetState = readOrganizationsResetState();
   const actor = resetState.actors.no_org_actor;
-  const sponsorCard = cardByHeading(page, /AlmaLinux Sponsor Members/);
-  const mirrorCard = cardByHeading(page, /Mirror Sponsor Members/);
+  const sponsorCard = cardByHeading(page, /AlmaLinux sponsor members/);
+  const mirrorCard = cardByHeading(page, /Mirror sponsor members/);
 
   await loginViaForm(page, actor.username, actor.password);
   await page.goto("/organizations/");

@@ -11,7 +11,7 @@
 
 {% block header %}
   <div class="alx-title-row">
-    <h1 class="m-0">{% if viewer_mode == 'self_service' %}Your membership request{% else %}Membership Request{% endif %} #{{ membership_request.pk }}</h1>
+    <h1 class="m-0">{% if viewer_mode == 'self_service' %}Your membership request{% else %}Membership request{% endif %} #{{ membership_request.pk }}</h1>
     <div class="d-flex align-items-center" style="gap: .5rem;">
       {# Contact needs the loaded request, so the Vue app puts it here. #}
       <div data-membership-request-detail-header-actions></div>
