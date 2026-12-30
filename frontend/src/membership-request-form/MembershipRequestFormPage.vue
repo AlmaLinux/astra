@@ -342,7 +342,7 @@ onMounted(loadPayload);
               </template>
 
               <!-- Hidden rather than removed: the chosen radio is what gets sent. -->
-              <fieldset v-if="membershipTypeField" v-show="showTypeList" class="mb-3" data-form-field>
+              <fieldset v-if="membershipTypeField" v-show="showTypeList" class="border-0 p-0 m-0 mb-3" data-form-field>
                 <legend class="fs-6 fw-bold">Which membership?</legend>
                 <div v-for="type in payload.membershipTypes" :key="type.code" class="form-check border rounded py-2 pe-3 mb-2">
                   <input
@@ -374,7 +374,7 @@ onMounted(loadPayload);
                 v-for="section in textQuestionSections"
                 :key="section.key"
                 :data-test="`questions-${section.key}`"
-                class="mt-3"
+                class="border-0 p-0 m-0"
                 :style="section.show ? '' : 'display: none'"
                 :disabled="!section.show"
               >
@@ -399,7 +399,7 @@ onMounted(loadPayload);
                 </FormField>
               </fieldset>
 
-              <fieldset data-test="questions-mirror" class="mt-3" :style="showMirrorQuestions ? '' : 'display: none'" :disabled="!showMirrorQuestions">
+              <fieldset data-test="questions-mirror" class="border-0 p-0 m-0" :style="showMirrorQuestions ? '' : 'display: none'" :disabled="!showMirrorQuestions">
                 <FormField
                   v-for="field in mirrorFields"
                   :key="field.name"
