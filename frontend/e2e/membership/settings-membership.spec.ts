@@ -26,6 +26,8 @@ function membershipCardList(page: Page, title: string) {
     .getByRole("list");
 }
 
+const EVENT_WORDS: Record<string, string> = { requested: "Request sent", approved: "Request approved" };
+
 // As a user, I can leave an active membership from settings.
 test("membership-settings-history-and-exit-controls can leave the seeded membership", async ({ page }) => {
   const resetState = readSelfServiceResetState();
@@ -47,7 +49,8 @@ test("membership-settings-history-and-exit-controls can leave the seeded members
     const historyItem = historyItems.nth(index);
     await expect(historyItem).toContainText(row.membership_type_name);
     await expect(historyItem).toContainText(formatDateTime(row.created_at));
-    await expect(historyItem).toContainText(row.action_label);
+    // An entry about a request reads as what happened to it.
+    await expect(historyItem).toContainText(EVENT_WORDS[row.action] ?? row.action_label);
   }
 
   const activeList = membershipCardList(page, "Active memberships");

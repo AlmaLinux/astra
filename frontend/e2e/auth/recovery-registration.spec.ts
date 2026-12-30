@@ -100,7 +100,8 @@ test("public-auth-register creates a stage user and moves on to email validation
 test("public-auth-password-reset-confirm renders the password and OTP-aware form", async ({ page }) => {
   await page.goto(authResetState.routes.password_reset_confirm);
   await expect(page.locator("[data-auth-recovery-password-reset-confirm-shell]")).toBeVisible();
-  await expect(page.getByRole("heading", { name: /set a new password/i })).toBeVisible();
+  // The card's heading; the page's main one says the same to screen readers only.
+  await expect(page.getByRole("heading", { level: 2, name: /set a new password/i })).toBeVisible();
   await expect(page.locator('input[name="password"]')).toBeVisible();
   await expect(page.locator('input[name="password_confirm"]')).toBeVisible();
   await expect(page.locator('input[name="otp"]')).toBeVisible();
