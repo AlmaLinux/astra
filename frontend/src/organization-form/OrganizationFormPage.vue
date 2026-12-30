@@ -60,6 +60,13 @@ const clientTabErrors = ref(new Set<string>());
 const activeTab = ref("business");
 
 const fieldsByName = computed(() => new Map((payload.value?.form.fields ?? []).map((field) => [field.name, field])));
+const logoHelpText = computed(() => {
+  const formats = (payload.value?.logoFormats ?? []).map((format) => (format === "WEBP" ? "WebP" : format));
+  const maxBytes = payload.value?.logoMaxBytes ?? 0;
+  const megabyte = 1024 * 1024;
+  const limit = maxBytes >= megabyte ? `${Math.round((maxBytes / megabyte) * 10) / 10} MB` : `${Math.round(maxBytes / 1024)} KB`;
+  return `Shown on this site, on your organization's page and in the list. ${formats.slice(0, -1).join(", ")} or ${formats.at(-1)}, up to ${limit}.`;
+});
 const representativeField = computed(() => fieldsByName.value.get("representative") ?? null);
 // The representative as loaded, kept apart from the picker's live value.
 const renderedRepresentative = ref("");
@@ -180,7 +187,7 @@ onMounted(async () => {
             :field="field('website_logo')"
             label="Website logo (URL)"
             type="url"
-            help-text="Share a direct link to your logo file, or a link to your brand assets."
+            help-text="A link to a high-resolution copy of your logo, starting with https://. We'd use it in print, and only with your permission. Not shown on this site."
           />
           <OrganizationFormField
             :field="field('website')"
@@ -188,7 +195,7 @@ onMounted(async () => {
             type="url"
             help-text="Enter the URL you want your logo to link to (homepage or a dedicated landing page)."
           />
-          <OrganizationFormField :field="field('logo')" label="Accounts logo (upload)" type="file">
+          <OrganizationFormField :field="field('logo')" label="Accounts logo" type="file" :help-text="logoHelpText">
             <template v-if="payload.logoUrl">
               <div class="mt-2">
                 <img :src="payload.logoUrl" alt="Current uploaded logo" style="max-height: 120px;">

@@ -17,12 +17,17 @@ export interface OrganizationFormBootstrap {
 
 export interface OrganizationFormPayload {
   logoUrl: string;
+  // What the logo upload accepts.
+  logoFormats: string[];
+  logoMaxBytes: number;
   representativeFullName: string;
   form: ServerForm;
 }
 
 interface OrganizationFormApiPayload {
   logo_url: string;
+  logo_formats: string[];
+  logo_max_bytes: number;
   representative_full_name: string;
   form: ServerFormApiPayload<ServerFormField>;
 }
@@ -40,6 +45,8 @@ export async function fetchOrganizationFormPayload(apiUrl: string): Promise<Orga
   });
   return {
     logoUrl: payload.logo_url,
+    logoFormats: payload.logo_formats,
+    logoMaxBytes: payload.logo_max_bytes,
     representativeFullName: payload.representative_full_name,
     form: normalizeServerForm(payload.form),
   };

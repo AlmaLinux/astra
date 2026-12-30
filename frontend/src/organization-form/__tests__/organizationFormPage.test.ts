@@ -66,6 +66,8 @@ function detailPayload({ representative, logoUrl = "" }: { representative?: stri
   }
   return {
     logo_url: logoUrl,
+    logo_formats: ["PNG", "JPEG", "GIF", "WEBP"],
+    logo_max_bytes: 5 * 1024 * 1024,
     representative_full_name: representative ? "Bob Example" : "",
     form: {
       is_bound: false,
@@ -334,6 +336,19 @@ describe("OrganizationFormPage", () => {
     const [, body] = postedForm(fetchMock);
     expect(body.get("representative")).toBe("carol");
     expect(body.get("initial-representative")).toBe("bob");
+  });
+
+  it.each([
+    [5 * 1024 * 1024, "up to 5 MB"],
+    [1536 * 1024, "up to 1.5 MB"],
+    [512 * 1024, "up to 512 KB"],
+  ])("says which files the logo upload takes, from the server's limit of %i bytes", async (maxBytes, limit) => {
+    stubApi({ ...detailPayload(), logo_max_bytes: maxBytes });
+    const wrapper = await mountPage(createBootstrap);
+
+    expect(wrapper.text()).toContain(
+      `Shown on this site, on your organization's page and in the list. PNG, JPEG, GIF or WebP, ${limit}.`,
+    );
   });
 
   it("shows the current uploaded logo", async () => {

@@ -21,6 +21,7 @@ from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_fiel
 from core.forms_organizations import OrganizationEditForm
 from core.freeipa.user import FreeIPAUser
 from core.freeipa_directory import search_freeipa_users
+from core.images import ALLOWED_IMAGE_FORMATS
 from core.logging_extras import current_exception_log_fields
 from core.membership import (
     FreeIPAMissingUserPolicy,
@@ -732,6 +733,9 @@ def organization_form_detail_api(request: HttpRequest, organization_id: int | No
         {
             "logo_url": organization.logo.url if organization is not None and organization.logo else "",
             "representative_full_name": representative_full_name,
+            # What `clean_logo_upload` accepts, for the upload's hint.
+            "logo_formats": ALLOWED_IMAGE_FORMATS,
+            "logo_max_bytes": settings.IMAGE_UPLOAD_MAX_BYTES,
             "form": form_payload(form, partial(form_field_payload, allowed_attrs=TEXT_INPUT_ATTRS)),
         }
     )

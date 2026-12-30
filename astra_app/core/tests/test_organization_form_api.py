@@ -96,6 +96,15 @@ class OrganizationCreateApiTests(OrganizationFormApiTestCase):
         self.assertFalse(self._field(payload, "technical_contact_email")["required"])
         self.assertEqual(payload["logo_url"], "")
 
+    @override_settings(IMAGE_UPLOAD_MAX_BYTES=3 * 1024 * 1024)
+    def test_create_detail_says_which_logo_files_the_upload_takes(self) -> None:
+        login_as_freeipa(self.client, "alice")
+
+        payload = self.client.get(reverse("api-organization-create-detail")).json()
+
+        self.assertEqual(payload["logo_max_bytes"], 3 * 1024 * 1024)
+        self.assertEqual(payload["logo_formats"], ["PNG", "JPEG", "GIF", "WEBP"])
+
     def test_create_detail_offers_the_representative_picker_to_membership_admins(self) -> None:
         grant_permission("reviewer", ASTRA_ADD_MEMBERSHIP)
         login_as_freeipa(self.client, "reviewer")
