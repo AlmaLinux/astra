@@ -117,7 +117,7 @@ async function onChange(event: Event): Promise<void> {
             </template>
 
             <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
-            <button type="button" class="btn btn-outline-secondary mt-3":title="page.email ? undefined : 'Resend verification email'" :disabled="isSubmitting" @click="onResend">
+            <button type="button" class="btn btn-outline-secondary mt-3" :title="page.email ? undefined : 'Resend verification email'" :disabled="isSubmitting" @click="onResend">
               {{ page.email ? "Send it again" : "Resend email" }}
             </button>
           </div>
