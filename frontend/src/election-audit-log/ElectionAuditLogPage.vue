@@ -483,7 +483,7 @@ onBeforeUnmount(() => {
                       </template>
 
                       <div v-if="item.round_rows && item.round_rows.length > 0" class="table-responsive">
-                        <table v-stacked-table class="table table-sm table-striped mb-2">
+                        <table v-stacked-table="'narrow'" class="table table-sm table-striped mb-2">
                           <thead>
                             <tr>
                               <th>Candidate</th>

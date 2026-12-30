@@ -98,6 +98,26 @@ test("reports-admin-phone shows audit log and sponsor rows as blocks", async ({ 
   await expect(organization).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
 
+// As a committee member on a tablet or a small laptop, I see when each sponsorship expires, however long the names.
+test("reports-admin-sponsors-long-names need no sideways scrolling beside the menu", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+  await page.route("**/api/v1/**sponsors**", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.data[0].organization.name = "Hochschule für Angewandte Wissenschaften und Künste Hildesheim/Holzminden/Göttingen, Rechenzentrum";
+    json.data[0].representative.full_name = "Maximiliana-Alexandra-Friederike von Hohenstein-Sigmaringen";
+    await route.fulfill({ response, json });
+  });
+
+  for (const width of [768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/membership/sponsors/");
+    const row = page.locator("tbody tr").first();
+    await expect(row.locator('td[data-stack-label="Expires"]')).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  }
+});
+
 // As a committee member, I can read every statistics tile on any screen: a row's tiles are alike and no word is broken.
 test("reports-admin-stats-tiles are even and break no word", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");

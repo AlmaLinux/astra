@@ -27,6 +27,8 @@ export function cardByHeading(page: Page, headingName: string | RegExp): Locator
 // Neither the page nor any table's scrolling box is wider than what it is shown in.
 export async function expectNoSidewaysScroll(page: Page): Promise<void> {
   const overflows = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".table-responsive")]
+    // A visually hidden box, 1 px wide, has nothing for anyone to scroll.
+    .filter((box) => box.clientWidth > 1)
     .map((box) => box.scrollWidth - box.clientWidth));
   expect(Math.max(...overflows)).toBeLessThanOrEqual(0);
 }

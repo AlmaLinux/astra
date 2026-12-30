@@ -4,6 +4,7 @@ import { onMounted, ref } from "vue";
 import ConfirmationNotice from "../shared/components/ConfirmationNotice.vue";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
+import { vStackedTable } from "../shared/stackedTable";
 import { fillUrlTemplate } from "../shared/urlTemplates";
 import { fetchEmailTemplatesPayload, type EmailTemplateListItem, type EmailTemplatesBootstrap, type EmailTemplatesPayload } from "./types";
 
@@ -55,7 +56,7 @@ onMounted(loadPayload);
           </div>
           <div class="card-body p-0">
             <div class="table-responsive">
-              <table class="table table-striped mb-0">
+              <table v-stacked-table class="table table-striped mb-0">
                 <thead>
                   <tr>
                     <th style="width: 30%">Name</th>
@@ -70,12 +71,12 @@ onMounted(loadPayload);
                 </tbody>
                 <tbody v-else-if="payload">
                   <tr v-for="template in payload.templates" :key="template.id">
-                    <td>
+                    <td class="stack-title text-break">
                       <span class="font-monospace">{{ template.name }}</span>
                       <span v-if="template.isLocked" class="badge text-bg-secondary ms-2" title="Referenced by app configuration">Locked</span>
                     </td>
                     <td class="text-muted">{{ template.description }}</td>
-                    <td>
+                    <td class="stack-actions text-nowrap">
                       <a class="btn btn-outline-primary btn-sm" :href="editUrl(template)" title="Edit this template">Edit</a>
                       <GuardedButton
                         v-if="template.isLocked"

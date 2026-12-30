@@ -31,16 +31,37 @@ test("elections-turnout-report-phone shows blocks and keeps each start date on o
   await expect(page.getByRole("columnheader", { name: "Eligible voters" })).toBeAttached();
 });
 
-// As a manager on a laptop, I see every turnout column without scrolling sideways.
-test("elections-turnout-report-desktop fits the whole table in its card", async ({ page }) => {
+// As a manager beside the side menu, I see every turnout figure without scrolling sideways: as blocks where
+// the columns have no room, else as the table.
+test("elections-turnout-report-desktop fits every figure in its card", async ({ page }) => {
   const manager = resetState.actors.manager;
 
-  await page.setViewportSize({ width: 1280, height: 900 });
   await loginViaForm(page, manager.username, manager.password);
-  await page.goto(resetState.routes.turnout_report);
-  await expect(page.locator("tbody tr").first()).toBeVisible();
-  const overflow = await page.locator(".table-responsive").evaluate((box) => box.scrollWidth - box.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(0);
+  await page.route("**/api/v1/**turnout**", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.rows[0].election.name = "Election of the Board of the AlmaLinux OS Foundation and its Nominating Committee";
+    await route.fulfill({ response, json });
+  });
+
+  for (const width of [768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(resetState.routes.turnout_report);
+    await expect(page.locator("tbody tr").first()).toBeVisible();
+    await expectNoSidewaysScroll(page);
+  }
+  // At 1280 px there is room for the columns and their headings.
+  const heading = (await page.getByRole("columnheader", { name: "Eligible voters" }).boundingBox())!;
+  expect(heading.width).toBeGreaterThan(40);
+});
+
+// As an auditor beside the side menu, I can read the drawn tie-break identifiers without scrolling sideways.
+test("elections-audit-log-rounds fit beside the menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await loginViaForm(page, resetState.actors.manager.username, resetState.actors.manager.password);
+  await page.goto(`${resetState.elections.detail_tallied_election.route}audit/`);
+  await expect(page.getByRole("columnheader", { name: "Retention factor" }).first()).toBeAttached();
+  await expectNoSidewaysScroll(page);
 });
 
 // As a user, I can browse open and past elections.

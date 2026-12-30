@@ -1,4 +1,31 @@
+/* The query below measures the room around a table: everywhere on a phone... */
 @media (max-width: 767.98px) {
+  .table-stacked-room {
+    container: stacked / inline-size;
+  }
+}
+
+/* ...and at any window width for a wide one. The query counts in this box's em, so its larger
+   text makes "too little room" about 920 px instead of 768. */
+.table-stacked-room-wide {
+  container: stacked / inline-size;
+  font-size: 1.2rem;
+}
+
+/* From a tablet on, a table of a few long numbers in a narrow column needs blocks only below
+   about 380 px. */
+@media (min-width: 768px) {
+  .table-stacked-room-narrow {
+    container: stacked / inline-size;
+    font-size: 0.5rem;
+  }
+}
+
+:is(.table-stacked-room-wide, .table-stacked-room-narrow) > table {
+  font-size: 1rem;
+}
+
+@container stacked (max-width: 47.98em) {
   table.table-stacked,
   .table-stacked > thead,
   .table-stacked > tbody {

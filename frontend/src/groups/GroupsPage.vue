@@ -80,6 +80,7 @@ async function submitSearch(): Promise<void> {
       :build-page-href="pageHref"
       empty-message="No groups found."
       :show-selection="false"
+      stacked
       @page-change="onPageChange"
     >
       <template #header-meta>
@@ -94,11 +95,11 @@ async function submitSearch(): Promise<void> {
       </template>
 
       <template #row-cells="{ row }">
-        <td>
+        <td class="stack-title">
           <a :href="groupDetailUrl(asRow(row).cn)">{{ asRow(row).cn }}</a>
         </td>
         <td class="text-muted">{{ asRow(row).description }}</td>
-        <td class="text-end">
+        <td class="text-end" data-stack-label="Members">
           <span class="badge text-bg-secondary">{{ asRow(row).member_count }}</span>
         </td>
       </template>

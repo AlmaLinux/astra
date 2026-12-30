@@ -1,7 +1,7 @@
 import { expect, test } from "../support/test";
 
 import { loginViaForm } from "../support/auth";
-import { cardByHeading } from "../support/ui";
+import { cardByHeading, expectNoSidewaysScroll } from "../support/ui";
 
 const VIEWER = {
   username: "regular16",
@@ -68,6 +68,26 @@ test("groups-list-search-pagination narrows to a seeded hit and traverses one st
   await previousPageResponse;
 
   await expect(page.getByRole("link", { name: GROUPS.alphaShell, exact: true })).toBeVisible();
+});
+
+// As a user on a phone, I can read each group as a block, its member count included.
+test("groups-list-phone shows each group as a block", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, VIEWER.username, VIEWER.password);
+  await page.route(/\/api\/v1\/groups(\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.items[0].description = `https://example.org/${"release-engineering-".repeat(5)}`;
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/groups/");
+  const cells = page.locator("tbody tr").first().getByRole("cell");
+
+  await expect(cells.nth(2)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  const [name, members] = [(await cells.first().boundingBox())!, (await cells.nth(2).boundingBox())!];
+  expect(members.y).toBeGreaterThanOrEqual(name.y);
+  expect(members.x + members.width).toBeLessThanOrEqual(390);
 });
 
 // As a sponsor/team lead, I can search members and paginate leaders and members independently.

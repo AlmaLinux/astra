@@ -51,12 +51,7 @@ const columnState = ref<ColumnState[]>([
 const columns = computed(() => {
   return columnState.value
     .filter((column) => column.visible)
-    .map((column) => {
-      if (column.key === "expires") {
-        return { key: column.key, label: column.label, width: "1%", noWrap: true };
-      }
-      return { key: column.key, label: column.label };
-    });
+    .map((column) => ({ key: column.key, label: column.label }));
 });
 
 function rowId(row: unknown): string | number {
@@ -214,10 +209,10 @@ defineSlots<{
     </template>
 
     <template #row-cells="{ row }">
-      <td v-if="columnState.find((item) => item.key === 'organization')?.visible">
+      <td v-if="columnState.find((item) => item.key === 'organization')?.visible" class="text-break">
         <a :href="organizationDetailUrl(asRow(row).organization.id)">{{ asRow(row).organization.name }}</a>
       </td>
-      <td v-if="columnState.find((item) => item.key === 'representative')?.visible" data-stack-label="Representative">
+      <td v-if="columnState.find((item) => item.key === 'representative')?.visible" class="text-break" data-stack-label="Representative">
         <template v-if="asRow(row).representative.username">
           <a :href="userProfileUrl(asRow(row).representative.username)">{{ userLabel(asRow(row).representative.username, asRow(row).representative.full_name) }}</a>
         </template>
@@ -232,8 +227,7 @@ defineSlots<{
       </td>
       <td
         v-if="columnState.find((item) => item.key === 'expires')?.visible"
-        class="text-nowrap stack-first"
-        style="width: 1%;"
+        class="stack-first"
         data-stack-label="Expires"
       >
         <!-- The darker red: plain danger is too faint on a stripe. -->

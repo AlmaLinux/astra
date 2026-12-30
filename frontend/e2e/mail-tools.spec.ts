@@ -313,6 +313,41 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
   await expect(deleteImageModal).toBeVisible();
   await expect(deleteImageModal.getByText(imageName)).toBeVisible();
   await deleteImageModal.getByRole("button", { name: "Delete", exact: true }).click();
-  await expect(page.locator("#main").getByText("Deleted image.", { exact: true })).toBeVisible();
+  // The list is below the instructions and the upload form, so the line at the top has to come to the reader.
+  const deleted = page.locator("#main [role=status] > .alert").filter({ hasText: "Deleted image." });
+  await expect(deleted).toBeInViewport();
+  await expect(deleted).toBeFocused();
   await expect(page.locator("tbody tr").filter({ hasText: imageName })).toHaveCount(0);
+});
+
+// As a template manager, I can reach every template's buttons and read every variable without scrolling sideways.
+test("mail-tools-tables-fit keeps the template list and the variables in view", async ({ page }) => {
+  const longName = `membership-request${"-and-a-very-long-ending".repeat(3)}`;
+  await loginViaForm(page, "admin", "admin-password");
+  await page.route("**/api/v1/email-tools/templates/detail", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.templates[0].name = longName;
+    await route.fulfill({ response, json });
+  });
+  await page.route("**/api/v1/email-tools/templates/new/editor", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.compose.available_variables.push({ name: "membership_committee_contact_address", example: `https://example.org/${"x".repeat(80)}` });
+    await route.fulfill({ response, json });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/email-tools/templates/");
+  const row = rowForTemplate(page, longName);
+  await expect(row.getByRole("button", { name: "Delete", exact: true })).toBeAttached();
+  await expectNoSidewaysScroll(page);
+
+  for (const width of [390, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/email-tools/templates/new/");
+    const variables = page.getByRole("group", { name: "Available variables" });
+    await expect(variables.getByRole("row").nth(1)).toBeVisible();
+    expect(await variables.evaluate((box) => box.scrollWidth - box.clientWidth), `variables at ${width}px`).toBeLessThanOrEqual(0);
+  }
 });

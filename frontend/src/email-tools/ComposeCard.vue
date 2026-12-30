@@ -185,7 +185,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                   </div>
                   <!-- Focusable so the keyboard can scroll it. -->
                   <div class="card-body p-0" style="max-height: 240px; overflow: auto;" tabindex="0" role="group" aria-label="Available variables">
-                    <table v-if="availableVariables.length" class="table table-sm table-striped mb-0">
+                    <table v-if="availableVariables.length" class="table table-sm table-striped text-break mb-0">
                       <thead>
                         <tr>
                           <th style="width: 45%">Variable</th>

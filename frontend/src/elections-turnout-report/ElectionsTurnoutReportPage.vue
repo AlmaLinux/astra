@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
             <div class="card-body p-0">
               <div v-if="isLoading" class="p-3 text-muted">Loading turnout report...</div>
               <div v-else class="table-responsive">
-                <table v-stacked-table class="table table-sm table-striped table-hover mb-0">
+                <table v-stacked-table="'wide'" class="table table-sm table-striped table-hover mb-0">
                   <thead>
                     <tr>
                       <th>Election</th>

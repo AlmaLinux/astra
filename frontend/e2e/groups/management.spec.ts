@@ -218,7 +218,10 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
 
   await directMemberCard.getByRole("button", { name: "Remove member", exact: true }).click();
   await confirmPendingAction(page, "remove_member");
-  await expectDone(page, `${USERS.detailDirectMember} was removed from the group.`);
+  // The button was far down the page: the line that says what happened comes into view.
+  const removed = page.locator("#main [role=status] > .alert").filter({ hasText: `${USERS.detailDirectMember} was removed from the group.` });
+  await expect(removed).toBeInViewport();
+  await expect(removed).toBeFocused();
   teamLeadsCard = cardByHeading(page, /^Team Leads?$/);
   membersCard = cardByHeading(page, /^Members$/);
   await expect(userCard(page, membersCard, USERS.detailDirectMember)).toHaveCount(0);
