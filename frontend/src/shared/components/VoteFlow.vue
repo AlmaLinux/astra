@@ -4,6 +4,7 @@
 import { computed } from "vue";
 
 import { sankeyRoundTable, type SankeyFlow } from "../sankeyChart";
+import { vStackedTable } from "../stackedTable";
 
 const props = defineProps<{
   flows: SankeyFlow[];
@@ -22,7 +23,8 @@ const table = computed(() => sankeyRoundTable(props.flows, props.electedNodes, p
       <canvas :id="canvasId" data-sankey-chart :aria-label="canvasLabel" role="img"></canvas>
     </div>
     <div class="vote-flow-rounds table-responsive">
-      <table class="table table-sm mb-0">
+      <!-- A long count has too many columns for a phone, so there each candidate is a block. -->
+      <table v-stacked-table class="table table-sm mb-0">
         <caption class="visually-hidden">{{ canvasLabel }}</caption>
         <thead>
           <tr>
@@ -33,9 +35,14 @@ const table = computed(() => sankeyRoundTable(props.flows, props.electedNodes, p
         </thead>
         <tbody>
           <tr v-for="row in table.rows" :key="row.candidate">
-            <th scope="row" class="fw-normal">{{ row.candidate }}</th>
-            <td v-for="(votes, index) in row.votes" :key="table.rounds[index]" class="text-end">{{ votes }}</td>
-            <td class="text-nowrap">{{ row.result }}</td>
+            <th scope="row" class="stack-title">{{ row.candidate }}</th>
+            <td
+              v-for="(votes, index) in row.votes"
+              :key="table.rounds[index]"
+              class="text-end stack-inline me-2 me-md-0"
+              :data-stack-label="`${table.rounds[index]}:`"
+            >{{ votes }}</td>
+            <td class="text-nowrap stack-aside">{{ row.result }}</td>
           </tr>
         </tbody>
       </table>

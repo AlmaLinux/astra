@@ -2,7 +2,7 @@ import { expect, test } from "../support/test";
 
 import { readElectionsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";
-import { expectKeyboardToggle } from "../support/ui";
+import { expectKeyboardToggle, expectNoSidewaysScroll } from "../support/ui";
 
 const resetState = readElectionsResetState();
 
@@ -131,4 +131,6 @@ test("elections-audit-log-finished-shell renders jump links and the tally Sankey
   await expect(chart).toBeHidden();
   await expect(rounds.getByRole("columnheader", { name: "Round 1", exact: true })).toBeVisible();
   await expect(rounds.getByRole("cell", { name: "Elected", exact: true }).first()).toBeVisible();
+  // How each candidate ended is in view: neither the page nor the table's box scrolls sideways.
+  await expectNoSidewaysScroll(page);
 });

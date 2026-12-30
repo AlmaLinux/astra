@@ -46,7 +46,7 @@
     --bs-table-bg-type: transparent;
   }
 
-  .table-stacked > tbody > tr > td {
+  .table-stacked > tbody > tr > :is(td, th) {
     display: block;
     flex: 1 1 100%;
     min-width: 0;
@@ -82,7 +82,7 @@
     flex: 0 0 100%;
   }
 
-  .table-stacked > tbody > tr > td.stack-title {
+  .table-stacked > tbody > tr > :is(td, th).stack-title {
     flex: 1 1 0;
     font-weight: 600;
   }

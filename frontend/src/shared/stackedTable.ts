@@ -21,7 +21,8 @@ function decorate(table: HTMLTableElement, enabled: boolean | undefined): void {
     for (const row of group.rows) {
       row.setAttribute("role", "row");
       for (const cell of row.cells) {
-        cell.setAttribute("role", cell.tagName === "TH" ? "columnheader" : "cell");
+        const header = cell.getAttribute("scope") === "row" ? "rowheader" : "columnheader";
+        cell.setAttribute("role", cell.tagName === "TH" ? header : "cell");
       }
     }
   }
