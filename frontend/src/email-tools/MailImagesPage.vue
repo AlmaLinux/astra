@@ -199,7 +199,7 @@ onMounted(loadPayload);
                   </div>
                 </td>
                 <td class="text-end stack-actions">
-                  <a class="btn btn-sm btn-outline-secondary" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>
+                  <a class="btn btn-sm btn-outline-secondary me-2 me-md-0" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>
                   <GuardedButton
                     type="button"
                     class="btn btn-sm btn-outline-danger"

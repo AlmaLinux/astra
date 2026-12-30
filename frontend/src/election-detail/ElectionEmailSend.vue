@@ -336,7 +336,7 @@ async function send(): Promise<void> {
                   title="Email preview"
                   sandbox="allow-popups"
                   referrerpolicy="no-referrer"
-                  :style="{ display: 'block', width: '100%', height: showWholeEmail ? '36rem' : 'max(16rem, calc(48rem - 100vw))',border: 0, background: '#fff' }"
+                  :style="{ display: 'block', width: '100%', height: showWholeEmail ? '36rem' : 'max(16rem, calc(48rem - 100vw))', border: 0, background: '#fff' }"
                   :srcdoc="previewDocument"
                 />
               </div>
