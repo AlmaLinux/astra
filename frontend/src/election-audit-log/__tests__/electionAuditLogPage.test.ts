@@ -88,6 +88,15 @@ describe("ElectionAuditLogPage", () => {
     return { timestamp: "2026-04-10T10:00:00+00:00", event_type, payload, ...extra };
   }
 
+  it("calls a counted election's status what the other election pages call it", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+
+    const wrapper = mount(ElectionAuditLogPage, { props: { bootstrap } });
+
+    const status = wrapper.findAll("dt").find((term) => term.text() === "Status")!;
+    expect(status.element.nextElementSibling?.textContent?.trim()).toBe("Results");
+  });
+
   it("shows why the audit log could not be loaded, and no timeline", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "Election not found." }), { status: 404 })));
 

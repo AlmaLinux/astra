@@ -12,6 +12,7 @@ import {
   type ElectionAuditLogResponse,
   type ElectionAuditSummaryResponse,
 } from "./types";
+import { electionStatus } from "../elections/types";
 import { copyToClipboard } from "../shared/clipboard";
 import VerificationScripts from "../shared/components/VerificationScripts.vue";
 import { buildVerificationSnippet } from "../shared/electionVerification";
@@ -29,6 +30,7 @@ const props = defineProps<{
   bootstrap: ElectionAuditBootstrap;
 }>();
 
+const status = electionStatus(props.bootstrap.status, props.bootstrap.endDatetime);
 const items = ref<ElectionAuditItem[]>([]);
 const pagination = ref<ElectionAuditLogResponse["audit_log"]["pagination"] | null>(null);
 const jumpLinks = computed(() => auditJumpLinks(items.value));
@@ -254,7 +256,7 @@ onBeforeUnmount(() => {
               <dt class="col-sm-5">Name</dt>
               <dd class="col-sm-7">{{ bootstrap.name }}</dd>
               <dt class="col-sm-5">Status</dt>
-              <dd class="col-sm-7">{{ bootstrap.status }}</dd>
+              <dd class="col-sm-7"><span class="badge" :class="status.class">{{ status.label }}</span></dd>
               <dt class="col-sm-5">Voting window</dt>
               <dd class="col-sm-7">{{ formatUtcDateTime(bootstrap.startDatetime) }} → {{ formatUtcDateTime(bootstrap.endDatetime) }}</dd>
               <dt class="col-sm-5">Seats</dt>
