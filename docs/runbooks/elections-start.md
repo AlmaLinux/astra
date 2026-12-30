@@ -80,8 +80,21 @@ Once started, the number of seats, quorum, eligible group, candidates (usernames
 3. Confirm the vote link works and the credential autofill behavior matches expectations.
 4. If resend reports missing credentials, do not attempt out-of-band issuance. Investigate why the start transition did not create credentials and resolve before continuing operations.
 
-### 5) Remind pending voters
-While the election is open, `Remind pending voters (N)` in the eligible voters card emails a credential reminder only to pending voters: those with no ballot yet. Astra shows how many voters that is, never which ones, and cannot be asked about a single voter. The option disappears at close, because anonymization removes the usernames from the credentials. Anonymization does not remove `Ballot.credential_public_id`, so anyone who holds a copy of a voter's credential or receipt email can still find that voter's ballot after close.
+### 5) Remind those who haven't voted
+While the election is open, `Remind N voters` in the Actions card emails the voting reminder, with each voter's credential, only to pending voters: those with no ballot yet. The button is not shown once everyone has voted. Astra shows how many voters that is, never which ones, and cannot be asked about a single voter. The option disappears at close, because anonymization removes the usernames from the credentials. Anonymization does not remove `Ballot.credential_public_id`, so anyone who holds a copy of a voter's credential or receipt email can still find that voter's ballot after close.
+
+### 6) Emails to voters after the start
+The election page sends three emails, each stored as an email template:
+
+| Email | Template | Can be sent |
+| --- | --- | --- |
+| Voting invitation | `election-voting-credential` (or the election's saved voting email) | while open |
+| Voting reminder | `election-voting-reminder` | while open |
+| Results | `election-concluded` | once the votes are counted |
+
+No email goes out by itself after the start, and after the close no email may contain or promise a voting credential.
+
+An election manager sends these as stored. Writing or changing the text, and editing, renaming or deleting the three templates, needs the system email template permission (`astra.change_system_email_template`). Check the stored texts before an election: what is stored is what goes out.
 
 ## Rollback or abort guidance
 Starting an election cannot be "undone" cleanly:

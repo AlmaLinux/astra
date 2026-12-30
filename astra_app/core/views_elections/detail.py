@@ -426,20 +426,12 @@ def election_detail_eligible_voters_api(request: HttpRequest, election_id: int) 
         return json_error(str(exc), status=exc.status_code)
     page_obj, pagination = paginate(usernames, request.GET.get("page"), 24)
 
-    # Only a count, never which voters: participation stays private even to managers.
-    pending_voter_count = (
-        pending_voter_credentials(election=election).count()
-        if election.status == Election.Status.open
-        else None
-    )
-
     return JsonResponse(
         {
             "eligible_voters": {
                 "items": user_list_items_for_usernames(page_obj.object_list),
                 "usernames": usernames,
                 "pagination": pagination,
-                "pending_voter_count": pending_voter_count,
             },
         }
     )

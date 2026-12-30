@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
@@ -13,8 +13,31 @@ const bootstrap: ElectionCredentialResendBootstrap = {
   templateSaveAsUrl: "/api/v1/email-tools/templates/create",
   reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
   electionStatus: "open",
+  endDatetime: "2027-01-14T18:00:00+00:00",
+  canEditSystemTemplates: true,
   eligibleUsernames: ["alice", "bob"],
-  pendingVoterCount: 1,
+};
+
+const invitationEmail = {
+  kind: "invitation",
+  template_id: 10,
+  subject: "Your voting credential for {{ election_name }}",
+  html_content: "<p>Hi {{ first_name }}, your credential is {{ credential_public_id }}.</p>",
+  text_content: "Hi {{ first_name }}, your credential is {{ credential_public_id }}.",
+};
+const reminderEmail = {
+  kind: "reminder",
+  template_id: 12,
+  subject: "Vote soon",
+  html_content: "<p>Vote with {{ credential_public_id }}.</p>",
+  text_content: "Vote with {{ credential_public_id }}.",
+};
+const resultsEmail = {
+  kind: "results",
+  template_id: 13,
+  subject: "Results",
+  html_content: "<p>Counted.</p>",
+  text_content: "Counted.",
 };
 
 const templatePayload = {
@@ -31,7 +54,17 @@ const templatePayload = {
     { id: 11, name: "Custom template" },
   ],
   selected_template_id: 10,
+  emails: [invitationEmail, reminderEmail],
 };
+
+async function editText(wrapper: VueWrapper): Promise<void> {
+  await wrapper.get("[data-testid='edit-email-text']").trigger("click");
+}
+
+function sentBody(fetchMock: ReturnType<typeof vi.fn>): Record<string, unknown> {
+  const call = fetchMock.mock.calls.find(([url]) => url === bootstrap.sendMailCredentialsApiUrl) as [string, RequestInit];
+  return JSON.parse(call[1].body as string) as Record<string, unknown>;
+}
 
 function mockTemplateFetch(): ReturnType<typeof vi.fn> {
   return vi.fn((url: string) => {
@@ -78,7 +111,6 @@ describe("ElectionCredentialResendControls", () => {
     const emptyBootstrap: ElectionCredentialResendBootstrap = {
       ...bootstrap,
       eligibleUsernames: [],
-      pendingVoterCount: 0,
     };
 
     const wrapper = mount(ElectionCredentialResendControls, {
@@ -135,6 +167,7 @@ describe("ElectionCredentialResendControls", () => {
     await nextTick();
 
     // Edit the subject via the ComposeCard input
+    await editText(wrapper);
     await wrapper.find<HTMLInputElement>('input[name="subject"]').setValue("Custom subject");
 
     // Click send
@@ -151,8 +184,9 @@ describe("ElectionCredentialResendControls", () => {
     const body = JSON.parse(sendCall![1].body as string) as Record<string, string>;
     expect(body.username).toBe("alice");
     expect(body.subject_template).toBe("Custom subject");
-    expect(body.html_template).toBe(templatePayload.html_content);
-    expect(body.text_template).toBe(templatePayload.text_content);
+    // While voting is open the reminder is offered first.
+    expect(body.html_template).toBe(reminderEmail.html_content);
+    expect(body.text_template).toBe(reminderEmail.text_content);
 
     // Modal should close, success message shown
     expect(wrapper.find(".modal").exists()).toBe(false);
@@ -330,12 +364,12 @@ describe("ElectionCredentialResendControls", () => {
     expect(sends()).toHaveLength(1);
   });
 
-  it("words a closed election's run as emails, not reminders", async () => {
+  it("words a counted election's run as emails, not reminders", async () => {
     const { wrapper } = await openBulkSend(() => new Response(JSON.stringify({
       ok: true,
       message: "Sending",
       mail_progress: { state: "done", total: 1, processed: 1, emailed: 1, skipped: 0, failures: 0, delivered: 0, pending_delivery: 0, delivery_failed: 0 },
-    })), { electionStatus: "closed", pendingVoterCount: null });
+    })), { electionStatus: "tallied" });
     expect(wrapper.get(".modal-title").text()).toBe("Send email to all 2 eligible voters");
 
     await wrapper.get("[data-testid='send-credentials-confirm']").trigger("click");
@@ -390,49 +424,67 @@ describe("ElectionCredentialResendControls", () => {
     expect(button().attributes("disabled")).toBeDefined();
   });
 
-  it("hides the pending voter reminder once voting has ended", () => {
-    const closedBootstrap: ElectionCredentialResendBootstrap = {
-      ...bootstrap,
-      electionStatus: "closed",
-      pendingVoterCount: null,
-    };
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: closedBootstrap } });
-
-    expect(wrapper.find("[data-testid='send-reminder-pending-voters']").exists()).toBe(false);
-  });
-
-  it("disables the pending voter reminder when everyone has voted", () => {
-    const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap: { ...bootstrap, pendingVoterCount: 0 } },
-    });
-
-    const button = wrapper.get<HTMLButtonElement>("[data-testid='send-reminder-pending-voters']");
-    expect(button.attributes("disabled")).toBeDefined();
-    expect(button.element.parentElement?.getAttribute("title")).toBe("Every eligible voter has already voted.");
-  });
-
-  it("sends the pending voter reminder without naming any voter", async () => {
+  it("sends the chosen email as stored, to a manager who can't write one", async () => {
     const fetchMock = mockTemplateFetch();
     vi.stubGlobal("fetch", fetchMock);
-
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
-
-    await wrapper.find("[data-testid='send-reminder-pending-voters']").trigger("click");
-    await flushPromises();
-    await nextTick();
-
-    expect(wrapper.get(".modal-title").text()).toBe("Send credential reminder to 1 pending voter");
-    expect(wrapper.get("[data-testid='send-credentials-confirm']").text()).toBe("Send 1 email");
-
-    await wrapper.find("[data-testid='send-credentials-confirm']").trigger("click");
+    const wrapper = mount(ElectionCredentialResendControls, {
+      props: { bootstrap: { ...bootstrap, canEditSystemTemplates: false } },
+    });
+    await wrapper.get("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
 
-    const sendCall = fetchMock.mock.calls.find(
-      (call: unknown[]) => typeof call[0] === "string" && call[0].includes("send-mail-credentials"),
-    ) as [string, RequestInit] | undefined;
-    const body = JSON.parse(sendCall![1].body as string) as Record<string, unknown>;
-    expect(body.username).toBe("");
-    expect(body.pending_voters_only).toBe(true);
+    expect(wrapper.find('input[name="subject"]').exists()).toBe(false);
+    expect(wrapper.find("[data-testid='edit-email-text']").exists()).toBe(false);
+    const choice = wrapper.get<HTMLSelectElement>("[data-testid='voter-email-kind']");
+    expect(choice.findAll("option").map((option) => option.text())).toEqual(["Voting invitation", "Voting reminder"]);
+
+    await choice.setValue("invitation");
+    await wrapper.get("[data-testid='send-credentials-confirm']").trigger("click");
+    await flushPromises();
+
+    expect(sentBody(fetchMock)).toMatchObject({
+      email_template_id: invitationEmail.template_id,
+      subject_template: invitationEmail.subject,
+      html_template: invitationEmail.html_content,
+      text_template: invitationEmail.text_content,
+    });
+  });
+
+  it("offers only the results email once the votes are counted", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...templatePayload, emails: [resultsEmail] }))));
+    const wrapper = mount(ElectionCredentialResendControls, {
+      props: { bootstrap: { ...bootstrap, electionStatus: "tallied", canEditSystemTemplates: false } },
+    });
+    await wrapper.get("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find("[data-testid='voter-email-kind']").exists()).toBe(false);
+    expect(wrapper.get(".modal dd").text()).toBe("Results");
+    expect(wrapper.get(".modal p").text()).toBe("Each gets their own email. It carries no credential.");
+  });
+
+  it("emails nobody between the close and the count, unless the manager writes the text", async () => {
+    const closed = { ...bootstrap, electionStatus: "closed" };
+    const limited = mount(ElectionCredentialResendControls, {
+      props: { bootstrap: { ...closed, canEditSystemTemplates: false } },
+    });
+    const button = limited.get("[data-testid='send-reminder-all']");
+    expect(button.attributes("disabled")).toBeDefined();
+    expect(button.element.parentElement?.getAttribute("title")).toBe("The results email can be sent once the votes are counted.");
+
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.includes("credential-email-template") ? { ...templatePayload, emails: [] } : { ok: true, message: "Queued." },
+    )));
+    vi.stubGlobal("fetch", fetchMock);
+    const writer = mount(ElectionCredentialResendControls, { props: { bootstrap: closed } });
+    await writer.get("[data-testid='send-reminder-all']").trigger("click");
+    await flushPromises();
+
+    // The editor is open straight away, and the invitation it starts from is not sent as that template.
+    expect(writer.find('input[name="subject"]').exists()).toBe(true);
+    await writer.get("[data-testid='send-credentials-confirm']").trigger("click");
+    await flushPromises();
+    expect(sentBody(fetchMock).email_template_id).toBeNull();
   });
 
   it("closes the modal without sending when cancel is clicked", async () => {
@@ -474,10 +526,12 @@ describe("ElectionCredentialResendControls", () => {
     await flushPromises();
     await nextTick();
 
+    await editText(wrapper);
+    // The reminder is chosen first; Save writes to its template.
     await wrapper.get('[data-compose-action="save"]').trigger("click");
     await flushPromises();
 
-    const savedSelectedTemplate = () => fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/email-tools/templates/10/edit");
+    const savedSelectedTemplate = () => fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/email-tools/templates/12/edit");
     // The dialog opens over the compose modal.
     const confirm = [...document.body.querySelectorAll<HTMLElement>(".modal")].at(-1)!;
     expect(confirm.textContent).toContain("Overwrite the selected email template");
@@ -499,6 +553,7 @@ describe("ElectionCredentialResendControls", () => {
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
     await nextTick();
+    await editText(wrapper);
 
     expect(wrapper.find('select[name="email_template_id"]').exists()).toBe(true);
     expect(wrapper.find("[data-compose-action]:not([data-compose-action='copy-html-to-text'])").exists()).toBe(false);
@@ -517,6 +572,7 @@ describe("ElectionCredentialResendControls", () => {
     expect(previewCall[0]).toBe(`${bootstrap.credentialEmailPreviewUrl}?preview_username=bob`);
     expect((previewCall[1].body as FormData).get("preview_username")).toBe("bob");
 
+    await editText(wrapper);
     await wrapper.get('[data-compose-action="save-as"]').trigger("click");
     expect(document.body.querySelectorAll(".modal")).toHaveLength(2);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));

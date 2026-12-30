@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ElectionActionCard from "../ElectionActionCard.vue";
@@ -13,6 +13,14 @@ const manage: ElectionManageUrls = {
   startPreviewApiUrl: "/api/v1/elections/1/start-preview",
   startProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=start",
   autoStartApiUrl: "/api/v1/elections/1/auto-start",
+  reminderProgressApiUrl: "/api/v1/elections/1/mail-progress?kind=reminder",
+  eligibleVotersApiUrl: "/api/v1/elections/1/eligible-voters",
+  ineligibleVotersApiUrl: "/api/v1/elections/1/ineligible-voters",
+  sendMailCredentialsApiUrl: "/api/v1/elections/1/send-mail-credentials",
+  credentialEmailTemplateApiUrl: "/api/v1/elections/1/credential-email-template",
+  credentialEmailPreviewUrl: "/elections/1/email/render-preview/",
+  templateSaveUrlTemplate: null,
+  templateSaveAsUrl: null,
 };
 
 const bootstrap: ElectionDetailBootstrap = {
@@ -60,6 +68,7 @@ function electionPayload(overrides: Partial<ElectionInfoPayload> = {}): Election
 describe("ElectionActionCard", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("renders the open voter state with email hint and issued timestamp", () => {
@@ -154,6 +163,74 @@ describe("ElectionActionCard", () => {
     for (const label of hidden) {
       expect(wrapper.text()).not.toContain(label);
     }
+  });
+
+  function mountForManager(overrides: Partial<ElectionInfoPayload> = {}) {
+    return mount(ElectionActionCard, {
+      props: { bootstrap: { ...bootstrap, manage }, election: electionPayload(overrides) },
+    });
+  }
+
+  it.each([
+    ["everyone has voted", { pending_voter_count: 0 }],
+    ["voting is closed", { status: "closed", pending_voter_count: null }],
+  ])("offers no reminder when %s", (_case, overrides) => {
+    expect(mountForManager(overrides).find("[data-testid='send-reminder-pending-voters']").exists()).toBe(false);
+  });
+
+  it("reminds those who haven't voted with the stored reminder, after showing it", async () => {
+    const reminder = { kind: "reminder", template_id: 12, subject: "Vote soon", html_content: "<p>Hi</p>", text_content: "Hi" };
+    const invitation = { kind: "invitation", template_id: 10, subject: "Vote", html_content: "<p>V</p>", text_content: "V" };
+    const posted: { url: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      posted.push({ url, body: init?.body });
+      if (url.includes("credential-email-template")) {
+        return new Response(JSON.stringify({
+          subject: "Vote", html_content: "<p>V</p>", text_content: "V", variables: [], template_options: [],
+          selected_template_id: 10, emails: [invitation, reminder],
+        }));
+      }
+      if (url.includes("render-preview")) {
+        return new Response(JSON.stringify({ subject: "Vote soon, Ann", html: "<p>Hello Ann</p>", text: "Hello Ann" }));
+      }
+      return new Response(JSON.stringify({ ok: true, message: "Queued." }));
+    }));
+    const wrapper = mountForManager({ pending_voter_count: 3, can_edit_system_templates: false });
+    const button = wrapper.get("[data-testid='send-reminder-pending-voters']");
+    expect(button.text()).toBe("Remind 3 voters");
+
+    await button.trigger("click");
+    await flushPromises();
+
+    const dialog = wrapper.get(".modal");
+    expect(dialog.get(".modal-title").text()).toBe("Remind 3 voters");
+    expect(dialog.text()).toContain("They haven't voted yet. Each gets their own email with their credential.");
+    const rows = Object.fromEntries(
+      dialog.findAll("dt").map((term) => [term.text(), term.element.nextElementSibling?.textContent?.trim()]),
+    );
+    expect(rows).toEqual({ Email: "Voting reminder", Subject: "Vote soon, Ann", Ends: "Apr 10, 2026, 10:00 UTC" });
+    expect(dialog.get("iframe").attributes("srcdoc")).toContain("Hello Ann");
+    // Nothing to write or change the text with, and no voter named for the preview.
+    expect(dialog.find('input[name="subject"]').exists()).toBe(false);
+    expect(dialog.find("[data-testid='edit-email-text']").exists()).toBe(false);
+    expect(posted.map((call) => call.url).join(" ")).not.toContain("preview_username");
+
+    const confirm = dialog.get("[data-testid='send-credentials-confirm']");
+    expect(confirm.text()).toBe("Send 3 emails");
+    await confirm.trigger("click");
+    await flushPromises();
+
+    const sent = posted.find((call) => call.url === manage.sendMailCredentialsApiUrl)!;
+    expect(JSON.parse(sent.body as string)).toEqual({
+      username: "",
+      pending_voters_only: true,
+      email_template_id: 12,
+      subject_template: "Vote soon",
+      html_template: "<p>Hi</p>",
+      text_template: "Hi",
+    });
+    expect(wrapper.find(".modal").exists()).toBe(false);
+    expect(wrapper.get(".alert-success").text()).toBe("Queued.");
   });
 
   it("shows the automatic end flag the API reports", () => {

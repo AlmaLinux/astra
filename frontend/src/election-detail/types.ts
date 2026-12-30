@@ -63,6 +63,9 @@ export interface ElectionInfoPayload {
   auto_end_enabled?: boolean;
   // Voters due a credential who have no delivered credential email; concluding deletes any still queued.
   voters_unreached?: number;
+  // Null once voting has ended.
+  pending_voter_count?: number | null;
+  can_edit_system_templates?: boolean;
 }
 
 export interface ElectionInfoResponse {
@@ -103,8 +106,6 @@ export interface EligibleVotersResponse {
     items: UserSummaryWithAvatar[];
     usernames: string[];
     pagination: PaginationPayload;
-    // Null once voting has ended: participation can no longer be told apart.
-    pending_voter_count: number | null;
   };
 }
 
@@ -178,18 +179,39 @@ export interface ElectionStartResponse extends MailProgressResponse {
   errors?: { __all__?: string[] };
 }
 
-export interface ElectionCredentialResendBootstrap {
-  sendMailCredentialsApiUrl: string;
-  credentialEmailTemplateApiUrl: string;
-  credentialEmailPreviewUrl: string;
-  // Only for operators who may save email templates (send-mail permission).
-  templateSaveUrlTemplate: string | null;
-  templateSaveAsUrl: string | null;
-  reminderProgressApiUrl: string;
-  electionStatus: string;
-  eligibleUsernames: string[];
-  pendingVoterCount: number | null;
+/** One of Astra's own emails to voters, as stored. */
+export interface ElectionVoterEmail {
+  kind: "invitation" | "reminder" | "results";
+  template_id: number;
+  subject: string;
+  html_content: string;
+  text_content: string;
 }
+
+export type ElectionEmailSendBootstrap = Pick<
+  ElectionManageUrls,
+  | "sendMailCredentialsApiUrl"
+  | "credentialEmailTemplateApiUrl"
+  | "credentialEmailPreviewUrl"
+  | "templateSaveUrlTemplate"
+  | "templateSaveAsUrl"
+  | "reminderProgressApiUrl"
+> & {
+  electionStatus: string;
+  endDatetime: string;
+  // Who may write or change the text of an email to voters.
+  canEditSystemTemplates: boolean;
+};
+
+/** Who an email goes to; who hasn't voted is only ever a number here. */
+export type ElectionEmailSendRequest =
+  | { mode: "single"; username: string }
+  | { mode: "all"; usernames: string[] }
+  | { mode: "pending"; count: number };
+
+export type ElectionCredentialResendBootstrap = ElectionEmailSendBootstrap & {
+  eligibleUsernames: string[];
+};
 
 const VIEWER_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   year: "numeric",

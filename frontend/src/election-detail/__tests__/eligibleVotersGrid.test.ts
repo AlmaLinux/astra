@@ -23,6 +23,8 @@ const urls: ElectionManageUrls = {
   templateSaveAsUrl: "/api/v1/email-tools/templates/create",
 };
 
+const emailProps = { endDatetime: "2027-01-14T18:00:00+00:00", canEditSystemTemplates: false };
+
 const emptyPagination = {
   count: 0,
   page: 1,
@@ -59,7 +61,7 @@ describe("EligibleVotersGrid", () => {
     [1, "Unable to load ineligible voters right now."],
   ])("says so when the list of card %i cannot be loaded", async (card, message) => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ok: false, error: "no" }), { status: 500 })));
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
 
     await openCard(wrapper, card);
 
@@ -72,7 +74,7 @@ describe("EligibleVotersGrid", () => {
   ])("searches and pages the %s voters, keeping both in the page's URL", async (list, card) => {
     window.history.replaceState(null, "", "/elections/1/");
     const fetchMock = stubLists({}, 3);
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
     await openCard(wrapper, card);
     // Collapsing and expanding again does not fetch again.
     await openCard(wrapper, card);
@@ -97,7 +99,7 @@ describe("EligibleVotersGrid", () => {
     ["expired", "Membership or sponsorship was not active at the reference date.", "2025-01-02", 400, "Jan 2, 2025"],
   ])("explains why a voter is ineligible: %s", async (reason, text, termStart, daysAtStart, shownStart) => {
     stubLists({ reason, term_start_date: termStart, election_start_date: "2026-02-10", days_at_start: daysAtStart, days_short: "" });
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
     await openCard(wrapper, 1);
 
     await wrapper.get('a[href="/user/bob/"]').trigger("click");
@@ -112,7 +114,7 @@ describe("EligibleVotersGrid", () => {
 
   it("reloads the ineligible voters it has shown once the election's status changes", async () => {
     const fetchMock = stubLists();
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
     await openCard(wrapper, 1);
 
     await wrapper.setProps({ electionStatus: "open" });
@@ -153,7 +155,7 @@ describe("EligibleVotersGrid", () => {
       }),
     );
 
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
     expect(fetch).not.toHaveBeenCalled();
     // Nobody is emailed about a draft.
     expect(wrapper.find("[data-election-credential-resend-vue-root]").exists()).toBe(false);
@@ -165,50 +167,22 @@ describe("EligibleVotersGrid", () => {
     expect(wrapper.text()).toContain("Alice Example");
   });
 
-  it("hands the pending voter count from the API to the reminder controls", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          eligible_voters: {
-            items: [],
-            usernames: ["alice", "bob", "carol"],
-            pending_voter_count: 2,
-            pagination: {
-              count: 0,
-              page: 1,
-              num_pages: 1,
-              page_size: 24,
-            },
-          },
-        }),
-      }),
-    );
-
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "open" } });
-
-    await wrapper.findAll('button[title="Expand or collapse this section"]')[0]!.trigger("click");
-
-    await vi.waitFor(() => expect(wrapper.get("[data-testid='send-reminder-pending-voters']").text()).toBe("Remind pending voters (2)"));
-  });
-
   it("reloads the voters it has shown once the election's status changes", async () => {
-    const pendingCounts = [null, 3];
+    const usernames = [["alice"], ["alice", "bob"]];
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({
-      eligible_voters: { items: [], usernames: ["alice", "bob", "carol"], pending_voter_count: pendingCounts.shift(), pagination: emptyPagination },
+      eligible_voters: { items: [], usernames: usernames.shift(), pagination: emptyPagination },
     })));
     vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
     await wrapper.findAll('button[title="Expand or collapse this section"]')[0]!.trigger("click");
     await vi.waitFor(() => expect(wrapper.text()).toContain("No eligible voters."));
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Starting the election takes the roll and issues credentials, so the list and pending count change.
+    // Starting the election takes the roll and issues credentials, so the list changes.
     await wrapper.setProps({ electionStatus: "open" });
 
-    await vi.waitFor(() => expect(wrapper.get("[data-testid='send-reminder-pending-voters']").text()).toBe("Remind pending voters (3)"));
+    await vi.waitFor(() => expect(wrapper.findAll("#resend-credential-username option").map((option) => option.text())).toEqual(["", "alice", "bob"]));
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -253,7 +227,7 @@ describe("EligibleVotersGrid", () => {
       }),
     );
 
-    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft" } });
+    const wrapper = mount(EligibleVotersGrid, { props: { urls, electionStatus: "draft", ...emailProps } });
     expect(fetch).not.toHaveBeenCalled();
 
     await wrapper.findAll('button[title="Expand or collapse this section"]')[1]!.trigger("click");

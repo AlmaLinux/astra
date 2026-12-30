@@ -328,7 +328,12 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
   const modal = controls.locator(".modal.d-block");
   await expect(modal).toBeVisible();
   await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send credential reminder to");
-  await expect(modal.locator("> .modal-dialog > .modal-content > .modal-body")).toContainText("unique voting credential and link");
+  const body = modal.locator("> .modal-dialog > .modal-content > .modal-body");
+  await expect(body).toContainText("own email with their credential");
+  // The stored reminder, shown before it goes out; this manager cannot change it.
+  await expect(body.getByLabel("Email", { exact: true })).toHaveValue("reminder");
+  await expect(body.getByTitle("Email preview")).toBeVisible();
+  await expect(body.getByRole("textbox")).toHaveCount(0);
 
   // Intercept the send API and click confirm.
   const singleSendPromise = page.waitForResponse((response) =>
@@ -364,10 +369,10 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
   await expect(controls.locator("[role='status']")).toBeVisible();
 });
 
-// As an election operator, I can send a general email to eligible voters of a closed election.
-test("elections-email-closed-send sends an email to one user and to all eligible voters of a closed election without credential context", async ({ page }) => {
+// As an election operator, I can email nobody between the close and the count, and afterwards send the results.
+test("elections-email-results sends the results email to one user and to all eligible voters once the votes are counted", async ({ page }) => {
   const manager = resetState.actors.manager;
-  const closedElection = resetState.elections.past_list_election;
+  const talliedElection = resetState.elections.detail_tallied_election;
 
   await loginViaForm(page, manager.username, manager.password);
   await page.goto(resetState.routes.closed_detail);
@@ -375,8 +380,12 @@ test("elections-email-closed-send sends an email to one user and to all eligible
   await expandEligibleVotersCard(page);
 
   const controls = page.locator("[data-election-credential-resend-vue-root]");
+  await expect(controls.getByTestId("send-reminder-all")).toBeDisabled();
 
-  // Closed elections should show "Send email" labels (not "Send reminder").
+  await page.goto(resetState.routes.tallied_detail);
+  await expandEligibleVotersCard(page);
+
+  // Counted elections show "Send email" labels (not "Send reminder").
   const singleButton = controls.getByTestId("send-reminder-single");
   const allButton = controls.getByTestId("send-reminder-all");
   await expect(singleButton).toContainText("Send email");
@@ -391,10 +400,10 @@ test("elections-email-closed-send sends an email to one user and to all eligible
   const modal = controls.locator(".modal.d-block");
   await expect(modal).toBeVisible();
   await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send email to");
-  await expect(modal.locator("> .modal-dialog > .modal-content > .modal-body")).not.toContainText("unique voting credential");
+  await expect(modal.locator("> .modal-dialog > .modal-content > .modal-body")).toContainText("It carries no credential.");
 
   const singleSendPromise = page.waitForResponse((response) =>
-    response.url().includes(`/api/v1/elections/${closedElection.id}/send-mail-credentials`)
+    response.url().includes(`/api/v1/elections/${talliedElection.id}/send-mail-credentials`)
     && response.request().method() === "POST",
   );
   await modal.getByTestId("send-credentials-confirm").click();
@@ -412,7 +421,7 @@ test("elections-email-closed-send sends an email to one user and to all eligible
   await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send email to all");
 
   const allSendPromise = page.waitForResponse((response) =>
-    response.url().includes(`/api/v1/elections/${closedElection.id}/send-mail-credentials`)
+    response.url().includes(`/api/v1/elections/${talliedElection.id}/send-mail-credentials`)
     && response.request().method() === "POST",
   );
   await modal.getByTestId("send-credentials-confirm").click();

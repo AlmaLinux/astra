@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { plural } from "../shared/plural";
 import ElectionConcludeAction from "./ElectionConcludeAction.vue";
+import ElectionEmailSend from "./ElectionEmailSend.vue";
 import ElectionExtendAction from "./ElectionExtendAction.vue";
 import ElectionStartAutomation from "./ElectionStartAutomation.vue";
 import ElectionTallyAction from "./ElectionTallyAction.vue";
@@ -62,6 +63,26 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
       <hr class="my-3" />
 
       <template v-if="election.status === 'open'">
+        <ElectionEmailSend
+          v-slot="{ open, busy }"
+          :bootstrap="{
+            ...bootstrap.manage,
+            electionStatus: election.status,
+            endDatetime: election.end_datetime,
+            canEditSystemTemplates: Boolean(election.can_edit_system_templates),
+          }"
+        >
+          <button
+            v-if="election.pending_voter_count"
+            type="button"
+            class="btn btn-outline-primary w-100 mb-2"
+            data-testid="send-reminder-pending-voters"
+            :disabled="busy"
+            @click="open({ mode: 'pending', count: election.pending_voter_count })"
+          >
+            Remind {{ election.pending_voter_count }} {{ plural(election.pending_voter_count, "voter") }}
+          </button>
+        </ElectionEmailSend>
         <ElectionExtendAction
           :election-name="election.name"
           :end-datetime="election.end_datetime"

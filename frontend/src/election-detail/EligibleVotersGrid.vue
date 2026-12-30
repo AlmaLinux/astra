@@ -24,12 +24,13 @@ const props = defineProps<{
   urls: ElectionManageUrls;
   // Follows the election API, so lifecycle actions update the lists and email controls in place.
   electionStatus: string;
+  endDatetime: string;
+  canEditSystemTemplates: boolean;
 }>();
 
 const eligibleItems = ref<UserSummaryWithAvatar[]>([]);
 const eligiblePagination = ref<PaginationPayload | null>(null);
 const eligibleUsernames = ref<string[]>([]);
-const pendingVoterCount = ref<number | null>(null);
 const ineligibleItems = ref<UserSummaryWithAvatar[]>([]);
 const ineligiblePagination = ref<PaginationPayload | null>(null);
 const ineligibleDetailsByUsername = ref<Record<string, IneligibleVoterDetails>>({});
@@ -57,8 +58,9 @@ const credentialResendBootstrap = computed<ElectionCredentialResendBootstrap | n
     templateSaveAsUrl: props.urls.templateSaveAsUrl,
     reminderProgressApiUrl: props.urls.reminderProgressApiUrl,
     electionStatus: props.electionStatus,
+    endDatetime: props.endDatetime,
+    canEditSystemTemplates: props.canEditSystemTemplates,
     eligibleUsernames: eligibleUsernames.value,
-    pendingVoterCount: pendingVoterCount.value,
   };
 });
 
@@ -112,7 +114,6 @@ async function loadEligible(nextPage = eligiblePage.value): Promise<void> {
       eligibleItems.value = payload.eligible_voters.items;
       eligiblePagination.value = payload.eligible_voters.pagination;
       eligibleUsernames.value = payload.eligible_voters.usernames;
-      pendingVoterCount.value = payload.eligible_voters.pending_voter_count;
       hasLoadedEligible.value = true;
       syncLocation();
     },

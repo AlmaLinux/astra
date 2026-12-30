@@ -31,6 +31,8 @@ test("elections-detail-operator-actions loads credential resend controls and vot
   await expect(page.locator("[data-election-extend-action-vue-root]").getByRole("button", { name: "Extend Election", exact: true })).toBeVisible();
   await expect(page.locator("[data-election-conclude-action-vue-root]").getByRole("button", { name: "Conclude Election", exact: true })).toBeVisible();
   await expect(page.locator("[data-election-tally-action-vue-root]")).toHaveCount(0);
+  await expect(page.locator("[data-election-action-card-vue-root]").getByTestId("send-reminder-pending-voters"))
+    .toHaveText(/^Remind \d+ voters?$/);
 
   const voterGrid = page.locator("[data-election-eligible-voters-vue-root]");
   await expect(voterGrid).toBeVisible();

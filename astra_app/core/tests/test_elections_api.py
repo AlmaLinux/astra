@@ -1494,14 +1494,6 @@ class ElectionsApiTests(TestCase):
             ranking=[candidate.id],
         )
 
-    def _get_eligible_voters_api(self, *, election: Election):
-        admin = FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": []})
-        with patch_freeipa_users(admin):
-            return self.client.get(
-                reverse("api-election-detail-eligible-voters", args=[election.id]),
-                HTTP_ACCEPT="application/json",
-            )
-
     def _post_pending_voter_reminder(self, *, election: Election, data: dict[str, object]):
         def _get_user(username: str, respect_privacy: bool = True):
             return FreeIPAUser(
@@ -1653,23 +1645,6 @@ class ElectionsApiTests(TestCase):
         payload = json.loads(response.content)
         self.assertEqual(payload["error"], "Every eligible voter has already voted.")
         send_mock.assert_not_called()
-
-    def test_election_eligible_voters_api_counts_pending_voters_while_open(self) -> None:
-        election = self._election_with_voters(voters=["alice", "bob", "carol"])
-        self._cast_ballot(election=election, credential_public_id="cred-alice")
-
-        response = self._get_eligible_voters_api(election=election)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.content)["eligible_voters"]["pending_voter_count"], 2)
-
-    def test_election_eligible_voters_api_omits_pending_voter_count_after_close(self) -> None:
-        election = self._election_with_voters(voters=["alice", "bob"], status=Election.Status.closed)
-
-        response = self._get_eligible_voters_api(election=election)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIsNone(json.loads(response.content)["eligible_voters"]["pending_voter_count"])
 
     def test_election_credential_email_template_api_returns_template_content(self) -> None:
         login_as_freeipa(self.client, "admin")

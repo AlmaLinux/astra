@@ -387,7 +387,12 @@ onBeforeUnmount(() => {
       </Teleport>
 
       <Teleport v-if="bootstrap.manage" to="[data-election-detail-voters]">
-        <EligibleVotersGrid :urls="bootstrap.manage" :election-status="election.status" />
+        <EligibleVotersGrid
+          :urls="bootstrap.manage"
+          :election-status="election.status"
+          :end-datetime="election.end_datetime"
+          :can-edit-system-templates="Boolean(election.can_edit_system_templates)"
+        />
       </Teleport>
     </template>
   </div>
