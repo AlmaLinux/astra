@@ -65,6 +65,27 @@ export function formatPreciseDateTime(value: string | null, timezoneName: string
   return `${dateLabel(parsed, timezoneName)}, ${partValue(parts, "hour")}:${partValue(parts, "minute")} (${safeTimeZone(timezoneName)})`;
 }
 
+/**
+ * "11:00 your time (Europe/Berlin)": the UTC value of a datetime-local input in the browser's zone,
+ * with the date when that is another day. "" for no value, or where the clock reads as in UTC.
+ */
+export function localTimeNote(utcValue: string, timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone): string {
+  const parsed = parseDate(utcValue && `${utcValue}Z`);
+  if (!parsed) {
+    return "";
+  }
+  const clock = (zone: string) => {
+    const parts = dateTimeParts(parsed, zone, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return { day: dateLabel(parsed, zone), time: `${partValue(parts, "hour")}:${partValue(parts, "minute")}` };
+  };
+  const utc = clock("UTC");
+  const local = clock(timeZone);
+  if (local.day === utc.day) {
+    return local.time === utc.time ? "" : `${local.time} your time (${timeZone})`;
+  }
+  return `${local.day}, ${local.time} your time (${timeZone})`;
+}
+
 /** The ISO day ("2026-03-06") `days` days after `day`; "" unless `day` is a real ISO day. */
 export function shiftIsoDay(day: string, days: number): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {

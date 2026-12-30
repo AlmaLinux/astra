@@ -13,7 +13,7 @@ from core import mail_runs
 from core.elections_services import ElectionError, close_tally, emails
 from core.elections_services.ballots import pending_voter_credentials
 from core.elections_services.start import election_start_preview, open_election_for_start
-from core.forms_elections import ElectionEndDateForm
+from core.forms_elections import ElectionEndDateForm, draft_problems
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
 from core.models import Election, ElectionRoll, MailRun, MailRunKind, VotingCredential
@@ -365,6 +365,9 @@ def _toggle_automation(*, election_id: int, field_name: str, required_status: st
         if election.status != required_status:
             return json_error(f"Automation can only be changed while the election is {required_status}.", status=400)
         if field_name == "auto_start_enabled":
+            # The scheduled start would only refuse it later; switching it off is always allowed.
+            if not election.auto_start_enabled and (problems := draft_problems(election)):
+                return json_error(" ".join(message for messages in problems.values() for message in messages), status=400)
             election.auto_start_enabled = not election.auto_start_enabled
         else:
             election.auto_end_enabled = not election.auto_end_enabled

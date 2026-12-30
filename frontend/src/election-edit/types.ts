@@ -56,6 +56,8 @@ export interface ElectionEditPayload {
   candidates: ElectionEditCandidate[];
   exclusion_groups: ElectionEditExclusionGroup[];
   min_membership_age_days: number;
+  // What keeps the saved draft from starting, by field.
+  problems: FieldErrors;
 }
 
 export interface CredentialEmailTemplatePayload {

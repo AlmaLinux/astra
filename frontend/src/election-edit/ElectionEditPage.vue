@@ -13,12 +13,13 @@ import LeaveDialog from "../shared/components/LeaveDialog.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
 import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
 import { leavePage, reloadPage } from "../shared/leaving";
-import { formatUtcDateTime } from "../shared/dateFormatting";
+import { formatUtcDateTime, localTimeNote } from "../shared/dateFormatting";
 import RemoteSelect, { type SelectChoice } from "../shared/components/RemoteSelect.vue";
 import VueModal from "../shared/components/VueModal.vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { applyFieldErrors, errorMessage as failureMessage, getJson, postForm } from "../shared/http";
 import { groupChoices, userChoices } from "../shared/selectChoices";
+import { plural } from "../shared/plural";
 import { fillUrlTemplate } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 import {
@@ -91,6 +92,9 @@ const FIELD_NAMES = [
   "subject", "html_content", "text_content",
 ];
 const successMessage = ref("");
+// What keeps the saved draft from starting, and why the last save did not take the URL.
+const draftProblems = ref<string[]>([]);
+const unsavedUrlProblem = ref("");
 const errorMessage = ref("");
 const saving = ref(false);
 
@@ -188,6 +192,28 @@ const subjectField = computed(() => composeField("subject"));
 const htmlContentField = computed(() => composeField("html_content"));
 const textContentField = computed(() => composeField("text_content"));
 
+/** A server message as the end of a sentence. */
+function continued(message: string): string {
+  return message.replace(/^[A-Z](?=[a-z ])/, (first) => first.toLowerCase());
+}
+
+// What the warning says after "Draft saved, but"; a refused save has its own alert.
+const savedWarnings = computed((): Array<{ lead: string; reason: string }> => {
+  if (errorMessage.value) {
+    return [];
+  }
+  const warnings: Array<{ lead: string; reason: string }> = [];
+  const [first, ...others] = draftProblems.value;
+  if (first !== undefined) {
+    const more = others.length ? ` ${others.length} more ${plural(others.length, "problem")} to fix.` : "";
+    warnings.push({ lead: "it can't start yet:", reason: `${continued(first)}${more}` });
+  }
+  if (unsavedUrlProblem.value) {
+    warnings.push({ lead: "not the URL:", reason: continued(unsavedUrlProblem.value) });
+  }
+  return warnings;
+});
+
 function errorsFor(errors: FieldErrors, name: string): string[] {
   return errors[name] ?? [];
 }
@@ -233,6 +259,8 @@ function applyEditPayload(payload: ElectionEditPayload): void {
     deleted: false,
     errors: {},
   }));
+  fieldErrors.value = { ...payload.problems };
+  draftProblems.value = Object.values(payload.problems).flat();
 }
 
 function applyEmailPayload(payload: CredentialEmailTemplatePayload): void {
@@ -429,7 +457,8 @@ async function saveChanges(): Promise<SaveOutcome> {
   if (!guard.isUnsaved()) {
     return "unchanged";
   }
-  return validateForm(formEl.value!) && (await requestSave()) ? "saved" : "stopped";
+  // Never start on an older URL than the one on view.
+  return validateForm(formEl.value!) && (await requestSave()) && !unsavedUrlProblem.value ? "saved" : "stopped";
 }
 
 function applySaveErrors(rejection: ElectionSaveRejection | null, error: string): void {
@@ -462,7 +491,10 @@ async function save(): Promise<boolean> {
   for (const row of [...candidateRows.value, ...groupRows.value]) {
     row.errors = {};
   }
-  const result = await postForm<ElectionSaveRejection & { election?: { id: number } }>(
+  unsavedUrlProblem.value = "";
+  const typedUrl = details.url;
+  // 'problems': what a saved draft did not take or cannot start with.
+  const result = await postForm<ElectionSaveRejection & { election?: { id: number }; problems?: FieldErrors }>(
     props.bootstrap.saveApiUrl,
     body,
   );
@@ -482,6 +514,14 @@ async function save(): Promise<boolean> {
   const reloaded = await loadEditor();
   if (reloaded) {
     successMessage.value = "Draft saved.";
+    // A partial draft keeps its old URL when the typed one is invalid: keep the typed one on view, unsaved.
+    const urlErrors = result.data?.problems?.url;
+    if (urlErrors) {
+      details.url = typedUrl;
+      fieldErrors.value = { ...fieldErrors.value, url: urlErrors };
+      unsavedUrlProblem.value = urlErrors[0]!;
+      await showRefusal(formEl.value!);
+    }
   }
   saving.value = false;
   return reloaded;
@@ -517,7 +557,12 @@ onMounted(async () => {
       @input="onFieldInput"
       @change="onFormChange($event); onFieldInput($event)"
     >
-      <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
+      <div v-if="savedWarnings.length" class="alert alert-warning" role="status" data-draft-problem>
+        <div v-for="warning in savedWarnings" :key="warning.lead">
+          <b>Draft saved, but {{ warning.lead }}</b> {{ warning.reason }}
+        </div>
+      </div>
+      <div v-else-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
       <div v-if="errorMessage" class="alert alert-danger" role="alert">
         <div>{{ errorMessage }}</div>
         <div v-for="message in formWideErrors" :key="message">{{ message }}</div>
@@ -544,11 +589,14 @@ onMounted(async () => {
               </FormField>
 
               <div class="row gx-2">
-                <FormField class="col-md-6" input-id="id_start_datetime" label="Start datetime" required :errors="errorsFor(fieldErrors, 'start_datetime')">
+                <FormField class="col-md-6" input-id="id_start_datetime" label="Start (UTC)" required :errors="errorsFor(fieldErrors, 'start_datetime')">
                   <input id="id_start_datetime" v-model="details.start_datetime" type="datetime-local" name="start_datetime" class="form-control" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'start_datetime').length }" @change="onStartChanged">
-                  <template #help><span data-election-edit-start-cutoff-help>{{ cutoffHelp }}</span></template>
+                  <template #help>
+                    <span class="d-block">{{ localTimeNote(details.start_datetime) }}</span>
+                    <span class="d-block" data-election-edit-start-cutoff-help>{{ cutoffHelp }}</span>
+                  </template>
                 </FormField>
-                <FormField class="col-md-6" input-id="id_end_datetime" label="End datetime" required :errors="errorsFor(fieldErrors, 'end_datetime')">
+                <FormField class="col-md-6" input-id="id_end_datetime" label="End (UTC)" required :errors="errorsFor(fieldErrors, 'end_datetime')" :help-text="localTimeNote(details.end_datetime)">
                   <input id="id_end_datetime" v-model="details.end_datetime" type="datetime-local" name="end_datetime" class="form-control" required :class="{ 'is-invalid': errorsFor(fieldErrors, 'end_datetime').length }">
                 </FormField>
               </div>

@@ -1,9 +1,10 @@
 import datetime
+from copy import copy
 from typing import override
 
 from django import forms
 from django.conf import settings
-from django.forms import BaseModelFormSet, modelformset_factory
+from django.forms import BaseForm, BaseModelFormSet, model_to_dict, modelformset_factory
 from django.utils import timezone
 
 from core.forms_base import StyledForm, StyledModelForm
@@ -18,6 +19,9 @@ _DATETIME_LOCAL_INPUT_FORMATS: list[str] = [
     "%Y-%m-%dT%H:%M:%S.%f",
     *list(settings.DATETIME_INPUT_FORMATS),
 ]
+
+
+END_AFTER_START_ERROR = "The end must be after the start."
 
 
 def parse_datetime_local_value(raw_value: str | datetime.datetime) -> datetime.datetime | None:
@@ -105,7 +109,7 @@ class ElectionDetailsForm(StyledModelForm):
         end_dt = cleaned.get("end_datetime")
         if isinstance(start_dt, datetime.datetime) and isinstance(end_dt, datetime.datetime):
             if end_dt <= start_dt:
-                self.add_error("end_datetime", "End must be after start.")
+                self.add_error("end_datetime", END_AFTER_START_ERROR)
 
         return cleaned
 
@@ -137,6 +141,35 @@ class ElectionDetailsForm(StyledModelForm):
             raise forms.ValidationError("Unknown group.", code="unknown_group") from exc
 
         return cn
+
+
+def wrong_values(form: BaseForm) -> dict[str, list[str]]:
+    """A form's errors about values that are there, by field.
+
+    A draft may leave fields empty, and a check FreeIPA could not answer says nothing about the draft.
+    """
+    problems: dict[str, list[str]] = {}
+    for field, errors in form.errors.as_data().items():
+        messages = [
+            str(message)
+            for error in errors
+            if error.code not in {"required", "freeipa_unavailable"}
+            for message in error.messages
+        ]
+        if messages:
+            problems[field] = messages
+    return problems
+
+
+def draft_problems(election: Election) -> dict[str, list[str]]:
+    """What is wrong with a saved draft's details, so that it can't start as planned; by field."""
+    form = ElectionDetailsForm(model_to_dict(election, fields=ElectionDetailsForm.Meta.fields), instance=copy(election))
+    # The other stored details cannot hold a wrong value, or (the URL) play no part in a start.
+    return {
+        field: messages
+        for field, messages in wrong_values(form).items()
+        if field in {"end_datetime", "eligible_group_cn"}
+    }
 
 
 class ElectionEndDateForm(StyledModelForm):

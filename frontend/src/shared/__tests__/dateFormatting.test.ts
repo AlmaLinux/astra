@@ -5,6 +5,7 @@ import {
   formatRelativeAgo,
   formatUtcDate,
   formatUtcDateTime,
+  localTimeNote,
   shiftIsoDay,
 } from "../dateFormatting";
 
@@ -87,5 +88,28 @@ describe("formatRelativeAgo", () => {
   it("returns an empty string for invalid values", () => {
     expect(formatRelativeAgo(null, now)).toBe("");
     expect(formatRelativeAgo("not-a-date", now)).toBe("");
+  });
+});
+
+describe("localTimeNote", () => {
+  it("says the time of a UTC input value in the given zone", () => {
+    expect(localTimeNote("2026-12-31T10:00", "Europe/Berlin")).toBe("11:00 your time (Europe/Berlin)");
+  });
+
+  it("adds the date when it is another day there", () => {
+    expect(localTimeNote("2026-12-31T10:00", "Pacific/Kiritimati")).toBe("Jan 1, 2027, 00:00 your time (Pacific/Kiritimati)");
+    expect(localTimeNote("2027-01-01T05:00", "Pacific/Pago_Pago")).toBe("Dec 31, 2026, 18:00 your time (Pacific/Pago_Pago)");
+  });
+
+  it("follows the zone's summer time change", () => {
+    expect(localTimeNote("2027-03-28T00:30", "Europe/Berlin")).toBe("01:30 your time (Europe/Berlin)");
+    expect(localTimeNote("2027-03-28T01:30", "Europe/Berlin")).toBe("03:30 your time (Europe/Berlin)");
+  });
+
+  it("says nothing where the clock reads as in UTC", () => {
+    expect(localTimeNote("2026-12-31T10:00", "UTC")).toBe("");
+    expect(localTimeNote("2027-01-15T10:00", "Europe/London")).toBe("");
+    expect(localTimeNote("2027-07-15T10:00", "Europe/London")).toBe("11:00 your time (Europe/London)");
+    expect(localTimeNote("", "Europe/Berlin")).toBe("");
   });
 });

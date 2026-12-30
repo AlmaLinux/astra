@@ -636,7 +636,7 @@ class ElectionDraftSaveAndDeleteTests(_ElectionEditTestCase):
         payload = resp.json()
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["errors"]["name"], ["This field is required."])
-        self.assertEqual(payload["errors"]["end_datetime"], ["End must be after start."])
+        self.assertEqual(payload["errors"]["end_datetime"], ["The end must be after the start."])
         self.assertEqual(payload["candidate_errors"], [{"freeipa_username": ["This field is required."]}])
         self.assertEqual(payload["group_errors"], [])
         election.refresh_from_db()
@@ -1053,3 +1053,161 @@ class ElectionCommitteeDisqualificationDraftTests(_ElectionEditTestCase):
             ["Election committee members cannot nominate candidates for this election."],
         )
         self.assertFalse(Candidate.objects.filter(freeipa_username="alice").exists())
+
+
+@override_settings(ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS=1)
+class ElectionEditUtcTimesTests(_ElectionEditTestCase):
+    """The editor's date fields are labelled UTC, whatever timezone the manager's profile names."""
+
+    def _login_as_manager_in_paris(self) -> None:
+        self._login_as_manager()
+        self.enterContext(
+            patch_freeipa_users(
+                FreeIPAUser("admin", {"uid": ["admin"], "memberof_group": [], "fasTimezone": "Europe/Paris"})
+            )
+        )
+
+    def test_times_are_read_and_written_as_utc(self) -> None:
+        self._login_as_manager_in_paris()
+
+        resp = self._save(
+            0, _save_data(name="Paris draft", start_datetime="2030-01-10T10:00", end_datetime="2030-01-17T10:00")
+        )
+
+        self.assertEqual(resp.status_code, 200, resp.json())
+        election = Election.objects.get(name="Paris draft")
+        self.assertEqual(election.start_datetime, datetime.datetime(2030, 1, 10, 10, 0, tzinfo=datetime.UTC))
+        payload = self.client.get(reverse("api-election-edit", args=[election.id])).json()["election"]
+        self.assertEqual(payload["start_datetime"], "2030-01-10T10:00:00+00:00")
+        self.assertEqual(payload["end_datetime"], "2030-01-17T10:00:00+00:00")
+
+    def test_pickers_count_the_electorate_for_the_utc_start(self) -> None:
+        self._login_as_manager_in_paris()
+        MembershipType.objects.create(
+            code="voter", name="Voter", category_id="individual", sort_order=1, enabled=True, votes=1
+        )
+        # Old enough for a start on the 10th (UTC), not for one on the 9th (the same typed time in Paris).
+        Membership.objects.create(
+            target_username="alice",
+            membership_type_id="voter",
+            created_at=datetime.datetime(2030, 1, 9, tzinfo=datetime.UTC),
+            expires_at=datetime.datetime(2040, 1, 1, tzinfo=datetime.UTC),
+        )
+
+        resp = self.client.get(
+            reverse("api-election-eligible-users-search", args=[0]),
+            {"start_datetime": "2030-01-10T00:30", "count_only": "1"},
+        )
+
+        self.assertEqual(resp.json()["count"], 1)
+
+
+class ElectionDraftProblemTests(_ElectionEditTestCase):
+    """What keeps a saved draft from starting is returned, not thrown away."""
+
+    END_BEFORE_START = {"end_datetime": ["The end must be after the start."]}
+
+    def _payload_problems(self, election_id: int) -> dict[str, list[str]]:
+        return self.client.get(reverse("api-election-edit", args=[election_id])).json()["problems"]
+
+    def test_end_before_start_is_saved_and_reported_until_fixed(self) -> None:
+        self._login_as_manager()
+        data = _save_data(name="Board", start_datetime="2030-01-10T10:00", end_datetime="2030-01-09T10:00")
+
+        resp = self._save(0, data)
+
+        self.assertEqual(resp.status_code, 200, resp.json())
+        self.assertEqual(resp.json()["problems"], self.END_BEFORE_START)
+        election = Election.objects.get(name="Board")
+        self.assertEqual(election.end_datetime, datetime.datetime(2030, 1, 9, 10, 0, tzinfo=datetime.UTC))
+        self.assertEqual(self._payload_problems(election.id), self.END_BEFORE_START)
+
+        fixed = self._save(election.id, {**data, "end_datetime": "2030-01-17T10:00", "number_of_seats": "1", "quorum": "10"})
+
+        self.assertEqual(fixed.json(), {"ok": True, "election": {"id": election.id}})
+        self.assertEqual(self._payload_problems(election.id), {})
+
+    def test_missing_fields_are_no_problem(self) -> None:
+        self._login_as_manager()
+
+        self.assertEqual(self._payload_problems(0), {})
+        resp = self._save(0, _save_data(name="Only a name"))
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("problems", resp.json())
+
+    def test_values_the_draft_cannot_hold_are_reported_by_the_save(self) -> None:
+        self._login_as_manager()
+        election = self._draft(url="https://example.com/info")
+
+        resp = self._save(
+            election.id,
+            _save_data(
+                name="Draft",
+                url="http://nowhere",
+                start_datetime="2030-01-10T10:00",
+                end_datetime="2030-01-17T10:00",
+                number_of_seats="0",
+                quorum="101",
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(set(resp.json()["problems"]), {"url", "number_of_seats", "quorum"})
+        # None of them is stored, so none keeps the saved draft from starting.
+        self.assertEqual(self._payload_problems(election.id), {})
+
+    def test_an_unknown_group_is_a_problem_and_an_outage_is_not(self) -> None:
+        self._login_as_manager()
+        election = self._draft(eligible_group_cn="gone-group")
+        lookup = "core.forms_elections.get_freeipa_group_for_elections"
+
+        with patch(lookup, side_effect=FreeIPAMisconfiguredError("gone")):
+            self.assertEqual(self._payload_problems(election.id), {"eligible_group_cn": ["Unknown group."]})
+        with patch(lookup, side_effect=FreeIPAUnavailableError("down")):
+            self.assertEqual(self._payload_problems(election.id), {})
+
+    def test_a_name_too_long_to_store_is_refused(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(0, _save_data(name="n" * 256))
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("name", resp.json()["errors"])
+
+    def test_an_exclusion_group_cap_is_checked_beside_other_problems(self) -> None:
+        self._login_as_manager()
+
+        resp = self._save(
+            0,
+            _save_data(
+                name="Board",
+                start_datetime="2030-01-10T10:00",
+                end_datetime="2030-01-09T10:00",
+                number_of_seats="1",
+                groups=[{"id": "", "name": "Acme", "max_elected": "2"}],
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("max_elected", resp.json()["group_errors"][0])
+        self.assertFalse(Election.objects.exists())
+
+    def test_automatic_start_cannot_be_switched_on_while_the_draft_has_a_problem(self) -> None:
+        self._login_as_manager()
+        start = timezone.now() + datetime.timedelta(days=10)
+        election = self._draft(start_datetime=start, end_datetime=start - datetime.timedelta(days=1))
+        url = reverse("api-election-auto-start", args=[election.id])
+
+        refused = self.client.post(url)
+
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("The end must be after the start.", refused.json()["error"])
+        election.refresh_from_db()
+        self.assertFalse(election.auto_start_enabled)
+
+        # Switching it off starts nothing, so it always works.
+        Election.objects.filter(pk=election.pk).update(auto_start_enabled=True)
+        self.assertEqual(self.client.post(url).status_code, 200)
+        election.refresh_from_db()
+        self.assertFalse(election.auto_start_enabled)

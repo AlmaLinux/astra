@@ -1,4 +1,7 @@
-"""Election editor pickers (eligible users, nominators, groups) and the credential email preview."""
+"""Election editor pickers (eligible users, nominators, groups) and the credential email preview.
+
+The views that read the editor's date fields take them as UTC, as the editor labels them.
+"""
 
 import datetime
 
@@ -94,6 +97,7 @@ def _resolve_election_for_search(
 
 @json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
+@timezone.override(datetime.UTC)
 def election_email_render_preview_api(request: HttpRequest, election_id: int) -> JsonResponse:
     if election_id == 0:
         start_dt = parse_datetime_local_value(str(request.POST.get("start_datetime") or "")) or timezone.now()
@@ -157,6 +161,7 @@ def election_email_render_preview_api(request: HttpRequest, election_id: int) ->
 
 @json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
+@timezone.override(datetime.UTC)
 def election_eligible_users_search_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Candidate picker search, or with count_only the size of the electorate."""
     eligible_group_cn = normalize_str(request.GET.get("eligible_group_cn"))
@@ -195,6 +200,7 @@ def election_eligible_users_search_api(request: HttpRequest, election_id: int) -
 
 @json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
+@timezone.override(datetime.UTC)
 def election_nomination_users_search_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Nominator picker search: users and organizations.
 

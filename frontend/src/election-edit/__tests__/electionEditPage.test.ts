@@ -64,6 +64,7 @@ function editPayload(overrides: Partial<ElectionEditPayload> = {}): ElectionEdit
     ],
     exclusion_groups: [{ id: 21, name: "Acme staff", max_elected: 1, candidate_usernames: ["alice"] }],
     min_membership_age_days: 1,
+    problems: {},
     ...overrides,
   };
 }
@@ -836,6 +837,104 @@ describe("ElectionEditPage", () => {
       expect(routes.calls).toEqual(["save", "preview"]);
       expect(postedBody(fetchMock, editBootstrap.saveApiUrl).get("email_save_mode")).toBe("keep_existing");
     });
+  });
+
+  const END_PROBLEM = { end_datetime: ["The end must be after the start."] };
+
+  it("labels the dates as UTC and gives the manager's own time below each", async () => {
+    vi.stubEnv("TZ", "Europe/Berlin");
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+
+    expect(wrapper.get("label[for='id_start_datetime']").text()).toContain("Start (UTC)");
+    expect(wrapper.get("label[for='id_end_datetime']").text()).toContain("End (UTC)");
+    const help = (id: string) => wrapper!.get(`#${id}-help`).text();
+    expect(help("id_start_datetime")).toContain("17:42 your time (Europe/Berlin)");
+    expect(help("id_start_datetime")).toContain("Eligibility cutoff date: Jun 3, 2026");
+    expect(help("id_end_datetime")).toBe("17:42 your time (Europe/Berlin)");
+
+    await wrapper.get("#id_end_datetime").setValue("2026-06-11T23:00");
+    expect(help("id_end_datetime")).toBe("Jun 12, 2026, 01:00 your time (Europe/Berlin)");
+    vi.unstubAllEnvs();
+  });
+
+  const warning = () => wrapper!.find(".alert-warning[data-draft-problem]");
+
+  it("says that a saved draft cannot start yet, with the reason on its field", async () => {
+    stubFetch(editBootstrap, editPayload({ problems: END_PROBLEM }));
+    wrapper = await mountPage(editBootstrap);
+
+    expect(warning().text()).toBe("Draft saved, but it can't start yet: the end must be after the start.");
+    expect(wrapper.get("#id_end_datetime").classes()).toContain("is-invalid");
+    expect(wrapper.findAll(".invalid-feedback").map((message) => message.text())).toEqual(["The end must be after the start."]);
+    // It is saved: leaving asks nothing.
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
+  });
+
+  it("names the first of several problems and counts the others", async () => {
+    stubFetch(editBootstrap, editPayload({ problems: { ...END_PROBLEM, eligible_group_cn: ["Unknown group."] } }));
+    wrapper = await mountPage(editBootstrap);
+
+    expect(warning().text()).toBe("Draft saved, but it can't start yet: the end must be after the start. 1 more problem to fix.");
+  });
+
+  it("replaces 'Draft saved.' with the problem, until a save that has none", async () => {
+    let problems: Record<string, string[]> = END_PROBLEM;
+    stubFetch(editBootstrap, editPayload(), (url, init) => {
+      if (url === editBootstrap.apiUrl) {
+        return { body: editPayload({ problems }) };
+      }
+      return savingRoute(url, init);
+    });
+    wrapper = await mountPage(editBootstrap);
+    const form = wrapper.get("form#election-edit-form");
+
+    await form.trigger("submit");
+    await flushPromises();
+    expect(warning().text()).toContain("can't start yet");
+    expect(wrapper.find(".alert-success").exists()).toBe(false);
+
+    problems = {};
+    await form.trigger("submit");
+    await flushPromises();
+    expect(warning().exists()).toBe(false);
+    expect(wrapper.get(".alert-success").text()).toBe("Draft saved.");
+    expect(wrapper.get("#id_end_datetime").classes()).not.toContain("is-invalid");
+  });
+
+  it("keeps the last save's warning out of the way of a refused save", async () => {
+    stubFetch(editBootstrap, editPayload({ problems: END_PROBLEM }), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? { status: 400, body: { ok: false, errors: { name: ["Name taken."] } } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    expect(warning().exists()).toBe(false);
+    expect(wrapper.get(".alert-danger").text()).toBe("Please correct the errors below.");
+  });
+
+  it("keeps an address the save did not take in its field, unsaved, and does not start on it", async () => {
+    const fetchMock = stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? { body: { ok: true, election: { id: 5 }, problems: { url: ["Enter a valid URL."] } } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+
+    await wrapper.get("#id_url").setValue("http://nowhere");
+    await wrapper.findAll("button").find((button) => button.text() === "Start Election")!.trigger("click");
+    await flushPromises();
+
+    expect(warning().text()).toBe("Draft saved, but not the URL: enter a valid URL.");
+    expect((wrapper.get("#id_url").element as HTMLInputElement).value).toBe("http://nowhere");
+    expect(wrapper.get("#id_url").classes()).toContain("is-invalid");
+    expect(document.activeElement).toBe(wrapper.get("#id_url").element);
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === editBootstrap.startPreviewApiUrl)).toBe(false);
   });
 
   it("keeps the delete modal open with the error when deleting fails", async () => {

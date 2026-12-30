@@ -22,7 +22,9 @@ from core.forms_elections import (
     ElectionDetailsForm,
     ElectionVotingEmailForm,
     ExclusionGroupWizardFormSet,
+    draft_problems,
     parse_datetime_local_value,
+    wrong_values,
 )
 from core.models import (
     Candidate,
@@ -70,7 +72,7 @@ def election_edit(request: HttpRequest, election_id: int) -> HttpResponse:
 
 
 def _local_iso(value: datetime.datetime | None) -> str | None:
-    """Datetimes in the server's timezone, which datetime-local inputs are posted back in."""
+    """Datetimes in the request's timezone, which datetime-local inputs are posted back in."""
     return timezone.localtime(value).isoformat() if value is not None else None
 
 
@@ -122,11 +124,14 @@ def _editor_payload(election: Election | None) -> dict[str, object]:
             for group in groups
         ],
         "min_membership_age_days": settings.ELECTION_ELIGIBILITY_MIN_MEMBERSHIP_AGE_DAYS,
+        "problems": draft_problems(election) if election is not None else {},
     }
 
 
 @json_get_only
 @json_permission_required(ASTRA_ADD_ELECTION)
+# The editor's date fields are UTC, whatever timezone the manager's profile activates.
+@timezone.override(datetime.UTC)
 def election_edit_api(request: HttpRequest, election_id: int) -> JsonResponse:
     election = _editable_election(election_id)
     if election is not None and election.status != Election.Status.draft:
@@ -260,6 +265,7 @@ def _row_errors(formset: BaseModelFormSet) -> list[dict[str, list[str]]]:
 
 @json_post_only
 @json_permission_required(ASTRA_ADD_ELECTION)
+@timezone.override(datetime.UTC)
 def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Save the editor: election details, voting credential email, candidates and exclusion groups."""
     election = _editable_election(election_id)
@@ -279,8 +285,9 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
 
     details_valid = details_form.is_valid()
     group_formset.is_valid()  # populates each row's cleaned_data
-    if details_valid:
-        seats = details_form.cleaned_data["number_of_seats"]
+    # Also checked when other details are missing or wrong: a start refuses a cap above the seats.
+    seats = details_form.cleaned_data.get("number_of_seats")
+    if seats is not None:
         for form in _live_forms(group_formset):
             if form.cleaned_data.get("max_elected", 0) > seats:
                 form.add_error("max_elected", EXCLUSION_GROUP_CAP_ERROR)
@@ -311,7 +318,7 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
             eligible = False
             eligibility_error = str(exc)
         # A draft needs a name (reported by the details form); other details may be incomplete.
-        if eligible and draft.name:
+        if eligible and draft.name and "name" not in details_form.errors:
             update_fields = _DETAILS_FIELDS
             if writes_email:
                 _apply_email(draft, email_form)
@@ -327,7 +334,11 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
                         return json_error(_NOT_DRAFT_ERROR, status=400)
                     draft.save(update_fields=[*update_fields, "updated_at"])
                 _save_candidates_and_groups(draft, candidate_formset, group_formset)
-            return JsonResponse({"ok": True, "election": {"id": draft.id}})
+            saved: dict[str, object] = {"ok": True, "election": {"id": draft.id}}
+            # What a partial draft did not take or cannot start with.
+            if problems := wrong_values(details_form):
+                saved["problems"] = problems
+            return JsonResponse(saved)
 
     errors = form_errors(details_form) | form_errors(email_form)
     non_form_errors = [
