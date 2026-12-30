@@ -18,6 +18,14 @@ function describeVisibleControl(select: HTMLSelectElement): void {
   if (control === select) {
     return;
   }
+  // The field's label points at the hidden select, so the shown control has to be named after it.
+  const label = select.labels?.[0];
+  if (label) {
+    label.id ||= `${select.id}-label`;
+    // Select2 names a single select's control after what is picked; that stays.
+    const picked = (control.dataset.ownLabelledby ??= control.getAttribute("aria-labelledby") ?? "");
+    control.setAttribute("aria-labelledby", [label.id, picked].filter(Boolean).join(" "));
+  }
   const invalid = select.getAttribute("aria-invalid");
   if (invalid === null) {
     control.removeAttribute("aria-invalid");

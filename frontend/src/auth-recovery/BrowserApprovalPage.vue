@@ -52,7 +52,7 @@ async function approve(): Promise<void> {
           </div>
           <template v-else-if="username">
             <div class="card-body">
-              <h2 class="h4 mb-3">Approve this browser</h2>
+              <h1 class="h4 mb-3">Approve this browser</h1>
               <p>
                 Approve this browser to sign in to <strong>{{ username }}</strong
                 >. You will still need your password.

@@ -452,7 +452,7 @@ onBeforeUnmount(cancelScheduledLoad);
               <div class="row">
                 <div class="col-md-6">
                   <ul class="nav nav-tabs" id="send-mail-recipient-tabs" role="tablist">
-                    <li v-for="tab in recipientTabs" :key="tab.mode" class="nav-item">
+                    <li v-for="tab in recipientTabs" :key="tab.mode" class="nav-item" role="presentation">
                       <a
                         :id="`send-mail-recipients-${tab.mode}-tab`"
                         class="nav-link"

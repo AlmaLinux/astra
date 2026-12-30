@@ -215,7 +215,8 @@ function membershipRequestHref(group: NoteGroup): string {
         </div>
       </div>
       <div v-if="isOpen" class="card-body">
-        <div class="direct-chat-messages" :data-membership-notes-messages="String(requestId)" style="max-height: 260px;" ref="messagesEl">
+        <!-- Focusable so the keyboard can scroll it. -->
+        <div class="direct-chat-messages" :data-membership-notes-messages="String(requestId)" style="max-height: 260px;" ref="messagesEl" tabindex="0" role="group" aria-label="Notes">
           <div v-if="isDetailsLoading" class="text-muted small">Loading notes...</div>
           <div v-else-if="details?.groups.length">
             <div

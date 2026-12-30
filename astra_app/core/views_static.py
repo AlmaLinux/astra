@@ -79,6 +79,8 @@ def agreement_detail(request: HttpRequest, cn: str) -> HttpResponse:
         "core/legal_markdown.html",
         {
             "title": agreement.cn,
+            # The description brings no main heading, so a signed-out visitor's screen reader needs the title.
+            "read_out_title": True,
             "content_html": render_agreement_markdown(agreement.description),
         },
     )

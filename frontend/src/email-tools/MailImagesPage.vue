@@ -172,7 +172,7 @@ onMounted(loadPayload);
                 <td class="text-muted">{{ image.sizeBytes }} bytes</td>
                 <td class="text-muted">{{ formatUtcDateTime(image.modifiedAt, { seconds: true }) }}</td>
                 <td>
-                  <input type="text" class="form-control form-control-sm" :value="image.url" readonly>
+                  <input type="text" class="form-control form-control-sm" :value="image.url" aria-label="Image address" readonly>
                 </td>
                 <td class="text-end">
                   <a class="btn btn-sm btn-outline-secondary" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>

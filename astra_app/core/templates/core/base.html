@@ -41,7 +41,7 @@
 
 <div class="app-wrapper">
   {% if request.user.is_authenticated %}
-    <nav class="app-header navbar navbar-expand alx-app-header" data-bs-theme="dark">
+    <nav class="app-header navbar navbar-expand alx-app-header" data-bs-theme="dark" aria-label="Top bar">
       <div class="container-fluid">
         <ul class="navbar-nav">
           <li class="nav-item">
@@ -120,7 +120,7 @@
       </div>
     </nav>
   {% else %}
-    <nav class="app-header navbar navbar-expand-md alx-public-navbar">
+    <nav class="app-header navbar navbar-expand-md alx-public-navbar" aria-label="Top bar">
       <div class="container">
         <a href="{% url 'login' %}" class="navbar-brand d-flex align-items-center" aria-label="AlmaLinux Account Services home">
           <img
@@ -165,8 +165,8 @@
           </div>
         </div>
 
-        <nav class="mt-2">
-          <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" role="menu" data-accordion="false">
+        <nav class="mt-2" aria-label="Main menu">
+          <ul class="nav sidebar-menu flex-column" data-lte-toggle="treeview" data-accordion="false">
             <li class="nav-item">
               <a href="{% url 'user-profile' request.user.get_username %}" class="nav-link {% if nav_section == 'user-profile' %}active{% endif %}">
                 <i class="nav-icon fas fa-user"></i>

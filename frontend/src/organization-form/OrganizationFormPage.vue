@@ -223,8 +223,8 @@ onMounted(async () => {
       <div class="card card-primary card-outline card-outline-tabs">
         <div class="card-header p-0 border-bottom-0">
           <ul class="nav nav-tabs" role="tablist">
-            <li class="pt-2 px-3"><h3 class="card-title">Contacts</h3></li>
-            <li v-if="representativeField" class="nav-item">
+            <li class="pt-2 px-3" role="presentation"><h3 class="card-title" role="presentation">Contacts</h3></li>
+            <li v-if="representativeField" class="nav-item" role="presentation">
               <button
                 type="button"
                 class="nav-link"
@@ -236,7 +236,7 @@ onMounted(async () => {
                 @click="activeTab = 'representative'"
               >Representative</button>
             </li>
-            <li v-for="group in contactGroups" :key="group.key" class="nav-item">
+            <li v-for="group in contactGroups" :key="group.key" class="nav-item" role="presentation">
               <button
                 type="button"
                 class="nav-link"

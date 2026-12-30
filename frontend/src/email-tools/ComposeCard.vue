@@ -142,7 +142,8 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                   <div class="card-header py-2">
                     <h3 class="card-title">Available variables</h3>
                   </div>
-                  <div class="card-body p-0" style="max-height: 240px; overflow: auto;">
+                  <!-- Focusable so the keyboard can scroll it. -->
+                  <div class="card-body p-0" style="max-height: 240px; overflow: auto;" tabindex="0" role="group" aria-label="Available variables">
                     <table v-if="availableVariables.length" class="table table-sm table-striped mb-0">
                       <thead>
                         <tr>

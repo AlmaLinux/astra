@@ -59,7 +59,7 @@ async function onSubmit(event: Event): Promise<void> {
           </div>
           <form v-else-if="page" novalidate @submit.prevent="onSubmit" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
             <div class="card-body">
-              <h2 class="h4 mb-3">{{ text.heading }}</h2>
+              <h1 class="h4 mb-3">{{ text.heading }}</h1>
               <p class="text-muted">{{ text.intro }}</p>
 
               <ServerFormFields :form="page.form" :labels="fieldLabels" />

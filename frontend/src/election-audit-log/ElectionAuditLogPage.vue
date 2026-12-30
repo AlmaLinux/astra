@@ -315,7 +315,7 @@ onBeforeUnmount(() => {
               <p class="text-muted">
                 Copy/paste the block below into <code>verify-ballot-hash.py</code>. You still need to enter your own vote choices and the details from your receipt email.
               </p>
-              <pre class="bg-body-tertiary text-body p-3"><code>{{ buildVerificationSnippet({ id: bootstrap.electionId, name: bootstrap.name }, summary.candidates) }}</code></pre>
+              <pre class="bg-body-tertiary text-body p-3" tabindex="0"><code>{{ buildVerificationSnippet({ id: bootstrap.electionId, name: bootstrap.name }, summary.candidates) }}</code></pre>
               <p class="text-muted mb-0">
                 For <code>verify-ballot-chain.py</code>, set <code>election_id</code> to the same value and enter your own ranking and the weight from your receipt email.
               </p>

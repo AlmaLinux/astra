@@ -217,13 +217,13 @@ onMounted(async () => {
         <div class="col-12">
           <div class="card card-primary card-outline card-outline-tabs">
             <div class="card-header p-0 border-bottom-0">
-              <ul class="nav nav-tabs" role="tablist">
+              <ul class="nav nav-tabs">
                 <li class="pt-2 px-3"><h3 class="card-title">Contacts</h3></li>
                 <li class="nav-item">
-                  <button type="button" class="nav-link" :class="{ active: activeContactKey === 'representative' }" @click="activeContactKey = 'representative'">Representative</button>
+                  <button type="button" class="nav-link" :class="{ active: activeContactKey === 'representative' }" :aria-pressed="activeContactKey === 'representative'" @click="activeContactKey = 'representative'">Representative</button>
                 </li>
                 <li v-for="group in payload.organization.contact_groups" :key="group.key" class="nav-item">
-                  <button type="button" class="nav-link" :class="{ active: activeContactKey === group.key }" @click="activeContactKey = group.key">{{ contactLabel(group.key) }}</button>
+                  <button type="button" class="nav-link" :class="{ active: activeContactKey === group.key }" :aria-pressed="activeContactKey === group.key" @click="activeContactKey = group.key">{{ contactLabel(group.key) }}</button>
                 </li>
               </ul>
             </div>

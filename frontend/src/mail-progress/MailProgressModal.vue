@@ -36,6 +36,7 @@ const awaitingDelivery = computed(() => mailAwaitingDelivery(props.progress));
         class="progress-bar"
         :class="{ 'progress-bar-striped progress-bar-animated': !finished, 'bg-success': finished && !failed, 'bg-danger': failed }"
         role="progressbar"
+        :aria-label="`${unitLabel} queued`"
         :style="{ width: `${percent}%` }"
         :aria-valuenow="percent"
         aria-valuemin="0"

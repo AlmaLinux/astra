@@ -111,6 +111,8 @@ onMounted(() => {
         EditorView.contentAttributes.of({
           id: props.id,
           "aria-label": props.label,
+          // A long text scrolls, so the keyboard must reach it even while the editor is read-only.
+          tabindex: "0",
           spellcheck: "true",
           autocorrect: "on",
           autocapitalize: "on",

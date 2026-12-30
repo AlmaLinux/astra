@@ -3,7 +3,7 @@
 {% block title %}{{ title }}{% endblock %}
 
 {% block header %}
-  <h1 class="m-0">{{ title }}</h1>
+  <h1 class="m-0{% if read_out_title %} alx-read-out-title{% endif %}">{{ title }}</h1>
 {% endblock %}
 
 {% block content %}

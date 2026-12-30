@@ -20,6 +20,16 @@
   display: none;
 }
 
+/* A page with no other main heading keeps its hidden title readable by screen readers. */
+.public-auth .app-content-header:has(.alx-read-out-title) {
+  display: block;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .public-auth .public-auth-title {
   font-size: clamp(2.25rem, 4vw, 3.25rem);
   line-height: 1.1;

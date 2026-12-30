@@ -27,7 +27,7 @@ const props = defineProps<{
       <div class="flex-shrink-0 me-3" :class="{ 'ms-1': !props.plain }">
         <!-- Logos keep a white tile in both themes: transparent ones are drawn for a light background. -->
         <template v-if="props.linkToDetail">
-          <a :href="props.detailUrl">
+          <a :href="props.detailUrl" :aria-label="props.name">
             <img
               v-if="props.logoUrl"
               :src="props.logoUrl"

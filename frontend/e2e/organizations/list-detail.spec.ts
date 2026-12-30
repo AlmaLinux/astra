@@ -38,11 +38,15 @@ test("organizations-list-shell renders the real organizations shell with determi
   await organizationsResponse;
 
   await expect(page.getByRole("heading", { name: "My organization", exact: true })).toBeVisible();
-  await expect(myOrganizationCard.getByRole("link", { name: resetState.organizations.my_org.name, exact: true })).toBeVisible();
+  // The logo links there under the same name; this is the link that shows it.
+  const nameLink = myOrganizationCard
+    .getByRole("link", { name: resetState.organizations.my_org.name, exact: true })
+    .filter({ hasText: resetState.organizations.my_org.name });
+  await expect(nameLink).toBeVisible();
   await expect(myOrganizationCard.getByText("You are its representative", { exact: true })).toBeVisible();
   await expect(myOrganizationCard.getByRole("link", { name: "Edit details", exact: true })).toBeVisible();
   // It sits directly under the name.
-  const name = (await myOrganizationCard.getByRole("link", { name: resetState.organizations.my_org.name }).boundingBox())!;
+  const name = (await nameLink.boundingBox())!;
   const line = (await myOrganizationCard.getByText("You are its representative", { exact: true }).boundingBox())!;
   expect(line.y - (name.y + name.height)).toBeLessThanOrEqual(8);
   await expect(page.getByText(/Create an organization profile only if/)).toHaveCount(0);

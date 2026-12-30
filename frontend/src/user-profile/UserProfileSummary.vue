@@ -163,7 +163,7 @@ function externalLinkTarget(href: string | null): string | undefined {
           <i v-else class="far fa-user" style="font-size:90px;" />
         </div>
 
-        <h3 class="profile-username mb-1">{{ bootstrap.full_name }}</h3>
+        <h1 class="profile-username mb-1">{{ bootstrap.full_name }}</h1>
         <div id="user_username" class="text-muted">{{ bootstrap.username }}</div>
         <div v-if="bootstrap.email" id="user_mail" class="mt-1">
           <a :href="`mailto:${bootstrap.email}`">{{ bootstrap.email }}</a>

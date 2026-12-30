@@ -56,6 +56,27 @@ describe("RemoteSelect", () => {
     expect(visible.getAttribute("aria-describedby")).toBe("own");
   });
 
+  it("names the control it shows after the field's label as well as what is picked", async () => {
+    const element = (select: Element) => ({
+      select2: () => {
+        select.classList.add("select2-hidden-accessible");
+        select.insertAdjacentHTML("afterend", '<span><span class="select2-selection" aria-labelledby="picked"></span></span>');
+      },
+      on: () => {},
+      trigger: () => {},
+    });
+    vi.stubGlobal("jQuery", Object.assign(element, { fn: { select2: vi.fn() } }));
+    document.body.innerHTML = '<label for="representative">Representative</label><div></div>';
+
+    mount(RemoteSelect, { props: { ...props, id: "representative" }, attachTo: "div" });
+    await flushPromises();
+
+    const label = document.querySelector("label")!;
+    expect(label.id).not.toBe("");
+    expect(document.querySelector(".select2-selection")!.getAttribute("aria-labelledby")).toBe(`${label.id} picked`);
+    document.body.innerHTML = "";
+  });
+
   it("searches for what was typed, with the page's own parameters", () => {
     const { options } = stubSelect2();
     mount(RemoteSelect, { props: { ...props, extraParams: () => ({ organization: "7" }) } });

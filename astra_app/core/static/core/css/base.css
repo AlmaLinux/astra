@@ -743,6 +743,32 @@ a:where(:not(.alx-status-badge)):hover {
   font-weight: 600;
 }
 
+/* Bootstrap's own grey and red fall short of 4.5:1 on the page canvas. */
+.btn.btn-outline-secondary {
+  --bs-btn-color: var(--bs-secondary-color);
+  --bs-btn-border-color: var(--bs-secondary-color);
+  --bs-btn-disabled-color: var(--bs-secondary-color);
+  --bs-btn-disabled-border-color: var(--bs-secondary-color);
+}
+
+.btn.btn-outline-danger {
+  --bs-btn-color: var(--bs-danger-text-emphasis);
+  --bs-btn-border-color: var(--bs-danger-text-emphasis);
+  --bs-btn-disabled-color: var(--bs-danger-text-emphasis);
+  --bs-btn-disabled-border-color: var(--bs-danger-text-emphasis);
+}
+
+/* The inactive tab of a blue card header: AdminLTE's faded white is too faint there. */
+.card.card-primary.card-tabs:not(.card-outline) > .card-header .nav-link:not(.active) {
+  color: #fff;
+}
+
+/* On a tinted alert the link colour is too faint; the underline marks the link instead. */
+.alert a:not(.btn) {
+  color: var(--bs-alert-link-color);
+  text-decoration: underline;
+}
+
 /* Bootstrap tooltips default to ~200px max-width.
    The vote weight breakdown needs more room to avoid awkward wrapping. */
 .vote-breakdown-tooltip .tooltip-inner {

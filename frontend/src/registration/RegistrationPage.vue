@@ -64,7 +64,7 @@ async function onSubmit(event: Event): Promise<void> {
       <div class="col-12 col-lg-5">
         <div class="card card-primary card-tabs public-auth-card">
           <div class="card-header p-0 pt-1">
-            <ul class="nav nav-tabs" role="tablist">
+            <ul class="nav nav-tabs">
               <li class="nav-item">
                 <a class="nav-link" :href="loginUrl">Login</a>
               </li>

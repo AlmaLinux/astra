@@ -26,6 +26,7 @@ defineProps<{ stats: ElectionTurnoutStats }>();
     <div
       class="progress-bar bg-success"
       role="progressbar"
+      aria-label="Number of unique voters"
       :aria-valuenow="stats.participating_voter_count"
       aria-valuemin="0"
       :aria-valuemax="stats.eligible_voter_count"
@@ -44,6 +45,7 @@ defineProps<{ stats: ElectionTurnoutStats }>();
     <div
       class="progress-bar bg-info"
       role="progressbar"
+      aria-label="Votes cast"
       :aria-valuenow="stats.participating_vote_weight_total"
       aria-valuemin="0"
       :aria-valuemax="stats.eligible_vote_weight_total"
