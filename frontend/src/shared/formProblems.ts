@@ -2,6 +2,7 @@
 import { nextTick } from "vue";
 
 import { fieldContainer, isFormControl, messagesIn } from "./fieldMessages";
+import { visibleControl } from "./select2";
 
 export interface FormProblem {
   // The field's label, and what is said after it.
@@ -64,14 +65,6 @@ function detail({ container, control }: Refused): string {
     return control.type === "url" ? " needs a full address." : " needs an email address.";
   }
   return `: ${message || (isFormControl(control) ? control.validationMessage : "")}`;
-}
-
-/** What Select2 shows in place of its hidden select. */
-function visibleControl(control: HTMLElement): HTMLElement {
-  if (!control.classList.contains("select2-hidden-accessible")) {
-    return control;
-  }
-  return control.nextElementSibling?.querySelector<HTMLElement>(".select2-search__field, .select2-selection") ?? control;
 }
 
 /** The closed tabs and collapsed parts around `element`, outermost first. */

@@ -1,4 +1,4 @@
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import RemoteSelect from "../RemoteSelect.vue";
@@ -20,6 +20,40 @@ const props = { name: "username", value: "", label: "", ajaxUrl: "/search/", toC
 describe("RemoteSelect", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("keeps one control on view when it has an error, which the visible one says", async () => {
+    // What select2 does to the page: hide the select and put its own control after it.
+    const element = (select: Element) => ({
+      select2: () => {
+        select.classList.add("select2-hidden-accessible");
+        select.insertAdjacentHTML("afterend", '<span><span class="select2-selection" aria-describedby="own"></span></span>');
+      },
+      on: () => {},
+      trigger: () => {},
+    });
+    vi.stubGlobal("jQuery", Object.assign(element, { fn: { select2: vi.fn() } }));
+    const wrapper = mount(RemoteSelect, { props, attachTo: document.body });
+    const select = wrapper.get("select").element;
+    const visible = document.querySelector(".select2-selection")!;
+
+    await wrapper.setProps({ invalid: true });
+    select.setAttribute("aria-invalid", "true");
+    select.setAttribute("aria-describedby", "why");
+    await flushPromises();
+
+    expect([...select.classList]).toEqual(["form-select", "select2-hidden-accessible", "is-invalid"]);
+    expect(visible.getAttribute("aria-invalid")).toBe("true");
+    expect(visible.getAttribute("aria-describedby")).toBe("own why");
+
+    await wrapper.setProps({ invalid: false });
+    select.removeAttribute("aria-invalid");
+    select.removeAttribute("aria-describedby");
+    await flushPromises();
+
+    expect([...select.classList]).toEqual(["form-select", "select2-hidden-accessible"]);
+    expect(visible.hasAttribute("aria-invalid")).toBe(false);
+    expect(visible.getAttribute("aria-describedby")).toBe("own");
   });
 
   it("searches for what was typed, with the page's own parameters", () => {

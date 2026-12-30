@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { select2JQuery, type JQueryElement } from "../browserGlobals";
+import { announcePick, vSelect2Invalid } from "../select2";
 
 /** A picked option: the submitted value and what the operator sees. */
 export interface SelectChoice {
@@ -89,8 +90,12 @@ onMounted(() => {
   select2.on?.("select2:select", (event) => {
     const data = event.params?.data;
     report(String(data?.id ?? ""), String(data?.text ?? ""));
+    announcePick(selectEl.value!);
   });
-  select2.on?.("select2:clear", () => report("", ""));
+  select2.on?.("select2:clear", () => {
+    report("", "");
+    announcePick(selectEl.value!);
+  });
 });
 
 watch(
@@ -112,8 +117,8 @@ onBeforeUnmount(() => {
     :id="id"
     ref="selectEl"
     :name="name"
+    v-select2-invalid="invalid"
     class="form-select"
-    :class="{ 'is-invalid': invalid }"
     :data-ajax-url="ajaxUrl"
     :data-placeholder="placeholder"
     @change="onNativeChange"

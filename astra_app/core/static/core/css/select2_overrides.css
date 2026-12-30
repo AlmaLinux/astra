@@ -47,6 +47,11 @@
   outline: 0;
 }
 
+/* The hidden select carries the field's error; the control on view shows it. */
+.select2-hidden-accessible.is-invalid + .select2-container .select2-selection {
+  border-color: var(--bs-form-invalid-border-color);
+}
+
 /*
  * The vendored select2 default theme hard-codes white/black/grey. Recolour it
  * with Bootstrap variables so it follows the Light/Dark/Auto choice.

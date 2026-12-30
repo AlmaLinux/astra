@@ -13,6 +13,7 @@ import { useFormValidation } from "../shared/composables/useFormValidation";
 import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
 import { applyFieldErrors, postForm } from "../shared/http";
 import { plural } from "../shared/plural";
+import { announcePick, vSelect2Invalid } from "../shared/select2";
 import { fieldAttrs, fieldClass, type ServerFormOption } from "../shared/serverForm";
 import ComposeCard from "./ComposeCard.vue";
 import SendMailAttachments from "./SendMailAttachments.vue";
@@ -391,6 +392,7 @@ function initUsersSelect2(): void {
   select.on?.("change", () => {
     userUsernames.value = Array.from(element.selectedOptions, (option) => option.value);
     onUsersChanged();
+    announcePick(element);
   });
 }
 
@@ -489,8 +491,9 @@ onBeforeUnmount(cancelScheduledLoad);
                             :id="field('user_usernames')?.id || 'id_user_usernames'"
                             ref="usersSelectEl"
                             v-model="userUsernames"
+                            v-select2-invalid="Boolean(field('user_usernames')?.errors.length)"
                             name="user_usernames"
-                            :class="fieldClass(field('user_usernames'), 'form-select')"
+                            class="form-select"
                             multiple
                             v-bind="fieldAttrs(field('user_usernames'))"
                             @change="onUsersChanged"
