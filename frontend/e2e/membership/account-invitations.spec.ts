@@ -185,7 +185,9 @@ test("invitations-pending-row-actions uses canonical resend and dismiss endpoint
   await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await dismissRequest;
 
-  await expect(card.getByText("Invitation for Pending Row Dismiss dismissed.")).toBeVisible();
+  // Above the card, where it takes the focus: the pressed button went with its row.
+  await expect(page.locator('[data-test="decision-notice"]')).toHaveText("Invitation for Pending Row Dismiss dismissed.");
+  await expect(page.locator('[data-test="decision-notice"]')).toBeFocused();
   await expect(dismissRow).toHaveCount(0);
   await expect(resendRow).toBeVisible();
 });
@@ -265,7 +267,7 @@ test("invitations-accepted-bulk-dismiss asks, then dismisses only the selected a
   await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await bulkRequest;
 
-  await expect(card.getByText("2 invitations dismissed.")).toBeVisible();
+  await expect(page.locator('[data-test="decision-notice"]')).toHaveText("2 invitations dismissed.");
   await expect(selectableRow(card, primaryId)).toHaveCount(0);
   await expect(selectableRow(card, secondaryId)).toHaveCount(0);
   await expect(selectableRow(card, extraId)).toBeVisible();
