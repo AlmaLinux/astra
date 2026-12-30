@@ -147,7 +147,7 @@ function toggleStatement(candidateId: number): void {
   }
 }
 
-type CandidateAction ="add" | "up" | "down" | "remove";
+type CandidateAction = "add" | "up" | "down" | "remove";
 
 /** Once the list has re-rendered, which drops the focus of a button that moved or went. */
 async function focusCandidate(candidateId: number, action: CandidateAction): Promise<void> {
@@ -327,35 +327,35 @@ onUnmounted(() => window.removeEventListener("pagehide", forgetBallot));
                   :open="openStatements.has(candidate.id)"
                   @toggle="toggleStatement(candidate.id)"
                 >
-                    <template v-if="ranking.length > 1">
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-outline-secondary"
-                        :disabled="receipt !== null"
-                        data-action="election-up"
-                        :data-candidate-id="candidate.id"
-                        :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} up`"
-                        @click="moveCandidate(index, -1)"
-                      >↑</button>
-                      <button
-                        type="button"
-                        class="btn btn-sm btn-outline-secondary"
-                        :disabled="receipt !== null"
-                        data-action="election-down"
-                        :data-candidate-id="candidate.id"
-                        :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} down`"
-                        @click="moveCandidate(index, 1)"
-                      >↓</button>
-                    </template>
+                  <template v-if="ranking.length > 1">
                     <button
                       type="button"
                       class="btn btn-sm btn-outline-secondary"
                       :disabled="receipt !== null"
-                      data-action="election-remove"
+                      data-action="election-up"
                       :data-candidate-id="candidate.id"
-                      :aria-label="`Remove ${userLabel(candidate.username, candidate.full_name)}`"
-                      @click="removeCandidate(candidate.id)"
-                    >Remove</button>
+                      :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} up`"
+                      @click="moveCandidate(index, -1)"
+                    >↑</button>
+                    <button
+                      type="button"
+                      class="btn btn-sm btn-outline-secondary"
+                      :disabled="receipt !== null"
+                      data-action="election-down"
+                      :data-candidate-id="candidate.id"
+                      :aria-label="`Move ${userLabel(candidate.username, candidate.full_name)} down`"
+                      @click="moveCandidate(index, 1)"
+                    >↓</button>
+                  </template>
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-outline-secondary"
+                    :disabled="receipt !== null"
+                    data-action="election-remove"
+                    :data-candidate-id="candidate.id"
+                    :aria-label="`Remove ${userLabel(candidate.username, candidate.full_name)}`"
+                    @click="removeCandidate(candidate.id)"
+                  >Remove</button>
                 </CandidateRow>
               </div>
               <div class="list-group list-group-flush" :class="{ 'border-top': ranking.length > 0 && availableCandidates.length > 0 }">
