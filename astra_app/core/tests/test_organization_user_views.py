@@ -2071,7 +2071,7 @@ class OrganizationUserViewsTests(TestCase):
         with patch("core.freeipa.user.FreeIPAUser.get", return_value=reviewer):
             resp = self.client.post(
                 reverse("api-membership-terminate", args=[sponsorship.pk]),
-                data={"confirm": org.name},
+                data={"confirm": org.name, "reason": "Asked to leave."},
             )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"ok": True})

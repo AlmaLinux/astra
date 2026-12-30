@@ -55,7 +55,7 @@ test("auth-profile-membership-operator sees the management modal and typed-name 
   await expect(endButton).toBeDisabled();
   await confirmInput.fill("regular03");
   await expect(endButton).toBeDisabled();
-  await modal.getByLabel("Reason").fill("No longer contributing.");
+  await modal.getByRole("textbox", { name: "Reason Required" }).fill("No longer contributing.");
   await expect(endButton).toBeEnabled();
 });
 // Runs in the browser. Clicking the toggle in the same task lets the caller measure the very

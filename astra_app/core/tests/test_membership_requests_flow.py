@@ -1436,6 +1436,7 @@ class MembershipRequestsFlowTests(TestCase):
                 "ok": True,
                 "message": "Rejected request for Unreachable Org.",
                 "warning": "No recipient is available for a custom email.",
+                "email_queued": False,
             },
         )
         req.refresh_from_db()
