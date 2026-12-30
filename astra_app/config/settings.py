@@ -199,6 +199,10 @@ if _sentry_dsn:
         "public_id",  # synonym for credential_public_id
         "ranking",
         "ranking_usernames",
+        # Whether and when the viewer voted
+        "voted_at",
+        "has_voted",
+        "voted_at_by_election_id",
         # Ballot receipt data (can be correlated to deanonymize voters or forge receipts)
         "nonce",
         "ballot_hash",

@@ -8,6 +8,7 @@ from django.conf import settings
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from core.elections_eligibility import has_vote_bearing_membership_in_force, vote_weight_breakdown_for_username
@@ -191,6 +192,7 @@ def election_vote_submit(request, election_id: int):
     )
 
 
+@never_cache
 @require_GET
 def election_vote(request, election_id: int):
     election = _get_active_election(election_id)
@@ -221,6 +223,7 @@ def election_vote(request, election_id: int):
     )
 
 
+@never_cache
 @json_get_only
 def election_vote_api(request, election_id: int):
     election = _get_active_election(election_id)

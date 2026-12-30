@@ -1,0 +1,152 @@
+"""What a voter is told about their own vote, and what nobody else is."""
+
+import datetime
+import json
+from unittest.mock import patch
+
+from django.db import connection
+from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from core.elections_services.ballots import submit_ballot
+from core.elections_services.close_tally import close_election
+from core.models import Ballot, Candidate, Election, VotingCredential
+from core.tests.test_election_close_privacy import _DraftElectionCase
+from core.tests.utils_test_data import ensure_email_templates, login_as_freeipa, patch_freeipa_users
+
+
+class _OpenElectionCase(_DraftElectionCase):
+    """A started election: voter1 to voter3 (and two more) hold a credential, the manager `admin` none."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_email_templates()
+        self._start()
+        self.election.refresh_from_db()
+        self.candidate = Candidate.objects.get(election=self.election, freeipa_username="alice")
+        self.credentials = dict(
+            VotingCredential.objects.filter(election=self.election).values_list("freeipa_username", "public_id")
+        )
+        self.enterContext(patch("core.views_utils.has_signed_coc", return_value=True))
+
+    def _cast(self, username: str) -> Ballot:
+        return submit_ballot(
+            election=self.election,
+            credential_public_id=self.credentials[username],
+            ranking=[self.candidate.id],
+        ).ballot
+
+    def _get(self, username: str, route: str, *args: object):
+        login_as_freeipa(self.client, username)
+        with patch_freeipa_users(*self.users):
+            response = self.client.get(reverse(route, args=args))
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def _detail(self, username: str) -> dict[str, object]:
+        return self._get(username, "api-election-detail-page", self.election.id).json()["election"]
+
+    def _list_item(self, username: str) -> dict[str, object]:
+        items = self._get(username, "api-elections").json()["items"]
+        return next(item for item in items if item["id"] == self.election.id)
+
+    def _submit(self, username: str, credential: str):
+        login_as_freeipa(self.client, username)
+        with patch_freeipa_users(*self.users):
+            return self.client.post(
+                reverse("api-election-vote-submit", args=[self.election.id]),
+                data=json.dumps({"credential_public_id": credential, "ranking": [self.candidate.id]}),
+                content_type="application/json",
+            )
+
+
+class VotedStateTests(_OpenElectionCase):
+    def test_only_the_voter_is_told_when_they_voted(self) -> None:
+        self._cast("voter1")
+        current = self._cast("voter1")
+        expected = current.created_at.replace(second=0, microsecond=0).isoformat()
+
+        self.assertEqual(self._detail("voter1")["voted_at"], expected)
+        # Another voter, and the manager who sees everything else about the election.
+        self.assertIsNone(self._detail("voter2")["voted_at"])
+        self.assertIsNone(self._detail("admin")["voted_at"])
+
+    def test_the_list_says_who_can_vote_and_who_has(self) -> None:
+        self._cast("voter1")
+
+        states = {
+            username: (item["can_vote"], item["has_voted"])
+            for username in ("voter1", "voter2", "admin")
+            for item in [self._list_item(username)]
+        }
+
+        self.assertEqual(states, {"voter1": (True, True), "voter2": (True, False), "admin": (False, False)})
+
+    def test_after_the_close_nothing_says_who_voted(self) -> None:
+        self._cast("voter1")
+
+        close_election(election=self.election)
+
+        item = self._list_item("voter1")
+        self.assertEqual((item["can_vote"], item["has_voted"]), (False, False))
+        self.assertIsNone(self._detail("voter1")["voted_at"])
+
+    def test_a_closed_election_is_silent_even_while_a_credential_still_names_its_voter(self) -> None:
+        self._cast("voter1")
+        Election.objects.filter(pk=self.election.pk).update(status=Election.Status.closed)
+
+        self.assertFalse(self._list_item("voter1")["has_voted"])
+        self.assertIsNone(self._detail("voter1")["voted_at"])
+
+    def test_the_list_looks_the_state_up_once_however_many_elections_it_shows(self) -> None:
+        def add_open_elections(count: int) -> None:
+            for index in range(count):
+                election = Election.objects.create(
+                    name=f"Open {index}",
+                    description="",
+                    start_datetime=timezone.now() - datetime.timedelta(days=1),
+                    end_datetime=timezone.now() + datetime.timedelta(days=1),
+                    number_of_seats=1,
+                    status=Election.Status.open,
+                )
+                VotingCredential.objects.create(
+                    election=election, public_id=f"cred-{election.pk}", freeipa_username="voter1", weight=1
+                )
+
+        def queries() -> int:
+            login_as_freeipa(self.client, "voter1")
+            with patch_freeipa_users(*self.users), CaptureQueriesContext(connection) as captured:
+                response = self.client.get(reverse("api-elections"))
+            self.assertEqual(response.status_code, 200)
+            return len(captured.captured_queries)
+
+        add_open_elections(2)
+        queries()  # The first request of a session does some one-off work.
+        three = queries()
+        add_open_elections(27)
+
+        self.assertEqual(queries(), three)
+
+
+class VoterPagesAreNotKeptTests(_OpenElectionCase):
+    def test_no_browser_or_proxy_may_store_what_a_voter_is_shown(self) -> None:
+        routes = [
+            ("elections", ()),
+            ("api-elections", ()),
+            ("election-detail", (self.election.id,)),
+            ("api-election-detail-page", (self.election.id,)),
+            ("election-vote", (self.election.id,)),
+            ("api-election-vote", (self.election.id,)),
+        ]
+        for route, args in routes:
+            with self.subTest(route=route):
+                self.assertIn("no-store", self._get("voter1", route, *args)["Cache-Control"])
+
+    @override_settings(SENTRY_DSN="https://public@example.ingest.sentry.io/1")
+    def test_session_replay_does_not_record_the_pages_that_say_who_voted(self) -> None:
+        for route, args in [("elections", ()), ("election-detail", (self.election.id,))]:
+            with self.subTest(route=route):
+                response = self._get("voter1", route, *args)
+                self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)

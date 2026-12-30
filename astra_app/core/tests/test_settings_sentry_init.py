@@ -653,6 +653,7 @@ class TestSettingsSentryInit(unittest.TestCase):
                             "otp": "123456",
                             "o_ipatokenotpkey": "TOTP-SEED",
                             "pending": {"secret": "SEED-2", "label": "phone"},
+                            "election_payload": {"voted_at": "VOTED-AT", "has_voted": "HAS-VOTED"},
                             "verify_url": "https://h/elections/ballot/verify/?receipt=RECEIPT-SECRET",
                         },
                     },
@@ -679,6 +680,9 @@ class TestSettingsSentryInit(unittest.TestCase):
             "LIB-PW",
             "LIB-X",
             "BODY-PW",
+            # When, and whether, someone voted.
+            "VOTED-AT",
+            "HAS-VOTED",
         ):
             self.assertNotIn(secret, output)
         app_vars = json.loads(output)["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]

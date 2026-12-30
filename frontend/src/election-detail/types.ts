@@ -47,6 +47,8 @@ export interface ElectionInfoPayload {
   // Where the viewer's voting credential was emailed; null unless they can vote and it is known.
   credential_sent_to: string | null;
   credential_issued_at: string | null;
+  // When the viewer's current ballot was cast; null without one, and after voting closes.
+  voted_at: string | null;
   eligibility_min_membership_age_days: number;
   show_turnout_chart: boolean;
   // Null when the viewer may not see turnout yet.

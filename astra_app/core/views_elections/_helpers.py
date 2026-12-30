@@ -2,18 +2,19 @@
 
 import datetime
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from django.http import Http404
 
 from core import elections_eligibility
 from core.elections_eligibility import ElectionEligibilityError
+from core.elections_services.ballots import open_vote_credentials
 from core.elections_services.emails import _election_email_context, election_vote_url
 from core.elections_services.manifest import election_count_config
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
-from core.models import Election, ElectionRoll, VotingCredential
+from core.models import Election, ElectionRoll
 from core.user_helpers import try_get_many
 from core.views_utils import get_username
 
@@ -38,6 +39,8 @@ class VoteAccess:
 
     votes: int | None
     credential_issued_at: datetime.datetime | None
+    # When the viewer's current ballot was cast. Kept out of the repr, which error reports include.
+    voted_at: datetime.datetime | None = field(default=None, repr=False)
 
     @property
     def can_vote(self) -> bool:
@@ -48,13 +51,13 @@ def _vote_access(*, election: Election, username: str) -> VoteAccess:
     if election.status != Election.Status.open or not username:
         return VoteAccess(votes=None, credential_issued_at=None)
     credential = (
-        VotingCredential.objects.filter(election=election, freeipa_username=username)
-        .only("weight", "created_at")
-        .first()
+        open_vote_credentials(username=username, election_ids=[election.id]).only("weight", "created_at").first()
     )
     if credential is None:
         return VoteAccess(votes=0, credential_issued_at=None)
-    return VoteAccess(votes=int(credential.weight or 0), credential_issued_at=credential.created_at)
+    return VoteAccess(
+        votes=credential.weight, credential_issued_at=credential.created_at, voted_at=credential.voted_at
+    )
 
 
 def _candidate_ids(value: object) -> list[int]:

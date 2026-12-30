@@ -62,17 +62,31 @@ function dateLine(row: ElectionListItem): string {
   if (row.status === "draft") {
     return `Planned start ${formatUtcDate(row.start_datetime)}`;
   }
+  if (row.status === "open" && !isPastEnd(row)) {
+    return `Until ${formatUtcDate(row.end_datetime)}`;
+  }
   return `${formatUtcDate(row.start_datetime)} to ${formatUtcDate(row.end_datetime)}`;
 }
 
-function badge(row: ElectionListItem): { label: string; class: string } {
-  if (row.status === "open") {
-    // Voting stays open past the end date until a manager closes the election.
-    return new Date(row.end_datetime) < new Date()
-      ? { label: "Past end date", class: "text-bg-warning" }
-      : { label: electionStatusLabel(row.status), class: "text-bg-success" };
+function isPastEnd(row: ElectionListItem): boolean {
+  return new Date(row.end_datetime) < new Date();
+}
+
+function badges(row: ElectionListItem): { label: string; class: string; icon?: string }[] {
+  if (row.status !== "open") {
+    return [{ label: electionStatusLabel(row.status), class: "text-bg-secondary" }];
   }
-  return { label: electionStatusLabel(row.status), class: "text-bg-secondary" };
+  const shown: { label: string; class: string; icon?: string }[] = [];
+  // Voting stays open past the end date until a manager closes the election.
+  if (isPastEnd(row)) {
+    shown.push({ label: "Past end date", class: "text-bg-warning" });
+  }
+  if (row.has_voted) {
+    shown.push({ label: "You voted", class: "text-bg-success", icon: "fa-check" });
+  } else if (row.can_vote) {
+    shown.push({ label: "You can vote", class: "text-bg-primary" });
+  }
+  return shown.length > 0 ? shown : [{ label: electionStatusLabel(row.status), class: "text-bg-success" }];
 }
 </script>
 
@@ -106,7 +120,11 @@ function badge(row: ElectionListItem): { label: string; class: string } {
                 <div class="fw-bold text-body">{{ election.name }}</div>
                 <div class="text-muted small">{{ dateLine(election) }}</div>
               </div>
-              <span class="badge" :class="badge(election).class">{{ badge(election).label }}</span>
+              <div class="d-flex flex-wrap justify-content-end gap-1 flex-shrink-0">
+                <span v-for="badge in badges(election)" :key="badge.label" class="badge" :class="badge.class">
+                  <i v-if="badge.icon" class="fas me-1" :class="badge.icon" aria-hidden="true"></i>{{ badge.label }}
+                </span>
+              </div>
             </a>
           </div>
         </div>

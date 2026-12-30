@@ -114,6 +114,8 @@ describe("ElectionsPage", () => {
       status,
       start_datetime: "2026-04-01T10:00:00+00:00",
       end_datetime: endDatetime,
+      can_vote: false,
+      has_voted: false,
     };
   }
 
@@ -152,6 +154,28 @@ describe("ElectionsPage", () => {
 
     expect(wrapper.findAll(".badge").map((badge) => badge.text())).toEqual(["Past end date", "Open", "Closed"]);
     expect(wrapper.text()).toContain("Apr 1, 2026 to Apr 10, 2026");
+  });
+
+  it("says in the list which open elections the viewer can vote or has voted in", async () => {
+    const ahead = "2999-04-10T10:00:00+00:00";
+    const past = "2026-04-10T10:00:00+00:00";
+    const wrapper = await mountList([
+      { ...item(1, "open", ahead), can_vote: true },
+      { ...item(2, "open", ahead), can_vote: true, has_voted: true },
+      { ...item(3, "open", ahead) },
+      { ...item(4, "open", past), can_vote: true, has_voted: true },
+    ]);
+
+    const rows = wrapper.findAll(".list-group-item");
+    expect(rows.map((row) => row.findAll(".badge").map((badge) => badge.text()))).toEqual([
+      ["You can vote"],
+      ["You voted"],
+      ["Open"],
+      // Voting stays open past the end date, and both facts matter then.
+      ["Past end date", "You voted"],
+    ]);
+    expect(rows[0].text()).toContain("Until Apr 10, 2999");
+    expect(rows[3].text()).toContain("Apr 1, 2026 to Apr 10, 2026");
   });
 
   it("keeps the pagination on a page with only open elections", async () => {

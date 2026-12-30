@@ -41,6 +41,9 @@
 
 {% block title %}{{ election.name }}{% endblock %}
 
+{# The page says whether the viewer voted, which a replay recording must not keep. #}
+{% block sentry_replay_integration %}{% endblock %}
+
 {% block header %}
   <h1 class="m-0">{{ election.name }}</h1>
 {% endblock %}

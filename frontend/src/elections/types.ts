@@ -8,6 +8,9 @@ export interface ElectionListItem {
   status: string;
   start_datetime: string;
   end_datetime: string;
+  // The viewer's own, and only while voting is open.
+  can_vote: boolean;
+  has_voted: boolean;
 }
 
 const STATUS_LABELS: Record<string, string> = {

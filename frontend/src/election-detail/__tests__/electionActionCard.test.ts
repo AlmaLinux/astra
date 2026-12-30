@@ -44,6 +44,7 @@ function electionPayload(overrides: Partial<ElectionInfoPayload> = {}): Election
     can_vote: false,
     credential_sent_to: null,
     credential_issued_at: null,
+    voted_at: null,
     eligibility_min_membership_age_days: 30,
     show_turnout_chart: false,
     turnout_stats: null,
@@ -80,6 +81,32 @@ describe("ElectionActionCard", () => {
 
     expect(wrapper.text()).toContain("You'll need your voting credential.");
     expect(wrapper.text()).not.toContain("sent to");
+  });
+
+  it("tells a voter who has voted when, and offers to change the vote", () => {
+    const election = electionPayload({
+      can_vote: true,
+      voted_at: "2026-12-29T19:41:00+00:00",
+      credential_sent_to: "viewer@example.com",
+    });
+    const wrapper = mount(ElectionActionCard, { props: { bootstrap, election } });
+
+    expect(wrapper.text()).toContain(
+      "You voted on Dec 29, 2026, 19:41 UTC. You can change your vote until voting closes. Only the latest ballot counts.",
+    );
+    expect(wrapper.get('a[href="/elections/1/vote/"]').text()).toBe("Change your vote");
+    // Changing it takes the credential again.
+    expect(wrapper.text()).toContain("sent to viewer@example.com");
+  });
+
+  it.each([
+    ["has not voted", { can_vote: true }],
+    ["can no longer vote", { status: "closed", election_is_finished: true }],
+  ])("says nothing about a vote to someone who %s", (_case, overrides) => {
+    const wrapper = mount(ElectionActionCard, { props: { bootstrap, election: electionPayload(overrides) } });
+
+    expect(wrapper.text()).not.toContain("You voted");
+    expect(wrapper.text()).not.toContain("Change your vote");
   });
 
   it("renders the open ineligible state with membership request link", () => {

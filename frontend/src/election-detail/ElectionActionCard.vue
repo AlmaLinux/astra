@@ -31,7 +31,11 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
 <template>
   <div data-election-action-card-vue-root>
     <template v-if="showOpenVoterState">
-      <a class="btn btn-primary w-100" :href="bootstrap.voteUrl" title="Cast your ballot in this election">Vote</a>
+      <template v-if="election.voted_at">
+        <p class="mb-2"><strong>You voted on {{ formatUtcDateTime(election.voted_at) }}.</strong> You can change your vote until voting closes. Only the latest ballot counts.</p>
+        <a class="btn btn-outline-primary mb-2" :href="bootstrap.voteUrl">Change your vote</a>
+      </template>
+      <a v-else class="btn btn-primary w-100" :href="bootstrap.voteUrl" title="Cast your ballot in this election">Vote</a>
       <p v-if="election.credential_sent_to" class="text-muted small mb-0">You'll need your voting credential, which was sent to <b>{{ election.credential_sent_to }}</b>.</p>
       <p v-else class="text-muted small mb-0 mt-2">You'll need your voting credential.</p>
       <p v-if="credentialIssuedDisplay" class="text-muted small mb-1">Voting credential issued: {{ credentialIssuedDisplay }}</p>
