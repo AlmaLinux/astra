@@ -52,6 +52,22 @@ type GroupAction =
   | "demote_sponsor"
   | "demote_sponsor_group";
 
+type GroupPostAction = GroupAction | "add_member" | "add_member_group";
+
+// What the page says once an action is done; `name` is the user or group it affected.
+const DONE_MESSAGES: Record<GroupPostAction, (name: string) => string> = {
+  leave: () => "You have left the group.",
+  stop_sponsoring: () => "You are no longer a Team Lead of this group.",
+  add_member: (name) => `${name} was added to the group.`,
+  add_member_group: (name) => `${name} was added to the group.`,
+  remove_member: (name) => `${name} was removed from the group.`,
+  remove_member_group: (name) => `${name} was removed from the group.`,
+  promote_member: (name) => `${name} is now a Team Lead.`,
+  promote_member_group: (name) => `${name} is now a Team Lead.`,
+  demote_sponsor: (name) => `${name} is no longer a Team Lead.`,
+  demote_sponsor_group: (name) => `${name} is no longer a Team Lead.`,
+};
+
 const props = defineProps<{
   bootstrap: GroupDetailBootstrap;
 }>();
@@ -60,6 +76,7 @@ const groupInfo = ref<GroupInfoResponse["group"] | null>(null);
 const leadersPayload = ref<GroupLeadersResponse["leaders"] | null>(null);
 const membersPayload = ref<(GroupMembersResponse["members"] & { member_groups: GroupMemberGroupsPayload }) | null>(null);
 const actionError = ref("");
+const actionMessage = ref("");
 // Reloads can overlap (e.g. a page change while an action's refresh is in flight); each section
 // only shows its newest answer.
 const { isLoading, error, run: runInfo } = useLatestRequest();
@@ -351,15 +368,17 @@ async function loadMembers(pushState: boolean): Promise<void> {
   );
 }
 
-async function postAction(action: string, options?: { username?: string; groupName?: string }): Promise<void> {
+async function postAction(action: GroupPostAction, options?: { username?: string; groupName?: string }): Promise<void> {
   actionSubmitting.value = true;
   actionError.value = "";
+  actionMessage.value = "";
   const result = await postJson(
     props.bootstrap.actionUrl,
     { action, username: options?.username || undefined, group_name: options?.groupName || undefined },
     "Unable to apply this action right now.",
   );
   if (result.ok) {
+    actionMessage.value = DONE_MESSAGES[action](options?.username || options?.groupName || "");
     await load(false);
   } else {
     actionError.value = result.error;
@@ -411,7 +430,8 @@ function closeConfirmModal(): void {
 }
 
 async function confirmAndAct(): Promise<void> {
-  const action = pendingAction.value.action;
+  // The dialog is only open for an action.
+  const action = pendingAction.value.action as GroupAction;
   const username = pendingAction.value.username;
   const groupName = pendingAction.value.groupName;
   closeConfirmModal();
@@ -500,6 +520,7 @@ function confirmModalBody(): string {
         >Leave group</button>
       </Teleport>
 
+      <div v-if="actionMessage" class="alert alert-success" role="status">{{ actionMessage }}</div>
       <div v-if="actionError" class="alert alert-danger">{{ actionError }}</div>
 
       <!-- Main content with responsive layout: col-lg-8 for sponsors, col-lg-12 for non-sponsors -->

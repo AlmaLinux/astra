@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import RemoteSelect from "../../shared/components/RemoteSelect.vue";
 import GroupDetailPage from "../GroupDetailPage.vue";
 import type { GroupDetailBootstrap } from "../types";
 
@@ -790,6 +791,69 @@ describe("GroupDetailPage viewers and actions", () => {
   function headerButton(): HTMLButtonElement {
     return document.querySelector<HTMLButtonElement>("[data-group-detail-header-actions] button")!;
   }
+
+  const confirmOn = async (wrapper: Awaited<ReturnType<typeof mountPage>>, target: string) => {
+    if (target === "leave") {
+      headerButton().click();
+      await flushPromises();
+    } else {
+      await wrapper.get(target).trigger("click");
+    }
+    await wrapper.findAll(".modal-footer button").find((item) => item.text() === "Confirm")!.trigger("click");
+    await flushPromises();
+  };
+  const successes = (wrapper: Awaited<ReturnType<typeof mountPage>>) =>
+    wrapper.findAll(".alert-success").map((alert) => alert.text());
+
+  it.each([
+    ["leave", "You have left the group."],
+    ['button[title="Remove your Team Lead role in this group"]', "You are no longer a Team Lead of this group."],
+    [button("Remove member"), "alice was removed from the group."],
+    [button("Promote to Team Lead"), "bob is now a Team Lead."],
+    ['.widget-user button[aria-label="Remove Team Lead"]', "alice is no longer a Team Lead."],
+    [button("Remove member group"), "child was removed from the group."],
+    [button("Promote group to Team Lead"), "child is now a Team Lead."],
+    [`${button("Remove Team Lead")}[title="Remove Team Lead role from this group"]`, "ops is no longer a Team Lead."],
+  ])("says what was done after %s", async (target, message) => {
+    stubGroupApi();
+    const wrapper = await mountPage();
+
+    await confirmOn(wrapper, target);
+
+    expect(successes(wrapper)).toEqual([message]);
+    expect(wrapper.get(".alert-success").attributes("role")).toBe("status");
+  });
+
+  it.each([
+    ["data-member-user-form", "username", "carol", "carol was added to the group."],
+    ["data-member-group-form", "group_name", "<b>qa</b>", "<b>qa</b> was added to the group."],
+  ])("says whom the %s added", async (form, select, value, message) => {
+    stubGroupApi();
+    const wrapper = await mountPage();
+
+    wrapper.findAllComponents(RemoteSelect).find((item) => item.props("name") === select)!.vm.$emit("change", { id: value });
+    await wrapper.get(`form[${form}]`).trigger("submit");
+    await flushPromises();
+
+    expect(successes(wrapper)).toEqual([message]);
+  });
+
+  it("takes the last message back when the next action is refused", async () => {
+    const working = stubGroupApi() as unknown as typeof fetch;
+    let refuse = false;
+    vi.stubGlobal("fetch", vi.fn(async (input, init) =>
+      refuse && init?.method === "POST"
+        ? new Response(JSON.stringify({ ok: false, error: "No." }), { status: 400 })
+        : working(input, init)));
+    const wrapper = await mountPage();
+    await confirmOn(wrapper, button("Remove member"));
+
+    refuse = true;
+    await confirmOn(wrapper, button("Promote to Team Lead"));
+
+    expect(successes(wrapper)).toEqual([]);
+    expect(wrapper.get(".alert-danger").text()).toBe("No.");
+  });
 
   it("shows why an action was refused and lets the viewer try again", async () => {
     const fetchMock = stubGroupApi({}, { body: { ok: false, error: "bob is already a Team Lead of this group." }, status: 400 });
