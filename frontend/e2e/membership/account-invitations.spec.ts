@@ -77,6 +77,11 @@ function invitationsCard(page: Page): Locator {
   return page.locator("[data-account-invitations-root] .card");
 }
 
+// The green line; its words are also read out from a live region outside the page's main part.
+function confirmationLine(page: Page): Locator {
+  return page.locator("#main [role=status] > .alert-success");
+}
+
 function tabLink(page: Page, label: "Waiting" | "Accepted"): Locator {
   return invitationsCard(page).locator(".nav-tabs").getByRole("link", { name: new RegExp(`^${label} \\d+$`) });
 }
@@ -166,7 +171,8 @@ test("invitations-pending-row-actions uses canonical resend and dismiss endpoint
   await resendRequest;
   await latestInvitationRows(await resendRefresh);
 
-  await expect(card.getByText(`Invitation resent to ${invitationEmails.pendingRowResend}`)).toBeVisible();
+  await expect(confirmationLine(page)).toHaveText(`Invitation resent to ${invitationEmails.pendingRowResend}`);
+  await expect(confirmationLine(page)).toBeInViewport();
   await expect(resendRow.locator("[data-sent]")).toHaveText(SENT_DATE);
 
   const dialog = page.getByRole("dialog", { name: "Dismiss the invitation for Pending Row Dismiss?" });
@@ -186,8 +192,8 @@ test("invitations-pending-row-actions uses canonical resend and dismiss endpoint
   await dismissRequest;
 
   // Above the card, where it takes the focus: the pressed button went with its row.
-  await expect(page.locator('[data-test="decision-notice"]')).toHaveText("Invitation for Pending Row Dismiss dismissed.");
-  await expect(page.locator('[data-test="decision-notice"]')).toBeFocused();
+  await expect(confirmationLine(page)).toHaveText("Invitation for Pending Row Dismiss dismissed.");
+  await expect(confirmationLine(page)).toBeFocused();
   await expect(dismissRow).toHaveCount(0);
   await expect(resendRow).toBeVisible();
 });
@@ -231,7 +237,7 @@ test("invitations-pending-bulk-resend keeps the selection on the shown tab and r
   const continueButton = page.locator("[data-mail-progress-continue]");
   await expect(continueButton).toBeEnabled({ timeout: 120_000 });
   await continueButton.click();
-  await expect(card.getByText("Queued 2 invitations for resending")).toBeVisible();
+  await expect(confirmationLine(page)).toContainText("Queued 2 invitations for resending");
   await expect(selectableRow(card, primaryId).locator("[data-sent]")).toHaveText(SENT_DATE);
   await expect(selectableRow(card, secondaryId).locator("[data-sent]")).toHaveText(SENT_DATE);
   await expect(selectableRow(card, extraId).locator("[data-sent]")).toHaveText("Not sent");
@@ -267,7 +273,7 @@ test("invitations-accepted-bulk-dismiss asks, then dismisses only the selected a
   await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await bulkRequest;
 
-  await expect(page.locator('[data-test="decision-notice"]')).toHaveText("2 invitations dismissed.");
+  await expect(confirmationLine(page)).toHaveText("2 invitations dismissed.");
   await expect(selectableRow(card, primaryId)).toHaveCount(0);
   await expect(selectableRow(card, secondaryId)).toHaveCount(0);
   await expect(selectableRow(card, extraId)).toBeVisible();
@@ -293,8 +299,7 @@ test("invitations-refresh-now moves a matched waiting invitation to accepted", a
 
   await page.getByRole("button", { name: "Check for new accounts", exact: true }).click();
   await refreshResponse;
-  // The message is also read out from the live region, outside the page's main part.
-  await expect(page.locator("#main").getByText(/^Checked \d+ waiting and \d+ accepted invitations/)).toBeVisible();
+  await expect(confirmationLine(page)).toHaveText(/Checked \d+ waiting and \d+ accepted invitations/);
   await expect(selectableRow(card, refreshInvitationId)).toHaveCount(0);
 
   await tabLink(page, "Accepted").click();
