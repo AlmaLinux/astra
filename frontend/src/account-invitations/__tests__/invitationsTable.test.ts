@@ -301,6 +301,8 @@ describe("InvitationsTable", () => {
     const sent = wrapper.findAll("tbody tr").map((tr) => tr.get("[data-sent]").text());
 
     expect(sent).toEqual(["Apr 20, 2026", "Apr 20, 2026, resent once", "Apr 20, 2026, resent 3 times", "Not sent"]);
+    // On a phone the label stands before the date, and "Sent Not sent" reads as nonsense.
+    expect(wrapper.findAll("[data-sent]").map((cell) => cell.attributes("data-stack-label"))).toEqual(["Sent", "Sent", "Sent", undefined]);
   });
 
   it.each([

@@ -18,8 +18,9 @@ const profileUrl = computed(() => userProfileUrl(props.username));
 
 <template>
   <ActionCard class="card-widget widget-user" :actions="props.actions">
-    <div class="d-flex align-items-center" :class="{ 'text-muted': props.dimmed }" :style="props.dimmed ? { opacity: '0.55' } : undefined">
-      <div class="flex-shrink-0 ms-1 me-3">
+    <div class="d-flex align-items-center" :class="{ 'text-muted': props.dimmed }">
+      <!-- Only the picture is faded: faded text loses its contrast. -->
+      <div class="flex-shrink-0 ms-1 me-3" :class="{ 'opacity-50': props.dimmed }">
         <a :href="profileUrl">
           <img
             v-if="props.avatarUrl"

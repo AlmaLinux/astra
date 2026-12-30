@@ -318,7 +318,7 @@ onMounted(async () => {
             </FormField>
 
             <details class="mb-3">
-              <summary>Change what you wrote in the request</summary>
+              <summary style="color: var(--bs-link-color);">Change what you wrote in the request</summary>
               <div class="mt-3">
                 <FormField
                   v-for="field in requestFields"

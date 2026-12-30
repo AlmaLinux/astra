@@ -349,10 +349,11 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
       </td>
       <td>
         <a v-if="invitationRow(row).organization_id" :href="organizationDetailUrl(invitationRow(row).organization_id!)">{{ invitationRow(row).organization_name }}</a>
-        <span v-else>-</span>
+        <!-- A dash fills the table's column; a phone's block just leaves the line out. -->
+        <span v-else class="d-none d-md-inline">-</span>
         <div v-if="invitationRow(row).note" class="small text-muted">{{ invitationRow(row).note }}</div>
       </td>
-      <td v-if="scope === 'pending'" class="small" data-stack-label="Sent" data-sent>
+      <td v-if="scope === 'pending'" class="small" :data-stack-label="invitationRow(row).send_count ? 'Sent' : undefined" data-sent>
         <span class="text-nowrap">{{ sentText(row).date }}</span>{{ sentText(row).resent }}
       </td>
       <td v-else class="small" data-stack-label="Accepted">

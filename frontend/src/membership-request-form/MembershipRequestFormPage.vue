@@ -308,7 +308,7 @@ onMounted(loadPayload);
               </div>
 
               <template v-if="chosenType?.held">
-                <table class="table table-sm w-auto">
+                <table class="table table-sm">
                   <thead>
                     <tr class="small text-muted">
                       <td></td>
@@ -337,6 +337,7 @@ onMounted(loadPayload);
                 </table>
                 <p class="text-muted">
                   <template v-if="!isRenewal">{{ tierName(chosenType.held.name) }} stays in place until the committee approves the change.</template>
+                  {{ " " }}
                   <button
                     v-if="!showTypeList && payload.membershipTypes.length > 1"
                     type="button"
@@ -352,22 +353,26 @@ onMounted(loadPayload);
               <!-- Hidden rather than removed: the chosen radio is what gets sent. -->
               <fieldset v-if="membershipTypeField" v-show="showTypeList" class="border-0 p-0 m-0 mb-3" data-form-field>
                 <legend class="fs-6 fw-bold">Which membership?</legend>
-                <div v-for="type in payload.membershipTypes" :key="type.code" class="form-check border rounded py-2 pe-3 mb-2">
-                  <input
-                    :id="`${membershipTypeField.id}_${type.code}`"
-                    v-model="membershipTypeField.value"
-                    type="radio"
-                    class="form-check-input ms-0 me-2"
-                    :class="{ 'is-invalid': membershipTypeField.errors.length > 0 }"
-                    :name="membershipTypeField.name"
-                    :value="type.code"
-                    required
-                    @change="listOpened = true"
-                  >
-                  <label class="form-check-label d-inline" :for="`${membershipTypeField.id}_${type.code}`">
-                    <strong>{{ type.name }}</strong>
-                    <span class="d-block small text-muted">{{ typeDescription(type) }}</span>
-                  </label>
+                <div class="row row-cols-1 row-cols-md-2 g-2 mb-2">
+                  <div v-for="type in payload.membershipTypes" :key="type.code" class="col">
+                    <div class="form-check border rounded py-2 pe-3 h-100 mb-0">
+                      <input
+                        :id="`${membershipTypeField.id}_${type.code}`"
+                        v-model="membershipTypeField.value"
+                        type="radio"
+                        class="form-check-input ms-0 me-2"
+                        :class="{ 'is-invalid': membershipTypeField.errors.length > 0 }"
+                        :name="membershipTypeField.name"
+                        :value="type.code"
+                        required
+                        @change="listOpened = true"
+                      >
+                      <label class="form-check-label d-inline" :for="`${membershipTypeField.id}_${type.code}`">
+                        <strong>{{ type.name }}</strong>
+                        <span class="d-block small text-muted">{{ typeDescription(type) }}</span>
+                      </label>
+                    </div>
+                  </div>
                 </div>
                 <div v-for="error in membershipTypeField.errors" :key="error" class="invalid-feedback d-block">{{ error }}</div>
               </fieldset>

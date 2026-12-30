@@ -236,7 +236,8 @@ defineSlots<{
         style="width: 1%;"
         data-stack-label="Expires"
       >
-        <span v-if="asRow(row).is_expiring_soon" class="text-danger">{{ expiresText(asRow(row), formatUtcDate) }}</span>
+        <!-- The darker red: plain danger is too faint on a stripe. -->
+        <span v-if="asRow(row).is_expiring_soon" class="text-danger-emphasis">{{ expiresText(asRow(row), formatUtcDate) }}</span>
         <template v-else>{{ expiresText(asRow(row), formatUtcDate) }}</template>
       </td>
     </template>
