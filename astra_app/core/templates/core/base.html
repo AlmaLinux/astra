@@ -37,6 +37,7 @@
 </head>
 
 <body class="{% if request.user.is_authenticated %}sidebar-expand-lg sidebar-mini{% else %}public-auth{% endif %}">
+{% if request.user.is_authenticated %}<script src="{% static 'core/js/sidebar_state.js' %}"></script>{% endif %}
 
 <div class="app-wrapper">
   {% if request.user.is_authenticated %}
