@@ -2,6 +2,7 @@ import datetime
 import json
 from unittest.mock import patch
 
+from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -76,6 +77,10 @@ class OrganizationDetailVueTests(TestCase):
             f'data-organization-detail-api-url="{reverse("api-organization-detail-page", args=[organization.pk])}"',
         )
         self.assertContains(response, 'data-organization-detail-send-mail-url-template="/email-tools/send-mail/?type=manual&amp;to=__email__"')
+        self.assertContains(
+            response,
+            f'data-organization-detail-membership-committee-email="{settings.MEMBERSHIP_COMMITTEE_EMAIL}"',
+        )
         self.assertContains(
             response,
             f'data-organization-detail-membership-notes-summary-url="{reverse("api-membership-notes-aggregate-summary")}?target_type=org&amp;target={organization.pk}"',

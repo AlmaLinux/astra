@@ -264,15 +264,22 @@ onMounted(async () => {
             </div>
 
             <div class="card-body">
-              <dl v-if="activeContactKey === 'representative'" class="row mb-0">
-                <dt class="col-sm-4">Name</dt>
-                <dd class="col-sm-8">{{ payload.organization.representative.full_name || 'Not provided.' }}</dd>
-                <dt class="col-sm-4">Username</dt>
-                <dd class="col-sm-8">
-                  <a v-if="payload.organization.representative.username" :href="userProfileUrl(payload.organization.representative.username)">{{ payload.organization.representative.username }}</a>
-                  <template v-else>Not provided.</template>
-                </dd>
-              </dl>
+              <template v-if="activeContactKey === 'representative'">
+                <dl class="row mb-0">
+                  <dt class="col-sm-4">Name</dt>
+                  <dd class="col-sm-8">{{ payload.organization.representative.full_name || 'Not provided.' }}</dd>
+                  <dt class="col-sm-4">Username</dt>
+                  <dd class="col-sm-8">
+                    <a v-if="payload.organization.representative.username" :href="userProfileUrl(payload.organization.representative.username)">{{ payload.organization.representative.username }}</a>
+                    <template v-else>Not provided.</template>
+                  </dd>
+                </dl>
+                <p v-if="payload.organization.is_representative" class="small text-muted mt-2 mb-0" data-representative-note>
+                  You vote and sign for this organization. To hand this over to a colleague,
+                  <a :href="`mailto:${bootstrap.membershipCommitteeEmail}`">write to the Membership Committee</a>
+                  with their username.
+                </p>
+              </template>
 
               <dl v-else-if="visibleContactGroup" class="row mb-0">
                 <dt class="col-sm-4">Name</dt>

@@ -72,6 +72,7 @@ export interface OrganizationDetailBootstrap {
   apiUrl: string;
   membershipRequestUrl: string;
   membershipHistoryUrl: string;
+  membershipCommitteeEmail: string;
   membershipUpdateUrlTemplate: string;
   membershipTerminateUrlTemplate: string;
   sponsorshipInvoiceRegenerateUrlTemplate: string;
@@ -83,6 +84,7 @@ export function readOrganizationDetailBootstrap(root: HTMLElement): Organization
   const apiUrl = readDatasetString(root.dataset.organizationDetailApiUrl);
   const membershipRequestUrl = readDatasetString(root.dataset.organizationDetailMembershipRequestUrl);
   const membershipHistoryUrl = readDatasetString(root.dataset.organizationDetailMembershipHistoryUrl);
+  const membershipCommitteeEmail = readDatasetString(root.dataset.organizationDetailMembershipCommitteeEmail);
   const membershipUpdateUrlTemplate = readDatasetString(root.dataset.organizationDetailMembershipUpdateUrlTemplate);
   const membershipTerminateUrlTemplate = readDatasetString(root.dataset.organizationDetailMembershipTerminateUrlTemplate);
   const sponsorshipInvoiceRegenerateUrlTemplate = readDatasetString(root.dataset.organizationDetailSponsorshipInvoiceRegenerateUrlTemplate);
@@ -91,7 +93,8 @@ export function readOrganizationDetailBootstrap(root: HTMLElement): Organization
     !apiUrl
     || !membershipRequestUrl
     || !membershipHistoryUrl
-    || !membershipUpdateUrlTemplate
+    || !membershipCommitteeEmail
+    ||!membershipUpdateUrlTemplate
     || !membershipTerminateUrlTemplate
     || !sponsorshipInvoiceRegenerateUrlTemplate
   ) {
@@ -115,6 +118,7 @@ export function readOrganizationDetailBootstrap(root: HTMLElement): Organization
     apiUrl,
     membershipRequestUrl,
     membershipHistoryUrl,
+    membershipCommitteeEmail,
     membershipUpdateUrlTemplate,
     membershipTerminateUrlTemplate,
     sponsorshipInvoiceRegenerateUrlTemplate,

@@ -10,6 +10,7 @@ const bootstrap: OrganizationDetailBootstrap = {
   sendMailUrlTemplate: "/email-tools/send-mail/?type=manual&to=__email__",
   membershipRequestUrl: "/organization/1/membership/request/",
   membershipHistoryUrl: "/membership/log/org/1/",
+  membershipCommitteeEmail: "committee@example.com",
   membershipUpdateUrlTemplate: "/api/v1/membership/__membership_id__/update",
   membershipTerminateUrlTemplate: "/api/v1/membership/__membership_id__/terminate",
   sponsorshipInvoiceRegenerateUrlTemplate: "/api/v1/organizations/1/sponsorship/__membership_type_code__/invoice/regenerate",
@@ -695,6 +696,23 @@ describe("OrganizationDetailPage", () => {
       await flushPromises();
       await flushPromises();
       expect(wrapper.find('[data-membership-dues="gold"]').text()).toBe(expected);
+    }
+  });
+
+  it("tells only the representative what that means and how to hand the organization over", async () => {
+    for (const is_representative of [true, false]) {
+      const wrapper = mountWithOrganization({ is_representative, memberships: [] });
+      await flushPromises();
+      await flushPromises();
+
+      const note = wrapper.find("[data-representative-note]");
+      expect(note.exists()).toBe(is_representative);
+      if (is_representative) {
+        expect(note.text()).toBe(
+          "You vote and sign for this organization. To hand this over to a colleague, write to the Membership Committee with their username.",
+        );
+        expect(note.get("a").attributes("href")).toBe("mailto:committee@example.com");
+      }
     }
   });
 

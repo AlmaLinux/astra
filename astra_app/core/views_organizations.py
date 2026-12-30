@@ -867,6 +867,7 @@ def organization_detail(request: HttpRequest, organization_id: int) -> HttpRespo
             "send_claim_invitation_url": claim_invitation_context["send_claim_invitation_url"],
             "membership_request_url": reverse("organization-membership-request", args=[organization.pk]),
             "membership_history_url": f"{reverse('membership-audit-log')}?organization={organization.pk}",
+            "membership_committee_email": settings.MEMBERSHIP_COMMITTEE_EMAIL,
             **membership_action_url_templates(),
             "sponsorship_invoice_regenerate_url_template": url_template(
                 "api-organization-sponsorship-invoice-regenerate",
