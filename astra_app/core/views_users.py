@@ -498,8 +498,13 @@ def _serialize_user_profile_pending_entries(requests: list[MembershipRequest]) -
     entries: list[dict[str, object]] = []
     for membership_request in requests:
         organization_id = membership_request.requested_organization_id
+        # A personal request, or one of an organization since deleted, which keeps its name.
         if organization_id is None:
-            entries.append(serialize_pending_membership_entry(membership_request))
+            entries.append(
+                serialize_pending_membership_entry(
+                    membership_request, organization_name=membership_request.organization_display_name
+                )
+            )
             continue
         replaced = membership_replaced_by(membership_request, held[organization_id])
         entries.append(
