@@ -383,6 +383,9 @@ test("organizations-form-refusal goes to the field, says it beside Save and keep
   const detailPath = `/organization/${resetState.organizations.my_org.organization_id}/`;
 
   await page.setViewportSize({ width: 390, height: 844 });
+  // Scrolls at once: Playwright presses the link while a smooth scroll is still running, and
+  // Chromium then drops the next one.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await loginViaForm(page, observer.username, observer.password);
   await page.goto(`${detailPath}edit/`);
   const website = page.locator('input[name="website"]');
