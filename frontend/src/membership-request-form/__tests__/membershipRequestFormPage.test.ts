@@ -277,6 +277,7 @@ describe("MembershipRequestFormPage", () => {
     ]);
     expect(wrapper.text()).toContain("Gold stays in place until the committee approves the change.");
     expect(wrapper.get('button[type="submit"]').text()).toBe("Request Platinum");
+    expect(wrapper.text()).toContain('By clicking the "Request Platinum" button below');
     expect(wrapper.text()).toContain("This is your last answer. Change what is different.");
     expect(wrapper.get<HTMLTextAreaElement>("#id_q_sponsorship_details").element.value).toBe("Fund the build farm.");
     // The list is behind "Choose another tier".
