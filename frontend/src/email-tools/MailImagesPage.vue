@@ -8,6 +8,7 @@ import { copyToClipboard } from "../shared/clipboard";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { formatFileSize } from "../shared/fileSize";
 import { postForm } from "../shared/http";
+import { vStackedTable } from "../shared/stackedTable";
 import { fetchMailImagesPayload, type MailImageItem, type MailImagesBootstrap, type MailImagesPayload } from "./types";
 
 const props = defineProps<{
@@ -165,7 +166,7 @@ onMounted(loadPayload);
           <h3 class="card-title mb-0">Stored images</h3>
         </div>
         <div class="card-body p-0 table-responsive">
-          <table class="table table-striped mb-0">
+          <table v-stacked-table class="table table-striped mb-0">
             <thead>
               <tr>
                 <th style="width: 140px;">Preview</th>
@@ -178,7 +179,7 @@ onMounted(loadPayload);
             </thead>
             <tbody>
               <tr v-for="image in payload.images" :key="image.key">
-                <td>
+                <td class="stack-first">
                   <!-- White tile in both themes: email images are made for a light background. -->
                   <img :src="image.url" :alt="image.relativeKey" style="max-width: 120px; max-height: 64px; object-fit: contain; background: #fff;">
                 </td>
@@ -187,8 +188,8 @@ onMounted(loadPayload);
                   <div class="fw-bold">{{ image.relativeKey }}</div>
                   <div v-if="withheld(image)" class="small text-muted" style="min-width: 14rem;">{{ withheld(image) }}</div>
                 </td>
-                <td class="text-muted text-nowrap">{{ formatFileSize(image.sizeBytes) }}</td>
-                <td class="text-muted">{{ formatUtcDateTime(image.modifiedAt, { seconds: true }) }}</td>
+                <td class="text-muted text-nowrap stack-inline">{{ formatFileSize(image.sizeBytes) }}</td>
+                <td class="text-muted stack-inline">{{ formatUtcDateTime(image.modifiedAt, { seconds: true }) }}</td>
                 <td>
                   <div class="input-group input-group-sm flex-nowrap">
                     <input type="text" class="form-control" :value="image.url" aria-label="Image address" readonly>
@@ -197,7 +198,7 @@ onMounted(loadPayload);
                     </button>
                   </div>
                 </td>
-                <td class="text-end">
+                <td class="text-end stack-actions">
                   <a class="btn btn-sm btn-outline-secondary" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>
                   <GuardedButton
                     type="button"

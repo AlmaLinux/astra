@@ -4,7 +4,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { expect, test } from "./support/test";
 
 import { loginViaForm } from "./support/auth";
-import { expectKeyboardToggle, expectMailProgressToComplete } from "./support/ui";
+import { expectKeyboardToggle, expectMailProgressToComplete, expectNoSidewaysScroll } from "./support/ui";
 
 const tinyPng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==",
@@ -274,6 +274,13 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
 
   const imageRow = page.locator("tbody tr").filter({ hasText: imageName }).first();
   await expect(imageRow).toBeVisible();
+
+  // On a phone each image is a block, so its address and buttons are in view.
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoSidewaysScroll(page);
+  await page.setViewportSize(wide);
+
   await imageRow.getByRole("button", { name: "Delete", exact: true }).click();
 
   const deleteImageModal = page.locator("#delete-mail-image-modal");
