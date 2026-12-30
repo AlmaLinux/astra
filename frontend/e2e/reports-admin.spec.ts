@@ -80,7 +80,7 @@ test("reports-admin-phone shows audit log and sponsor rows as blocks", async ({ 
   expect(action.x).toBeLessThan(date.x);
   expect(actor.y).toBeGreaterThanOrEqual(action.y + action.height);
   // Opened request responses get the whole width of the block.
-  const responses = rows.first().locator("details");
+  const responses = page.locator("tbody details").first();
   await responses.locator("summary").click();
   expect((await responses.boundingBox())!.width).toBeGreaterThan(250);
 
