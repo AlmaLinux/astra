@@ -62,9 +62,28 @@ describe("MailImagesPage", () => {
     expect(wrapper.find("#mail-images-upload-files").exists()).toBe(true);
     expect(wrapper.text()).toContain("mail-images/");
     expect(wrapper.text()).toContain("logo.png");
-    expect(wrapper.text()).toContain("123 bytes");
+    expect(wrapper.text()).toContain("File name");
+    expect(wrapper.text()).toContain("123 B");
+    expect(wrapper.text()).not.toContain("load post_office");
     expect(wrapper.text()).toContain("Jan 1, 2026, 00:00:00 UTC");
     expect(wrapper.find('a[href="https://cdn.example/mail-images/logo.png"]').exists()).toBe(true);
+  });
+
+  it("copies an image's address and rounds sizes to kilobytes", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const large = { ...initialPayload.images[0]!, size_bytes: 1014 };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...initialPayload, images: [large] }))));
+
+    const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+    await flushPromises();
+    expect(wrapper.text()).toContain("1 KB");
+
+    await wrapper.findAll("button").find((button) => button.text() === "Copy")!.trigger("click");
+    await flushPromises();
+
+    expect(writeText).toHaveBeenCalledWith("https://cdn.example/mail-images/logo.png");
+    expect(wrapper.findAll("button").some((button) => button.text() === "Copied")).toBe(true);
   });
 
   it("says so when the images cannot be listed", async () => {

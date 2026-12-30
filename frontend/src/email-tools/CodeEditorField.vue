@@ -2,7 +2,7 @@
 // A template source field: the CodeMirror editor, loaded on demand (it is most of the compose
 // card's weight), plus a hidden input that posts the content like a textarea. The input lives
 // here, not in the editor, so a submit before the editor has loaded still carries the value.
-import { defineAsyncComponent } from "vue";
+import { defineAsyncComponent, ref } from "vue";
 
 defineProps<{
   modelValue: string;
@@ -16,11 +16,15 @@ defineProps<{
 const emit = defineEmits<{ (event: "update:modelValue", value: string): void }>();
 
 const CodeEditor = defineAsyncComponent(() => import("./CodeEditor.vue"));
+
+const editor = ref<{ goToLine: (line: number) => void } | null>(null);
+defineExpose({ goToLine: (line: number) => editor.value?.goToLine(line) });
 </script>
 
 <template>
   <div>
     <CodeEditor
+      ref="editor"
       :model-value="modelValue"
       :id="id"
       :label="label"

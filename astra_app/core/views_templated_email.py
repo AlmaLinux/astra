@@ -299,6 +299,7 @@ def email_template_edit(request: HttpRequest, template_id: int | None = None):
             "email_template_submit_url": reverse(
                 "api-email-template-create" if is_create else "api-email-template-edit", kwargs=template_kwargs
             ),
+            "email_template_create_url": reverse("api-email-template-create"),
             "email_template_preview_url": reverse("api-email-template-render-preview"),
             "email_template_delete_url": None
             if is_create

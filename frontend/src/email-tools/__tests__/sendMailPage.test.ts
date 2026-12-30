@@ -123,7 +123,9 @@ const initialPayload: SendMailPayload = {
     variables: [{ name: "email", example: "jim@example.com" }],
     recipientCount: 2,
     firstContext: { email: "jim@example.com" },
-    skippedCount: 0,
+    leftOut: [],
+    duplicates: [],
+    recipients: [],
   },
   compose: {
     selectedTemplateId: null,
@@ -132,6 +134,7 @@ const initialPayload: SendMailPayload = {
       html: "<p>Hello jim@example.com</p>",
       text: "Hello jim@example.com",
     },
+    check: null,
   },
   attachments: [],
 };
@@ -186,9 +189,34 @@ const loadedRecipients = {
     variables: [{ name: "email", example: "ann@example.com" }, { name: "full_name", example: "Ann" }],
     recipient_count: 3,
     first_context: { email: "ann@example.com" },
-    skipped_count: 0,
+    left_out: [],
+    duplicates: [],
+    recipients: [],
   },
 };
+
+// The payload of a page whose message and recipients have something to say about them.
+function payloadWith(overrides: {
+  fields?: Record<string, string>;
+  check?: SendMailPayload["compose"]["check"];
+  recipientPreview?: Partial<SendMailPayload["recipientPreview"]>;
+}): SendMailPayload {
+  const payload = structuredClone(initialPayload);
+  payload.actionStatus = "";
+  for (const [name, value] of Object.entries(overrides.fields ?? {})) {
+    const existing = payload.form.fields.find((field) => field.name === name);
+    if (existing) {
+      existing.value = value;
+    } else {
+      payload.form.fields.push({ name, id: `id_${name}`, widget: "hidden", value, required: false, disabled: false, errors: [], attrs: {} });
+    }
+  }
+  payload.compose.check = overrides.check ?? null;
+  Object.assign(payload.recipientPreview, overrides.recipientPreview);
+  return payload;
+}
+
+const noCheck = { errors: [], unknown_variables: [], empty_variables: [] };
 
 describe("SendMailPage", () => {
   afterEach(() => {
@@ -214,7 +242,7 @@ describe("SendMailPage", () => {
         confirm_recipient_threshold: 100,
         templates: [],
         form: { is_bound: false, non_field_errors: [], fields: initialPayload.form.fields },
-        recipient_preview: { variables: [], recipient_count: 2, first_context: {}, skipped_count: 0 },
+        recipient_preview: { variables: [], recipient_count: 2, first_context: {}, left_out: [], duplicates: [], recipients: [] },
         compose: { selected_template_id: null, preview: initialPayload.compose.preview },
         attachments: [],
       }),
@@ -234,7 +262,7 @@ describe("SendMailPage", () => {
     ]);
     expect(wrapper.get("#send-mail-form").attributes("action")).toBeUndefined();
     expect(wrapper.get("#send-mail-recipient-mode").element).toHaveProperty("value", "manual");
-    expect(wrapper.text()).toContain("Recipient count");
+    expect(wrapper.text()).toContain("2 recipients.");
     expect(wrapper.get("#send-mail-recipient-count").text()).toBe("2");
     expect(wrapper.get("iframe[title='Rendered HTML preview']").attributes("srcdoc")).toContain("<p>Hello jim@example.com</p>");
     expect(wrapper.get<HTMLInputElement>("#id_subject").element.value).toBe("Hello {{ email }}");
@@ -321,7 +349,7 @@ describe("SendMailPage", () => {
     const fetchMock = stubApi({
       [bootstrap.recipientsUrl]: () => jsonResponse({
         ...loadedRecipients,
-        recipient_preview: { ...loadedRecipients.recipient_preview, skipped_count: 1 },
+        recipient_preview: { ...loadedRecipients.recipient_preview, left_out: [{ row: null, username: "bo", address: "" }] },
       }),
     });
 
@@ -335,7 +363,7 @@ describe("SendMailPage", () => {
     expect(body!.get("recipient_mode")).toBe("group");
     expect(body!.get("group_cn")).toBe("infra");
     expect(wrapper.get("#send-mail-recipient-count").text()).toBe("3");
-    expect(wrapper.text()).toContain("Skipped 1 recipient due to missing deliverable email address.");
+    expect(wrapper.text()).toContain("1 person left out: bo (no email address).");
   });
 
   it("keeps the subject the operator typed when recipients reload", async () => {
@@ -372,7 +400,7 @@ describe("SendMailPage", () => {
     expect(body!.get("subject")).toBe("Hello {{ email }}");
     expect(body!.get("action_status")).toBe("approved");
     expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
-    expect(wrapper.get(".alert-success").text()).toBe("Sending 2 emails.");
+    expect(wrapper.get(".alert-success").text()).toBe("2 emails queued.");
     expect(wrapper.text()).not.toContain("This request has already been approved.");
     expect(callsTo(fetchMock, bootstrap.mailProgressApiUrl).length).toBeGreaterThan(progressPolls);
   });
@@ -391,7 +419,7 @@ describe("SendMailPage", () => {
     const banner = wrapper.get(".alert-success");
     expect(banner.get("span").text()).toBe("Email sent to regular19. Their request #15560 is approved.");
     expect(banner.get("a").attributes("href")).toBe("/membership/requests/");
-    expect(wrapper.text()).not.toContain("Sending 1 email.");
+    expect(wrapper.text()).not.toContain("1 email queued.");
   });
 
   it("warns about a large run in the modal and tells the server it was confirmed", async () => {
@@ -430,7 +458,7 @@ describe("SendMailPage", () => {
     await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
     await flushPromises();
 
-    expect(wrapper.get(".alert-success").text()).toBe("Queued 1 email.");
+    expect(wrapper.get(".alert-success").text()).toBe("1 email queued.");
   });
 
   it("shows why sending was refused and keeps the form as typed", async () => {
@@ -451,7 +479,7 @@ describe("SendMailPage", () => {
     expect(wrapper.get(`#${replyToLabel?.attributes("for")}`).element.tagName).toBe("INPUT");
     expect(wrapper.get(`#${replyToLabel?.attributes("for")}`).element.parentElement?.textContent).toContain("Invalid Reply-To address list: bad");
     expect(wrapper.get("#send-mail-extra-options").classes()).toContain("show");
-    expect(wrapper.text()).not.toContain("Sending");
+    expect(wrapper.text()).not.toContain("queued.");
     expect(subject.value).toBe("Typed subject");
 
     stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: false, error: "No recipients to send to." }, 400) });
@@ -683,7 +711,7 @@ describe("SendMailPage", () => {
     await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
     await flushPromises();
     expect(wrapper.get(".alert-danger").text()).toBe("Outbound mail is disabled.");
-    expect(wrapper.text()).not.toContain("Sending");
+    expect(wrapper.text()).not.toContain("queued.");
   });
 
   it("closes the delivery dialog when the server no longer knows the run", async () => {
@@ -747,7 +775,9 @@ describe("SendMailPage", () => {
             variables: [{ name: "full_name", example: "Alice User" }],
             recipientCount: 1,
             firstContext: { full_name: "Alice User" },
-            skippedCount: 0,
+            leftOut: [],
+            duplicates: [],
+            recipients: [],
           },
           compose: {
             selectedTemplateId: 32,
@@ -756,6 +786,7 @@ describe("SendMailPage", () => {
               html: "<p>Hello Alice User</p>",
               text: "Hello Alice User",
             },
+            check: null,
           },
         },
       },
@@ -830,7 +861,7 @@ describe("SendMailPage", () => {
     expect(options.text()).toContain("AlmaLinux_OS_Foundation_Invoice_0042-2026-482915.pdf");
     expect(options.text()).toContain("44.1 KB");
     expect(options.text()).toContain("900 B");
-    expect(options.text()).toContain("3.0 MB");
+    expect(options.text()).toContain("3 MB");
 
     await options.get('button[aria-label="Remove agenda.pdf"]').trigger("click");
 
@@ -908,5 +939,98 @@ describe("SendMailPage", () => {
     expect(wrapper.get("#send-mail-extra-options").text()).toContain("Attachments are too large: the total limit is 20 MB.");
     expect(wrapper.findAll('input[type="hidden"][name="attachment"]')).toHaveLength(1);
     vi.unstubAllGlobals();
+  });
+
+  it("offers no Save for a message to one request's person, only Save as", () => {
+    const wrapper = mount(SendMailForm, {
+      props: { bootstrap, payload: payloadWith({ fields: { extra_context_json: '{"membership_request_id": "7"}' } }) },
+    });
+
+    expect(wrapper.find('[data-compose-action="save"]').exists()).toBe(false);
+    expect(wrapper.find('[data-compose-action="save-as"]').exists()).toBe(true);
+  });
+
+  it("names an unknown variable beside Send, fixes it on request and counts empty values", async () => {
+    stubApi({ [bootstrap.previewUrl]: () => jsonResponse({ subject: "", html: "", text: "", check: noCheck }) });
+    const wrapper = mount(SendMailForm, {
+      props: {
+        bootstrap,
+        payload: payloadWith({
+          fields: { subject: "{{ fulname|upper }} fulname", text_content: "{% if fulname %}{{ fulname }}{% endif %}" },
+          check: {
+            ...noCheck,
+            unknown_variables: [{ name: "fulname", suggestion: "full_name" }],
+            empty_variables: [{ name: "phone", count: 1 }],
+          },
+        }),
+      },
+      attachTo: document.body,
+    });
+
+    expect(wrapper.text()).toContain("{{ fulname }} isn't a variable here. It will be left empty in all 2 emails.");
+    expect(wrapper.text()).toContain("phone is empty for 1 person.");
+    expect(wrapper.get("#send-mail-send-btn").text()).toBe("Send 2 emails anyway");
+
+    await wrapper.findAll("button").find((button) => button.text() === "Fix it")!.trigger("click");
+
+    // Only inside tags: the same word in the text around them stays.
+    expect(wrapper.get<HTMLInputElement>("#id_subject").element.value).toBe("{{ full_name|upper }} fulname");
+    expect(wrapper.get<HTMLInputElement>("input[name='text_content']").element.value)
+      .toBe("{% if full_name %}{{ full_name }}{% endif %}");
+  });
+
+  it("does not send a message with a template mistake, and says where it is", async () => {
+    vi.useFakeTimers();
+    stubApi({
+      [bootstrap.previewUrl]: () => jsonResponse({
+        ok: false,
+        error: "Template error: Unclosed tag",
+        check: {
+          ...noCheck,
+          errors: [{ part: "html", line: 1, message: "Unclosed tag", tag: "if x", end_tag: "endif" }],
+        },
+      }, 400),
+    });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: payloadWith({}) }, attachTo: document.body });
+
+    await wrapper.get("#id_subject").setValue("Broken");
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(wrapper.text()).toContain("The HTML version has a mistake on line 1: {% if x %} is never closed with {% endif %}.");
+    expect(wrapper.text()).toContain("Go to line 1");
+    expect(wrapper.get("#send-mail-send-btn").attributes("disabled")).toBeDefined();
+  });
+
+  it("names the rows and addresses left out or listed twice, and shows who is left", async () => {
+    const recipients = Array.from({ length: 30 }, (_, index) => ({ email: `p${index}@example.com`, name: `Person ${index}`, username: "" }));
+    const wrapper = mount(SendMailForm, {
+      props: {
+        bootstrap,
+        payload: payloadWith({
+          recipientPreview: {
+            recipientCount: 30,
+            leftOut: [{ row: 3, username: null, address: "not-an-address" }],
+            duplicates: [{ address: "p1@example.com", rows: [2, 4], count: 2 }],
+            recipients,
+          },
+        }),
+      },
+    });
+
+    expect(wrapper.text()).toContain("30 recipients. 1 row left out: 'not-an-address' (row 3).");
+    expect(wrapper.text()).toContain("Listed twice or more, one email each time: p1@example.com (rows 2, 4).");
+    expect(wrapper.text()).not.toContain("p0@example.com");
+
+    await wrapper.findAll("button").find((button) => button.text() === "Show recipients")!.trigger("click");
+    expect(wrapper.text()).toContain("p0@example.com");
+    expect(wrapper.text()).not.toContain("p29@example.com");
+
+    await wrapper.get('a[aria-label="Next"]').trigger("click");
+    expect(wrapper.text()).toContain("p29@example.com");
+
+    // A search starts again from its first page.
+    await wrapper.get('input[aria-label="Search recipients"]').setValue("person 7");
+    expect(wrapper.text()).toContain("p7@example.com");
+    expect(wrapper.text()).not.toContain("p29@example.com");
   });
 });

@@ -26,7 +26,12 @@ const props = defineProps<{
   bootstrap: EmailTemplateEditorBootstrap;
 }>();
 
-const compose = useComposeCard({ previewUrl: () => props.bootstrap.previewUrl });
+const compose = useComposeCard({
+  previewUrl: () => props.bootstrap.previewUrl,
+  saveAsUrl: props.bootstrap.createUrl,
+  extraSaveAsFields: { announce: "1" },
+  onTemplateCreated: (id) => openTemplate(id),
+});
 const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 
 const payload = ref<EmailTemplateEditorPayload | null>(null);
@@ -60,9 +65,24 @@ const systemTemplateBlocked = computed(() => {
   return [current.template?.name, typedName].some((name) => name !== undefined && current.systemTemplateNames.includes(name));
 });
 
-const subjectField = computed(() => toComposeFieldSpec(templateField("subject")));
-const htmlContentField = computed(() => toComposeFieldSpec(templateField("html_content")));
-const textContentField = computed(() => toComposeFieldSpec(templateField("text_content")));
+// One of Astra's own emails, to someone who may not change it: read it, or start a copy.
+const readOnly = computed(() => {
+  const current = payload.value;
+  return current?.template != null && !current.canEditSystemTemplates && current.systemTemplateNames.includes(current.template.name);
+});
+
+function contentField(name: string) {
+  const spec = toComposeFieldSpec(templateField(name));
+  return readOnly.value ? { ...spec, disabled: true } : spec;
+}
+
+const subjectField = computed(() => contentField("subject"));
+const htmlContentField = computed(() => contentField("html_content"));
+const textContentField = computed(() => contentField("text_content"));
+
+function openTemplate(id: number): void {
+  leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__template_id__", id));
+}
 
 /** For a post after which the editor moves on: the server then has the next page say what was done. */
 function announce(body: FormData = new FormData()): FormData {
@@ -97,7 +117,7 @@ async function save(): Promise<void> {
     return;
   }
   if (current.template === null) {
-    leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__template_id__", result.data!.id));
+    openTemplate(result.data!.id);
     return;
   }
   current.template.name = templateField("name")?.value ?? current.template.name;
@@ -133,6 +153,9 @@ onMounted(async () => {
     <div v-if="loadError" class="alert alert-danger" role="alert">{{ loadError }}</div>
     <div v-else-if="payload === null" class="text-muted">Loading email template...</div>
     <form v-else ref="formEl" novalidate @submit.prevent="save" @focusout="onFieldBlur" @input="onFieldInput" @change="onFieldInput">
+      <div v-if="readOnly" class="alert alert-warning" data-system-template-blocked>
+        You can't change this template. It is one Astra sends itself. You can save it under another name.
+      </div>
       <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
       <div v-if="payload.form.nonFieldErrors.length" class="alert alert-danger" role="alert">
         <div v-for="errorItem in payload.form.nonFieldErrors" :key="errorItem">{{ errorItem }}</div>
@@ -159,7 +182,7 @@ onMounted(async () => {
                   :name="fieldName"
                   type="text"
                   :class="fieldClass(templateField(fieldName))"
-                  :disabled="templateField(fieldName)?.disabled"
+                  :disabled="readOnly || templateField(fieldName)?.disabled"
                   :required="templateField(fieldName)?.required"
                   v-bind="fieldAttrs(templateField(fieldName))"
                 >
@@ -207,11 +230,21 @@ onMounted(async () => {
                 </GuardedButton>
               </div>
 
-              <span v-if="systemTemplateBlocked" class="text-muted small ms-auto" data-system-template-blocked>
+              <span v-if="systemTemplateBlocked && !readOnly" class="text-muted small ms-auto" data-system-template-blocked>
                 This is a system template. Changing it needs the system email template permission.
               </span>
-              <FormProblemLine :problem="problem" prefix="Not saved yet" class="text-end" :class="systemTemplateBlocked ? '' : 'ms-auto'" />
+              <FormProblemLine :problem="problem" prefix="Not saved yet" class="text-end" :class="systemTemplateBlocked && !readOnly ? '' : 'ms-auto'" />
               <button
+                v-if="readOnly"
+                type="button"
+                class="btn btn-success"
+                title="Save as a new template"
+                @click="compose.dialog.value = 'save-as'"
+              >
+                Save as&hellip;
+              </button>
+              <button
+                v-else
                 type="submit"
                 class="btn btn-success"
                 title="Save template changes"

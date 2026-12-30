@@ -219,23 +219,67 @@ describe("ComposeCard", () => {
     expect(badge().classList.contains("d-none")).toBe(true);
   });
 
-  it("saves over the selected template after confirmation and reports it in a dialog", async () => {
-    const fetchMock = vi.fn(async () => jsonResponse({ ok: true, id: 7, name: "Election template" }));
-    vi.stubGlobal("fetch", fetchMock);
-    const { compose } = mountCard({ initial: { selectedTemplateId: 7, templateOptions: [{ id: 7, name: "Election template" }] } });
-    await flushPromises();
+  const unused = { protected: false, can_change: true, membership_types: [], purpose: null };
 
+  // Clicks Save on the template `name`, which the content API says is used as `uses` says.
+  async function askToSave(uses: object, name = "Election template", props: Record<string, unknown> = {}) {
+    const fetchMock = vi.fn(async (url: string) => jsonResponse(
+      url.endsWith("/content") ? { uses } : { ok: true, id: 7, name },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    const { compose } = mountCard({ initial: { selectedTemplateId: 7, templateOptions: [{ id: 7, name }] } }, props);
+    await flushPromises();
     document.querySelector<HTMLButtonElement>('[data-compose-action="save"]')!.click();
     await flushPromises();
     const dialog = document.querySelector<HTMLElement>(".modal")!;
-    expect(dialog.textContent).toContain("Overwrite the selected email template with the current subject and contents?");
-    // Cancel does not post.
-    expect(fetchMock).not.toHaveBeenCalled();
+    const posts = () => fetchMock.mock.calls.filter(([url]) => !url.endsWith("/content"));
+    const press = async (label: string) => {
+      [...dialog.querySelectorAll("button")].find((button) => button.textContent?.trim() === label)!.click();
+      await flushPromises();
+    };
+    return { compose, dialog, posts, press };
+  }
 
-    [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Save")!.click();
-    await flushPromises();
+  it("names what relies on a standard mail before changing it for everyone", async () => {
+    for (const [uses, sentence] of [
+      [{ membership_types: ["Mirror"] }, "is the mail everyone gets when their Mirror request is approved."],
+      [{ purpose: "rejected" }, "is the mail everyone gets when their request is rejected."],
+      [{}, "is a mail Astra sends itself."],
+    ] as const) {
+      const { dialog, posts, press } = await askToSave({ ...unused, protected: true, ...uses }, "approved-for-mirrors");
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(dialog.querySelector(".modal-title")!.textContent).toBe("Change the standard mail?");
+      expect(dialog.textContent).toContain(`approved-for-mirrors ${sentence}`);
+      expect(dialog.textContent).toContain("There is no undo.");
+      expect(posts()).toHaveLength(0);
+
+      await press("Change for everyone");
+      expect(posts()).toHaveLength(1);
+      mounted.splice(0).forEach((wrapper) => wrapper.unmount());
+      document.body.innerHTML = "";
+    }
+  });
+
+  it("offers only a new template to someone who may not change the standard mail", async () => {
+    const { compose, dialog, press } = await askToSave({ ...unused, protected: true, can_change: false });
+
+    expect(dialog.textContent).toContain(
+      "You can't change this template. It is one Astra sends itself. You can save it under another name.",
+    );
+    expect(dialog.textContent).not.toContain("Change for everyone");
+
+    await press("Save as new");
+    expect(compose.dialog.value).toBe("save-as");
+  });
+
+  it("saves over a template nothing uses after confirmation and reports it in a dialog", async () => {
+    const { compose, dialog, posts, press } = await askToSave(unused);
+
+    expect(dialog.querySelector(".modal-title")!.textContent).toBe("Save changes to Election template?");
+    expect(posts()).toHaveLength(0);
+    await press("Save");
+
+    expect(posts()).toHaveLength(1);
     expect(compose.dialog.value).toBeNull();
     const notice = document.querySelector<HTMLElement>(".modal")!;
     expect(notice.textContent).toContain("Template saved");

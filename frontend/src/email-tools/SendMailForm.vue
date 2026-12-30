@@ -17,6 +17,8 @@ import { announcePick, vSelect2Invalid } from "../shared/select2";
 import { fieldAttrs, fieldClass, type ServerFormOption } from "../shared/serverForm";
 import ComposeCard from "./ComposeCard.vue";
 import SendMailAttachments from "./SendMailAttachments.vue";
+import SendMailCheck from "./SendMailCheck.vue";
+import SendMailRecipients from "./SendMailRecipients.vue";
 import {
   normalizeRecipientPreview,
   toComposeFieldSpec,
@@ -103,6 +105,7 @@ const compose = useComposeCard({
   initial: {
     values: { subject: stringFieldValue("subject"), html: stringFieldValue("html_content"), text: stringFieldValue("text_content") },
     preview: payload.value.compose.preview,
+    check: payload.value.compose.check,
     templateOptions: payload.value.templates,
     selectedTemplateId: payload.value.compose.selectedTemplateId,
   },
@@ -133,10 +136,30 @@ const toldStatus = computed(() => {
 const recipientCount = computed(() => payload.value.recipientPreview.recipientCount);
 const isLargeRun = computed(() => recipientCount.value > payload.value.confirmRecipientThreshold);
 const availableVariables = computed(() => payload.value.recipientPreview.variables);
-const skippedNotice = computed(() => {
-  const skipped = payload.value.recipientPreview.skippedCount;
-  return skipped ? `Skipped ${skipped} ${plural(skipped, "recipient")} due to missing deliverable email address.` : "";
+
+// A page opened from a membership request writes to that request's person only.
+const forOneRequest = computed(() => {
+  const context = stringFieldValue("extra_context_json");
+  return Boolean(context && (JSON.parse(context) as Record<string, string>).membership_request_id);
 });
+
+const composeCard = ref<InstanceType<typeof ComposeCard> | null>(null);
+// Without recipients there is nobody to check the message against.
+const check = computed(() => (recipientCount.value ? compose.check.value : null));
+const hasMistake = computed(() => Boolean(check.value?.errors.length));
+const hasUnknown = computed(() => Boolean(check.value?.unknown_variables.length));
+
+/** Replaces the mistyped names with the suggested ones, inside template tags only. */
+function fixVariables(): void {
+  const renames = check.value!.unknown_variables.filter((unknown) => unknown.suggestion !== null);
+  for (const source of [compose.subject, compose.html, compose.text]) {
+    source.value = source.value.replace(/\{\{.*?\}\}|\{%.*?%\}/g, (tag) => renames.reduce(
+      // Not after a dot, quote or pipe: that is an attribute, a string or a filter.
+      (renamed, { name, suggestion }) => renamed.replace(new RegExp(`(?<![\\w."'|])${name}(?![\\w"'])`, "g"), suggestion!),
+      tag,
+    ));
+  }
+}
 
 const actionNotice = computed(() => {
   const actionStatus = payload.value.actionStatus;
@@ -258,7 +281,7 @@ async function loadRecipients(): Promise<void> {
   if (!result.ok) {
     if (result.error) {
       showWarning(result.error);
-      current.recipientPreview = { variables: [], recipientCount: 0, firstContext: {}, skippedCount: 0 };
+      current.recipientPreview = { variables: [], recipientCount: 0, firstContext: {}, leftOut: [], duplicates: [], recipients: [] };
     }
     return;
   }
@@ -383,7 +406,8 @@ async function confirmSend(): Promise<void> {
   toldRequest.value = (current.actionStatus && result.data!.membership_request) || null;
   successMessage.value = "";
   if (!toldRequest.value) {
-    successMessage.value = isOrgClaim ? "Queued 1 email." : `Sending ${sent} ${plural(sent, "email")}.`;
+    const queued = isOrgClaim ? 1 : sent;
+    successMessage.value = `${queued} ${plural(queued, "email")} queued.`;
   }
   // The operator has now emailed the requester about the decision.
   current.actionStatus = "";
@@ -506,7 +530,7 @@ onBeforeUnmount(cancelScheduledLoad);
                     </div>
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'users' }" id="send-mail-recipients-users" role="tabpanel" aria-labelledby="send-mail-recipients-users-tab">
                       <div class="mt-3">
-                        <FormField class="mb-0" label="User usernames:" :field="field('user_usernames')" help-text="Select one or more users.">
+                        <FormField class="mb-0" label="People" :field="field('user_usernames')" help-text="Select one or more users.">
                           <select
                             :id="field('user_usernames')?.id || 'id_user_usernames'"
                             ref="usersSelectEl"
@@ -527,7 +551,7 @@ onBeforeUnmount(cancelScheduledLoad);
                       <div class="mt-3">
                         <FormField
                           class="mb-0"
-                          label="Csv file:"
+                          label="CSV file"
                           :field="field('csv_file')"
                           help-text="CSV should include an Email column. If you previously uploaded a CSV, you can leave this blank to reuse it."
                         >
@@ -538,7 +562,7 @@ onBeforeUnmount(cancelScheduledLoad);
                     </div>
                     <div class="tab-pane fade" :class="{ 'active show': recipientMode === 'manual' }" id="send-mail-recipients-manual" role="tabpanel" aria-labelledby="send-mail-recipients-manual-tab">
                       <div class="mt-3">
-                        <FormField class="mb-0" label="Manual to:" :field="field('manual_to')" help-text="Comma-separated email addresses.">
+                        <FormField class="mb-0" label="Addresses" :field="field('manual_to')" help-text="Comma-separated email addresses.">
                           <input
                             :id="field('manual_to')?.id || 'id_manual_to'"
                             v-model="manualTo"
@@ -554,19 +578,10 @@ onBeforeUnmount(cancelScheduledLoad);
                   </div>
 
                   <div v-if="recipientsWarning" class="alert alert-warning mt-2" id="send-mail-recipients-inline-warning" role="alert">{{ recipientsWarning }}</div>
-                  <div v-if="skippedNotice" class="alert alert-warning mt-2" role="alert">{{ skippedNotice }}</div>
                 </div>
 
                 <div class="col-md-6">
-                  <div class="alert alert-info mb-3">
-                    Recipient count:
-                    <strong>
-                      <span id="send-mail-recipient-count">
-                        <span v-if="recipientsLoading" class="spinner-border spinner-border-sm" style="vertical-align: middle;" role="status"><span class="visually-hidden">Loading...</span></span>
-                        <template v-else>{{ recipientCount }}</template>
-                      </span>
-                    </strong>
-                  </div>
+                  <SendMailRecipients :preview="payload.recipientPreview" :loading="recipientsLoading" />
                 </div>
               </div>
 
@@ -612,8 +627,11 @@ onBeforeUnmount(cancelScheduledLoad);
       </div>
 
       <ComposeCard
+        ref="composeCard"
         :compose="compose"
         title="Compose email"
+        :hide-save="forOneRequest"
+        send-hint="Only writing to one person? Close this and press Send. Nothing needs saving."
         help-text="Use recipient variables to personalize the subject and content."
         :available-variables="availableVariables"
         :subject-field="subjectField"
@@ -628,18 +646,26 @@ onBeforeUnmount(cancelScheduledLoad);
               <h3 class="card-title">Send emails</h3>
             </div>
             <div class="card-body d-flex align-items-center justify-content-center flex-wrap" style="gap: .75rem;">
+              <SendMailCheck
+                v-if="check"
+                :check="check"
+                :recipient-count="recipientCount"
+                @fix="fixVariables"
+                @go-to="(part, line) => composeCard?.goTo(part, line)"
+              />
               <FormProblemLine :problem="problem" prefix="Not sent yet" />
               <div>
                 <GuardedButton
                   id="send-mail-send-btn"
                   type="button"
-                  class="btn btn-danger"
-                  :blocked-reason="recipientCount ? '' : 'Add recipients first.'"
+                  class="btn"
+                  :class="hasUnknown && !hasMistake ? 'btn-outline-secondary' : 'btn-danger'"
+                  :blocked-reason="!recipientCount ? 'Add recipients first.' : hasMistake ? 'Fix the mistake in the message first.' : ''"
                   :busy="sending"
                   title="Send emails now"
                   @click="requestSend"
                 >
-                  Send <b><span id="send-mail-send-count">{{ recipientCount }}</span></b> {{ plural(recipientCount, "Email") }}
+                  Send <b><span id="send-mail-send-count">{{ recipientCount }}</span></b> {{ plural(recipientCount, "email") }}<template v-if="hasUnknown && !hasMistake"> anyway</template>
                 </GuardedButton>
               </div>
             </div>

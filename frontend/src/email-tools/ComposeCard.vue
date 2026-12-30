@@ -4,7 +4,6 @@
 // and reads the content from it or from the form this card sits in.
 import { computed, ref, useId } from "vue";
 
-import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import VueModal from "../shared/components/VueModal.vue";
@@ -26,6 +25,10 @@ const props = withDefaults(
     textContentField: ComposeFieldSpec;
     // Set by a page that saves the content itself and knows whether it has; else against the card's own.
     unsaved?: boolean;
+    // For a message to one person, which must not replace everybody's: only Save as stays.
+    hideSave?: boolean;
+    // Said in the dialog about a standard mail, on the page that sends.
+    sendHint?: string;
   }>(),
   {
     // Not the false Vue would give an absent flag.
@@ -34,14 +37,51 @@ const props = withDefaults(
     helpText: "Edit the template subject and body.",
     templateSelectorDisabled: false,
     showCard: true,
+    hideSave: false,
+    sendHint: "",
   },
 );
 
 // The state's refs are unwrapped in the template.
 const {
   subject, html, text, templateOptions, selectedTemplateId, preview, previewError,
-  dirty, restorable, canSave, dialog, dialogError, busy, notice,
+  dirty, restorable, canSave, dialog, dialogError, busy, notice, uses,
 } = props.compose;
+
+const templateName = computed(() => templateOptions.value.find((option) => option.id === selectedTemplateId.value)?.name ?? "");
+
+// What a standard mail is, and what saving over it reaches.
+const standardMail = computed(() => {
+  const { membership_types: types = [], purpose = null } = uses.value ?? {};
+  const approvals = "for all future approvals";
+  const known = {
+    approved: ["their membership request is approved", approvals],
+    renewal_approved: ["their membership renewal is approved", approvals],
+    rejected: ["their request is rejected", "for all future rejections"],
+    rfi: ["the committee asks them for more information", "for all future requests"],
+  };
+  const [when, reach] = types.length
+    ? [`their ${types.join(" or ")} request is approved`, approvals]
+    : purpose
+      ? known[purpose]
+      : ["", "for everyone who gets it from now on"];
+  return { use: when ? `is the mail everyone gets when ${when}.` : "is a mail Astra sends itself.", reach };
+});
+
+const subjectInput = ref<HTMLInputElement | null>(null);
+const htmlEditor = ref<InstanceType<typeof CodeEditorField> | null>(null);
+const textEditor = ref<InstanceType<typeof CodeEditorField> | null>(null);
+
+/** Puts the cursor where the server says a mistake is. */
+function goTo(part: "subject" | "html" | "text", line: number): void {
+  if (part === "subject") {
+    subjectInput.value?.focus();
+  } else {
+    (part === "html" ? htmlEditor : textEditor).value?.goToLine(line);
+  }
+}
+
+defineExpose({ goTo });
 
 const templateSelectId = useId();
 const newNameId = useId();
@@ -60,11 +100,11 @@ function onTemplateChange(event: Event): void {
   void props.compose.pickTemplate(value ? Number(value) : null);
 }
 
-function openDialog(kind: "save" | "save-as"): void {
+function openSaveAs(): void {
   dialogError.value = "";
   newName.value = "";
   newNameError.value = "";
-  dialog.value = kind;
+  dialog.value = "save-as";
 }
 
 function closeDialog(): void {
@@ -126,14 +166,15 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                     @click="compose.restore()"
                   >Restore</GuardedButton>
                   <GuardedButton
+                    v-if="!hideSave"
                     type="button"
                     class="btn btn-outline-primary btn-sm"
                     data-compose-action="save"
                     :blocked-reason="selectedTemplateId === null ? 'Select a template first, or use Save as.' : ''"
                     title="Save to selected template"
-                    @click="openDialog('save')"
+                    @click="compose.askSave()"
                   >Save</GuardedButton>
-                  <button type="button" class="btn btn-outline-primary btn-sm" data-compose-action="save-as" title="Save as a new template" @click="openDialog('save-as')">Save as&hellip;</button>
+                  <button type="button" class="btn btn-outline-primary btn-sm" data-compose-action="save-as" title="Save as a new template" @click="openSaveAs">Save as&hellip;</button>
                 </div>
               </div>
 
@@ -169,6 +210,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                 <FormField label="Subject:" :input-id="subjectField.id" :required="subjectField.required" :errors="subjectField.errors">
                   <input
                     :id="subjectField.id"
+                    ref="subjectInput"
                     v-model="subject"
                     type="text"
                     name="subject"
@@ -186,6 +228,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                 <FormField label="HTML content" :input-id="htmlContentField.id" :errors="htmlContentField.errors">
                   <CodeEditorField
                     :id="htmlContentField.id"
+                    ref="htmlEditor"
                     v-model="html"
                     label="HTML content"
                     name="html_content"
@@ -198,14 +241,13 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
               <div class="col-md-auto d-flex align-items-center justify-content-center px-1">
                 <button
                   type="button"
-                  class="btn btn-outline-secondary btn-sm"
+                  class="btn btn-outline-secondary btn-sm text-nowrap"
                   data-compose-action="copy-html-to-text"
-                  title="Copy HTML -> Text (strip formatting)"
-                  aria-label="Copy HTML to Text"
-                  style="min-width: 3rem;"
+                  title="Replace the text version with the HTML content, without its formatting"
+                  :disabled="textContentField.disabled"
                   @click="compose.copyHtmlToText()"
                 >
-                  &gt;
+                  Copy to text version
                 </button>
               </div>
 
@@ -213,6 +255,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
                 <FormField label="Text content" :input-id="textContentField.id" :errors="textContentField.errors">
                   <CodeEditorField
                     :id="textContentField.id"
+                    ref="textEditor"
                     v-model="text"
                     label="Text content"
                     name="text_content"
@@ -258,18 +301,34 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
 
         <!-- Outside the page's own form: a dialog's fields and submit must not reach it. -->
         <Teleport to="body">
-          <ConfirmModal
-            v-if="dialog === 'save'"
-            title="Save email template"
-            confirm-label="Save"
-            confirm-class="btn-primary"
-            :busy="busy"
-            :error="dialogError"
-            @confirm="compose.save()"
+          <VueModal
+            v-if="dialog === 'save' && uses"
+            :title="!uses.can_change ? 'You can\'t change this template' : uses.protected ? 'Change the standard mail?' : `Save changes to ${templateName}?`"
+            :dismissible="!busy"
             @close="closeDialog"
           >
-            Overwrite the selected email template with the current subject and contents?
-          </ConfirmModal>
+            <div v-if="dialogError" class="alert alert-danger" role="alert">{{ dialogError }}</div>
+            <p v-if="!uses.can_change" class="mb-0">You can't change this template. It is one Astra sends itself. You can save it under another name.</p>
+            <template v-else-if="uses.protected">
+              <p><b>{{ templateName }}</b> {{ standardMail.use }}</p>
+              <div class="alert alert-warning">Saving replaces it {{ standardMail.reach }}. There is no undo.</div>
+              <p v-if="sendHint" class="mb-0">{{ sendHint }}</p>
+            </template>
+            <p v-else class="mb-0">It gets the current subject and contents. There is no undo.</p>
+            <template #footer>
+              <button type="button" class="btn btn-secondary" title="Close dialog without saving" :disabled="busy" @click="closeDialog">Cancel</button>
+              <button v-if="uses.protected" type="button" class="btn btn-outline-primary" title="Create a new template instead" :disabled="busy" @click="openSaveAs">Save as new</button>
+              <button
+                v-if="uses.can_change"
+                type="button"
+                class="btn"
+                :class="uses.protected ? 'btn-danger' : 'btn-primary'"
+                title="Overwrite the template"
+                :disabled="busy"
+                @click="compose.save()"
+              >{{ uses.protected ? "Change for everyone" : "Save" }}</button>
+            </template>
+          </VueModal>
 
           <VueModal v-else-if="dialog === 'save-as'" form title="Save email template as…" :dismissible="!busy" @close="closeDialog" @submit="submitSaveAs">
             <div v-if="dialogError" class="alert alert-danger" role="alert">{{ dialogError }}</div>

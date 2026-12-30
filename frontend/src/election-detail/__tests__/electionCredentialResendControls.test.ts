@@ -72,6 +72,10 @@ function mockTemplateFetch(): ReturnType<typeof vi.fn> {
     if (url.includes("credential-email-template")) {
       return Promise.resolve(new Response(JSON.stringify(templatePayload), { status: 200 }));
     }
+    if (url.endsWith("/content")) {
+      const uses = { protected: false, can_change: true, membership_types: [], purpose: null };
+      return Promise.resolve(new Response(JSON.stringify({ uses }), { status: 200 }));
+    }
     return Promise.resolve(new Response(JSON.stringify({ ok: true, message: "Queued voting credential email for 1 recipient.", recipient_count: 1 }), { status: 200 }));
   });
 }
@@ -557,10 +561,10 @@ describe("ElectionCredentialResendControls", () => {
     const savedSelectedTemplate = () => fetchMock.mock.calls.some(([url]) => String(url) === "/api/v1/email-tools/templates/12/edit");
     // The dialog opens over the compose modal.
     const confirm = [...document.body.querySelectorAll<HTMLElement>(".modal")].at(-1)!;
-    expect(confirm.textContent).toContain("Overwrite the selected email template");
+    expect(confirm.textContent).toContain("Save changes to");
     expect(savedSelectedTemplate()).toBe(false);
 
-    [...confirm.querySelectorAll("button")].find((button) => button.textContent === "Save")!.click();
+    [...confirm.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Save")!.click();
     await flushPromises();
 
     expect(savedSelectedTemplate()).toBe(true);

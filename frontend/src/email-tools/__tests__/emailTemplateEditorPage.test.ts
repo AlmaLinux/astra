@@ -9,6 +9,7 @@ const bootstrap: EmailTemplateEditorBootstrap = {
   listUrl: "/email-tools/templates/",
   editUrlTemplate: "/email-tools/templates/__template_id__/",
   submitUrl: "/api/v1/email-tools/templates/7/edit",
+  createUrl: "/api/v1/email-tools/templates/create",
   previewUrl: "/api/v1/email-tools/templates/render-preview",
   deleteUrl: "/api/v1/email-tools/templates/7/delete",
 };
@@ -166,14 +167,25 @@ describe("EmailTemplateEditorPage", () => {
     expect(wrapper.get(".alert-success").text()).toBe("Saved template: custom-template.");
   });
 
-  it("disables Save for a system template unless the user may edit system templates", async () => {
+  it("shows a protected template read-only, offering only a new name, unless the user may change it", async () => {
     const withoutPermission = { ...lockedPayload, can_edit_system_templates: false };
 
     stubApi(withoutPermission);
-    const blocked = mount(EmailTemplateEditorPage, { props: { bootstrap } });
+    const blocked = mount(EmailTemplateEditorPage, { props: { bootstrap }, attachTo: document.body });
     await flushPromises();
-    expect(blocked.get('button[type="submit"]').attributes("disabled")).toBeDefined();
-    expect(blocked.get("[data-system-template-blocked]").text()).toContain("system email template permission");
+    expect(blocked.get("[data-system-template-blocked]").text()).toBe(
+      "You can't change this template. It is one Astra sends itself. You can save it under another name.",
+    );
+    for (const id of ["#id_description", "#id_subject"]) {
+      expect(blocked.get(id).attributes("disabled")).toBeDefined();
+    }
+    expect(blocked.find('button[type="submit"]').exists()).toBe(false);
+
+    await blocked.findAll("button").find((button) => button.text() === "Save as…")!.trigger("click");
+    await flushPromises();
+    expect(document.body.textContent).toContain("Create a new template from the current subject and contents?");
+    blocked.unmount();
+    document.body.innerHTML = "";
 
     stubApi(lockedPayload);
     const allowed = mount(EmailTemplateEditorPage, { props: { bootstrap } });

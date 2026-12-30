@@ -2,6 +2,7 @@
 import { ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
+import { formatFileSize } from "../shared/fileSize";
 import { postForm } from "../shared/http";
 import type { SendMailAttachment } from "./types";
 
@@ -48,16 +49,6 @@ async function upload(event: Event): Promise<void> {
 
 function remove(token: string): void {
   attachments.value = attachments.value.filter((attachment) => attachment.token !== token);
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 </script>
 

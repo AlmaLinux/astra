@@ -140,6 +140,7 @@ export interface EmailTemplateEditorBootstrap {
   listUrl: string;
   editUrlTemplate: string;
   submitUrl: string;
+  createUrl: string;
   previewUrl: string;
   deleteUrl: string | null;
 }
@@ -192,18 +193,66 @@ export interface SendMailAttachment {
   size: number;
 }
 
+/** A recipient the list named that cannot be mailed: a CSV row, or a username. */
+export interface LeftOutRecipient {
+  row: number | null;
+  username: string | null;
+  address: string;
+}
+
+/** An address listed more than once, each listing getting its own email; `rows` only for a CSV. */
+export interface DuplicateAddress {
+  address: string;
+  rows: number[];
+  count: number;
+}
+
+export interface ListedRecipient {
+  email: string;
+  name: string;
+  username: string;
+}
+
 export interface SendMailRecipientPreview {
   variables: SendMailRecipientVariable[];
   recipientCount: number;
   firstContext: Record<string, string>;
-  skippedCount: number;
+  leftOut: LeftOutRecipient[];
+  duplicates: DuplicateAddress[];
+  recipients: ListedRecipient[];
 }
 
 export interface SendMailRecipientPreviewApiPayload {
   variables: SendMailRecipientVariable[];
   recipient_count: number;
   first_context: Record<string, string>;
-  skipped_count: number;
+  left_out: LeftOutRecipient[];
+  duplicates: DuplicateAddress[];
+  recipients: ListedRecipient[];
+}
+
+export interface TemplateMistake {
+  part: "subject" | "html" | "text" | null;
+  line: number | null;
+  message: string;
+  // Only for a tag that is never closed.
+  tag: string | null;
+  end_tag: string | null;
+}
+
+/** What the preview endpoint finds wrong with a message for the loaded recipients. */
+export interface EmailCheck {
+  errors: TemplateMistake[];
+  unknown_variables: Array<{ name: string; suggestion: string | null }>;
+  empty_variables: Array<{ name: string; count: number }>;
+}
+
+/** Who relies on a template, for the question asked before it is overwritten. */
+export interface TemplateUses {
+  protected: boolean;
+  can_change: boolean;
+  membership_types: string[];
+  purpose: "approved" | "renewal_approved" | "rejected" | "rfi" | null;
 }
 
 /**
@@ -242,6 +291,7 @@ export interface SendMailPayload {
       html: string;
       text: string;
     };
+    check: EmailCheck | null;
   };
   attachments: SendMailAttachment[];
 }
@@ -262,6 +312,7 @@ interface SendMailApiPayload {
       html: string;
       text: string;
     };
+    check: EmailCheck | null;
   };
   attachments: SendMailAttachment[];
 }
@@ -337,7 +388,9 @@ export function normalizeRecipientPreview(preview: SendMailRecipientPreviewApiPa
     variables: preview.variables,
     recipientCount: preview.recipient_count,
     firstContext: preview.first_context,
-    skippedCount: preview.skipped_count,
+    leftOut: preview.left_out,
+    duplicates: preview.duplicates,
+    recipients: preview.recipients,
   };
 }
 
@@ -354,6 +407,7 @@ function normalizeSendMailPayload(payload: SendMailApiPayload): SendMailPayload 
     compose: {
       selectedTemplateId: payload.compose.selected_template_id,
       preview: payload.compose.preview,
+      check: payload.compose.check,
     },
     attachments: payload.attachments,
   };
@@ -399,10 +453,11 @@ export function readEmailTemplateEditorBootstrap(root: HTMLElement): EmailTempla
   const listUrl = readDatasetString(root.dataset.emailTemplateListUrl);
   const editUrlTemplate = readDatasetString(root.dataset.emailTemplateEditUrlTemplate);
   const submitUrl = readDatasetString(root.dataset.emailTemplateSubmitUrl);
+  const createUrl = readDatasetString(root.dataset.emailTemplateCreateUrl);
   const previewUrl = readDatasetString(root.dataset.emailTemplatePreviewUrl);
   const deleteUrlRaw = readDatasetString(root.dataset.emailTemplateDeleteUrl);
 
-  if (!apiUrl || !listUrl || !editUrlTemplate || !submitUrl || !previewUrl) {
+  if (!apiUrl || !listUrl || !editUrlTemplate || !submitUrl || !createUrl || !previewUrl) {
     return null;
   }
 
@@ -411,6 +466,7 @@ export function readEmailTemplateEditorBootstrap(root: HTMLElement): EmailTempla
     listUrl,
     editUrlTemplate,
     submitUrl,
+    createUrl,
     previewUrl,
     deleteUrl: deleteUrlRaw || null,
   };

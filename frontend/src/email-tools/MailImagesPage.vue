@@ -3,7 +3,9 @@ import { onMounted, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
+import { copyToClipboard } from "../shared/clipboard";
 import { formatUtcDateTime } from "../shared/dateFormatting";
+import { formatFileSize } from "../shared/fileSize";
 import { postForm } from "../shared/http";
 import { fetchMailImagesPayload, type MailImageItem, type MailImagesBootstrap, type MailImagesPayload } from "./types";
 
@@ -55,6 +57,14 @@ async function onDeleted(): Promise<void> {
   await loadPayload();
 }
 
+const copiedKey = ref("");
+
+async function copyAddress(image: MailImageItem): Promise<void> {
+  if (await copyToClipboard(image.url)) {
+    copiedKey.value = image.key;
+  }
+}
+
 onMounted(loadPayload);
 </script>
 
@@ -81,8 +91,7 @@ onMounted(loadPayload);
                 Inline (embedded) image:
                 <code>{{ `<img src="{% inline_image '${payload.exampleImageUrl}' %}" />` }}</code>
                 <span class="text-muted">
-                  (requires <code>{% load post_office %}</code> in the template;
-                  when sending, the app embeds the image by reading it from storage, so the URL does not need to be reachable from the Django server via HTTP)
+                  (when sending, the app embeds the image by reading it from storage, so the URL does not need to be reachable from the Django server via HTTP)
                 </span>
               </li>
               <li>
@@ -152,7 +161,7 @@ onMounted(loadPayload);
             <thead>
               <tr>
                 <th style="width: 140px;">Preview</th>
-                <th>Key</th>
+                <th>File name</th>
                 <th style="width: 140px;">Size</th>
                 <th style="width: 220px;">Modified</th>
                 <th style="width: 420px;">URL</th>
@@ -169,10 +178,15 @@ onMounted(loadPayload);
                   <div class="small text-muted">{{ payload.mailImagesPrefix }}</div>
                   <div class="fw-bold">{{ image.relativeKey }}</div>
                 </td>
-                <td class="text-muted">{{ image.sizeBytes }} bytes</td>
+                <td class="text-muted text-nowrap">{{ formatFileSize(image.sizeBytes) }}</td>
                 <td class="text-muted">{{ formatUtcDateTime(image.modifiedAt, { seconds: true }) }}</td>
                 <td>
-                  <input type="text" class="form-control form-control-sm" :value="image.url" aria-label="Image address" readonly>
+                  <div class="input-group input-group-sm flex-nowrap">
+                    <input type="text" class="form-control" :value="image.url" aria-label="Image address" readonly>
+                    <button type="button" class="btn btn-outline-secondary" title="Copy this image's address" @click="copyAddress(image)">
+                      {{ copiedKey === image.key ? "Copied" : "Copy" }}
+                    </button>
+                  </div>
                 </td>
                 <td class="text-end">
                   <a class="btn btn-sm btn-outline-secondary" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>

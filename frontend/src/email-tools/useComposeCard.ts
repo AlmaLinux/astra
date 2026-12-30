@@ -8,7 +8,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { getJson, postForm, type ApiFormResult } from "../shared/http";
 import { emailTemplateContentUrl, fillUrlTemplate } from "../shared/urlTemplates";
 import { htmlToPlainText } from "./htmlToPlainText";
-import type { ComposePreview, ComposeTemplateOption } from "./types";
+import type { ComposePreview, ComposeTemplateOption, EmailCheck, TemplateUses } from "./types";
 
 export interface ComposeValues {
   subject: string;
@@ -26,9 +26,12 @@ export interface UseComposeCardOptions {
   extraPreviewFields?: () => Record<string, string>;
   /** Called once Save as has created (and selected) a template. */
   onTemplateCreated?: (templateId: number) => void;
+  /** Posted with Save as besides the content. */
+  extraSaveAsFields?: Record<string, string>;
   initial?: {
     values?: ComposeValues;
     preview?: ComposePreview;
+    check?: EmailCheck | null;
     templateOptions?: ComposeTemplateOption[];
     selectedTemplateId?: number | null;
   };
@@ -58,6 +61,10 @@ export function useComposeCard(options: UseComposeCardOptions) {
   const preview = ref<ComposePreview>(options.initial?.preview ?? { subject: "", html: "", text: "" });
   // Why the server refused to render the current content; empty when the preview is current.
   const previewError = ref("");
+  // What the preview endpoint found wrong with the content, for the pages it tells.
+  const check = ref<EmailCheck | null>(options.initial?.check ?? null);
+  // Who relies on the template Save is asking about.
+  const uses = ref<TemplateUses | null>(null);
 
   const dialog = ref<"save" | "save-as" | null>(null);
   const dialogError = ref("");
@@ -154,6 +161,21 @@ export function useComposeCard(options: UseComposeCardOptions) {
     return result.data;
   }
 
+  /** Opens the Save dialog, which says what relies on the selected template. */
+  async function askSave(): Promise<void> {
+    if (selectedTemplateId.value === null) {
+      return;
+    }
+    try {
+      uses.value = (await getJson<{ uses: TemplateUses }>(emailTemplateContentUrl(selectedTemplateId.value))).uses;
+    } catch {
+      notice.value = { title: "Template not saved", message: "The template could not be checked. Please try again." };
+      return;
+    }
+    dialogError.value = "";
+    dialog.value = "save";
+  }
+
   async function save(): Promise<void> {
     // The Save button stays disabled until a template is selected.
     if (selectedTemplateId.value === null || !options.saveUrlTemplate) {
@@ -168,6 +190,9 @@ export function useComposeCard(options: UseComposeCardOptions) {
   async function saveAs(name: string): Promise<void> {
     const data = composeFormData();
     data.append("name", name);
+    for (const [key, value] of Object.entries(options.extraSaveAsFields ?? {})) {
+      data.append(key, value);
+    }
     const created = await post<{ id: number; name: string }>(options.saveAsUrl!, data);
     if (created === null) {
       return;
@@ -186,9 +211,12 @@ export function useComposeCard(options: UseComposeCardOptions) {
       data.append(name, value);
     }
     previewedContent = JSON.stringify(values());
-    const result = await postForm<ComposePreview>(options.previewUrl(), data);
+    const result = await postForm<ComposePreview & { check?: EmailCheck }>(options.previewUrl(), data);
     if (version !== previewVersion) {
       return;
+    }
+    if (result.data !== null) {
+      check.value = result.data.check ?? null;
     }
     if (result.ok) {
       preview.value = result.data!;
@@ -215,9 +243,9 @@ export function useComposeCard(options: UseComposeCardOptions) {
   });
 
   return {
-    subject, html, text, templateOptions, selectedTemplateId, preview, previewError,
+    subject, html, text, templateOptions, selectedTemplateId, preview, previewError, check, uses,
     dirty, restorable, canSave, dialog, dialogError, busy, notice,
-    values, load, markSaved, restore, copyHtmlToText, pickTemplate, save, saveAs, refreshPreview,
+    values, load, markSaved, restore, copyHtmlToText, pickTemplate, askSave, save, saveAs, refreshPreview,
   };
 }
 

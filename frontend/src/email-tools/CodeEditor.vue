@@ -133,6 +133,18 @@ onMounted(() => {
 
 onBeforeUnmount(() => view?.destroy());
 
+/** Puts the cursor at the start of line `line`, scrolled into view. */
+function goToLine(line: number): void {
+  if (view === null) {
+    return;
+  }
+  const { from } = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines));
+  view.dispatch({ selection: { anchor: from }, scrollIntoView: true });
+  view.focus();
+}
+
+defineExpose({ goToLine });
+
 watch(() => props.modelValue, (value) => {
   if (view !== null && value !== view.state.doc.toString()) {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value }, annotations: fromModel.of(true) });
