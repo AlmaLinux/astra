@@ -165,7 +165,7 @@ const signedInPages: { name: string; path: () => string; follow?: string; ready:
   { name: "organization", path: myOrganization, ready: "[data-organization-detail-vue-root] .organization-hero" },
   { name: "organization editor", path: () => `${myOrganization()}edit/`, ready: ".app-content form input:visible" },
   // The request form is only for someone who signed the Code of Conduct, which the admin has not.
-  { name: "membership request form", path: () => "/membership/request/", ready: ".app-content form select", as: ["regular01", "password"] },
+  { name: "membership request form", path: () => "/membership/request/", ready: ".app-content form input[type='radio']", as: ["regular01", "password"] },
   { name: "request queue", path: () => "/membership/requests/", ready: "[data-membership-request]" },
   {
     name: "membership request",
