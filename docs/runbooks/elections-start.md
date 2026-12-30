@@ -96,6 +96,8 @@ No email goes out by itself after the start, and after the close no email may co
 
 An election manager sends these as stored. Writing or changing the text, and editing, renaming or deleting the three templates, needs the system email template permission (`astra.change_system_email_template`). Check the stored texts before an election: what is stored is what goes out.
 
+On the election page, a stored text that `{% extends %}` a template other than the ones Astra is configured with (the email layout among them), or that names its parent with a variable or filter, is sent only with that permission, because others can edit the parent. The start does not make this check, so check the invitation's parents before starting.
+
 ## Rollback or abort guidance
 Starting an election cannot be "undone" cleanly:
 - Emails cannot be unsent.

@@ -25,6 +25,7 @@ from core.public_urls import build_public_absolute_url
 from core.templated_email import (
     MailPriority,
     bulk_save_emails,
+    editable_parent,
     queue_composed_email,
     queue_templated_email,
 )
@@ -390,6 +391,12 @@ def _own_email_templates() -> dict[ElectionEmailKind, EmailTemplate]:
     return {kind_by_name[template.name]: template for template in templates}
 
 
+def stored_invitation_content() -> EmailContent:
+    """The default invitation as stored; empty where the database has none."""
+    template = _own_email_templates().get(ElectionEmailKind.invitation)
+    return ("", "", "") if template is None else _template_content(template)
+
+
 def election_voter_emails(election: Election) -> list[ElectionEmail]:
     """Astra's own emails that fit the election's status, as stored.
 
@@ -425,7 +432,8 @@ def voter_email_refusal(
     The email may render each voter's credential, so without the system email template permission
     only a stored, unchanged text goes out: one of Astra's own that fits the election's status, or
     while open the election's saved email. Any Send Mail holder can create a template, so a
-    selected template must be the one the text is stored in.
+    selected template must be the one the text is stored in, and the text may only extend
+    templates that are protected from such holders.
     """
     templates = _own_email_templates()
     fitting = _EMAIL_KINDS_BY_STATUS.get(election.status, ())
@@ -448,12 +456,20 @@ def voter_email_refusal(
         saved = (election.voting_email_subject, election.voting_email_html, election.voting_email_text)
         if any(part.strip() for part in saved):
             stored.append((None if default is None else default.pk, saved))
-    if any(
+    if not any(
         _normalized(content) == _normalized(stored_content) and template_id in (None, stored_id)
         for stored_id, stored_content in stored
     ):
-        return None
-    return EmailRefusal("Writing a custom voting email needs the system email template permission.", 403)
+        return EmailRefusal("Writing a custom voting email needs the system email template permission.", 403)
+    # An unchanged text still carries someone else's words if its parent can be edited.
+    for part in content:
+        if (parent := editable_parent(part)) is not None:
+            return EmailRefusal(
+                f"This email extends {parent}, which can be edited without the system email template "
+                "permission, so sending it needs that permission.",
+                403,
+            )
+    return None
 
 
 def email_edit_allowed(

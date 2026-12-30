@@ -307,7 +307,8 @@ class _InlineImageNode(Node):
             if send is None or send.strict:
                 raise
             logger.warning("Inline image arg is not a mail image: %s", self.arg, exc_info=True)
-            return ""
+            # A check of what the email would fetch sees what the send makes of it: nothing.
+            return "cid:validation" if send.validate_only else ""
 
 
 @dataclass
@@ -1000,11 +1001,33 @@ def extends_template(html_content: str, name: str) -> bool:
         return False
 
 
-def _render_election_email_html(html_content: str, voter_values: Mapping[str, str]) -> _ElementCollector:
+def editable_parent(source: str) -> str | None:
+    """The first `{% extends %}` argument in `source`'s chain that may lead to a template anyone can edit.
+
+    Only the templates Astra is configured with are protected from edits without the system email
+    template permission. A parent named by a variable or through a filter may be any template.
+    """
+    protected = configured_email_template_names()
+    try:
+        template = engines["post_office"].engine.from_string(source)
+        # The walk loads a parent only after its child was checked, so none of the editable ones.
+        for layer, parent_name in _template_with_parents(template):
+            extends = next((node for node in layer.nodelist if isinstance(node, ExtendsNode)), None)
+            if extends is not None and (extends.parent_name.filters or parent_name not in protected):
+                return extends.parent_name.token
+    except (TemplateSyntaxError, TemplateDoesNotExist):
+        # Such a template cannot render, so it reaches no voter.
+        return None
+    return None
+
+
+def _render_election_email_html(
+    html_content: str, voter_values: Mapping[str, str], *, strict_images: bool
+) -> _ElementCollector:
     """Render `html_content` as the voter with `voter_values` would receive it, and parse the result."""
 
     # `{% inline_image %}` renders `cid:` here, as in a send, not the image's storage URL as in a preview.
-    token = _inline_image_send.set(_InlineImageSend(strict=True, template_name="", validate_only=True))
+    token = _inline_image_send.set(_InlineImageSend(strict=strict_images, template_name="", validate_only=True))
     try:
         rendered = render_templated_email_preview(
             subject="", html_content=html_content, text_content="", context=voter_values
@@ -1017,7 +1040,7 @@ def _render_election_email_html(html_content: str, voter_values: Mapping[str, st
     return collector
 
 
-def validate_election_email_html(html_content: str) -> None:
+def validate_election_email_html(html_content: str, *, strict_images: bool = True) -> None:
     """Reject election email HTML that could tell the sender which voters opened the email.
 
     A remote image, stylesheet or link carrying the voter's username or credential reports who has
@@ -1030,11 +1053,14 @@ def validate_election_email_html(html_content: str) -> None:
 
     Two renders cannot see a branch that is false for both sample voters, so the source is checked
     too: a voter-specific variable may only be printed, never tested, looped over, aliased or filtered.
+
+    `strict_images=False` is for a stored text nobody is editing: an image the sender would leave
+    out does not reject it.
     """
 
     first_values, second_values = _voter_values("a"), _voter_values("0")
-    first = _render_election_email_html(html_content, first_values)
-    second = _render_election_email_html(html_content, second_values)
+    first = _render_election_email_html(html_content, first_values, strict_images=strict_images)
+    second = _render_election_email_html(html_content, second_values, strict_images=strict_images)
     vote_links = (first_values[_VOTE_LINK_VARIABLE], second_values[_VOTE_LINK_VARIABLE])
 
     if _template_uses_voter_variable_beyond_output(

@@ -120,22 +120,24 @@ def _send_mail_credentials_result(*, request: HttpRequest, election: Election, d
                 )
             content = fitting[0].content
     subject_template, html_template, text_template = (part or None for part in content)
-    if any(content):
-        refusal = emails.voter_email_refusal(request.user, election, template_id=template_id, content=content)
+    # Without a text the sender takes the default invitation by name, so that is what is checked.
+    checked = content if any(content) else emails.stored_invitation_content()
+    if any(checked):
+        refusal = emails.voter_email_refusal(request.user, election, template_id=template_id, content=checked)
         if refusal is not None:
             return ElectionCredentialResendResult(
                 success=False, status_code=refusal.status_code, message=refusal.message
             )
-    # A stored text goes out as the default invitation does: the sender tolerates a missing image.
-    if posted:
-        subject, html_content, text_content = content
-        try:
+    subject, html_content, text_content = checked
+    try:
+        if posted:
             validate_email_template_sources(
                 name="", subject=subject, html_content=html_content, text_content=text_content
             )
-            validate_election_email_html(html_content)
-        except ValueError as exc:
-            return ElectionCredentialResendResult(success=False, status_code=400, message=str(exc))
+        # A stored text nobody posted goes out without an image the sender cannot use.
+        validate_election_email_html(html_content, strict_images=posted)
+    except ValueError as exc:
+        return ElectionCredentialResendResult(success=False, status_code=400, message=str(exc))
 
     include_credentials = election.status == Election.Status.open
 

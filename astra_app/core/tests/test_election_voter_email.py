@@ -214,6 +214,76 @@ class ElectionVoterEmailTests(TestCase):
         self._assert_refused(election, 403, **content)
         self._assert_refused(election, 403, email_template_id=template_id, **content)
 
+    def _store(self, name: str, html_content: str) -> dict[str, object]:
+        """Reword a stored email as an operator would, and return what the dialog posts for it."""
+        template = EmailTemplate.objects.get(name=name)
+        template.html_content = html_content
+        template.save(update_fields=["html_content"])
+        return {"email_template_id": template.pk, **_content(template)}
+
+    def test_a_text_built_on_an_editable_template_is_refused(self) -> None:
+        election = self._election()
+        EmailTemplate.objects.create(name="election-look", html_content="<p>Anyone's words</p>")
+        layout = EmailTemplate.objects.get(name=EMAIL_LAYOUT_TEMPLATE_NAME)
+        Election.objects.filter(pk=election.pk).update(name="election-look")
+        for source, layout_html in (
+            ('{% extends "election-look" %}', None),
+            # Through a protected parent, by a variable the manager sets, and by a filter.
+            (f'{{% extends "{EMAIL_LAYOUT_TEMPLATE_NAME}" %}}', '{% extends "election-look" %}'),
+            ("{% extends election_name %}", None),
+            (f'{{% extends "{EMAIL_LAYOUT_TEMPLATE_NAME}"|cut:"-"|default:"x" %}}', None),
+        ):
+            with self.subTest(source=source, layout=layout_html):
+                if layout_html is not None:
+                    EmailTemplate.objects.filter(pk=layout.pk).update(html_content=layout_html)
+                data = self._store("election-voting-reminder", source)
+
+                self._assert_refused(election, 403, **data)
+                self.assertIn("extends", self._send(election, **data).json()["error"])
+                EmailTemplate.objects.filter(pk=layout.pk).update(html_content=layout.html_content)
+
+    def test_the_system_template_permission_allows_any_parent(self) -> None:
+        grant_permission("manager", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
+        EmailTemplate.objects.create(name="election-look", html_content="<p>Ours</p>")
+        election = self._election()
+
+        response = self._send(election, **self._store("election-voting-reminder", '{% extends "election-look" %}'))
+
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_the_saved_email_and_the_empty_post_are_checked_for_their_parents_too(self) -> None:
+        EmailTemplate.objects.create(name="election-look", html_content="<p>Anyone's words</p>")
+        source = '{% extends "election-look" %}'
+        election = self._election()
+        Election.objects.filter(pk=election.pk).update(voting_email_html=source)
+        self._assert_refused(election, 403, html_template=source)
+
+        self._store(settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME, source)
+        self._assert_refused(election, 403)
+
+        tallied = self._election(Election.Status.tallied)
+        self._store("election-concluded", source)
+        self._assert_refused(tallied, 403)
+
+    def test_a_stored_text_that_loads_a_remote_image_is_not_sent(self) -> None:
+        image = '<img src="https://tracker.example/{{ username }}.png">'
+        tallied = self._election(Election.Status.tallied)
+        self._store("election-concluded", image)
+        self._assert_refused(tallied, 400)
+
+        election = self._election()
+        self._store(settings.ELECTION_VOTING_CREDENTIAL_EMAIL_TEMPLATE_NAME, image)
+        self._assert_refused(election, 400)
+
+    def test_a_missing_inline_image_does_not_stop_a_stored_text(self) -> None:
+        tallied = self._election(Election.Status.tallied)
+        self._store("election-concluded", "<img src=\"{% inline_image 'mail-images/absent.png' %}\">")
+
+        response = self._send(tallied)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(Email.objects.count(), 1)
+
     def test_the_reminder_reaches_only_those_who_have_not_voted(self) -> None:
         election = self._election()
         reminder = self._offered(election)["reminder"]
