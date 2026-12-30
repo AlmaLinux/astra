@@ -118,6 +118,22 @@ class AdminMembershipCRUDTests(TestCase):
         self.assertContains(response, "Gold Sponsor")
         self.assertContains(response, ">bob</a></th>")
 
+    def test_a_new_membership_has_no_expiry_until_the_admin_chooses_one(self) -> None:
+        # Today as the default ended the membership the same evening.
+        login_as_freeipa(self.client, "alice")
+        now = datetime.datetime(2026, 12, 30, 15, 0, tzinfo=datetime.UTC)
+
+        with (
+            patch("django.utils.timezone.now", return_value=now),
+            patch.object(FreeIPAUser, "get", side_effect=self._freeipa_user_get),
+        ):
+            response = self.client.get(reverse("admin:core_membership_add"))
+
+        expires_on = response.context["adminform"].form["expires_on"]
+        self.assertIsNone(expires_on.value())
+        self.assertTrue(expires_on.field.required)
+        self.assertContains(response, "A normal term ends on Dec 30, 2027.")
+
     def test_the_add_form_refuses_a_membership_that_does_not_fit_its_target(self) -> None:
         from core.models import Membership
 

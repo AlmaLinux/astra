@@ -17,12 +17,13 @@ from core.freeipa_directory import search_freeipa_users
 from core.membership import terminate_membership
 from core.membership_request_workflow import grant_direct_membership, update_direct_membership_dates
 from core.protected_resources import membership_type_blocked_group_cns
-from core.text import normalize_str
+from core.text import format_calendar_date, normalize_str
 from core.user_labels import user_choice, user_choice_from_freeipa
 from core.views_utils import get_username
 
 from ..models import (
     Membership,
+    MembershipLog,
     MembershipType,
     MembershipTypeCategory,
     Organization,
@@ -147,9 +148,11 @@ class MembershipAdminForm(forms.ModelForm):
             for field_name in ("target_kind", "target_username", "target_organization", "membership_type"):
                 self.fields[field_name].disabled = True
         else:
-            today_utc = timezone.now().astimezone(datetime.UTC).date()
-            self.fields["starts_on"].initial = today_utc
-            self.fields["expires_on"].initial = today_utc
+            now = timezone.now().astimezone(datetime.UTC)
+            self.fields["starts_on"].initial = now.date()
+            # Left empty: a prefilled date saved unnoticed would set when the membership ends.
+            normal_end = MembershipLog.expiry_for_approval_at(approved_at=now)
+            self.fields["expires_on"].help_text = f"A normal term ends on {format_calendar_date(normal_end)}."
 
             current_username = normalize_str(self.data.get("target_username") or self.initial.get("target_username"))
             if current_username:
