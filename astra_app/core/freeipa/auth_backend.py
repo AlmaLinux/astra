@@ -15,7 +15,7 @@ from core.password_reset import normalize_last_password_change
 logger = logging.getLogger("core.backends")
 
 # The one answer for a login that fails on credentials, whether or not the identifier names an account.
-INVALID_CREDENTIALS_MESSAGE = "Invalid username or password."
+INVALID_CREDENTIALS_MESSAGE = "Wrong username, password or one-time password."
 
 SESSION_USERNAME_KEY ="_freeipa_username"
 SESSION_CREDENTIAL_FINGERPRINT_KEY = "_freeipa_credential_fingerprint"

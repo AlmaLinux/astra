@@ -29,44 +29,35 @@
           <input type="hidden" name="invite" value="{{ request.GET.invite }}">
         {% endif %}
         <div class="card-body">
-          {% if form.non_field_errors %}
-            <div class="alert alert-danger">{{ form.non_field_errors }}</div>
-          {% endif %}
+          {% for error in form.non_field_errors %}
+            <div class="alert alert-danger">{{ error }}</div>
+          {% endfor %}
 
-          <div class="mb-3">
-            <label class="form-label" for="id_username">Username</label>
-            <input type="text" name="username" class="form-control" id="id_username" placeholder="Username" autofocus required>
-            {% if form.username.errors %}<div class="text-danger">{{ form.username.errors }}</div>{% endif %}
-          </div>
+          {# After a refusal the username stays, and the cursor waits at the password. #}
+          {% with username=form.username.value|default_if_none:'' %}
+            <div class="mb-3">
+              <label class="form-label" for="id_username">Username</label>
+              <input type="text" name="username" class="form-control" id="id_username" value="{{ username }}" {% if not username %}autofocus{% endif %} required>
+              {% if form.username.errors %}<div class="text-danger">{{ form.username.errors }}</div>{% endif %}
+            </div>
 
-          <div class="mb-3">
-            <label class="form-label" for="id_password">Password</label>
-            <input type="password" name="password" class="form-control" id="id_password" placeholder="Password" required>
-            {% if form.password.errors %}<div class="text-danger">{{ form.password.errors }}</div>{% endif %}
-          </div>
+            <div class="mb-3">
+              <label class="form-label" for="id_password">Password</label>
+              <input type="password" name="password" class="form-control" id="id_password" {% if username %}autofocus{% endif %} required>
+              {% if form.password.errors %}<div class="text-danger">{{ form.password.errors }}</div>{% endif %}
+            </div>
+          {% endwith %}
 
           <div class="mb-3">
             <label class="form-label" for="id_otp">One-Time Password</label>
-            <input type="text" name="otp" class="form-control" id="id_otp" placeholder="One-Time Password (if you have one)" autocomplete="one-time-code">
+            <input type="text" name="otp" class="form-control" id="id_otp" placeholder="Only if you have one" autocomplete="one-time-code">
             {% if form.otp.errors %}<div class="text-danger">{{ form.otp.errors }}</div>{% endif %}
           </div>
 
           <input type="hidden" name="next" value="{{ next }}" />
 
-          <div class="d-flex justify-content-end">
-            <small class="text-muted">
-              <a href="{% url 'otp-sync' %}">Sync Token</a>
-            </small>
-          </div>
-
-          <div class="d-flex justify-content-end mt-1">
-            <small class="text-muted">
-              <a href="{% url 'password-reset' %}">Forgot password?</a>
-            </small>
-          </div>
-
           {% if offer_browser_approval %}
-            <div class="d-flex justify-content-end mt-1">
+            <div class="d-flex justify-content-end">
               <small class="text-muted">
                 <a href="{% url 'browser-approval' %}">Email me a link to approve this browser</a>
               </small>
@@ -74,8 +65,12 @@
           {% endif %}
         </div>
 
-        <div class="card-footer d-flex justify-content-end">
-          <button type="submit" class="btn btn-primary" title="Sign in to your account">Log In</button>
+        <div class="card-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <div class="d-flex flex-wrap gap-3 small">
+            <a href="{% url 'password-reset' %}">Forgot password?</a>
+            <a href="{% url 'otp-sync' %}">Sync token</a>
+          </div>
+          <button type="submit" class="btn btn-primary ms-auto" title="Sign in to your account">Log In</button>
         </div>
       </form>
     </div>

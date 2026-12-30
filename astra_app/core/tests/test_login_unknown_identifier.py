@@ -1,3 +1,4 @@
+import re
 from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
@@ -30,3 +31,16 @@ class LoginUnknownIdentifierTests(TestCase):
 
         for response in (unknown_email, principal, wrong_password):
             self.assertEqual(response.context["form"].non_field_errors(), [INVALID_CREDENTIALS_MESSAGE])
+
+        # The whole page, not only the message: nothing but what was typed may differ.
+        pages = {
+            re.sub(r'(csrfmiddlewaretoken" value=|nonce=)"[^"]*"', "", response.content.decode()).replace(
+                typed, "TYPED"
+            )
+            for typed, response in (
+                ("nobody@example.invalid", unknown_email),
+                ("alex@ALMALINUX.ORG", principal),
+                ("alex", wrong_password),
+            )
+        }
+        self.assertEqual(len(pages), 1)
