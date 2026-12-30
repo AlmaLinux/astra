@@ -156,7 +156,7 @@ describe("committee decisions", () => {
 
     await card.get('button[aria-label="Approve request #15574"]').trigger("click");
     await wrapper.get('input[type="checkbox"].embargo-check').setValue(true);
-    await wrapper.get('[role="dialog"] button.btn-success').trigger("click");
+    await wrapper.get('[role="dialog"] button.btn-primary').trigger("click");
     await flushPromises();
 
     const notice = wrapper.get('[data-test="decision-notice"]');

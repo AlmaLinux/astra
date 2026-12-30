@@ -159,7 +159,7 @@ describe("MembershipRequestActionModal", () => {
     });
 
     await wrapper.get("#membership-request-action-text").setValue("Verified");
-    await wrapper.get(".btn.btn-success").trigger("click");
+    await wrapper.get(".btn.btn-primary").trigger("click");
     await flushPromises();
 
     const [success] = wrapper.emitted("success")![0] as [{ payload: { warning: string } }];
@@ -230,7 +230,7 @@ describe("MembershipRequestActionModal", () => {
     expect(wrapper.emitted("success")?.[0]?.[0]).toMatchObject({ actionKind });
   });
 
-  it.each([".modal-footer .btn-secondary", ".modal-header button"])("closes from %s without sending anything", async (selector) => {
+  it.each([".modal-footer .btn-outline-secondary", ".modal-header button"])("closes from %s without sending anything", async (selector) => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const wrapper = mount(MembershipRequestActionModal, { props: { action: rejectAction } });

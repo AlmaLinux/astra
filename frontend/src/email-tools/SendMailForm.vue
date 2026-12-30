@@ -681,6 +681,7 @@ onBeforeUnmount(cancelScheduledLoad);
       id="send-mail-send-confirm-modal"
       title="Send emails?"
       confirm-label="Send"
+      confirm-class="btn-primary"
       confirm-id="send-mail-send-confirm-btn"
       confirm-title="Send emails now"
       :busy="sending"

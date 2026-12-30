@@ -72,7 +72,7 @@ async function onConfirm(): Promise<void> {
     <template #footer>
       <button
         type="button"
-        class="btn btn-secondary"
+        class="btn btn-outline-secondary"
         title="Close dialog without applying changes"
         :disabled="posting || busy"
         @click="emit('close')"

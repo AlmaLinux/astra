@@ -573,7 +573,7 @@ describe("MembershipNotesCard", () => {
     expect(wrapper.find('.modal-body script').exists()).toBe(false);
     expect(wrapper.get('iframe[title="Email HTML preview"]').attributes("sandbox")).toBe("");
 
-    await modal.get(".modal-footer .btn-secondary").trigger("click");
+    await modal.get(".modal-footer .btn-outline-secondary").trigger("click");
     expect(wrapper.find(".modal").exists()).toBe(false);
     await wrapper.get('button[aria-label="View email"]').trigger("click");
     await wrapper.get(".modal-header button").trigger("click");

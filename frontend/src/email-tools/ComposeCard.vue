@@ -316,7 +316,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
             </template>
             <p v-else class="mb-0">It gets the current subject and contents. There is no undo.</p>
             <template #footer>
-              <button type="button" class="btn btn-secondary" title="Close dialog without saving" :disabled="busy" @click="closeDialog">Cancel</button>
+              <button type="button" class="btn btn-outline-secondary" title="Close dialog without saving" :disabled="busy" @click="closeDialog">Cancel</button>
               <button v-if="uses.protected" type="button" class="btn btn-outline-primary" title="Create a new template instead" :disabled="busy" @click="openSaveAs">Save as new</button>
               <button
                 v-if="uses.can_change"
@@ -337,7 +337,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
               <input :id="newNameId" v-model="newName" v-focus type="text" class="form-control" required autocomplete="off">
             </FormField>
             <template #footer>
-              <button type="button" class="btn btn-secondary" title="Close dialog without applying changes" :disabled="busy" @click="closeDialog">Cancel</button>
+              <button type="button" class="btn btn-outline-secondary" title="Close dialog without applying changes" :disabled="busy" @click="closeDialog">Cancel</button>
               <button type="submit" class="btn btn-primary" title="Create the template" :disabled="busy">Create</button>
             </template>
           </VueModal>

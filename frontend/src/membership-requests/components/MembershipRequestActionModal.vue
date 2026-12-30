@@ -148,21 +148,8 @@ const customEmailLabel = computed(() => {
   return props.action.actionKind === "rfi" ? "Send question by custom email" : `${submitLabel.value} and write email`;
 });
 
-const submitClass = computed(() => {
-  if (!props.action) {
-    return "btn btn-primary";
-  }
-  if (props.action.actionKind === "reject") {
-    return "btn btn-danger";
-  }
-  if (props.action.actionKind === "rfi") {
-    return "btn btn-primary";
-  }
-  if (props.action.actionKind === "ignore") {
-    return "btn btn-outline-secondary";
-  }
-  return "btn btn-success";
-});
+// A dialog's main button is blue, unless it refuses.
+const submitClass = computed(() => (props.action?.actionKind === "reject" ? "btn btn-danger" : "btn btn-primary"));
 
 const presets = computed(() => {
   if (!props.action) {
@@ -499,7 +486,7 @@ async function submitAction(): Promise<void> {
 
     <div v-if="error" class="alert alert-danger py-2 px-3 mb-0" role="alert">{{ error }}</div>
     <template #footer>
-      <button type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="emit('close')">Cancel</button>
+      <button type="button" class="btn btn-outline-secondary" :disabled="isSubmitting" @click="emit('close')">Cancel</button>
       <div class="d-flex flex-wrap justify-content-end" style="gap: .5rem;">
         <GuardedButton
           v-if="customEmailLabel"

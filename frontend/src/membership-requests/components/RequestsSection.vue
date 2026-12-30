@@ -193,7 +193,7 @@ function hasDetails(row: MembershipRequestRow): boolean {
       v-if="ignoreIds.length"
       :title="ignoreTitle"
       confirm-label="Ignore"
-      confirm-class="btn-outline-secondary"
+      confirm-class="btn-primary"
       confirm-test-id="bulk-ignore-confirm"
       :busy="isBulkSubmitting"
       :error="bulkError"

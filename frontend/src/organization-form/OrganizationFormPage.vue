@@ -323,7 +323,7 @@ onMounted(async () => {
         </div>
         <div class="card-footer d-flex justify-content-between align-items-center flex-wrap" style="gap: .75rem;">
           <div>
-            <a class="btn btn-secondary" :href="bootstrap.cancelUrl" title="Cancel and discard changes">Cancel</a>
+            <a class="btn btn-outline-secondary" :href="bootstrap.cancelUrl" title="Cancel and discard changes">Cancel</a>
           </div>
           <div class="d-flex align-items-center justify-content-end flex-wrap ms-auto" style="gap: .75rem;">
             <FormProblemLine :problem="problem" :prefix="isCreate ? 'Not created yet' : 'Not saved yet'" />

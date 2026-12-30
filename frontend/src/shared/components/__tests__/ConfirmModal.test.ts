@@ -60,7 +60,7 @@ describe("ConfirmModal", () => {
     });
     await confirmButton(wrapper).trigger("click");
 
-    expect(wrapper.get(".modal-footer .btn-secondary").attributes("disabled")).toBeDefined();
+    expect(wrapper.get(".modal-footer .btn-outline-secondary").attributes("disabled")).toBeDefined();
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(wrapper.emitted("close")).toBeUndefined();
     expect(wrapper.find(".btn-close").exists()).toBe(false);

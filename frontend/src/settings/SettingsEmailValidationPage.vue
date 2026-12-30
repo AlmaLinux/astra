@@ -50,7 +50,7 @@ onMounted(async () => {
   <div data-settings-email-validation-page>
     <template v-if="loadError">
       <div class="alert alert-danger" role="alert">{{ loadError }}</div>
-      <a class="btn btn-secondary" :href="bootstrap.routeConfig.emailsUrl" title="Back to email settings">Back to email settings</a>
+      <a class="btn btn-outline-secondary" :href="bootstrap.routeConfig.emailsUrl" title="Back to email settings">Back to email settings</a>
     </template>
     <div v-else-if="payload === null" class="text-muted">Loading email validation...</div>
     <form v-else @submit.prevent="confirmChange">
@@ -69,7 +69,7 @@ onMounted(async () => {
         <template #footer>
           <a v-if="validated" class="btn btn-primary" :href="bootstrap.routeConfig.emailsUrl" title="Back to email settings">Back to email settings</a>
           <template v-else>
-            <a class="btn btn-secondary" :href="bootstrap.routeConfig.emailsUrl" title="Cancel email change">Cancel</a>
+            <a class="btn btn-outline-secondary" :href="bootstrap.routeConfig.emailsUrl" title="Cancel email change">Cancel</a>
             <button class="btn btn-primary" type="submit" title="Confirm email change" :disabled="submitting">Confirm</button>
           </template>
         </template>

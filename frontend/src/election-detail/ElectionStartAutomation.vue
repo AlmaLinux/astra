@@ -239,7 +239,7 @@ function finish(): void {
       <p class="mb-0">Seats, quorum, candidates and exclusion groups can't be changed after this.</p>
       <template #footer>
         <button type="button" class="btn btn-outline-secondary" :disabled="starting" title="Close dialog without starting" @click="cancelConfirmation">Cancel</button>
-        <button id="start-election-submit" type="button" class="btn btn-success" :disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election and send credentials" @click="startElection">
+        <button id="start-election-submit" type="button" class="btn btn-primary":disabled="busy || starting" :aria-disabled="busy || starting" title="Start the election and send credentials" @click="startElection">
           Start and email {{ preview.eligible_voter_count }} {{ plural(preview.eligible_voter_count, "voter") }}
         </button>
       </template>

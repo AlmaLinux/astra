@@ -237,7 +237,7 @@ onMounted(async () => {
               <button
                 v-if="readOnly"
                 type="button"
-                class="btn btn-success"
+                class="btn btn-primary"
                 title="Save as a new template"
                 @click="compose.dialog.value = 'save-as'"
               >
@@ -246,7 +246,7 @@ onMounted(async () => {
               <button
                 v-else
                 type="submit"
-                class="btn btn-success"
+                class="btn btn-primary"
                 title="Save template changes"
                 :disabled="saving || systemTemplateBlocked"
               >

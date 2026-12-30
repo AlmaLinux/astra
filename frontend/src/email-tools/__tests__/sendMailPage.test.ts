@@ -703,7 +703,7 @@ describe("SendMailPage", () => {
     const wrapper = mountForm();
 
     await wrapper.get("#send-mail-send-btn").trigger("click");
-    await wrapper.get("#send-mail-send-confirm-modal .btn-secondary").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-modal .btn-outline-secondary").trigger("click");
     expect(wrapper.find("#send-mail-send-confirm-modal").exists()).toBe(false);
     expect(callsTo(fetchMock, bootstrap.sendUrl)).toHaveLength(0);
 

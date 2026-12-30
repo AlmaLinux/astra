@@ -103,7 +103,7 @@ async function onChange(event: Event): Promise<void> {
                   >
                 </FormField>
                 <button type="submit" class="btn btn-primary me-2" :disabled="isSubmitting">Send the link there</button>
-                <button type="button" class="btn btn-link" @click="isChanging = false">Cancel</button>
+                <button type="button" class="btn btn-outline-secondary" @click="isChanging = false">Cancel</button>
               </form>
               <p>Open the link to go on. It can take a few minutes; check your spam folder too.</p>
             </template>
@@ -117,7 +117,7 @@ async function onChange(event: Event): Promise<void> {
             </template>
 
             <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
-            <button type="button" class="btn mt-3" :class="page.email ? 'btn-outline-secondary' : 'btn-secondary'" :title="page.email ? undefined : 'Resend verification email'" :disabled="isSubmitting" @click="onResend">
+            <button type="button" class="btn btn-outline-secondary mt-3":title="page.email ? undefined : 'Resend verification email'" :disabled="isSubmitting" @click="onResend">
               {{ page.email ? "Send it again" : "Resend email" }}
             </button>
           </div>

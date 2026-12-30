@@ -460,7 +460,7 @@ describe("ElectionEditPage", () => {
     await wrapper.get('select[name="email_template_id"]').setValue("2");
     const form = wrapper.get("form#election-edit-form");
 
-    for (const dismiss of ["#edit-template-changed-modal .btn-secondary", "#edit-template-changed-modal .btn-close"]) {
+    for (const dismiss of ["#edit-template-changed-modal .btn-outline-secondary","#edit-template-changed-modal .btn-close"]) {
       await form.trigger("submit");
       await wrapper.get(dismiss).trigger("click");
       expect(wrapper.find("#edit-template-changed-modal").exists()).toBe(false);
@@ -825,7 +825,7 @@ describe("ElectionEditPage", () => {
 
       await press(startButton());
       expect(routes.calls).toEqual([]);
-      await press(wrapper!.get("#edit-template-changed-modal .btn-secondary"));
+      await press(wrapper!.get("#edit-template-changed-modal .btn-outline-secondary"));
 
       expect(routes.calls).toEqual([]);
       expect(wrapper!.find("#start-election-modal").exists()).toBe(false);

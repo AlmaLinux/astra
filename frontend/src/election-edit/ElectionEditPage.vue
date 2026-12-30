@@ -826,7 +826,7 @@ onMounted(async () => {
     >
       You changed the email template selection. Do you want to save the new template + contents to this election, or keep the previously saved email configuration?
       <template #footer>
-        <button type="button" class="btn btn-secondary" title="Close dialog without saving" @click="chooseEmailSaveMode(null)">Cancel</button>
+        <button type="button" class="btn btn-outline-secondary" title="Close dialog without saving" @click="chooseEmailSaveMode(null)">Cancel</button>
         <button id="edit-keep-existing-email-btn" type="button" class="btn btn-outline-secondary" title="Keep the existing email content" @click="chooseEmailSaveMode('keep_existing')">Keep previously saved email</button>
         <button id="edit-save-email-btn" type="button" class="btn btn-primary" title="Save the new template and contents" @click="chooseEmailSaveMode('save')">Save template + contents</button>
       </template>

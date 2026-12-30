@@ -119,7 +119,7 @@ function logStatusLabel(status: number): string {
     </table>
     <div v-else class="text-muted small">No delivery logs recorded.</div>
     <template #footer>
-      <button type="button" class="btn btn-secondary" title="Close email details" @click="emit('close')">Close</button>
+      <button type="button" class="btn btn-outline-secondary" title="Close email details"@click="emit('close')">Close</button>
     </template>
   </VueModal>
 </template>

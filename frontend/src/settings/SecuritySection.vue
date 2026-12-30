@@ -215,7 +215,7 @@ async function renameOtpToken(event: Event, tokenId: string): Promise<void> {
         </FormField>
         <FormAlerts :form="security.data.otpTokenAction.form" />
         <div class="d-flex justify-content-between">
-          <button type="button" class="btn btn-secondary" title="Close dialog without changing the token" @click="otpTokenAction = null">Cancel</button>
+          <button type="button" class="btn btn-outline-secondary" title="Close dialog without changing the token"@click="otpTokenAction = null">Cancel</button>
           <button type="submit" class="btn" :class="otpTokenAction.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :title="otpTokenActionSubmit.title" :disabled="submitting">{{ otpTokenActionSubmit.text }}</button>
         </div>
       </form>

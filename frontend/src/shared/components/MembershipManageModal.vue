@@ -227,7 +227,7 @@ function terminate(event: Event): void {
             </div>
 
             <div class="d-flex justify-content-between">
-              <button type="button" class="btn btn-secondary" title="Close dialog without saving" @click="emit('close')">Cancel</button>
+              <button type="button" class="btn btn-outline-secondary" title="Close dialog without saving"@click="emit('close')">Cancel</button>
               <GuardedButton
                 type="submit"
                 class="btn btn-primary"

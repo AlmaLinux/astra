@@ -280,7 +280,7 @@ onMounted(loadPayload);
                 :class="index === 0 ? 'btn-primary' : 'btn-outline-primary'"
               >{{ blocking.status === "on_hold" ? "Answer the question" : "View the request" }}</a>
             </template>
-            <a :href="bootstrap.cancelUrl" class="btn btn-secondary" :class="{ 'mb-3': payload.blockingRequests.length }">
+            <a :href="bootstrap.cancelUrl" class="btn btn-outline-secondary" :class="{ 'mb-3': payload.blockingRequests.length }">
               {{ payload.organization ? "Back to organization" : "Back to your profile" }}
             </a>
           </template>
@@ -446,7 +446,7 @@ onMounted(loadPayload);
               </div>
 
               <div class="d-flex justify-content-between align-items-center flex-wrap mt-3" style="gap: .5rem;">
-                <a :href="bootstrap.cancelUrl" class="btn btn-secondary" title="Return without changes">Cancel</a>
+                <a :href="bootstrap.cancelUrl" class="btn btn-outline-secondary" title="Return without changes">Cancel</a>
                 <FormProblemLine :problem="problem" prefix="Not submitted yet" class="ms-auto text-end" />
                 <button type="submit" class="btn btn-primary" title="Submit membership request" :disabled="!chosenType || isSubmitting">{{ submitLabel }}</button>
               </div>
