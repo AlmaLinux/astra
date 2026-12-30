@@ -3,8 +3,10 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
+from django.template.loader import render_to_string
 from django.test import TestCase
 from django.test.client import RequestFactory
+from django.urls import reverse
 from django.utils import timezone
 
 from core.context_processors import membership_review
@@ -68,6 +70,15 @@ class MembershipReviewBadgeLogicTests(TestCase):
         self.assertEqual(ctx["membership_requests_pending_count"], 1)
         self.assertEqual(ctx["membership_requests_on_hold_count"], 2)
         self.assertEqual(ctx["account_invitations_accepted_count"], 1)
+
+        # The notification about accepted invitations opens their tab, not the waiting ones.
+        page = render_to_string("core/base.html", request=request)
+        self.assertInHTML(
+            f'<a href="{reverse("account-invitations")}?tab=accepted" class="dropdown-item">'
+            '<i class="fas fa-user-check me-2 text-success"></i> Accepted invitations'
+            '<span class="float-end text-muted small">1</span></a>',
+            page,
+        )
 
     def test_shared_badge_count_owner_counts_workflow_state_rows_and_caches_without_freeipa_lookups(self) -> None:
         from core.membership import get_membership_review_badge_counts

@@ -81,7 +81,7 @@
                 </a>
 
                 {% if account_invitations_accepted_count > 0 %}
-                  <a href="{% url 'account-invitations' %}" class="dropdown-item">
+                  <a href="{% url 'account-invitations' %}?tab=accepted" class="dropdown-item">
                     <i class="fas fa-user-check me-2 text-success"></i> Accepted invitations
                     <span class="float-end text-muted small">{{ account_invitations_accepted_count }}</span>
                   </a>
