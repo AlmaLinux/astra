@@ -297,7 +297,7 @@ onMounted(async () => {
         <button
           v-if="payload.committee?.actions?.can_send_mail"
           type="button"
-          class="btn btn-sm btn-outline-secondary"
+          class="btn btn-sm btn-primary"
           :disabled="isWritingEmail"
           @click="writeEmail"
         >Write email</button>

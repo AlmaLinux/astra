@@ -1234,7 +1234,7 @@ class MembershipLog(MembershipTargetMixin, models.Model):
         return log
 
     @classmethod
-    def create_for_expiry(cls,*, membership: Membership) -> MembershipLog | None:
+    def create_for_expiry(cls, *, membership: Membership) -> MembershipLog | None:
         """Record that a lapsed membership ended, delete its row and note it for the committee.
 
         Returns None when the row has changed since the caller loaded it (renewed, or held by a
