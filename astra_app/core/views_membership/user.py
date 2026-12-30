@@ -310,6 +310,7 @@ def membership_request(request: HttpRequest, organization_id: int | None = None)
         request,
         "core/membership_request.html",
         {
+            "organization": organization,
             "membership_request_form_title": "Request Membership",
             "membership_request_form_api_url": api_url,
             "membership_request_form_cancel_url": _membership_request_cancel_url(

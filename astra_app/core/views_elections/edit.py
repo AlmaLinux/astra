@@ -64,6 +64,7 @@ def election_edit(request: HttpRequest, election_id: int) -> HttpResponse:
         "core/election_edit.html",
         {
             "election_id": election_id,
+            "election_name": election.name if election is not None else "",
             "is_create": election is None,
             "election_edit_url_template": url_template("election-edit", election_id="election_id"),
             "email_template_save_url_template": url_template("api-email-template-edit", template_id="template_id"),

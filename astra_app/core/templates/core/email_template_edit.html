@@ -2,7 +2,7 @@
 {% load static %}
 {% load django_vite %}
 
-{% block title %}{% if is_create %}New template{% else %}Edit template{% endif %}{% endblock %}
+{% block title %}{% if is_create %}New template{% else %}{{ template_name }} - Template{% endif %}{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}

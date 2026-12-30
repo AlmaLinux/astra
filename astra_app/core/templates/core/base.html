@@ -6,7 +6,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AlmaLinux Account Services - {% block title %}{% endblock %}</title>
+  {# The name of the thing shown comes first, so open tabs can be told apart. #}
+  <title>{% block title %}{% endblock %} - Astra</title>
   {# Applies the stored Light/Dark/Auto choice to <html> before first paint; shares the `lte-theme` key with the admin. #}
   <script src="{% static 'jazzmin/js/colour-mode.js' %}"></script>
 

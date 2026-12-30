@@ -2,7 +2,7 @@
 {% load django_vite %}
 {% load static %}
 
-{% block title %}{% if organization %}Edit {{ organization.name }}{% else %}Create organization{% endif %}{% endblock %}
+{% block title %}{% if organization %}{{ organization.name }} - Edit organization{% else %}Create organization{% endif %}{% endblock %}
 
 {% block header %}
   <h1 class="h3 m-0">{% if organization %}Edit {{ organization.name }}{% else %}Create organization{% endif %}</h1>

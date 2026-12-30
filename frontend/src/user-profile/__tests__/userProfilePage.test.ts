@@ -138,6 +138,17 @@ describe("UserProfilePage", () => {
     expect(wrapper.find('a[href="/group/infra/"]').exists()).toBe(true);
   });
 
+  it("names the browser tab after the person it shows", async () => {
+    document.title = "alice - Astra";
+    stubProfileFetch(makePayload());
+
+    mount(UserProfilePage, {
+      props: { bootstrap },
+    });
+
+    await vi.waitFor(() => expect(document.title).toBe("Alice User - Astra"));
+  });
+
   it("shows a saved membership change and reloads the profile", async () => {
     const fetchMock = stubProfileFetch(makePayload());
     const wrapper = mount(UserProfilePage, {

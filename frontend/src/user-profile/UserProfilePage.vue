@@ -4,6 +4,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { formatFixedCurrentTime } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
+import { setPageTitle } from "../shared/pageTitle";
 import UserProfileGroupsPanel from "./UserProfileGroupsPanel.vue";
 import UserProfileMembershipPanel from "./UserProfileMembershipPanel.vue";
 import UserProfileSummary from "./UserProfileSummary.vue";
@@ -83,6 +84,7 @@ async function load(): Promise<void> {
     () => getJson<UserProfileResponse>(props.bootstrap.apiUrl),
     (data) => {
       payload.value = data;
+      setPageTitle(data.summary.full_name);
       startClock();
       loadRecommendedDismissalState(data.summary.username);
     },

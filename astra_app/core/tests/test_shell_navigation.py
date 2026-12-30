@@ -1,5 +1,8 @@
 """The signed-in shell: which sidebar entry each page highlights, and the page titles in its header."""
 
+import re
+from datetime import timedelta
+from html import unescape
 from html.parser import HTMLParser
 from typing import override
 from unittest.mock import patch
@@ -8,10 +11,12 @@ from django.conf import settings
 from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase
 from django.urls import resolve, reverse
+from django.utils import timezone
+from post_office.models import EmailTemplate
 
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant, MembershipRequest, Organization
+from core.models import Election, FreeIPAPermissionGrant, MembershipRequest, Organization
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_ADD_SEND_MAIL,
@@ -287,3 +292,76 @@ class PageHeaderTitleTests(_ShellTestCase):
                 self.assertEqual(page.headings, [title])
                 self.assertEqual(page.header_links, [back_link])
                 self.assertEqual(page.active_top, [sidebar])
+
+
+class TabTitleTests(_ShellTestCase):
+    """The browser tab names the thing shown, so open tabs and the history can be told apart."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_membership_type("individual")
+
+    def _title(self, user: FreeIPAUser, path: str) -> str:
+        login_as_freeipa(self.client, user.username)
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        return unescape(re.search(r"<title>(.*?)</title>", response.content.decode(), re.DOTALL)[1].strip())
+
+    def test_pages_of_one_thing_are_named_after_it(self) -> None:
+        membership_request = MembershipRequest.objects.create(
+            requested_username="alice", membership_type_id="individual"
+        )
+        organization = Organization.objects.create(name="Acme & Co", representative="alice")
+        election = Election.objects.create(
+            name="Board election 2027",
+            status=Election.Status.open,
+            start_datetime=timezone.now(),
+            end_datetime=timezone.now() + timedelta(days=1),
+        )
+        template = EmailTemplate.objects.create(name="welcome-board")
+        group = FreeIPAGroup("infra", {"cn": ["infra"], "objectclass": ["fasgroup"]})
+
+        with patch_freeipa_groups(group):
+            for path, title in (
+                (reverse("user-profile", args=["reviewer"]), "reviewer - Astra"),
+                (reverse("settings"), "Settings - Astra"),
+                (
+                    reverse("membership-request-detail", args=[membership_request.pk]),
+                    f"Request #{membership_request.pk} - Astra",
+                ),
+                (reverse("organization-detail", args=[organization.pk]), "Acme & Co - Astra"),
+                (reverse("organization-edit", args=[organization.pk]), "Acme & Co - Edit organization - Astra"),
+                (reverse("election-detail", args=[election.pk]), "Board election 2027 - Astra"),
+                (reverse("group-detail", args=["infra"]), "infra - Astra"),
+                (reverse("email-template-edit", args=[template.pk]), "welcome-board - Template - Astra"),
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(self._title(self.committee, path), title)
+
+    def test_a_private_person_is_named_by_username(self) -> None:
+        data = {
+            "uid": ["bob"],
+            "givenname": ["Robert"],
+            "sn": ["Hidden"],
+            "displayname": ["Robert Hidden"],
+            "fasisprivate": ["TRUE"],
+        }
+        with (
+            patch(
+                "core.freeipa.user.FreeIPAUser.get",
+                side_effect=lambda username, **_kwargs: (
+                    FreeIPAUser("bob", dict(data)) if username == "bob" else self.member
+                ),
+            ),
+            patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
+            patch("core.freeipa.agreement.FreeIPAFASAgreement.all", return_value=[]),
+        ):
+            login_as_freeipa(self.client, "alice")
+            title = self._title(self.member, reverse("user-profile", args=["bob"]))
+            # The page replaces the title with the name it shows, from this payload.
+            summary = self.client.get(reverse("api-user-profile-detail", args=["bob"])).json()["summary"]
+
+        self.assertEqual(title, "bob - Astra")
+        self.assertEqual(summary["full_name"], "bob")

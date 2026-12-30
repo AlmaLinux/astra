@@ -1,7 +1,7 @@
 {% extends 'core/base.html' %}
 {% load django_vite %}
 
-{% block title %}Claim organization{% endblock %}
+{% block title %}{% if organization %}{{ organization.name }} - {% endif %}Claim organization{% endblock %}
 
 {# The claim token is in the page URL. #}
 {% block sentry_replay_integration %}{% endblock %}

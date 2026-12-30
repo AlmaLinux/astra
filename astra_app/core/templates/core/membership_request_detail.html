@@ -2,7 +2,7 @@
 
 {% load django_vite %}
 
-{% block title %}{% if viewer_mode == 'self_service' %}Your {% endif %}Membership Request #{{ membership_request.pk }}{% endblock %}
+{% block title %}Request #{{ membership_request.pk }}{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}

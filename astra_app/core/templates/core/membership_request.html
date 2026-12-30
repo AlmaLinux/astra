@@ -2,7 +2,7 @@
 
 {% load django_vite %}
 
-{% block title %}{{ membership_request_form_title }}{% endblock %}
+{% block title %}{% if organization %}{{ organization.name }} - {% endif %}{{ membership_request_form_title }}{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}

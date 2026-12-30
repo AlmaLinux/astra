@@ -1,7 +1,7 @@
 {% extends 'core/base.html' %}
 {% load static django_vite %}
 
-{% block title %}Election edit{% endblock %}
+{% block title %}{% if is_create %}New election{% else %}{{ election_name }} - Edit election{% endif %}{% endblock %}
 
 {% block extra_head %}
   {{ block.super }}

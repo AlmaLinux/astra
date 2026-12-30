@@ -268,8 +268,7 @@ def email_templates(request: HttpRequest):
 @page_permission_required_any({ASTRA_ADD_SEND_MAIL})
 def email_template_edit(request: HttpRequest, template_id: int | None = None):
     is_create = template_id is None
-    if not is_create:
-        get_object_or_404(EmailTemplate, pk=template_id)
+    template_name = "" if is_create else get_object_or_404(EmailTemplate, pk=template_id).name
     template_kwargs = {} if is_create else {"template_id": template_id}
 
     return render(
@@ -277,6 +276,7 @@ def email_template_edit(request: HttpRequest, template_id: int | None = None):
         "core/email_template_edit.html",
         {
             "is_create": is_create,
+            "template_name": template_name,
             "email_template_list_url": reverse("email-templates"),
             "email_template_edit_url_template": url_template("email-template-edit", template_id="template_id"),
             "email_template_editor_api_url": reverse(
