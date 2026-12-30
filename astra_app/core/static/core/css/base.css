@@ -677,6 +677,12 @@ a:where(:not(.alx-status-badge)):hover {
   --bs-btn-close-focus-shadow: 0 0 0 0.25rem var(--bs-focus-ring-color);
 }
 
+/* Bootstrap gives link buttons a black shadow of no size, which Firefox still paints at their rounded
+   corners. A clear one, not "none": the focus rule lists it beside the focus ring. */
+.btn-link {
+  --bs-btn-box-shadow: 0 0 transparent;
+}
+
 .form-check-input:checked,
 .form-check-input[type="checkbox"]:indeterminate {
   background-color: var(--bs-primary);
