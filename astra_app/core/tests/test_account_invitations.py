@@ -16,6 +16,7 @@ from post_office.models import EmailTemplate
 
 from core.account_invitation_reconcile import persist_non_org_invitation_acceptance
 from core.account_invitations import (
+    InvitationCsvColumnsError,
     find_account_invitation_matches,
     parse_invitation_csv,
     refresh_accepted_invitations,
@@ -140,6 +141,23 @@ class AccountInvitationFreeIPAServiceTests(TestCase):
                 {"email": "two@example.com", "full_name": "", "note": ""},
             ],
         )
+
+    def test_parse_invitation_csv_refuses_headings_without_an_email_column(self) -> None:
+        for content, found in (
+            ("name,phone\nAda Example,555 0100\n", ["name", "phone"]),
+            # A heading row with nothing under it, and a spreadsheet's trailing empty column.
+            ("Full Name,Phone,\n", ["Full Name", "Phone"]),
+            # Too long a heading is cut, so the message stays readable.
+            (f"{'x' * 90},phone\n", [f"{'x' * 40}...", "phone"]),
+        ):
+            with self.subTest(content=content), self.assertRaises(InvitationCsvColumnsError) as raised:
+                parse_invitation_csv(content, max_rows=10)
+            self.assertEqual(raised.exception.found, found)
+
+    def test_parse_invitation_csv_reads_a_headerless_file_whose_first_address_is_mistyped(self) -> None:
+        rows = parse_invitation_csv("one.example.com,One\ntwo@example.com,Two\n", max_rows=10)
+
+        self.assertEqual([row["email"] for row in rows], ["one.example.com", "two@example.com"])
 
     def test_parse_invitation_csv_refuses_a_file_with_no_values(self) -> None:
         for content in ("", " \n", ",,\n,,\n"):
@@ -294,6 +312,26 @@ class AccountInvitationViewsTests(TestCase):
             [("not-an-email", "invalid", "invalid_email"), ("", "invalid", "missing_email")],
         )
         self.assertEqual(payload["counts"]["invalid"], 2)
+
+    def test_account_invitations_upload_names_the_columns_of_a_file_without_email(self) -> None:
+        login_as_freeipa(self.client, "committee")
+
+        with patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()):
+            resp = self._upload(b"name,phone\nAda Example,555 0100\n")
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(
+            resp.json(),
+            {
+                "ok": False,
+                "missing_column": {
+                    "found": ["name", "phone"],
+                    "required": ["email"],
+                    "optional": ["full_name", "note"],
+                },
+            },
+        )
+        self.assertNotIn("account_invitation_preview_v1", self.client.session)
 
     def test_account_invitations_upload_rejects_non_utf8_csv(self) -> None:
         login_as_freeipa(self.client, "committee")

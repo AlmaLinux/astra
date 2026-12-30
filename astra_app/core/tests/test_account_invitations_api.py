@@ -203,16 +203,42 @@ class AccountInvitationsApiTests(TestCase):
         )
         self.assertEqual(len(payload["data"]), 1)
 
+    def test_invitation_lists_search_name_email_and_note_and_page_the_matches(self) -> None:
+        login_as_freeipa(self.client, "committee")
+        for email, full_name, note in (
+            ("a@example.com", "Grace Hopper", ""),
+            ("hopper@example.com", "", ""),
+            ("b@example.com", "", "Met Hopper at a conference"),
+            ("other@example.com", "Ada", "Unrelated"),
+        ):
+            AccountInvitation.objects.create(
+                email=email, full_name=full_name, note=note, invited_by_username="committee"
+            )
+        AccountInvitation.objects.create(
+            email="hopper.accepted@example.com", invited_by_username="committee", accepted_at=timezone.now()
+        )
+
+        with patch_freeipa_users(self._committee_user()):
+            pending = self.client.get(
+                reverse("api-account-invitations-pending-detail"),
+                data={"page": "2", "page_size": "2", "q": " HOPPER "},
+            )
+            accepted = self.client.get(
+                reverse("api-account-invitations-accepted-detail"),
+                data={"page": "1", "page_size": "2", "q": "hopper"},
+            )
+
+        self.assertEqual(pending.json()["pagination"], {"count": 3, "page": 2, "num_pages": 2, "page_size": 2})
+        self.assertEqual([row["email"] for row in accepted.json()["data"]], ["hopper.accepted@example.com"])
+
     def test_invitation_list_endpoints_reject_invalid_page_queries(self) -> None:
         login_as_freeipa(self.client, "committee")
-        searched = self._page_query(length=25)
-        searched["q"] = "pending"
         unknown_param = self._page_query(length=25)
         unknown_param["bogus"] = "1"
         datatables_style = {"draw": "1", "start": "0", "length": "25"}
 
         for url in (reverse("api-account-invitations-pending-detail"), reverse("api-account-invitations-accepted-detail")):
-            for query in (self._page_query(length=500), searched, unknown_param, datatables_style):
+            for query in (self._page_query(length=500), unknown_param, datatables_style):
                 with (
                     self.subTest(url=url, query=query),
                     patch_freeipa_users(self._committee_user()),

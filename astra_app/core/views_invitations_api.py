@@ -18,6 +18,9 @@ from post_office.models import EmailTemplate
 from core import mail_runs
 from core.account_invitation_reconcile import persist_non_org_invitation_acceptance
 from core.account_invitations import (
+    INVITATION_CSV_OPTIONAL_COLUMNS,
+    INVITATION_CSV_REQUIRED_COLUMNS,
+    InvitationCsvColumnsError,
     _send_account_invitation_email,
     bulk_invitation_template_names,
     classify_invitation_upload_rows,
@@ -115,9 +118,12 @@ def _format_invitation_row(invitation: AccountInvitation) -> dict[str, Any]:
 
 def _invitations_page_response(request: HttpRequest, queryset: QuerySet[AccountInvitation]) -> JsonResponse:
     try:
-        page, page_size = parse_page_request(request)
+        page, page_size = parse_page_request(request, additional_allowed_params={"q"})
     except ValueError as exc:
         return json_error(str(exc), status=400)
+
+    if q := normalize_str(request.GET.get("q")):
+        queryset = queryset.filter(Q(full_name__icontains=q) | Q(email__icontains=q) | Q(note__icontains=q))
 
     # _format_invitation_row reads the send stats annotated on the page.
     queued = Q(sends__result=AccountInvitationSend.Result.queued)
@@ -153,6 +159,8 @@ def account_invitations_accepted_detail_api(request: HttpRequest) -> JsonRespons
 
 class AccountInvitationUploadForm(StyledForm):
     csv_file = forms.FileField()
+    # Set when the file's headings lack the email column; the page words that one itself.
+    columns_error: InvitationCsvColumnsError | None = None
 
     def clean_csv_file(self) -> list[dict[str, str]]:
         """Replace the upload with its parsed rows, so every CSV problem is a field error."""
@@ -165,6 +173,9 @@ class AccountInvitationUploadForm(StyledForm):
             raise ValidationError("CSV file must be UTF-8 encoded.") from exc
         try:
             return parse_invitation_csv(text, max_rows=settings.ACCOUNT_INVITATION_MAX_CSV_ROWS)
+        except InvitationCsvColumnsError as exc:
+            self.columns_error = exc
+            raise ValidationError(str(exc)) from exc
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
 
@@ -177,6 +188,18 @@ def account_invitations_upload_api(request: HttpRequest) -> JsonResponse:
     form = AccountInvitationUploadForm(request.POST, request.FILES)
     if form.is_valid() and not email_templates:
         form.add_error("csv_file", "No invitation templates are configured.")
+    if form.columns_error is not None:
+        return JsonResponse(
+            {
+                "ok": False,
+                "missing_column": {
+                    "found": form.columns_error.found,
+                    "required": INVITATION_CSV_REQUIRED_COLUMNS,
+                    "optional": INVITATION_CSV_OPTIONAL_COLUMNS,
+                },
+            },
+            status=400,
+        )
     if form.errors:
         return form_errors_response(form)
 

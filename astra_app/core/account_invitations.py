@@ -218,6 +218,18 @@ def resolve_invitation_template_selection(
     return template_name, None
 
 
+INVITATION_CSV_REQUIRED_COLUMNS = ("email",)
+INVITATION_CSV_OPTIONAL_COLUMNS = ("full_name", "note")
+
+
+class InvitationCsvColumnsError(ValueError):
+    """The first row holds headings and none is the email column; `found` are those headings."""
+
+    def __init__(self, found: list[str]) -> None:
+        super().__init__("CSV has no email column.")
+        self.found = found
+
+
 def parse_invitation_csv(content: str, *, max_rows: int) -> list[dict[str, str]]:
     raw = str(content or "")
     if not raw.strip():
@@ -245,8 +257,14 @@ def parse_invitation_csv(content: str, *, max_rows: int) -> list[dict[str, str]]
                 header_map[idx] = "full_name"
             elif name in {"note", "notes"}:
                 header_map[idx] = "note"
-    else:
+    elif any("@" in row[0] for row in rows):
+        # No heading row: the columns are taken by position.
         header_map = {0: "email", 1: "full_name", 2: "note"}
+    else:
+        # Not one address where addresses would be, so reading by position would only
+        # report every line as a bad address. The headings are cut to keep the message readable.
+        headings = [cell.strip() for cell in rows[0] if cell.strip()][:10]
+        raise InvitationCsvColumnsError([h if len(h) <= 40 else f"{h[:40]}..." for h in headings])
 
     data_rows = rows[1:] if "email" in header else rows
     if max_rows > 0 and len(data_rows) > max_rows:
