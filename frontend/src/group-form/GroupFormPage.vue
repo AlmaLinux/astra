@@ -80,7 +80,8 @@ async function submit(event: Event): Promise<void> {
   isSubmitting.value = false;
   if (!result.ok) {
     const formWide = applyFieldErrors(fields, result.errors);
-    submitError.value = [result.error || "Unable to save group info right now.", ...formWide].join(" ");
+    // A field's refusal is said under the field and by the button; only the rest goes in the alert.
+    submitError.value = [result.error, ...formWide].filter(Boolean).join(" ");
     await showRefusal(form);
     return;
   }

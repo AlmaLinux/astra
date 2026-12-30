@@ -54,9 +54,9 @@ async function onSubmit(event: Event): Promise<void> {
 <template>
   <div data-register-shell>
     <div class="row align-items-start public-auth-layout">
-      <div class="col-lg-7 d-none d-lg-block">
+      <div class="col-lg-7 public-auth-hero">
         <h1 class="public-auth-title">AlmaLinux Accounts</h1>
-        <p class="public-auth-lead">
+        <p class="public-auth-lead d-none d-lg-block">
           AlmaLinux Accounts provides the ability to create and manage your account across AlmaLinux's entire infrastructure.
         </p>
       </div>

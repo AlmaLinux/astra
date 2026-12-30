@@ -186,7 +186,7 @@ describe("GroupFormPage", () => {
     expect(assign).toHaveBeenCalledExactlyOnceWith("/group/infra/");
   });
 
-  it("says the save failed beside the field errors, and drops both once a retry goes through", async () => {
+  it("says a field's refusal under the field and by the button only, and drops it once a retry goes through", async () => {
     const group = { cn: "infra", description: "", fas_url: "", fas_mailing_list: "", fas_discussion_url: "", fas_irc_channels: [] };
     const fetchMock = vi
       .fn()
@@ -201,14 +201,13 @@ describe("GroupFormPage", () => {
     await wrapper.get("form").trigger("submit");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Unable to save group info right now.");
-    expect(wrapper.text()).toContain("Enter a valid URL.");
+    expect(wrapper.find(".alert-danger").exists()).toBe(false);
+    expect(wrapper.get('[role="status"]').text()).toContain("Enter a valid URL.");
     expect(wrapper.get('input[name="fas_url"]').classes()).toContain("is-invalid");
 
     await wrapper.get("form").trigger("submit");
     await flushPromises();
 
-    expect(wrapper.text()).not.toContain("Unable to save group info right now.");
     expect(wrapper.text()).not.toContain("Enter a valid URL.");
     expect(wrapper.get("button[type=submit]").attributes("disabled")).toBeDefined();
   });

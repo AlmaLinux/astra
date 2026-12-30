@@ -30,6 +30,17 @@
   clip-path: inset(50%);
 }
 
+/* A narrow screen has no room for the introduction, but its heading is the page's only main one. */
+@media (max-width: 991.98px) {
+  .public-auth .public-auth-hero {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 .public-auth .public-auth-title {
   font-size: clamp(2.25rem, 4vw, 3.25rem);
   line-height: 1.1;

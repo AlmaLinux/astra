@@ -425,6 +425,13 @@ body:not(.sidebar-collapse) .alx-app-sidebar .sidebar-menu .nav-link > p,
   visibility: hidden;
 }
 
+/* AdminLTE hides the folded menu's texts with visibility, which leaves its links without a name. */
+.sidebar-mini.sidebar-collapse .alx-app-sidebar:not(:hover) :is(.nav-link p, .brand-text) {
+  visibility: visible;
+  opacity: 0;
+  animation-name: none;
+}
+
 .app-content-header,
 .app-main > .app-content {
   background: transparent;

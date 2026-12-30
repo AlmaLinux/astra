@@ -30,7 +30,7 @@
         {% endif %}
         <div class="card-body">
           {% for error in form.non_field_errors %}
-            <div class="alert alert-danger">{{ error }}</div>
+            <div class="alert alert-danger" role="alert">{{ error }}</div>
           {% endfor %}
 
           {# After a refusal the username stays, and the cursor waits at the password. #}

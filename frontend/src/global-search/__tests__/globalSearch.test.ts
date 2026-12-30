@@ -78,6 +78,33 @@ describe("GlobalSearch", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("closes the list when the focus leaves the search, and not when it moves to a result", async () => {
+    stubSearchApi();
+    const outside = document.body.appendChild(document.createElement("button"));
+    const wrapper = mount(GlobalSearch, { props: { bootstrap }, attachTo: document.body });
+    const input = wrapper.get<HTMLInputElement>("#global-search-input");
+    input.element.focus();
+    await type(wrapper, "al");
+    const menu = wrapper.get("#global-search-menu");
+
+    wrapper.get<HTMLAnchorElement>('a[href="/user/alice/"]').element.focus();
+    await flushPromises();
+    expect(menu.classes()).toContain("show");
+
+    outside.focus();
+    await flushPromises();
+    expect(menu.classes()).not.toContain("show");
+    expect(input.attributes("aria-expanded")).toBe("false");
+
+    // Leaving before the pause in typing is over opens nothing later.
+    input.element.focus();
+    await input.setValue("ali");
+    outside.focus();
+    await vi.advanceTimersByTimeAsync(200);
+    await flushPromises();
+    expect(menu.classes()).not.toContain("show");
+  });
+
   it("words the box for what the viewer may search", () => {
     const full = mount(GlobalSearch, { props: { bootstrap } }).get("#global-search-input");
     const groupsOnly = mount(GlobalSearch, { props: { bootstrap: { ...bootstrap, hasDirectoryAccess: false } } }).get("#global-search-input");
@@ -336,7 +363,7 @@ describe("GlobalSearch", () => {
 
     await type(wrapper, "alice");
     // Neither a click in the box itself nor any other key closes it.
-    await wrapper.get("#global-search-menu h6").trigger("click");
+    await wrapper.get("#global-search-menu .dropdown-header").trigger("click");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
     await flushPromises();
     expect(menu().classes()).toContain("show");

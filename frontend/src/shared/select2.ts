@@ -25,6 +25,8 @@ function describeVisibleControl(select: HTMLSelectElement): void {
     // Select2 names a single select's control after what is picked; that stays.
     const picked = (control.dataset.ownLabelledby ??= control.getAttribute("aria-labelledby") ?? "");
     control.setAttribute("aria-labelledby", [label.id, picked].filter(Boolean).join(" "));
+    // A single select also shows what is picked in a text box of its own, which needs a name too.
+    control.querySelector("[role='textbox']")?.setAttribute("aria-labelledby", label.id);
   }
   const invalid = select.getAttribute("aria-invalid");
   if (invalid === null) {

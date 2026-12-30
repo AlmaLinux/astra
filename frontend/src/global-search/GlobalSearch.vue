@@ -96,8 +96,17 @@ function onWidthChange(event: MediaQueryListEvent): void {
 }
 
 function hide(): void {
+  // Or the pause in typing ends later and opens the list again.
+  window.clearTimeout(debounceTimer);
+  debounceTimer = undefined;
   open.value = false;
   awaitedTerm = "";
+}
+
+function onFocusOut(event: FocusEvent): void {
+  if (!form.value?.contains(event.relatedTarget as Node | null)) {
+    hide();
+  }
 }
 
 function openMarked(): void {
@@ -228,6 +237,7 @@ onBeforeUnmount(() => {
     role="search"
     aria-label="Search"
     @submit.prevent="onSubmit"
+    @focusout="onFocusOut"
   >
     <div class="input-group input-group-sm">
       <input
@@ -255,12 +265,14 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <!-- Pressing on a result must not take the focus first: Safari gives links none, which would close the list. -->
     <div
       id="global-search-menu"
       class="dropdown-menu dropdown-menu-lg"
       :class="{ show: open }"
       data-alx-follow-theme
       style="top: 100%;"
+      @mousedown.prevent
     >
       <div role="status">
         <div v-if="view.nothingFound" class="dropdown-item-text text-muted text-break">{{ view.nothingFound }}</div>
@@ -273,7 +285,8 @@ onBeforeUnmount(() => {
           :aria-labelledby="`global-search-${section.noun}`"
         >
           <div v-if="position" class="dropdown-divider" />
-          <h6 :id="`global-search-${section.noun}`" class="dropdown-header text-start">{{ section.heading }}</h6>
+          <!-- Not a heading, which a listbox may not hold; the group takes its name from it. -->
+          <div :id="`global-search-${section.noun}`" role="presentation" class="dropdown-header text-body-secondary text-start">{{ section.heading }}</div>
           <div v-if="!found" class="dropdown-item-text text-muted"><i class="fas fa-circle-notch fa-spin me-2" />Searching…</div>
           <div v-else-if="!section.items.length" class="dropdown-item-text text-muted text-break">No {{ section.noun }} match '{{ term }}'.</div>
           <a

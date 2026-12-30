@@ -600,7 +600,9 @@ function confirmModalBody(): string {
               <form class="mb-2" data-member-user-form="true" @submit.prevent="addMemberAction">
                 <div class="d-flex align-items-stretch" style="gap: .5rem;">
                   <div class="flex-grow-1" style="min-width: 0;">
+                    <label class="visually-hidden" for="add-member-username">Add member by username</label>
                     <RemoteSelect
+                      id="add-member-username"
                       name="username"
                       :value="addMemberUsername"
                       label=""
@@ -626,7 +628,9 @@ function confirmModalBody(): string {
               <form class="mb-2" data-member-group-form="true" @submit.prevent="addMemberGroupAction">
                 <div class="d-flex align-items-stretch" style="gap: .5rem;">
                   <div class="flex-grow-1" style="min-width: 0;">
+                    <label class="visually-hidden" for="add-member-group">Add member group by name</label>
                     <RemoteSelect
+                      id="add-member-group"
                       name="group_name"
                       :value="addMemberGroupName"
                       label=""
