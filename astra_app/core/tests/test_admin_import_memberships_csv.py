@@ -2,6 +2,7 @@
 import csv
 import datetime
 import io
+import re
 import uuid
 from types import SimpleNamespace
 from typing import override
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.admin.sites import AdminSite
+from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -1243,6 +1245,33 @@ class AdminImportMembershipsCSVTests(TestCase):
                     "import_file": SimpleUploadedFile("members.csv", csv_content.encode(), content_type="text/csv"),
                 },
             )
+
+    def test_preview_leads_with_the_result_and_the_outcome_counts_the_refused_rows(self) -> None:
+        ensure_membership_type("individual")
+        users = [make_freeipa_user(name, email=f"{name}@example.org") for name in ("alice", "bob")]
+        preview = self._preview_as_admin(
+            "Email,Start date\nalice@example.org,2024-01-02\nbob@example.org,31/31/2026\n", users
+        )
+
+        headers = re.findall(r"<th>(.*?)</th>", preview.content.decode())
+        self.assertEqual(headers[:4], ["Person", "In the file", "Membership", "Result"])
+        for result, count in (("Import", 1), ("Not imported", 1)):
+            self.assertContains(preview, f">{result}</span>", count=count)
+
+        admin_user = make_freeipa_user("alex", groups=["admins"])
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, *users]),
+            patch_freeipa_users(admin_user, *users),
+            patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True),
+        ):
+            confirmed = self.client.post(
+                reverse("admin:core_membershipcsvimportlink_process_import"),
+                data=dict(preview.context["confirm_form"].initial),
+            )
+
+        (message,) = [str(m) for m in get_messages(confirmed.wsgi_request) if str(m).startswith("Import finished")]
+        self.assertIn("1 new, 0 updated, 0 deleted and 1 skipped", message)
 
     def test_preview_says_why_each_row_is_or_is_not_imported(self) -> None:
         membership_type = ensure_membership_type("individual")

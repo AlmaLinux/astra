@@ -14,6 +14,7 @@ from django.urls import path
 from django.utils.html import format_html
 from import_export.admin import ImportMixin
 from import_export.formats import base_formats
+from import_export.results import RowResult
 from tablib import Dataset
 
 from core.admin_import_preview_utils import apply_selected_row_numbers_initial, build_result_preview_transport
@@ -112,7 +113,10 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
             if number <= len(dataset):
                 filtered.append(dataset[number - 1])
 
-        return super().process_dataset(filtered, confirm_form, request, **kwargs)
+        result = super().process_dataset(filtered, confirm_form, request, **kwargs)
+        # The rows left unticked or refused at the preview count as skipped in the outcome.
+        result.totals[RowResult.IMPORT_TYPE_SKIP] += len(dataset) - len(filtered)
+        return result
 
     @override
     def write_to_tmp_storage(self, import_file: Any, input_format: Any) -> Any:
@@ -283,6 +287,7 @@ class BaseCsvImportAdmin(ImportMixin, admin.ModelAdmin):
 
         preview_transport = build_result_preview_transport(result=result)
         context["preview_summary"] = preview_transport["preview_summary"]
+        context["preview_rows"] = preview_transport["rows"]
         context["matches"] = preview_transport["matches"]
         context["skipped"] = preview_transport["skipped"]
         context["all_match_row_numbers_csv"] = preview_transport["all_match_row_numbers_csv"]

@@ -83,7 +83,7 @@
           <div class="col-12">
             <div class="card">
               <div class="card-header">
-                <div class="card-title">Organizations to Import</div>
+                <div class="card-title">Matches</div>
               </div>
               <div class="card-body">
                 <div class="mb-3">
@@ -95,90 +95,51 @@
                 <table class="table table-striped table-sm">
                   <thead>
                     <tr>
-                      <th></th>
+                      <th>Organization</th>
+                      <th>In the file</th>
+                      <th>Membership</th>
+                      <th>Result</th>
                       <th>Row</th>
                       <th>Organization ID</th>
                       <th>Organization Name</th>
-                      <th>Matched Organization</th>
-                      <th>Start Date</th>
                       <th>End Date</th>
-                      <th>Membership</th>
                       <th>Notes</th>
                       <th>Decision</th>
                       <th>Reason</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {% for row in matches %}
+                    {% for row in preview_rows %}
                       <tr>
                         <td>
-                          <input class="js-match-select" type="checkbox" data-row-number="{{ row.astra_row_number }}">
+                          {% if row.instance.matched_organization_id %}
+                            <a href="{% url 'organization-detail' row.instance.matched_organization_id %}">{{ row.instance.matched_organization }}</a>
+                          {% else %}
+                            {{ row.instance.csv_organization_name|default:row.instance.csv_organization_id }}
+                          {% endif %}
                         </td>
+                        <td>{{ row.instance.csv_membership_start_date }}</td>
+                        {% if row.import_type == 'skip' %}
+                          <td class="text-danger">{{ row.instance.date_error|default:row.instance.decision_reason }}</td>
+                          <td class="text-nowrap"><span class="badge text-bg-danger">Not imported</span></td>
+                        {% else %}
+                          <td>{{ row.instance.membership_term }}</td>
+                          <td class="text-nowrap">
+                            <input class="js-match-select me-2" type="checkbox" data-row-number="{{ row.astra_row_number }}" aria-label="Import row {{ row.astra_row_number }}">
+                            <span class="badge text-bg-success">Import</span>
+                          </td>
+                        {% endif %}
                         <td>{{ row.astra_row_number }}</td>
                         <td>{{ row.instance.csv_organization_id }}</td>
                         <td>{{ row.instance.csv_organization_name }}</td>
-                        <td>{{ row.instance.matched_organization }}</td>
-                        <td>{{ row.instance.csv_membership_start_date }}</td>
                         <td>{{ row.instance.csv_membership_end_date }}</td>
-                        <td>{{ row.instance.membership_term }}</td>
                         <td>{{ row.instance.csv_committee_notes }}</td>
                         <td>{{ row.instance.decision }}</td>
-                        <td>{{ row.instance.decision_reason }}</td>
+                        <td>{% if row.import_type != 'skip' %}{{ row.instance.decision_reason }}{% endif %}</td>
                       </tr>
                     {% empty %}
                       <tr>
-                        <td colspan="11">No rows ready for import.</td>
-                      </tr>
-                    {% endfor %}
-                  </tbody>
-                </table>
-                </div>
-
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="row mt-3">
-          <div class="col-12">
-            <div class="card">
-              <div class="card-header">
-                <div class="card-title">Skipped</div>
-              </div>
-              <div class="card-body">
-                <div class="table-responsive">
-                <table class="table table-striped table-sm">
-                  <thead>
-                    <tr>
-                      <th>Row</th>
-                      <th>Organization ID</th>
-                      <th>Organization Name</th>
-                      <th>Start Date</th>
-                      <th>End Date</th>
-                      <th>Membership</th>
-                      <th>Decision</th>
-                      <th>Reason</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {% for row in skipped %}
-                      <tr>
-                        <td>{{ row.astra_row_number }}</td>
-                        <td>{{ row.instance.csv_organization_id }}</td>
-                        <td>{{ row.instance.csv_organization_name }}</td>
-                        <td>{{ row.instance.csv_membership_start_date }}</td>
-                        <td>{{ row.instance.csv_membership_end_date }}</td>
-                        {% if row.instance.date_error %}
-                          <td class="text-danger">{{ row.instance.membership_term }}</td>
-                        {% else %}
-                          <td></td>
-                        {% endif %}
-                        <td>{{ row.instance.decision }}</td>
-                        <td>{% if row.instance.decision_reason != row.instance.date_error %}{{ row.instance.decision_reason }}{% endif %}</td>
-                      </tr>
-                    {% empty %}
-                      <tr>
-                        <td colspan="8">No skipped rows.</td>
+                        <td colspan="11">No rows.</td>
                       </tr>
                     {% endfor %}
                   </tbody>

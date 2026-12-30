@@ -12,16 +12,16 @@ def build_import_preview_context(*, rows: Sequence[Any]) -> dict[str, Any]:
     every row of the result in dataset order; rows that are neither valid nor skipped (errors) keep
     their position but are not listed.
     """
+    listed: list[Any] = []
     matches: list[Any] = []
     skipped: list[Any] = []
     match_row_numbers: list[int] = []
     default_selected_row_numbers: list[int] = []
-    valid_row_count = 0
 
     for astra_row_number, row_result in enumerate(rows, start=1):
         if not row_result.is_valid():
             continue
-        valid_row_count += 1
+        listed.append(row_result)
         instance = row_result.instance
         row_result.astra_row_number = astra_row_number
 
@@ -35,12 +35,14 @@ def build_import_preview_context(*, rows: Sequence[Any]) -> dict[str, Any]:
             skipped.append(row_result)
 
     return {
+        # Matches and skipped together, in the file's order.
+        "rows": listed,
         "matches": matches,
         "skipped": skipped,
         "match_row_numbers": sorted(set(match_row_numbers)),
         "default_selected_row_numbers": sorted(set(default_selected_row_numbers)),
         "preview_summary": {
-            "total": valid_row_count,
+            "total": len(listed),
             "to_import": len(matches),
             "skipped": len(skipped),
         },

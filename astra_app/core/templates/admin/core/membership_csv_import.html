@@ -38,10 +38,8 @@
       background-color: var(--bs-success-bg-subtle) !important;
     }
 
-    /* A refused date: the change highlight would hide the warning colour. */
-    table.import-preview td.text-danger ins {
-      background-color: transparent !important;
-      text-decoration: none;
+    table.import-preview td.text-danger {
+      color: var(--bs-danger-text-emphasis);
     }
 
     table.import-preview a {
@@ -261,88 +259,51 @@
                     <table class="import-preview">
                       <thead>
                         <tr>
-                          <th></th>
+                          <th>Person</th>
+                          <th>In the file</th>
+                          <th>Membership</th>
+                          <th>Result</th>
                           <th>Row</th>
                           <th></th>
-                          {% for field in result.diff_headers %}
+                          {% for field in result.diff_headers|slice:"3:" %}
                             <th>{{ field }}</th>
                           {% endfor %}
                         </tr>
                       </thead>
                       <tbody>
-                        {% for row in matches %}
+                        {% for row in preview_rows %}
                           <tr class="{{ row.import_type }}">
                             <td>
-                              <input class="js-match-select" type="checkbox" data-row-number="{{ row.astra_row_number }}">
+                              {% if row.instance.preview_username %}
+                                <a href="{% url 'user-profile' row.instance.preview_username %}">{{ row.instance.preview_username }}</a>
+                              {% else %}
+                                {{ row.instance.preview_name }}
+                              {% endif %}
                             </td>
+                            <td>{{ row.instance.preview_file_date }}</td>
+                            {% if row.import_type == 'skip' %}
+                              <td class="import-term text-danger">{{ row.instance.date_error|default:row.instance.decision_reason }}</td>
+                              <td class="text-nowrap"><span class="badge text-bg-danger">Not imported</span></td>
+                            {% else %}
+                              <td class="import-term">{{ row.instance.membership_term }}</td>
+                              <td class="text-nowrap">
+                                <input class="js-match-select me-2" type="checkbox" data-row-number="{{ row.astra_row_number }}" aria-label="Import row {{ row.astra_row_number }}">
+                                <span class="badge text-bg-success">Import</span>
+                              </td>
+                            {% endif %}
                             <td>{{ row.astra_row_number }}</td>
                             <td class="import-type">
                               {% if row.import_type == 'new' %}
                                 New
-                              {% elif row.import_type == 'skip' %}
-                                Skipped
                               {% elif row.import_type == 'delete' %}
                                 Delete
                               {% elif row.import_type == 'update' %}
                                 Update
                               {% endif %}
                             </td>
-                            {% for field in row.diff %}
-                              <td{% if forloop.counter == 4 %} class="import-term"{% endif %}>{{ field }}</td>
-                            {% endfor %}
-                          </tr>
-                        {% empty %}
-                          <tr>
-                            <td colspan="{{ result.diff_headers|length|add:3 }}">No matches.</td>
-                          </tr>
-                        {% endfor %}
-                      </tbody>
-                    </table>
-                    </div>
-
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="row mt-3">
-              <div class="col-12">
-                <div class="card">
-                  <div class="card-header">
-                    <div class="card-title">Skipped</div>
-                  </div>
-                  <div class="card-body">
-                    <div class="table-responsive">
-                    <table class="import-preview">
-                      <thead>
-                        <tr>
-                          <th>Row</th>
-                          <th></th>
-                          {% for field in result.diff_headers %}
-                            <th>{{ field }}</th>
-                          {% endfor %}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {% for row in skipped %}
-                          <tr class="{{ row.import_type }}">
-                            <td>{{ row.astra_row_number }}</td>
-                            <td class="import-type">
-                              {% if row.import_type == 'new' %}
-                                New
-                              {% elif row.import_type == 'skip' %}
-                                Skipped
-                              {% elif row.import_type == 'delete' %}
-                                Delete
-                              {% elif row.import_type == 'update' %}
-                                Update
-                              {% endif %}
-                            </td>
-                            {% for field in row.diff %}
-                              {% if forloop.counter == 4 %}
-                                <td class="import-term{% if row.instance.date_error %} text-danger{% endif %}">{{ field }}</td>
-                              {% elif forloop.counter == 6 and row.instance.date_error == row.instance.decision_reason %}
-                                <td></td>{# The Membership column already says why. #}
+                            {% for field in row.diff|slice:"3:" %}
+                              {% if forloop.counter == 3 and row.import_type == 'skip' %}
+                                <td></td>{# The Membership column says why. #}
                               {% else %}
                                 <td>{{ field }}</td>
                               {% endif %}
@@ -350,7 +311,7 @@
                           </tr>
                         {% empty %}
                           <tr>
-                            <td colspan="{{ result.diff_headers|length|add:2 }}">No skipped rows.</td>
+                            <td colspan="{{ result.diff_headers|length|add:3 }}">No rows.</td>
                           </tr>
                         {% endfor %}
                       </tbody>

@@ -200,14 +200,13 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         # ModelInstanceLoader trying to resolve an instance via the model's
         # default id field (which is not in the CSV).
         import_id_fields = ()
-        # Who, what the file says and what will happen come first, so they are
-        # visible without scrolling. The preview template styles the term and the
-        # reason by their position.
+        # The preview template shows the first three in its own columns (person, date
+        # in the file, membership) and finds the reason by its position after them.
         fields = (
             "matched_username",
             "membership_start_date",
-            "membership_end_date",
             "membership_term",
+            "membership_end_date",
             "decision",
             "decision_reason",
             "name",
@@ -608,6 +607,10 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
 
         row_decision = self._decision_for_row(row)
         instance._matched_username = row_decision.username
+        # For the preview's first two columns; templates can't read underscored names.
+        instance.preview_username = row_decision.username
+        instance.preview_name = instance._csv_email or instance._csv_name
+        instance.preview_file_date = instance._csv_membership_start_date
         instance._match_method = row_decision.match_method
         instance._matched_email = self._email_by_username.get(row_decision.username, "")
         # A name is chosen by the account's owner, so the admin has to tick such a match deliberately.

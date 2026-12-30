@@ -304,6 +304,7 @@ class OrganizationMembershipCSVImportResource(
         instance.csv_membership_end_date = self._row_value(row, "membership_end_date")
         instance.csv_committee_notes = row_decision.row_note
         instance.matched_organization = organization.name if organization is not None else ""
+        instance.matched_organization_id = organization.pk if organization is not None else None
         instance.decision = row_decision.decision
         instance.decision_reason = row_decision.reason
         instance.date_error = row_decision.date_error

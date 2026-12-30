@@ -1,12 +1,14 @@
 import csv
 import datetime
 import io
+import re
 import uuid
 from operator import attrgetter
 from typing import cast, override
 from unittest.mock import patch
 
 from django.contrib.admin.sites import AdminSite
+from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.forms import ModelChoiceField
 from django.test import TestCase
@@ -802,8 +804,8 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
             )
 
         self.assertEqual(preview.status_code, 200)
-        self.assertContains(preview, "Organizations to Import")
-        self.assertContains(preview, "Skipped")
+        self.assertContains(preview, "Matches")
+        self.assertContains(preview, "Not imported")
 
         confirm_form = preview.context.get("confirm_form")
         self.assertIsNotNone(confirm_form)
@@ -892,6 +894,38 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         }
         self.assertEqual(saved, {name: terms[name] for name in ("New", "Backdated", "Changing")})
         self.assertTrue(terms["Changing"].startswith("May 6, 2024 to "))
+
+    def test_preview_leads_with_the_result_and_the_outcome_counts_the_refused_rows(self) -> None:
+        gold = self._membership_type(code="gold")
+        for name in ("Good", "Bad"):
+            Organization.objects.create(name=name, business_contact_email="biz@example.com")
+        login_as_freeipa(self.client, "alex")
+
+        with patch_freeipa_users(make_freeipa_user("alex", groups=["admins"])):
+            preview = self.client.post(
+                reverse("admin:core_organizationmembershipcsvimportlink_import"),
+                data={
+                    "resource": "0",
+                    "format": "0",
+                    "membership_type": gold.code,
+                    "import_file": SimpleUploadedFile(
+                        "orgs.csv",
+                        b"organization_name,membership_start_date\nGood,\nBad,31/31/2026\n",
+                        content_type="text/csv",
+                    ),
+                },
+            )
+            confirmed = self.client.post(
+                reverse("admin:core_organizationmembershipcsvimportlink_process_import"),
+                data=dict(preview.context["confirm_form"].initial),
+            )
+
+        headers = re.findall(r"<th>(.*?)</th>", preview.content.decode())
+        self.assertEqual(headers[:4], ["Organization", "In the file", "Membership", "Result"])
+        for result in ("Import", "Not imported"):
+            self.assertContains(preview, f">{result}</span>", count=1)
+        (message,) = [str(m) for m in get_messages(confirmed.wsgi_request) if str(m).startswith("Import finished")]
+        self.assertIn("1 new, 0 updated, 0 deleted and 1 skipped", message)
 
     def test_live_import_persists_membership_request_question_responses(self) -> None:
         membership_type = self._membership_type(code="questionresponses")

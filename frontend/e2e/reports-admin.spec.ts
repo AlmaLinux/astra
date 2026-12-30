@@ -257,6 +257,6 @@ test("reports-admin-django-admin-and-imports", async ({ page }) => {
   });
   await expect(page.locator("#csv-header-preview")).toBeVisible();
   await uploadAndPreviewIfNeeded(page);
-  await expect(page.getByText("Organizations to Import", { exact: true })).toBeVisible();
-  await expect(page.getByText("Skipped", { exact: true })).toBeVisible();
+  await expect(page.getByText("Matches", { exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Result", exact: true })).toBeVisible();
 });
