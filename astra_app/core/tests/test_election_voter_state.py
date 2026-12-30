@@ -75,6 +75,36 @@ class VotedStateTests(_OpenElectionCase):
         self.assertIsNone(self._detail("voter2")["voted_at"])
         self.assertIsNone(self._detail("admin")["voted_at"])
 
+    def test_a_vote_changes_nothing_another_voter_is_sent(self) -> None:
+        def seen() -> tuple[bytes, bytes]:
+            return (
+                self._get("voter2", "api-elections").content,
+                self._get("voter2", "api-election-detail-page", self.election.id).content,
+            )
+
+        before = seen()
+        self._cast("voter1")
+
+        self.assertEqual(seen(), before)
+
+    def test_a_vote_changes_only_the_turnout_figures_a_manager_is_sent(self) -> None:
+        def seen() -> tuple[dict[str, object], dict[str, object]]:
+            return (
+                self._get("admin", "api-elections").json(),
+                self._get("admin", "api-election-detail-page", self.election.id).json(),
+            )
+
+        list_before, detail_before = seen()
+        self._cast("voter1")
+        list_after, detail_after = seen()
+
+        self.assertEqual(list_after, list_before)
+        for key in ("turnout_stats", "turnout_rows"):
+            figures = detail_before["election"].pop(key), detail_after["election"].pop(key)
+            self.assertNotEqual(figures[0], figures[1])
+            self.assertNotIn("voter1", json.dumps(figures[1]))
+        self.assertEqual(detail_after, detail_before)
+
     def test_the_list_says_who_can_vote_and_who_has(self) -> None:
         self._cast("voter1")
 
@@ -116,6 +146,17 @@ class VotedStateTests(_OpenElectionCase):
                 VotingCredential.objects.create(
                     election=election, public_id=f"cred-{election.pk}", freeipa_username="voter1", weight=1
                 )
+                # Voted in every other one, so that a query for each voted row shows too.
+                if index % 2 == 0:
+                    Ballot.objects.create(
+                        election=election,
+                        credential_public_id=f"cred-{election.pk}",
+                        ranking=[],
+                        weight=1,
+                        ballot_hash=f"{election.pk:064x}",
+                        previous_chain_hash="0" * 64,
+                        chain_hash=f"{election.pk:064x}",
+                    )
 
         def queries() -> int:
             login_as_freeipa(self.client, "voter1")
@@ -177,6 +218,28 @@ class WrongCredentialTests(_OpenElectionCase):
             "Use the newest email about Progress election, sent to voter1@example.com.",
         )
         self.assertEqual((someone_elses.status_code, someone_elses.content), (400, unknown.content))
+
+    def test_an_unknown_credential_costs_the_same_queries_as_someone_elses(self) -> None:
+        def queries(credential: str) -> int:
+            login_as_freeipa(self.client, "voter1")
+            with patch_freeipa_users(*self.users), CaptureQueriesContext(connection) as captured:
+                response = self.client.post(
+                    reverse("api-election-vote-submit", args=[self.election.id]),
+                    data=json.dumps({"credential_public_id": credential, "ranking": [self.candidate.id]}),
+                    content_type="application/json",
+                )
+            self.assertEqual(response.status_code, 400)
+            return len(captured.captured_queries)
+
+        queries("no-such-credential")  # The first attempt creates the rate-limit counter.
+
+        self.assertEqual(queries("no-such-credential"), queries(self.credentials["voter2"]))
+
+    def test_a_credential_with_other_than_ascii_characters_is_just_a_wrong_one(self) -> None:
+        response = self._submit("voter1", "crédential")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.content, self._submit("voter1", "no-such-credential").content)
 
     def test_the_address_is_left_out_when_none_is_known(self) -> None:
         Email.objects.all().delete()

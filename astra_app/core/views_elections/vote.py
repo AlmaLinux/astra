@@ -137,7 +137,8 @@ def election_vote_submit(request, election_id: int):
     if int(user_credential.weight or 0) <= 0:
         return json_error("Not eligible to vote in this election.", status=403)
 
-    if not hmac.compare_digest(str(user_credential.public_id), str(credential_public_id)):
+    # Bytes: compare_digest refuses a str with other than ASCII characters.
+    if not hmac.compare_digest(str(user_credential.public_id).encode(), str(credential_public_id).encode()):
         # The same answer for an unknown credential as for someone else's: only the voter's own is read.
         sent_to = credential_sent_to(election=election, username=username)
         return json_error(
