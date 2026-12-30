@@ -696,7 +696,7 @@ onMounted(async () => {
               <input type="hidden" name="candidates-MAX_NUM_FORMS" value="1000">
 
               <div id="candidates-formset-body">
-                <div v-for="(row, index) in candidateRows" v-show="!row.deleted" :key="row.key" class="border rounded p-3 mb-3 candidate-form-row">
+                <div v-for="(row, index) in candidateRows" v-show="!row.deleted" :key="row.key" class="border rounded px-3 pt-3 mb-3 candidate-form-row">
                   <input type="hidden" :name="`candidates-${index}-id`" :value="row.id ?? ''">
                   <input type="hidden" :name="`candidates-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
                   <div class="row gx-2">
@@ -730,12 +730,13 @@ onMounted(async () => {
                   <FormField label="Statement" :input-id="`id_candidates-${index}-description`" :errors="errorsFor(row.errors, 'description')">
                     <textarea :id="`id_candidates-${index}-description`" v-model="row.description" :name="`candidates-${index}-description`" class="form-control" rows="3" spellcheck="true" :class="{ 'is-invalid': errorsFor(row.errors, 'description').length }"></textarea>
                   </FormField>
-                  <div class="d-flex flex-column flex-md-row align-items-md-end gap-2">
-                    <FormField class="mb-0 flex-grow-1" label="Link" :input-id="`id_candidates-${index}-url`" :errors="[...errorsFor(row.errors, 'url'), ...errorsFor(row.errors, '__all__')]">
+                  <FormField label="Link" :input-id="`id_candidates-${index}-url`" :errors="[...errorsFor(row.errors, 'url'), ...errorsFor(row.errors, '__all__')]">
+                    <!-- One row, so Remove stays level with the input whatever stands below it. -->
+                    <div class="d-flex flex-column flex-md-row gap-2">
                       <input :id="`id_candidates-${index}-url`" v-model="row.url" type="url" :name="`candidates-${index}-url`" class="form-control" :class="{ 'is-invalid': errorsFor(row.errors, 'url').length }">
-                    </FormField>
-                    <button type="button" class="btn btn-outline-danger election-edit-remove-row" title="Remove this candidate" @click="removeRow(candidateRows, row, 'candidates-add-row')">Remove</button>
-                  </div>
+                      <button type="button" class="btn btn-outline-danger election-edit-remove-row" title="Remove this candidate" @click="removeRow(candidateRows, row, 'candidates-add-row')">Remove</button>
+                    </div>
+                  </FormField>
                 </div>
               </div>
 
@@ -768,7 +769,7 @@ onMounted(async () => {
                   <input type="hidden" name="groups-MAX_NUM_FORMS" value="1000">
 
                   <div id="groups-formset-body">
-                    <div v-for="(row, index) in groupRows" v-show="!row.deleted" :key="row.key" class="border rounded p-3 mb-3 group-form-row">
+                    <div v-for="(row, index) in groupRows" v-show="!row.deleted" :key="row.key" class="border rounded px-3 pt-3 mb-3 group-form-row">
                       <input type="hidden" :name="`groups-${index}-id`" :value="row.id ?? ''">
                       <input type="hidden" :name="`groups-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
                       <div class="row gx-2">
@@ -789,7 +790,7 @@ onMounted(async () => {
                           <option v-for="choice in groupCandidateChoices" :key="choice.id" :value="choice.id">{{ choice.text }}</option>
                         </select>
                       </FormField>
-                      <div class="text-end">
+                      <div class="text-end mb-3">
                         <button type="button" class="btn btn-outline-danger election-edit-remove-row" title="Remove this exclusion group" @click="removeRow(groupRows, row, 'groups-add-row')">Remove</button>
                       </div>
                     </div>

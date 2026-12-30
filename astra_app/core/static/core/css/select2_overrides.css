@@ -32,6 +32,17 @@
   right: 0.5rem;
 }
 
+/* A candidate's and nominator's name and username are read in full: wrap, don't cut. */
+.candidate-form-row .select2-container--default .select2-selection--single {
+  height: auto;
+  min-height: calc(2.25rem + 2px);
+}
+
+.candidate-form-row .select2-container--default .select2-selection--single .select2-selection__rendered {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* --- Multiple-selection variant --- */
 .select2-container--default .select2-selection--multiple {
   min-height: calc(1.5em + 0.75rem + 2px);
