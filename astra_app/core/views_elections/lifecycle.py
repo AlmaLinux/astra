@@ -15,7 +15,7 @@ from core import mail_runs
 from core.elections_services import ElectionError, close_tally, emails
 from core.elections_services.ballots import pending_voter_credentials
 from core.elections_services.start import election_start_preview, open_election_for_start
-from core.forms_elections import ElectionEndDateForm, draft_problems
+from core.forms_elections import ElectionEndDateForm, draft_problems, problems_message
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
 from core.models import Election, ElectionRoll, MailRun, MailRunKind, VotingCredential
@@ -389,7 +389,7 @@ def _toggle_automation(*, election_id: int, field_name: str, required_status: st
         if field_name == "auto_start_enabled":
             # The scheduled start would only refuse it later; switching it off is always allowed.
             if not election.auto_start_enabled and (problems := draft_problems(election)):
-                return json_error(" ".join(message for messages in problems.values() for message in messages), status=400)
+                return json_error(problems_message(problems), status=400)
             election.auto_start_enabled = not election.auto_start_enabled
         else:
             election.auto_end_enabled = not election.auto_end_enabled
@@ -435,6 +435,9 @@ def _start_payload(*, election: Election) -> dict[str, object]:
 def election_start_preview_api(request: HttpRequest, election_id: int) -> JsonResponse:
     """Facts shown in the start confirmation dialog before anything is committed."""
     election = _get_active_election(election_id)
+    # A started election's preview is moot: the start itself answers that.
+    if election.status == Election.Status.draft and (problems := draft_problems(election)):
+        return json_error(problems_message(problems), status=400)
     preview = election_start_preview(election=election)
     return JsonResponse({"ok": True, "start_preview": asdict(preview)})
 

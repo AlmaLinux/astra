@@ -22,6 +22,12 @@ _DATETIME_LOCAL_INPUT_FORMATS: list[str] = [
 
 
 END_AFTER_START_ERROR = "The end must be after the start."
+END_IN_THE_PAST_ERROR = "The end date must be in the future. Extend it before starting the election."
+
+
+def end_is_over(end_datetime: datetime.datetime, *, now: datetime.datetime) -> bool:
+    """Whether a start at `now` would open an election that has already ended."""
+    return end_datetime <= now
 
 
 def parse_datetime_local_value(raw_value: str | datetime.datetime) -> datetime.datetime | None:
@@ -165,11 +171,19 @@ def draft_problems(election: Election) -> dict[str, list[str]]:
     """What is wrong with a saved draft's details, so that it can't start as planned; by field."""
     form = ElectionDetailsForm(model_to_dict(election, fields=ElectionDetailsForm.Meta.fields), instance=copy(election))
     # The other stored details cannot hold a wrong value, or (the URL) play no part in a start.
-    return {
+    problems = {
         field: messages
         for field, messages in wrong_values(form).items()
         if field in {"end_datetime", "eligible_group_cn"}
     }
+    if end_is_over(election.end_datetime, now=timezone.now()):
+        problems.setdefault("end_datetime", [END_IN_THE_PAST_ERROR])
+    return problems
+
+
+def problems_message(problems: dict[str, list[str]]) -> str:
+    """Every problem of a draft in one refusal."""
+    return " ".join(message for messages in problems.values() for message in messages)
 
 
 class ElectionEndDateForm(StyledModelForm):

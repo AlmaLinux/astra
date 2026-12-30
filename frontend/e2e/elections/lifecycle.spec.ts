@@ -301,8 +301,8 @@ async function expandEligibleVotersCard(page: Page): Promise<void> {
   await expect(eligibleCard.locator("[data-election-credential-resend-vue-root]")).toBeVisible({ timeout: 10_000 });
 }
 
-// As an election operator, I can send credential reminders to one or all eligible voters of an open election.
-test("elections-email-open-reminder sends a credential reminder to one user and to all eligible voters", async ({ page }) => {
+// As an election operator, I can send credential reminders to one voter, or to all who haven't voted.
+test("elections-email-open-reminder sends a credential reminder to one user and to those who haven't voted", async ({ page }) => {
   const manager = resetState.actors.manager;
   const electionId = resetState.elections.detail_open_election.id;
 
@@ -313,11 +313,10 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
 
   const controls = page.locator("[data-election-credential-resend-vue-root]");
 
-  // Open elections should show "Send reminder" labels.
+  // Open elections should show "Send reminder" labels; reminding the rest is under Actions.
   const singleButton = controls.getByTestId("send-reminder-single");
-  const allButton = controls.getByTestId("send-reminder-all");
   await expect(singleButton).toContainText("Send reminder");
-  await expect(allButton).toContainText("Send reminder to all");
+  await expect(controls.getByTestId("send-reminder-all")).toHaveCount(0);
 
   // --- Send to a single user ---
   const select = controls.locator("#resend-credential-username");
@@ -350,23 +349,24 @@ test("elections-email-open-reminder sends a credential reminder to one user and 
   await expect(modal).not.toBeVisible();
   await expect(controls.locator("[role='status']")).toBeVisible();
 
-  // --- Send to all, which reports delivery progress ---
-  await allButton.click();
-  await expect(modal).toBeVisible();
-  await expect(modal.locator("> .modal-dialog .modal-title").first()).toContainText("Send credential reminder to all");
+  // --- Remind everyone who hasn't voted, which reports delivery progress ---
+  const actions = page.locator("[data-election-action-card-vue-root]");
+  await actions.getByTestId("send-reminder-pending-voters").click();
+  const reminderModal = actions.locator(".modal.d-block");
+  await expect(reminderModal.locator("> .modal-dialog .modal-title").first()).toContainText(/Remind \d+ voters?/);
 
   const allSendPromise = page.waitForResponse((response) =>
     response.url().includes(`/api/v1/elections/${electionId}/send-mail-credentials`)
     && response.request().method() === "POST",
   );
-  await modal.getByTestId("send-credentials-confirm").click();
+  await reminderModal.getByTestId("send-credentials-confirm").click();
   const allSendResponse = await allSendPromise;
   const allPayload = await allSendResponse.json() as { ok: boolean; recipient_count: number };
   expect(allPayload.ok).toBe(true);
   expect(allPayload.recipient_count).toBeGreaterThanOrEqual(2);
 
-  await expectMailProgressToComplete(controls, CREDENTIAL_EMAILS_SENT);
-  await expect(controls.locator("[role='status']")).toBeVisible();
+  await expectMailProgressToComplete(actions, CREDENTIAL_EMAILS_SENT);
+  await expect(actions.locator("[role='status']")).toBeVisible();
 });
 
 // As an election operator, I can email nobody between the close and the count, and afterwards send the results.
@@ -431,6 +431,6 @@ test("elections-email-results sends the results email to one user and to all eli
   expect(allPayload.recipient_count).toBeGreaterThanOrEqual(2);
 
   // Emailing everyone runs in the background behind a progress dialog.
-  await expectMailProgressToComplete(controls, CREDENTIAL_EMAILS_SENT);
+  await expectMailProgressToComplete(controls, /\d+ of \d+ emails? queued/);
   await expect(controls.locator("[role='status']")).toBeVisible();
 });

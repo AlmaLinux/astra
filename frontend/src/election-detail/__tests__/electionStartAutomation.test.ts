@@ -249,16 +249,16 @@ describe("ElectionStartAutomation", () => {
   });
 
   it.each([
-    ["refuses", { ok: false, error: "no" }, 500],
-    ["has no preview", { ok: false }, 200],
-  ])("offers no start when the server %s", async (_case, body, status) => {
+    ["refuses, saying why", { ok: false, error: "The end date must be in the future." }, 400, "The end date must be in the future."],
+    ["has no preview", { ok: false }, 200, "Unable to prepare the election start."],
+  ])("offers no start when the server %s", async (_case, body, status, shown) => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(body, status)));
     const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
 
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
-    expect(wrapper.get(".alert-danger").text()).toBe("Unable to prepare the election start.");
+    expect(wrapper.get(".alert-danger").text()).toBe(shown);
     expect(wrapper.find("#start-election-modal").exists()).toBe(false);
     expect(wrapper.get("button.btn-success").attributes("disabled")).toBeUndefined();
   });

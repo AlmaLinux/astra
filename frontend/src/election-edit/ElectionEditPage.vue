@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 
 import ElectionStartAutomation from "../election-detail/ElectionStartAutomation.vue";
 import type { ElectionStartAutomationBootstrap, SaveOutcome } from "../election-detail/types";
@@ -63,6 +63,7 @@ const props = defineProps<{ bootstrap: ElectionEditBootstrap }>();
 const loaded = ref(false);
 const loadError = ref("");
 const formEl = ref<HTMLFormElement | null>(null);
+const draftWarningEl = ref<HTMLElement | null>(null);
 const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 
 const electionId = ref<number | null>(null);
@@ -468,11 +469,18 @@ function chooseEmailSaveMode(mode: EmailSaveMode | null): void {
 
 /** For the start card: save whatever is unsaved, as the Save Draft button does. */
 async function saveChanges(): Promise<SaveOutcome> {
-  if (!guard.isUnsaved()) {
-    return "unchanged";
-  }
+  const unsaved = guard.isUnsaved();
   // Never start on an older URL than the one on view.
-  return passesChecks() && (await requestSave()) && !unsavedUrlProblem.value ? "saved" : "stopped";
+  if (unsaved && !(passesChecks() && (await requestSave()) && !unsavedUrlProblem.value)) {
+    return "stopped";
+  }
+  // What the warning names would refuse the start, so no start is offered.
+  if (draftProblems.value.length) {
+    await nextTick();
+    draftWarningEl.value?.focus();
+    return "stopped";
+  }
+  return unsaved ? "saved" : "unchanged";
 }
 
 function applySaveErrors(rejection: ElectionSaveRejection | null, error: string): void {
@@ -586,7 +594,7 @@ onMounted(async () => {
       @input="onFieldInput"
       @change="onFormChange($event); onFieldInput($event)"
     >
-      <div v-if="savedWarnings.length" class="alert alert-warning" role="status" data-draft-problem>
+      <div v-if="savedWarnings.length" ref="draftWarningEl" class="alert alert-warning" role="status" tabindex="-1" data-draft-problem>
         <div v-for="warning in savedWarnings" :key="warning.lead">
           <b>Draft saved, but {{ warning.lead }}</b> {{ warning.reason }}
         </div>

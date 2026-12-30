@@ -465,6 +465,17 @@ class ElectionEditSearchAndPreviewEdgeTests(_ElectionEditTestCase):
         election.refresh_from_db()
         self.assertEqual((election.name, election.number_of_seats), ("Old name", 2))
 
+    def test_preview_of_an_election_without_a_url_shows_nothing_in_its_place(self) -> None:
+        self._login_as_manager()
+        election = self._draft(url="")
+
+        preview = self.client.post(
+            reverse("api-election-email-render-preview", args=[election.id]),
+            {"subject": "Info: {{ election_url }}", "html_content": "", "text_content": "", "url": ""},
+        )
+
+        self.assertEqual(preview.json()["subject"], "Info: ")
+
     def test_preview_shows_the_managers_own_details_when_the_electorate_cannot_be_checked(self) -> None:
         self._login_as_manager()
         election = self._draft()
@@ -1192,6 +1203,19 @@ class ElectionDraftProblemTests(_ElectionEditTestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn("max_elected", resp.json()["group_errors"][0])
         self.assertFalse(Election.objects.exists())
+
+    def test_an_end_that_is_over_is_a_problem_and_no_start_is_offered(self) -> None:
+        self._login_as_manager()
+        now = timezone.now()
+        election = self._draft(
+            start_datetime=now - datetime.timedelta(days=2), end_datetime=now - datetime.timedelta(days=1)
+        )
+        refusal = "The end date must be in the future. Extend it before starting the election."
+
+        preview = self.client.get(reverse("api-election-start-preview", args=[election.id]))
+
+        self.assertEqual(self._payload_problems(election.id), {"end_datetime": [refusal]})
+        self.assertEqual((preview.status_code, preview.json()), (400, {"ok": False, "error": refusal}))
 
     def test_automatic_start_cannot_be_switched_on_while_the_draft_has_a_problem(self) -> None:
         self._login_as_manager()

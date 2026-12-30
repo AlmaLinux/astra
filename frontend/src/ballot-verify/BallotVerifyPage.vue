@@ -181,7 +181,7 @@ const answer = computed(() => {
                       {{ result.is_superseded ? 'Superseded (replaced by a later submission)' : 'Final ballot submission' }}
                     </li>
                     <li v-if="result.election">
-                      <strong>Counting rules:</strong>
+                      <strong>Counting rules:</strong>{{ " " }}
                       <a :href="electionAlgorithmUrl(result.election.algorithm_version)">version {{ result.election.algorithm_version }}</a>
                     </li>
                   </ul>

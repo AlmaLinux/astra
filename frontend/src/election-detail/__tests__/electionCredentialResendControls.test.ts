@@ -18,6 +18,8 @@ const bootstrap: ElectionCredentialResendBootstrap = {
   canEditSystemTemplates: true,
   eligibleUsernames: ["alice", "bob"],
 };
+// Emailing everyone at once is offered once voting is over.
+const counted: ElectionCredentialResendBootstrap = { ...bootstrap, electionStatus: "tallied" };
 
 const invitationEmail = {
   kind: "invitation",
@@ -101,6 +103,21 @@ describe("ElectionCredentialResendControls", () => {
     expect(wrapper.text()).not.toContain("Send reminder");
   });
 
+  it("offers no send to everyone while voting is open: the reminder to those left is under Actions", () => {
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+
+    expect(wrapper.find("[data-testid='send-reminder-all']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='send-reminder-single']").exists()).toBe(true);
+  });
+
+  it("says in words why it can't email everyone", () => {
+    const wrapper = mount(ElectionCredentialResendControls, {
+      props: { bootstrap: { ...bootstrap, electionStatus: "closed", canEditSystemTemplates: false } },
+    });
+
+    expect(wrapper.text()).toContain("The results email can be sent once the votes are counted.");
+  });
+
   it("single-user button is disabled when no user is selected", () => {
     const wrapper = mount(ElectionCredentialResendControls, {
       props: { bootstrap },
@@ -114,7 +131,7 @@ describe("ElectionCredentialResendControls", () => {
 
   it("resend-all button is disabled when there are no eligible usernames", () => {
     const emptyBootstrap: ElectionCredentialResendBootstrap = {
-      ...bootstrap,
+      ...counted,
       eligibleUsernames: [],
     };
 
@@ -131,7 +148,7 @@ describe("ElectionCredentialResendControls", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify({ ok: false, error: "Server error" }), { status: 500 }))));
 
     const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap },
+      props: { bootstrap: counted },
     });
 
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
@@ -147,7 +164,7 @@ describe("ElectionCredentialResendControls", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap },
+      props: { bootstrap: counted },
     });
 
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
@@ -155,7 +172,7 @@ describe("ElectionCredentialResendControls", () => {
     await nextTick();
 
     expect(wrapper.find(".modal").exists()).toBe(true);
-    expect(wrapper.text()).toContain("Send credential reminder to all 2 eligible voters");
+    expect(wrapper.text()).toContain("Send email to all 2 eligible voters");
   });
 
   it("gives the end it names the viewer's own time as a tooltip", async () => {
@@ -163,11 +180,12 @@ describe("ElectionCredentialResendControls", () => {
     vi.stubGlobal("fetch", mockTemplateFetch());
     const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
 
-    await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
+    await wrapper.get("#resend-credential-username").setValue("alice");
+    await wrapper.find("[data-testid='send-reminder-single']").trigger("click");
     await flushPromises();
     await nextTick();
 
-    const end = wrapper.findAll("dd").find((value) => value.text() === "Jan 14, 2027, 18:00 UTC");
+    const end =wrapper.findAll("dd").find((value) => value.text() === "Jan 14, 2027, 18:00 UTC");
     expect(end?.attributes("title")).toBe("19:00 your time (Europe/Berlin)");
     vi.unstubAllEnvs();
   });
@@ -232,7 +250,7 @@ describe("ElectionCredentialResendControls", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: counted } });
 
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
@@ -241,8 +259,8 @@ describe("ElectionCredentialResendControls", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("40 of 260 credential emails queued");
-    expect(wrapper.get(".modal-title").text()).toBe("Sending credential reminders...");
+    expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("40 of 260 emails queued");
+    expect(wrapper.get(".modal-title").text()).toBe("Sending emails...");
     // Both send buttons stay disabled until the run is acknowledged.
     expect(wrapper.find("[data-testid='send-reminder-all']").attributes("disabled")).toBeDefined();
     expect(wrapper.find("[data-testid='send-reminder-single']").attributes("disabled")).toBeDefined();
@@ -264,7 +282,7 @@ describe("ElectionCredentialResendControls", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: counted } });
 
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
@@ -273,14 +291,14 @@ describe("ElectionCredentialResendControls", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.get(".modal-title").text()).toBe("Reminders queued");
+    expect(wrapper.get(".modal-title").text()).toBe("Emails queued");
     expect(wrapper.get("[data-mail-progress-counts]").text()).toContain("2 skipped");
 
     await wrapper.find("[data-mail-progress-continue]").trigger("click");
     await nextTick();
 
     expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(false);
-    expect(wrapper.text()).toContain("Queued voting credential email for 258 recipients.");
+    expect(wrapper.text()).toContain("Queued email for 258 recipients.");
     expect(wrapper.find("[data-testid='send-reminder-all']").attributes("disabled")).toBeUndefined();
   });
 
@@ -294,7 +312,7 @@ describe("ElectionCredentialResendControls", () => {
         { status: 200 },
       ));
     }));
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap } });
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: counted } });
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
     await nextTick();
@@ -314,7 +332,7 @@ describe("ElectionCredentialResendControls", () => {
 
     expect(wrapper.find(".alert-success").exists()).toBe(false);
     const warning = wrapper.get(".alert-warning").text();
-    expect(warning).toContain("Queued voting credential email for 255 recipients.");
+    expect(warning).toContain("Queued email for 255 recipients.");
     expect(warning).toContain("Failed to queue 3 emails.");
   });
 
@@ -326,7 +344,7 @@ describe("ElectionCredentialResendControls", () => {
 
     expect(wrapper.find(".alert-success").exists()).toBe(false);
     const warning = wrapper.get(".alert-warning").text();
-    expect(warning).toContain("Queued voting credential email for 260 recipients (200 delivered · 55 waiting for delivery).");
+    expect(warning).toContain("Queued email for 260 recipients (200 delivered · 55 waiting for delivery).");
     expect(warning).toContain("5 queued emails could not be delivered and will not be retried.");
     expect(warning).not.toMatch(/\bsent\b/i);
   });
@@ -353,7 +371,7 @@ describe("ElectionCredentialResendControls", () => {
       return sendAnswer();
     });
     vi.stubGlobal("fetch", fetchMock);
-    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: { ...bootstrap, ...overrides } } });
+    const wrapper = mount(ElectionCredentialResendControls, { props: { bootstrap: { ...counted, ...overrides } } });
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
     const sends = () => fetchMock.mock.calls.filter(([url]) => url === bootstrap.sendMailCredentialsApiUrl);
@@ -383,17 +401,18 @@ describe("ElectionCredentialResendControls", () => {
     expect(sends()).toHaveLength(1);
   });
 
-  it("words a counted election's run as emails, not reminders", async () => {
+  it("words a counted election's run as emails, not credential reminders", async () => {
     const { wrapper } = await openBulkSend(() => new Response(JSON.stringify({
       ok: true,
       message: "Sending",
       mail_progress: { state: "done", total: 1, processed: 1, emailed: 1, skipped: 0, failures: 0, delivered: 0, pending_delivery: 0, delivery_failed: 0 },
-    })), { electionStatus: "tallied" });
+    })));
     expect(wrapper.get(".modal-title").text()).toBe("Send email to all 2 eligible voters");
 
     await wrapper.get("[data-testid='send-credentials-confirm']").trigger("click");
     await flushPromises();
     expect(wrapper.get(".modal-title").text()).toBe("Emails queued");
+    expect(wrapper.get("[data-mail-progress-counts]").text()).not.toContain("credential");
     await wrapper.get("[data-mail-progress-continue]").trigger("click");
 
     expect(wrapper.get(".alert-success").text()).toBe("Queued email for 1 recipient.");
@@ -416,7 +435,7 @@ describe("ElectionCredentialResendControls", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(wrapper.find("[data-mail-progress-counts]").exists()).toBe(false);
-    expect(wrapper.text()).toContain("Queued voting credential email for 1 recipient.");
+    expect(wrapper.text()).toContain("Queued email for 1 recipient.");
     vi.useRealTimers();
   });
 
@@ -447,7 +466,7 @@ describe("ElectionCredentialResendControls", () => {
     const fetchMock = mockTemplateFetch();
     vi.stubGlobal("fetch", fetchMock);
     const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap: { ...bootstrap, canEditSystemTemplates: false } },
+      props: { bootstrap: { ...counted, canEditSystemTemplates: false } },
     });
     await wrapper.get("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();
@@ -546,7 +565,7 @@ describe("ElectionCredentialResendControls", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap },
+      props: { bootstrap: counted },
       attachTo: document.body,
     });
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
@@ -575,7 +594,7 @@ describe("ElectionCredentialResendControls", () => {
     vi.stubGlobal("fetch", mockTemplateFetch());
 
     const wrapper = mount(ElectionCredentialResendControls, {
-      props: { bootstrap: { ...bootstrap, templateSaveUrlTemplate: null, templateSaveAsUrl: null } },
+      props: { bootstrap: { ...counted, templateSaveUrlTemplate: null, templateSaveAsUrl: null } },
     });
     await wrapper.find("[data-testid='send-reminder-all']").trigger("click");
     await flushPromises();

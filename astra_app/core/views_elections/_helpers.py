@@ -19,6 +19,7 @@ from core.elections_services.manifest import election_count_config
 from core.email_context import election_committee_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.models import Election, ElectionRoll
+from core.templated_email import DeliveredEmpty
 from core.user_helpers import try_get_many
 from core.views_utils import get_username
 
@@ -233,6 +234,8 @@ def _election_email_preview_context(
         # An unsaved election has no vote page yet; id 0 stands in so the URL can be shown.
         "vote_url": election_vote_url(election=Election(id=election.id or 0)),
     }
+    if not election.url:
+        ctx["election_url"] = DeliveredEmpty()
 
     # Credential variables are only relevant while the election is open (or not yet saved, so
     # the template being composed can use them). For closed/tallied elections they are omitted

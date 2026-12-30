@@ -16,7 +16,7 @@ const select2Initialized = ref(false);
 
 const isOpen = computed(() => props.bootstrap.electionStatus === "open");
 const singleButtonLabel = computed(() => isOpen.value ? "Send reminder" : "Send email");
-const allButtonLabel = computed(() => isOpen.value ? "Send reminder to all" : "Send email to all");
+const noVotersReason = computed(() => props.bootstrap.eligibleUsernames.length ? "" : "There are no eligible voters to email.");
 
 // --- Select2 integration ---
 
@@ -97,21 +97,24 @@ watch(
           </GuardedButton>
         </div>
 
-        <div class="ms-auto flex-shrink-0">
+        <!-- While voting is open the Actions card reminds those who haven't voted. -->
+        <div v-if="!isOpen" class="ms-auto flex-shrink-0">
           <GuardedButton
             data-testid="send-reminder-all"
             type="button"
             class="btn btn-outline-primary btn-sm"
-            :blocked-reason="blockedReason || (bootstrap.eligibleUsernames.length ? '' : 'There are no eligible voters to email.')"
+            :blocked-reason="blockedReason || noVotersReason"
             :busy="busy"
-            :title="isOpen ? 'Send credential reminders to all eligible voters' : 'Send an email to all eligible voters'"
+            title="Send an email to all eligible voters"
             style="white-space: nowrap;"
             @click="open({ mode: 'all', usernames: bootstrap.eligibleUsernames })"
           >
-            {{ allButtonLabel }}
+            Send email to all
           </GuardedButton>
         </div>
       </div>
+      <!-- A greyed button's tooltip is out of reach on a touch screen. -->
+      <p v-if="!isOpen && (blockedReason || noVotersReason)" class="small text-muted mt-2 mb-0">{{ blockedReason || noVotersReason }}</p>
     </ElectionEmailSend>
   </div>
 </template>

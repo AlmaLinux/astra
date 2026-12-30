@@ -31,7 +31,13 @@ from core.elections_timestamping import (
     attestation_configured,
     signer_public_key_pem,
 )
-from core.forms_elections import EXCLUSION_GROUP_CAP_ERROR, EXCLUSION_GROUP_OVERLAP_ERROR, is_self_nomination
+from core.forms_elections import (
+    END_IN_THE_PAST_ERROR,
+    EXCLUSION_GROUP_CAP_ERROR,
+    EXCLUSION_GROUP_OVERLAP_ERROR,
+    end_is_over,
+    is_self_nomination,
+)
 from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunProgress
 from core.models import (
@@ -175,8 +181,8 @@ def open_election_for_start(*, election_id: int, scheduled: bool = True, actor: 
     # that raises cannot be fixed without editing a started election. A manual start restarts the
     # election at `now`, so its end must be later than that.
     definition_errors: list[str] = []
-    if election.end_datetime <= now:
-        definition_errors.append("The end date must be in the future. Extend it before starting the election.")
+    if end_is_over(election.end_datetime, now=now):
+        definition_errors.append(END_IN_THE_PAST_ERROR)
     if election.number_of_seats > MEEK_MAX_SEATS:
         definition_errors.append(f"An election cannot have more than {MEEK_MAX_SEATS:,} seats.")
     definition_errors.extend(

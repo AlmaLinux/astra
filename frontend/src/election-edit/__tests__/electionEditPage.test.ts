@@ -939,6 +939,24 @@ describe("ElectionEditPage", () => {
     expect(unload.defaultPrevented).toBe(false);
   });
 
+  it.each([
+    ["as it was saved", ""],
+    ["after saving a change", "Board election, revised"],
+  ])("offers no start for a draft with a problem, %s, and points at the problem", async (_case, name) => {
+    const fetchMock = stubFetch(editBootstrap, editPayload({ problems: END_PROBLEM }), savingRoute);
+    wrapper = await mountPage(editBootstrap);
+    if (name) {
+      await wrapper.get("#id_name").setValue(name);
+    }
+
+    await wrapper.findAll("button").find((button) => button.text() === "Start Election")!.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find("#start-election-modal").exists()).toBe(false);
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === editBootstrap.startPreviewApiUrl)).toBe(false);
+    expect(document.activeElement).toBe(warning().element);
+  });
+
   it("names the first of several problems and counts the others", async () => {
     stubFetch(editBootstrap, editPayload({ problems: { ...END_PROBLEM, eligible_group_cn: ["Unknown group."] } }));
     wrapper = await mountPage(editBootstrap);

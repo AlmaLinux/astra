@@ -802,6 +802,10 @@ def _inline_css(html: str) -> str:
     return _CSS_INLINER.inline(html)
 
 
+class DeliveredEmpty(str):
+    """An empty value the delivered email has none of either, so a preview shows nothing."""
+
+
 def placeholderize_empty_values(context: Mapping[str, object]) -> dict[str, object]:
     """Return a copy of context with empty values replaced by `-var-` placeholders.
 
@@ -812,6 +816,8 @@ def placeholderize_empty_values(context: Mapping[str, object]) -> dict[str, obje
 
     out: dict[str, object] = dict(context)
     for key, value in list(out.items()):
+        if isinstance(value, DeliveredEmpty):
+            continue
         if value is None:
             out[key] = TemplatePlaceholder(f"-{key}-")
             continue

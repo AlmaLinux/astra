@@ -44,7 +44,6 @@ test("elections-detail-operator-actions loads credential resend controls and vot
 
   const eligibleCard = voterCards.nth(0);
   await collapseToggles.nth(0).click();
-  await expect(eligibleCard.getByRole("button", { name: "Send reminder to all", exact: true })).toBeVisible();
   await expect(eligibleCard.getByRole("button", { name: "Send reminder", exact: true })).toBeVisible();
   await expect(page.locator("#resend-credential-username option")).toHaveCount(4);
   await expect(eligibleCard.locator(`a[href="/user/${manager.username}/"]`).first()).toBeVisible();

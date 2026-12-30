@@ -235,7 +235,7 @@ async function send(): Promise<void> {
       html_template: fields.html,
       text_template: fields.text,
     },
-    "Unable to send the credential emails right now.",
+    `Unable to send the ${isOpen.value ? "credential emails" : "emails"} right now.`,
   );
   isSubmitting.value = false;
   if (!result.ok || result.data === null) {
@@ -275,7 +275,7 @@ async function send(): Promise<void> {
         ? 'Each recipient is being emailed their own reminder with their voting link. This can take a few minutes.'
         : 'Each recipient is being emailed. This can take a few minutes.'"
       continue-label="Done"
-      unit="credential email"
+      :unit="isOpen ? 'credential email' : 'email'"
       @continue="closeProgress"
     />
 
