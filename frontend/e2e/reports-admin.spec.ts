@@ -4,7 +4,7 @@ import { type Page } from "@playwright/test";
 import { expect, test } from "./support/test";
 
 import { loginViaForm, logoutViaForm } from "./support/auth";
-import { ensureMembershipManagementOpen } from "./support/ui";
+import { ensureMembershipManagementOpen, expectNoSidewaysScroll } from "./support/ui";
 
 async function uploadAndPreviewIfNeeded(page: Page): Promise<void> {
   const button = page.getByRole("button", { name: "Upload and Preview", exact: true });
@@ -26,7 +26,7 @@ test("reports-admin-audit-sponsors-stats", async ({ page }) => {
   await expect(page.getByText("Loading membership audit log...")).toHaveCount(0);
   await expect(page.getByText("No audit log entries.")).toHaveCount(0);
 
-  await page.getByLabel("Search membership audit log", { exact: true }).fill("regular0");
+  await page.getByLabel("Search name, username or organization", { exact: true }).fill("regular0");
   await page.getByTitle("Search audit log").click();
   await expect(page).toHaveURL(/q=regular0/);
   await expect(page.getByText(/Request #\d+/).first()).toBeVisible();
@@ -57,11 +57,79 @@ test("reports-admin-audit-sponsors-stats", async ({ page }) => {
   await expect(page.getByRole("button", { name: "180 days", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "365 days", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "All time", exact: true })).toBeVisible();
-  await expect(page.getByText("Total FreeIPA Users", { exact: true })).toBeVisible();
+  await expect(page.getByText("Accounts", { exact: true })).toBeVisible();
   await expect(page.getByText("Pending Requests", { exact: true })).toBeVisible();
   await expect(page.locator('[data-chart-loading="membership-types"]')).toHaveCount(0);
   await page.getByRole("button", { name: "30 days", exact: true }).click();
   await expect(page.getByRole("button", { name: "30 days", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+// As a committee member on a phone, I can read the audit log and the sponsors without scrolling sideways.
+test("reports-admin-phone shows audit log and sponsor rows as blocks", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, "regular01", "password");
+  const rows = page.locator("tbody tr");
+
+  await page.goto("/membership/log/");
+  await expect(rows.first().getByRole("cell").nth(1)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  // The action leads the block, though the date's column comes first in the table.
+  const date = (await rows.first().getByRole("cell").first().boundingBox())!;
+  const action = (await rows.first().getByRole("cell").last().boundingBox())!;
+  const actor = (await rows.first().getByRole("cell").nth(1).boundingBox())!;
+  expect(action.x).toBeLessThan(date.x);
+  expect(actor.y).toBeGreaterThanOrEqual(action.y + action.height);
+
+  await page.goto("/membership/sponsors/");
+  const expires = rows.first().locator('td[data-stack-label="Expires"]');
+  await expect(expires).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  const organization = rows.first().getByRole("cell").first();
+  expect((await expires.boundingBox())!.y).toBeLessThan((await organization.boundingBox())!.y);
+});
+
+// As a committee member, I can read every statistics tile on any screen: a row's tiles are alike and no word is broken.
+test("reports-admin-stats-tiles are even and break no word", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+  await page.goto("/membership/stats/");
+  await expect(page.locator('[data-stat-key="retention_lapsed_not_renewed_count"]')).toHaveText(/\d/);
+
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const rows = await page.locator(".membership-stats-tiles").evaluateAll((tileRows) => tileRows.map((tileRow) => {
+      const boxes = Array.from(tileRow.querySelectorAll(".info-box"), (box) => box.getBoundingClientRect());
+      // Tiles that stand beside each other, keyed by their top edge.
+      const lines = new Map<number, Set<number>>();
+      for (const box of boxes) {
+        const top = Math.round(box.top);
+        lines.set(top, (lines.get(top) ?? new Set()).add(Math.round(box.height)));
+      }
+      return Array.from(lines.values(), (heights) => heights.size);
+    }));
+    expect(rows.flat().every((differentHeights) => differentHeights === 1), `even tiles at ${width}px`).toBe(true);
+
+    const broken = await page.locator(".membership-stats-tiles .info-box-content").evaluateAll((contents) => {
+      const words: string[] = [];
+      for (const content of contents) {
+        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          for (const match of node.textContent!.matchAll(/\S+/g)) {
+            const range = document.createRange();
+            range.setStart(node, match.index);
+            range.setEnd(node, match.index + match[0].length);
+            // A broken word has a box on each of its lines; a clipped one reaches past the tile.
+            const rects = Array.from(range.getClientRects());
+            if (rects.length > 1 || rects.some((rect) => rect.right > content.getBoundingClientRect().right + 1)) {
+              words.push(match[0]);
+            }
+          }
+        }
+      }
+      return words;
+    });
+    expect(broken, `broken words at ${width}px`).toEqual([]);
+    await expectNoSidewaysScroll(page);
+  }
 });
 
 // As an admin on the account-deletion request change form, I can approve/delete or reject a request through change-form object tools.

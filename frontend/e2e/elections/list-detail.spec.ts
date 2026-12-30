@@ -3,11 +3,12 @@ import { expect, test } from "../support/test";
 import { readElectionsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";
 import { expectAccessible } from "../support/axe";
+import { expectNoSidewaysScroll } from "../support/ui";
 
 const resetState = readElectionsResetState();
 
-// As a manager on a phone, I can read the turnout table's dates.
-test("elections-turnout-report-phone keeps each start date on one line", async ({ page }) => {
+// As a manager on a phone, I can read each election's turnout as a block, its date beside its name.
+test("elections-turnout-report-phone shows blocks and keeps each start date on one line", async ({ page }) => {
   const manager = resetState.actors.manager;
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -21,6 +22,13 @@ test("elections-turnout-report-phone keeps each start date on one line", async (
     return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size;
   });
   expect(lines).toBe(1);
+
+  await expectNoSidewaysScroll(page);
+  const cells = page.locator("tbody tr").first().getByRole("cell");
+  const name = (await cells.first().boundingBox())!;
+  const status = (await cells.nth(2).boundingBox())!;
+  expect(status.y).toBeGreaterThanOrEqual(name.y + name.height);
+  await expect(page.getByRole("columnheader", { name: "Eligible voters" })).toBeAttached();
 });
 
 // As a manager on a laptop, I see every turnout column without scrolling sideways.

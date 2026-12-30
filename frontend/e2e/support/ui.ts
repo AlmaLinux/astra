@@ -24,9 +24,11 @@ export function cardByHeading(page: Page, headingName: string | RegExp): Locator
   return page.locator(".card").filter({ has: page.getByRole("heading", { name: headingName }) }).first();
 }
 
-// Queue cards title themselves "<label>: <count>", e.g. "Pending: 3".
-export function cardWithCount(page: Page, label: string): Locator {
-  return page.locator(".card").filter({ hasText: new RegExp(`${label}:\\s*\\d+`) }).first();
+// Neither the page nor any table's scrolling box is wider than what it is shown in.
+export async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  const overflows = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll(".table-responsive")]
+    .map((box) => box.scrollWidth - box.clientWidth));
+  expect(Math.max(...overflows)).toBeLessThanOrEqual(0);
 }
 
 // Bulk-action tables key each row by its `selected` checkbox, whose value is the row's id.

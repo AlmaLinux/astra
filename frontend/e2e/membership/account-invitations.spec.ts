@@ -1,8 +1,8 @@
-import { type Page, type Response } from "@playwright/test";
+import { type Locator, type Page, type Response } from "@playwright/test";
 import { expect, test } from "../support/test";
 
 import { loginViaForm } from "../support/auth";
-import { cardWithCount, selectableRow, selectionCheckbox } from "../support/ui";
+import { expectNoSidewaysScroll, selectableRow, selectionCheckbox } from "../support/ui";
 
 type InvitationRow = {
   invitation_id: number;
@@ -45,7 +45,10 @@ const invitationEmails = {
   acceptedMultiMatchInspection: "regular06+multimatch@example.test",
 } as const;
 
-async function gotoAccountInvitations(page: Page): Promise<InvitationTables> {
+const SENT_DATE = /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/;
+
+// Both tabs' lists are loaded, whichever is shown.
+async function gotoAccountInvitations(page: Page, tab: "waiting" | "accepted" = "waiting"): Promise<InvitationTables> {
   const pendingResponsePromise = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/invitations/pending/detail")
       && response.request().method() === "GET";
@@ -55,7 +58,7 @@ async function gotoAccountInvitations(page: Page): Promise<InvitationTables> {
       && response.request().method() === "GET";
   });
 
-  await page.goto("/membership/account-invitations/");
+  await page.goto(`/membership/account-invitations/${tab === "accepted" ? "?tab=accepted" : ""}`);
   await expect(page.locator("[data-account-invitations-root]")).toBeVisible();
 
   const [pendingResponse, acceptedResponse] = await Promise.all([pendingResponsePromise, acceptedResponsePromise]);
@@ -68,6 +71,14 @@ async function gotoAccountInvitations(page: Page): Promise<InvitationTables> {
     pendingRows: pendingPayload.data,
     acceptedRows: acceptedPayload.data,
   };
+}
+
+function invitationsCard(page: Page): Locator {
+  return page.locator("[data-account-invitations-root] .card");
+}
+
+function tabLink(page: Page, label: "Waiting" | "Accepted"): Locator {
+  return invitationsCard(page).locator(".nav-tabs").getByRole("link", { name: new RegExp(`^${label} \\d+$`) });
 }
 
 function findInvitationId(rows: InvitationRow[], email: string): number {
@@ -83,13 +94,12 @@ async function latestInvitationRows(response: Response): Promise<InvitationRow[]
   return payload.data;
 }
 
-// As a membership operator, I can open the invitations screen and view accepted and pending sections with independent pagination and bulk-selection affordances.
-test("invitations-list-shell renders both invitation sections with independent pagination controls", async ({ page }) => {
+// As a membership operator, I can see who is waiting and who has accepted, on two tabs that have their own pages, and search them.
+test("invitations-list-shell renders the waiting and accepted tabs with search and pagination", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
   const tables = await gotoAccountInvitations(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const accepted = cardWithCount(page, "Accepted");
+  const card = invitationsCard(page);
   const pendingObserverId = findInvitationId(tables.pendingRows, invitationEmails.pendingShellObserver);
   const acceptedObserverId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedShellObserver);
   const pendingObserver = tables.pendingRows.find((row) => row.invitation_id === pendingObserverId);
@@ -100,40 +110,47 @@ test("invitations-list-shell renders both invitation sections with independent p
     throw new Error("Expected organization-linked shell rows in invitation reset payload.");
   }
 
-  await expect(page.getByRole("heading", { name: "Account Invitations", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Waiting for account creation", exact: true })).toBeVisible();
-  await expect(accepted.getByText(/Accepted:\s*\d+/)).toBeVisible();
-  await expect(pending.getByText(/Pending:\s*\d+/)).toBeVisible();
-  await expect(accepted.locator('input[aria-label="Select all accepted invitations"]')).toBeVisible();
-  await expect(pending.locator('input[aria-label="Select all pending invitations"]')).toBeVisible();
-  await expect(selectableRow(accepted, acceptedObserverId)).toBeVisible();
-  await expect(selectableRow(pending, pendingObserverId)).toBeVisible();
-  await expect(selectableRow(accepted, acceptedObserverId).getByRole("link", { name: "regular02", exact: true })).toBeVisible();
-  await expect(selectableRow(pending, pendingObserverId).getByRole("link", { name: "Wave 7 Pending Invitation Org", exact: true })).toHaveAttribute(
+  await expect(page.getByRole("heading", { name: "Account invitations", exact: true })).toBeVisible();
+  await expect(tabLink(page, "Waiting")).toHaveAttribute("aria-current", "page");
+  await expect(card.locator('input[aria-label="Select all waiting invitations"]')).toBeVisible();
+  await expect(selectableRow(card, pendingObserverId)).toBeVisible();
+  await expect(selectableRow(card, pendingObserverId).getByRole("link", { name: "Wave 7 Pending Invitation Org", exact: true })).toHaveAttribute(
     "href",
     `/organization/${pendingObserver.organization_id}/`,
   );
-  await expect(selectableRow(accepted, acceptedObserverId).getByRole("link", { name: "Wave 7 Accepted Invitation Org", exact: true })).toHaveAttribute(
+  await expect(selectableRow(card, pendingNoOrgId).locator("td").nth(2).getByText("-", { exact: true })).toBeVisible();
+  await expect(card.getByRole("link", { name: "2", exact: true })).toBeVisible();
+
+  await tabLink(page, "Accepted").click();
+  await expect(page).toHaveURL(/\?tab=accepted$/);
+  await expect(selectableRow(card, acceptedObserverId).getByRole("link", { name: "regular02", exact: true })).toBeVisible();
+  await expect(selectableRow(card, acceptedObserverId).getByRole("link", { name: "Wave 7 Accepted Invitation Org", exact: true })).toHaveAttribute(
     "href",
     `/organization/${acceptedObserver.organization_id}/`,
   );
-  await expect(selectableRow(pending, pendingNoOrgId).locator("td").nth(3).getByText("-", { exact: true })).toBeVisible();
-  await expect(accepted.getByRole("link", { name: "2", exact: true })).toBeVisible();
-  await expect(pending.getByRole("link", { name: "2", exact: true })).toBeVisible();
+  await expect(card.getByRole("link", { name: "2", exact: true })).toBeVisible();
+
+  await tabLink(page, "Waiting").click();
+  await card.getByLabel("Search name, email or note", { exact: true }).fill("pending-shell-observer");
+  await card.getByTitle("Search invitations").click();
+  await expect(page).toHaveURL(/\?q=pending-shell-observer$/);
+  await expect(card.locator("tbody tr")).toHaveCount(1);
+  await expect(selectableRow(card, pendingObserverId)).toBeVisible();
+  await expect(tabLink(page, "Accepted")).toHaveText(/Accepted\s*0/);
 });
 
-// As a membership operator, I can refresh invitation state from FreeIPA, resend or dismiss a single invitation, and use bulk resend or bulk dismiss actions where the current scope allows them.
+// As a membership operator, I can resend a waiting invitation, and dismiss one after being told what that does.
 test("invitations-pending-row-actions uses canonical resend and dismiss endpoints with refreshed row state", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
   const tables = await gotoAccountInvitations(page);
 
-  const pending = cardWithCount(page, "Pending");
+  const card = invitationsCard(page);
   const resendId = findInvitationId(tables.pendingRows, invitationEmails.pendingRowResend);
   const dismissId = findInvitationId(tables.pendingRows, invitationEmails.pendingRowDismiss);
-  const resendRow = selectableRow(pending, resendId);
-  const dismissRow = selectableRow(pending, dismissId);
+  const resendRow = selectableRow(card, resendId);
+  const dismissRow = selectableRow(card, dismissId);
 
-  await expect(resendRow.locator("td").nth(8)).toHaveText("0");
+  await expect(resendRow.locator("[data-sent]")).toHaveText("Not sent");
 
   const resendRequest = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/membership/invitations/${resendId}/resend`)
@@ -149,50 +166,47 @@ test("invitations-pending-row-actions uses canonical resend and dismiss endpoint
   await resendRequest;
   await latestInvitationRows(await resendRefresh);
 
-  await expect(pending.getByText(`Invitation resent to ${invitationEmails.pendingRowResend}`)).toBeVisible();
-  await expect(selectableRow(pending, resendId).locator("td").nth(8)).toHaveText("1");
-  await expect(selectableRow(pending, resendId).locator("td").nth(7)).not.toHaveText("-");
+  await expect(card.getByText(`Invitation resent to ${invitationEmails.pendingRowResend}`)).toBeVisible();
+  await expect(resendRow.locator("[data-sent]")).toHaveText(SENT_DATE);
+
+  const dialog = page.getByRole("dialog", { name: "Dismiss the invitation for Pending Row Dismiss?" });
+  await dismissRow.getByRole("button", { name: "Dismiss...", exact: true }).click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(dismissRow).toBeVisible();
 
   const dismissRequest = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/membership/invitations/${dismissId}/dismiss`)
       && response.request().method() === "POST";
   });
-  const dismissRefresh = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/pending/detail")
-      && response.request().method() === "GET";
-  });
 
-  await dismissRow.getByRole("button", { name: "Dismiss", exact: true }).click();
-
+  await dismissRow.getByRole("button", { name: "Dismiss...", exact: true }).click();
+  await expect(dialog).toContainText("It leaves this list and can't be resent.");
+  await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await dismissRequest;
-  await latestInvitationRows(await dismissRefresh);
 
-  await expect(pending.getByText("Invitation dismissed")).toBeVisible();
-  await expect(selectableRow(pending, dismissId)).toHaveCount(0);
-  await expect(selectableRow(pending, resendId)).toBeVisible();
+  await expect(card.getByText("Invitation for Pending Row Dismiss dismissed.")).toBeVisible();
+  await expect(dismissRow).toHaveCount(0);
+  await expect(resendRow).toBeVisible();
 });
 
-// As a membership operator, I can refresh invitation state from FreeIPA, resend or dismiss a single invitation, and use bulk resend or bulk dismiss actions where the current scope allows them.
-test("invitations-pending-bulk-resend keeps selection table-scoped and refreshes only selected pending rows", async ({ page }) => {
+// As a membership operator, I can resend the waiting invitations I select, and no others.
+test("invitations-pending-bulk-resend keeps the selection on the shown tab and resends only selected rows", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
   const tables = await gotoAccountInvitations(page);
 
-  const pending = cardWithCount(page, "Pending");
-  const accepted = cardWithCount(page, "Accepted");
+  const card = invitationsCard(page);
   const primaryId = findInvitationId(tables.pendingRows, invitationEmails.pendingBulkResendPrimary);
   const secondaryId = findInvitationId(tables.pendingRows, invitationEmails.pendingBulkResendSecondary);
   const extraId = findInvitationId(tables.pendingRows, invitationEmails.pendingBulkResendExtra);
-  const acceptedObserverId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedShellObserver);
 
-  const applyButton = pending.getByRole("button", { name: "Apply", exact: true });
+  const applyButton = card.getByRole("button", { name: "Apply", exact: true });
   await expect(applyButton).toBeDisabled();
-  await expect(accepted.getByText(/^Selected:/)).toHaveCount(0);
 
-  await selectionCheckbox(pending, primaryId).check();
-  await selectionCheckbox(pending, secondaryId).check();
+  await selectionCheckbox(card, primaryId).check();
+  await selectionCheckbox(card, secondaryId).check();
 
-  await expect(pending.getByText(/Selected:\s*2/)).toBeVisible();
-  await expect(accepted.getByText(/^Selected:/)).toHaveCount(0);
+  await expect(card.getByText(/Selected:\s*2/)).toBeVisible();
 
   const bulkRequest = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/invitations/bulk")
@@ -203,7 +217,7 @@ test("invitations-pending-bulk-resend keeps selection table-scoped and refreshes
       && response.request().method() === "GET";
   });
 
-  await pending.locator('select[name="bulk_action"]').selectOption("resend");
+  await card.locator('select[name="bulk_action"]').selectOption("resend");
   await applyButton.click();
 
   await bulkRequest;
@@ -215,100 +229,110 @@ test("invitations-pending-bulk-resend keeps selection table-scoped and refreshes
   const continueButton = page.locator("[data-mail-progress-continue]");
   await expect(continueButton).toBeEnabled({ timeout: 120_000 });
   await continueButton.click();
-  await expect(pending.getByText("Queued 2 invitations for resending")).toBeVisible();
-  await expect(selectableRow(pending, primaryId).locator("td").nth(8)).toHaveText("1");
-  await expect(selectableRow(pending, secondaryId).locator("td").nth(8)).toHaveText("1");
-  await expect(selectableRow(pending, extraId).locator("td").nth(8)).toHaveText("0");
-  await expect(selectableRow(accepted, acceptedObserverId)).toBeVisible();
+  await expect(card.getByText("Queued 2 invitations for resending")).toBeVisible();
+  await expect(selectableRow(card, primaryId).locator("[data-sent]")).toHaveText(SENT_DATE);
+  await expect(selectableRow(card, secondaryId).locator("[data-sent]")).toHaveText(SENT_DATE);
+  await expect(selectableRow(card, extraId).locator("[data-sent]")).toHaveText("Not sent");
 });
 
-// As a membership operator, I can refresh invitation state from FreeIPA, resend or dismiss a single invitation, and use bulk resend or bulk dismiss actions where the current scope allows them.
-test("invitations-accepted-bulk-dismiss keeps accepted selection isolated and preserves pending rows", async ({ page }) => {
+// As a membership operator, I can dismiss the accepted invitations I select, after being asked.
+test("invitations-accepted-bulk-dismiss asks, then dismisses only the selected accepted rows", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
-  const tables = await gotoAccountInvitations(page);
+  const tables = await gotoAccountInvitations(page, "accepted");
 
-  const pending = cardWithCount(page, "Pending");
-  const accepted = cardWithCount(page, "Accepted");
+  const card = invitationsCard(page);
   const primaryId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedBulkDismissPrimary);
   const secondaryId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedBulkDismissSecondary);
   const extraId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedBulkDismissExtra);
   const pendingObserverId = findInvitationId(tables.pendingRows, invitationEmails.pendingShellObserver);
 
-  const applyButton = accepted.getByRole("button", { name: "Apply", exact: true });
+  const applyButton = card.getByRole("button", { name: "Apply", exact: true });
   await expect(applyButton).toBeDisabled();
-  await expect(pending.getByText(/^Selected:/)).toHaveCount(0);
 
-  await selectionCheckbox(accepted, primaryId).check();
-  await selectionCheckbox(accepted, secondaryId).check();
+  await selectionCheckbox(card, primaryId).check();
+  await selectionCheckbox(card, secondaryId).check();
 
-  await expect(accepted.getByText(/Selected:\s*2/)).toBeVisible();
-  await expect(pending.getByText(/^Selected:/)).toHaveCount(0);
+  await expect(card.getByText(/Selected:\s*2/)).toBeVisible();
 
   const bulkRequest = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/invitations/bulk")
       && response.request().method() === "POST";
   });
-  const acceptedRefresh = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/accepted/detail")
-      && response.request().method() === "GET";
-  });
 
-  await accepted.locator('select[name="bulk_action"]').selectOption("dismiss");
+  await card.locator('select[name="bulk_action"]').selectOption("dismiss");
   await applyButton.click();
-
+  const dialog = page.getByRole("dialog", { name: "Dismiss 2 invitations?" });
+  await dialog.getByRole("button", { name: "Dismiss", exact: true }).click();
   await bulkRequest;
-  await latestInvitationRows(await acceptedRefresh);
 
-  await expect(accepted.getByText("Dismissed 2 invitations")).toBeVisible();
-  await expect(selectableRow(accepted, primaryId)).toHaveCount(0);
-  await expect(selectableRow(accepted, secondaryId)).toHaveCount(0);
-  await expect(selectableRow(accepted, extraId)).toBeVisible();
-  await expect(selectableRow(pending, pendingObserverId)).toBeVisible();
+  await expect(card.getByText("2 invitations dismissed.")).toBeVisible();
+  await expect(selectableRow(card, primaryId)).toHaveCount(0);
+  await expect(selectableRow(card, secondaryId)).toHaveCount(0);
+  await expect(selectableRow(card, extraId)).toBeVisible();
+
+  await tabLink(page, "Waiting").click();
+  await expect(selectableRow(card, pendingObserverId)).toBeVisible();
 });
 
-// As a membership operator, I can refresh invitation state from FreeIPA, resend or dismiss a single invitation, and use bulk resend or bulk dismiss actions where the current scope allows them.
-test("invitations-refresh-now moves a matched pending invitation into accepted after a real UI refresh", async ({ page }) => {
+// As a membership operator, I can check for new accounts and find a matched invitation on the accepted tab.
+test("invitations-refresh-now moves a matched waiting invitation to accepted", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
   const tables = await gotoAccountInvitations(page);
 
-  const pending = cardWithCount(page, "Pending");
+  const card = invitationsCard(page);
   const refreshInvitationId = findInvitationId(tables.pendingRows, invitationEmails.pendingRefreshAcceptance);
 
-  await expect(selectableRow(pending, refreshInvitationId)).toBeVisible();
+  await expect(selectableRow(card, refreshInvitationId)).toBeVisible();
 
   const refreshResponse = page.waitForResponse((response) => {
     return response.url().includes("/api/v1/membership/invitations/refresh")
       && response.request().method() === "POST";
   });
-  const pendingRefresh = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/pending/detail")
-      && response.request().method() === "GET";
-  });
-  const acceptedRefresh = page.waitForResponse((response) => {
-    return response.url().includes("/api/v1/membership/invitations/accepted/detail")
-      && response.request().method() === "GET";
-  });
 
-  await page.getByRole("button", { name: "Refresh now", exact: true }).click();
+  await page.getByRole("button", { name: "Check for new accounts", exact: true }).click();
   await refreshResponse;
-  await Promise.all([pendingRefresh, acceptedRefresh]);
-  await expect(selectableRow(cardWithCount(page, "Pending"), refreshInvitationId)).toHaveCount(0);
-  await expect(selectableRow(cardWithCount(page, "Accepted"), refreshInvitationId)).toBeVisible();
+  await expect(page.getByText(/^Checked \d+ waiting and \d+ accepted invitations/)).toBeVisible();
+  await expect(selectableRow(card, refreshInvitationId)).toHaveCount(0);
+
+  await tabLink(page, "Accepted").click();
+  await expect(selectableRow(card, refreshInvitationId)).toBeVisible();
 });
 
-// As a membership operator, I can inspect accepted invitations including matched FreeIPA usernames, accepted usernames, and multi-match details before deciding whether follow-up is needed.
+// As a membership operator, I can see which account accepted an invitation and which others share its address.
 test("invitations-accepted-inspection shows accepted username and multi-match details", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
-  const tables = await gotoAccountInvitations(page);
+  const tables = await gotoAccountInvitations(page, "accepted");
 
-  const accepted = cardWithCount(page, "Accepted");
   const inspectionId = findInvitationId(tables.acceptedRows, invitationEmails.acceptedMultiMatchInspection);
-  const inspectionRow = selectableRow(accepted, inspectionId);
+  const inspectionRow = selectableRow(invitationsCard(page), inspectionId);
 
-  await expect(inspectionRow).toContainText("Accepted (multiple matches)");
-  await expect(inspectionRow.getByRole("link", { name: "regular06", exact: true }).first()).toBeVisible();
+  await expect(inspectionRow).toContainText("Account regular06");
+  await expect(inspectionRow).toContainText("Also matches regular16");
+  await expect(inspectionRow.getByRole("link", { name: "regular06", exact: true })).toBeVisible();
   await expect(inspectionRow.getByRole("link", { name: "regular16", exact: true })).toBeVisible();
-  await expect(inspectionRow).toContainText("as regular06");
+});
+
+// As a membership operator on a phone, I can read each invitation as a block and select them all.
+test("invitations-phone shows each row as a block without sideways scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginViaForm(page, "regular01", "password");
+  await gotoAccountInvitations(page);
+
+  const card = invitationsCard(page);
+  const rows = card.locator("tbody tr");
+  await expect(rows.first()).toBeVisible();
+  await expectNoSidewaysScroll(page);
+
+  // The cells stand under each other, and the table is still one for screen readers.
+  const person = (await rows.first().getByRole("cell").nth(1).boundingBox())!;
+  const organization = (await rows.first().getByRole("cell").nth(2).boundingBox())!;
+  expect(organization.y).toBeGreaterThanOrEqual(person.y + person.height);
+  await expect(card.getByRole("columnheader", { name: "Person" })).toBeAttached();
+
+  await card.getByText("Select all", { exact: true }).click();
+  await expect(card.locator('tbody input[name="selected"]:checked')).toHaveCount(await rows.count());
+  await selectionCheckbox(card, Number(await rows.first().locator('input[name="selected"]').inputValue())).uncheck();
+  await expect(card.getByText(`Selected: ${(await rows.count()) - 1}`)).toBeVisible();
 });
 
 // As a membership operator, I can upload a CSV of invitations and preview the parsed results before sending anything.
@@ -317,10 +341,22 @@ test("invitations-upload-preview-and-send uses the real CSV workflow and confirm
   await loginViaForm(page, "regular01", "password");
 
   await page.goto("/membership/account-invitations/upload/");
-  await expect(page.getByRole("heading", { name: "Upload Account Invitations", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Upload account invitations", exact: true })).toBeVisible();
 
+  const fileInput = page.locator('input[type="file"]');
+  await fileInput.setInputFiles({
+    name: "contacts.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("name,phone\nWave Seven Operator,555\n", "utf-8"),
+  });
+  await page.getByRole("button", { name: "Preview invitations", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText('This file has no "email" column. Found: name, phone.');
+  await expect(page.getByRole("button", { name: "Send invitations", exact: true })).toHaveCount(0);
+
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Choose another file", exact: true }).click();
   const uniqueEmail = `wave7+upload-${Date.now()}@membership-invitations.invalid`;
-  await page.locator('input[type="file"]').setInputFiles({
+  await (await chooser).setFiles({
     name: "invitations.csv",
     mimeType: "text/csv",
     buffer: Buffer.from(`email,full_name,note\n${uniqueEmail},Wave Seven Operator,Uploaded from Playwright\n`, "utf-8"),
@@ -359,5 +395,5 @@ test("invitations-upload-preview-and-send uses the real CSV workflow and confirm
 
   const tables = await gotoAccountInvitations(page);
   const invitationId = findInvitationId(tables.pendingRows, uniqueEmail);
-  await expect(selectableRow(cardWithCount(page, "Pending"), invitationId)).toBeVisible();
+  await expect(selectableRow(invitationsCard(page), invitationId)).toBeVisible();
 });
