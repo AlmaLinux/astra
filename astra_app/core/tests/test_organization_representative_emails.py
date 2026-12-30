@@ -6,7 +6,7 @@ from django.conf import settings
 from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
-from post_office.models import Email
+from post_office.models import Email, EmailTemplate
 from tablib import Dataset
 
 from core.freeipa.user import FreeIPAUser
@@ -14,7 +14,13 @@ from core.models import Organization
 from core.organization_claim import make_organization_claim_token
 from core.organization_csv_import import OrganizationCSVImportResource
 from core.organization_representative_transition import apply_organization_representative_transition
-from core.permissions import ASTRA_ADD_MEMBERSHIP, ASTRA_CHANGE_MEMBERSHIP
+from core.permissions import (
+    ASTRA_ADD_MEMBERSHIP,
+    ASTRA_ADD_SEND_MAIL,
+    ASTRA_CHANGE_MEMBERSHIP,
+    ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE,
+)
+from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME
 from core.tests.utils_test_data import (
     ensure_core_categories,
     grant_permission,
@@ -211,6 +217,27 @@ class RepresentativeEmailTests(TestCase):
 
                 self.assertEqual(response.status_code, 200, response.content)
                 self.assertEqual(_sent(), expected)
+
+    def test_the_templates_can_be_saved_unchanged_in_the_template_editor(self) -> None:
+        for permission in (ASTRA_ADD_SEND_MAIL, ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE):
+            grant_permission("committee", permission)
+        login_as_freeipa(self.client, "committee")
+        # The migrated layout embeds the logo by this environment's media URL, which the editor refuses here.
+        EmailTemplate.objects.filter(name=EMAIL_LAYOUT_TEMPLATE_NAME).update(
+            html_content="{% block content %}{% endblock %}"
+        )
+
+        for name in (
+            settings.ORGANIZATION_REPRESENTATIVE_ADDED_EMAIL_TEMPLATE_NAME,
+            settings.ORGANIZATION_REPRESENTATIVE_REMOVED_EMAIL_TEMPLATE_NAME,
+        ):
+            template = EmailTemplate.objects.get(name=name)
+            response = self.client.post(
+                reverse("api-email-template-edit", args=[template.pk]),
+                {"subject": template.subject, "text_content": template.content, "html_content": template.html_content},
+            )
+
+            self.assertEqual(response.status_code, 200, response.content)
 
     def test_an_import_sends_nothing(self) -> None:
         # One import can name many representatives; it must not turn into a mass mail.
