@@ -74,7 +74,7 @@ class MembershipTarget:
     target_organization: Organization | None
 
 
-def _build_membership_target(membership_request: MembershipRequest) -> MembershipTarget:
+def build_membership_target(membership_request: MembershipRequest) -> MembershipTarget:
     """Resolve the notification target from a membership request."""
     if membership_request.is_user_target:
         # A failed lookup reads as a missing recipient: the decision is already made and must not be undone
@@ -819,7 +819,7 @@ def record_membership_request_created(
     if send_submitted_email:
         try:
             sent_email = _send_membership_request_notification(
-                target=_build_membership_target(membership_request),
+                target=build_membership_target(membership_request),
                 membership_type=membership_type,
                 template_name=settings.MEMBERSHIP_REQUEST_SUBMITTED_EMAIL_TEMPLATE_NAME,
                 log_context={"request_id": membership_request.pk, "action": "submitted"},
@@ -943,7 +943,7 @@ def approve_membership_request(
             is_organization_target=membership_request.is_organization_target,
             previous_expires_at=previous_expires_at,
         )
-        target = _build_membership_target(membership_request)
+        target = build_membership_target(membership_request)
         if target.email:
             _ensure_configured_email_template_exists(template_name=template_name)
         invoice_membership = approval_invoice_membership(
@@ -1061,7 +1061,7 @@ def reject_membership_request(
         responses.append({"Rejection reason": rejection_reason})
         membership_request.responses = responses
 
-    target = _build_membership_target(membership_request)
+    target = build_membership_target(membership_request)
 
     membership_request.status = MembershipRequest.Status.rejected
     membership_request.decided_at = decided
@@ -1262,7 +1262,7 @@ def put_membership_request_on_hold(
     membership_request.on_hold_at = now
     membership_request.save(update_fields=["status", "on_hold_at"])
 
-    target = _build_membership_target(membership_request)
+    target = build_membership_target(membership_request)
 
     email_error: Exception | None = None
     sent_email = None
@@ -1420,7 +1420,7 @@ def rescind_membership_request(
     now = rescinded_at or timezone.now()
 
     if membership_request.status not in MembershipRequest.OPEN_STATUSES:
-        raise ValidationError("Only pending or on-hold requests can be rescinded")
+        raise ValidationError("Only pending or on-hold requests can be withdrawn")
 
     membership_request.status = MembershipRequest.Status.rescinded
     membership_request.decided_at = now

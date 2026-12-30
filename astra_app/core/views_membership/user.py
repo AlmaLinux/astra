@@ -4,11 +4,13 @@ from typing import Literal
 
 from django import forms
 from django.conf import settings
+from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.html import format_html
 from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_GET, require_safe
 
@@ -28,6 +30,7 @@ from core.membership_dues import effective_dues_usd
 from core.membership_payloads import serialize_membership_type
 from core.membership_request_queue import resolve_requested_by
 from core.membership_request_workflow import (
+    build_membership_target,
     lock_category_and_find_open_request,
     open_request_in_category,
     preview_approval_terms,
@@ -408,6 +411,16 @@ def membership_request_submit_api(request: HttpRequest, organization_id: int | N
             actor_username=access_context.username,
             send_submitted_email=True,
         )
+
+    # Shown once, by the request's page, which the form opens next.
+    address = build_membership_target(membership_request).email
+    messages.success(
+        request,
+        format_html(
+            "<strong>We received your request.</strong> The Membership Committee will read it and answer by email{}.",
+            f" to {address}" if address else "",
+        ),
+    )
 
     payload: dict[str, object] = {"ok": True, "id": membership_request.pk}
     if email_error is not None:

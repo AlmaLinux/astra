@@ -167,7 +167,7 @@ class MembershipRequestWorkflowRaceConditionTests(TestCase):
         stale_request = membership_request
         MembershipRequest.objects.filter(pk=membership_request.pk).update(status=MembershipRequest.Status.approved)
 
-        with self.assertRaisesMessage(ValidationError, "Only pending or on-hold requests can be rescinded"):
+        with self.assertRaisesMessage(ValidationError, "Only pending or on-hold requests can be withdrawn"):
             rescind_membership_request(
                 membership_request=stale_request,
                 actor_username="alice",

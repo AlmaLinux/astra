@@ -6,7 +6,7 @@ from django.test import TestCase
 from core.freeipa.group import FreeIPAGroup
 from core.freeipa.user import FreeIPAUser
 from core.membership_notifications import _active_user_emails, admin_group_emails
-from core.membership_request_workflow import _build_membership_target
+from core.membership_request_workflow import build_membership_target
 from core.models import MembershipRequest
 from core.user_helpers import user_list_items_for_usernames
 from core.views_elections._helpers import _load_candidate_users
@@ -60,7 +60,7 @@ class FreeIPALookupFailureCallerTests(TestCase):
         membership_request = MembershipRequest(requested_username="alice")
 
         with patch("core.freeipa.user.FreeIPAUser.get", side_effect=_get_failing_for("alice")):
-            target = _build_membership_target(membership_request)
+            target = build_membership_target(membership_request)
 
         self.assertEqual(target.email, "")
         self.assertEqual(target.target_username, "alice")

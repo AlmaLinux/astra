@@ -55,7 +55,7 @@ describe("MembershipRequestDetailPage", () => {
             responses: [],
           },
         })),
-      "Pending",
+      "Under review",
     ],
   ])("leaves the page's one heading to the shell: %s", async (_state, respond, shown) => {
     vi.stubGlobal("fetch", vi.fn(respond));
@@ -689,7 +689,7 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(wrapper.text()).toContain("Pending");
+    expect(wrapper.text()).toContain("Under review");
     expect(wrapper.text()).toContain("Your request has been resubmitted for review.");
   });
 
@@ -787,10 +787,33 @@ describe("MembershipRequestDetailPage", () => {
       }),
     );
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(wrapper.text()).toContain("Your request has been rescinded.");
-    expect(wrapper.text()).toContain("Rescinded");
+    expect(wrapper.text()).toContain("Your request has been withdrawn.");
+    expect(wrapper.text()).toContain("Withdrawn");
+    expect(wrapper.text()).not.toContain("Need to change something?");
     expect(wrapper.find('[data-test="rescind-request"]').exists()).toBe(false);
     expect(wrapper.find("#rescind-confirm-modal").exists()).toBe(false);
+  });
+
+  it("shows a waiting request to its sender, who can only withdraw it", async () => {
+    const waiting = await selfServicePayload("pending", true).json();
+    waiting.request.responses = [{ question: "Contributions", segments: [{ kind: "text", text: "Packaging.", url: "" }] }];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(waiting))));
+    const wrapper = mount(MembershipRequestDetailPage, { props: { bootstrap } });
+    await flushPromises();
+
+    expect(wrapper.findAll("dt").map((node) => node.text())).toEqual(["Status", "Requested", "Type", "Contributions"]);
+    expect(wrapper.findAll("dd")[0].text()).toBe("Under review");
+    expect(wrapper.text()).not.toContain("Request responses");
+    expect(wrapper.text()).toContain("Need to change something? Withdraw this request and send a new one.");
+    expect(wrapper.find("textarea, input").exists()).toBe(false);
+
+    const button = wrapper.get('[data-test="rescind-request"]');
+    expect(button.text()).toBe("Withdraw request");
+    await button.trigger("click");
+    const dialog = wrapper.get("#rescind-confirm-modal");
+    expect(dialog.text()).toContain("Withdraw membership request?");
+    expect(dialog.text()).toContain("Are you sure you want to withdraw this membership request? This action cannot be undone.");
+    expect(dialog.get('[data-test="confirm-rescind"]').text()).toBe("Withdraw request");
   });
 
   it("rescinds nothing when the confirmation is closed", async () => {
@@ -809,7 +832,7 @@ describe("MembershipRequestDetailPage", () => {
   it("shows the API error when rescinding fails", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(selfServicePayload("pending", true))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "Only pending or on-hold requests can be rescinded." }), { status: 400 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false, error: "Only pending or on-hold requests can be withdrawn." }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const wrapper = mount(MembershipRequestDetailPage, {
@@ -822,7 +845,7 @@ describe("MembershipRequestDetailPage", () => {
     await flushPromises();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(wrapper.get(".alert-danger").text()).toBe("Only pending or on-hold requests can be rescinded.");
+    expect(wrapper.get(".alert-danger").text()).toBe("Only pending or on-hold requests can be withdrawn.");
     expect(wrapper.find("#rescind-confirm-modal").exists()).toBe(false);
   });
 });

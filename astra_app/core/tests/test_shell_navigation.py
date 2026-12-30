@@ -275,14 +275,14 @@ class PageHeaderTitleTests(_ShellTestCase):
             (
                 self.member,
                 own_url,
-                f"Your Membership Request #{own.pk}",
+                f"Your membership request #{own.pk}",
                 ("Back to profile", reverse("user-profile", args=["alice"])),
                 "My Profile",
             ),
             (
                 self.member,
                 reverse("membership-request-detail", args=[for_organization.pk]),
-                f"Your Membership Request #{for_organization.pk}",
+                f"Your membership request #{for_organization.pk}",
                 ("Back to organization", reverse("organization-detail", args=[organization.pk])),
                 "My Profile",
             ),

@@ -476,3 +476,46 @@ class MembershipRequestFormRenewalApiTests(MembershipDuesTestMixin, TestCase):
         values = {field["name"]: field["value"] for field in self._payload("ruby")["form"]["fields"]}
 
         self.assertEqual(values["q_sponsorship_details"], "Fund the build farm.")
+
+
+class MembershipRequestSentPageTests(TestCase):
+    """The page a sent request lands on says it arrived, and where the answer will come."""
+
+    @override
+    def setUp(self) -> None:
+        super().setUp()
+        ensure_core_categories()
+        ensure_membership_type("individual")
+        login_as_freeipa(self.client, "alice")
+        self.enterContext(patch("core.views_membership.user.block_action_without_coc", return_value=None))
+
+    def _send_and_open(self, attributes: dict[str, list[str]]) -> str:
+        user = FreeIPAUser("alice", {"uid": ["alice"], "fasstatusnote": ["US"], **attributes})
+        with patch_freeipa_users(user):
+            response = self.client.post(
+                reverse("api-membership-request-submit"),
+                {"membership_type": "individual", "q_contributions": "Packaging."},
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            url = reverse("membership-request-detail", args=[response.json()["id"]])
+            page = self.client.get(url)
+            self.assertNotContains(self.client.get(url), "We received your request.")
+        return page.content.decode()
+
+    def test_names_the_address_the_answer_goes_to_once(self) -> None:
+        page = self._send_and_open({"mail": ["alice@example.org"]})
+
+        self.assertInHTML(
+            '<div class="alert alert-success"><strong>We received your request.</strong> '
+            "The Membership Committee will read it and answer by email to alice@example.org.</div>",
+            page,
+        )
+
+    def test_names_no_address_when_there_is_none(self) -> None:
+        page = self._send_and_open({})
+
+        self.assertInHTML(
+            '<div class="alert alert-success"><strong>We received your request.</strong> '
+            "The Membership Committee will read it and answer by email.</div>",
+            page,
+        )

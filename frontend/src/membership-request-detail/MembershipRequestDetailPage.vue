@@ -43,17 +43,25 @@ const statusDisplayMap: Record<string, string> = {
   ignored: "Ignored",
   rescinded: "Rescinded",
 };
+// The member reads their own request in plainer words than the committee's.
+const memberStatusDisplayMap: Record<string, string> = { pending: "Under review", rescinded: "Withdrawn" };
+
+const isMemberView = computed(() => payload.value?.viewer.mode === "self_service");
 
 const statusDisplay = computed(() => {
   const status = payload.value?.request.status ?? "";
   if (!status) {
     return "";
   }
-  return statusDisplayMap[status] ?? status.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+  return (
+    (isMemberView.value ? memberStatusDisplayMap[status] : undefined) ??
+    statusDisplayMap[status] ??
+    status.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase())
+  );
 });
 
 const requestedForLabel = computed(() => {
-  if (payload.value?.viewer.mode === "self_service" && payload.value.request.requested_for.kind === "organization") {
+  if (isMemberView.value && payload.value?.request.requested_for.kind === "organization") {
     return "Organization";
   }
   return "Requested for";
@@ -148,7 +156,7 @@ async function rescindRequest(): Promise<void> {
   const result = await postForm(
     props.bootstrap.rescindUrl,
     new FormData(),
-    "Unable to rescind membership request right now.",
+    "Unable to withdraw membership request right now.",
   );
   isRescinding.value = false;
   rescindConfirmOpen.value = false;
@@ -157,7 +165,7 @@ async function rescindRequest(): Promise<void> {
     return;
   }
   await load();
-  actionMessage.value = "Your request has been rescinded.";
+  actionMessage.value = "Your request has been withdrawn.";
 }
 
 async function resubmitRequest(): Promise<void> {
@@ -206,7 +214,7 @@ onMounted(async () => {
             <dt class="col-sm-3">Status</dt>
             <dd class="col-sm-9">{{ statusDisplay }}</dd>
 
-            <dt class="col-sm-3">Requested at</dt>
+            <dt class="col-sm-3">{{ isMemberView ? "Requested" : "Requested at" }}</dt>
             <dd class="col-sm-9">{{ formatUtcDateTime(payload.request.requested_at) }}</dd>
 
             <template v-if="payload.request.requested_by.show">
@@ -237,9 +245,15 @@ onMounted(async () => {
                 :title="inKindDuesSummary(payload.committee.dues)"
               >In-kind</span>
             </dd>
+
+            <!-- The member's answers belong to the same list; the committee's sit under their own heading. -->
+            <template v-for="responseRow in isMemberView ? payload.request.responses : []" :key="responseRow.question">
+              <dt class="col-sm-3">{{ responseRow.question }}</dt>
+              <dd class="col-sm-9"><MembershipResponseAnswer :segments="responseRow.segments" /></dd>
+            </template>
           </dl>
 
-          <template v-if="payload.request.responses.length">
+          <template v-if="!isMemberView && payload.request.responses.length">
             <hr>
             <h6 class="text-muted">Request responses</h6>
             <dl class="row mb-0">
@@ -312,21 +326,23 @@ onMounted(async () => {
                 type="button"
                 class="btn btn-outline-danger"
                 data-test="rescind-request"
-                title="Cancel your membership request"
                 @click="rescindConfirmOpen = true"
-              >Rescind request</button>
+              >Withdraw request</button>
+              <p v-if="!payload.self_service.can_resubmit" class="small text-muted mt-2 mb-0">
+                Need to change something? Withdraw this request and send a new one.
+              </p>
 
               <ConfirmModal
                 v-if="rescindConfirmOpen"
                 id="rescind-confirm-modal"
-                title="Rescind membership request?"
-                confirm-label="Rescind request"
+                title="Withdraw membership request?"
+                confirm-label="Withdraw request"
                 confirm-test-id="confirm-rescind"
                 :busy="isRescinding"
                 @confirm="rescindRequest"
                 @close="rescindConfirmOpen = false"
               >
-                Are you sure you want to rescind this <strong>membership request</strong>? This action cannot be undone.
+                Are you sure you want to withdraw this <strong>membership request</strong>? This action cannot be undone.
               </ConfirmModal>
             </template>
           </template>
