@@ -64,6 +64,12 @@ const subjectField = computed(() => toComposeFieldSpec(templateField("subject"))
 const htmlContentField = computed(() => toComposeFieldSpec(templateField("html_content")));
 const textContentField = computed(() => toComposeFieldSpec(templateField("text_content")));
 
+/** For a post after which the editor moves on: the server then has the next page say what was done. */
+function announce(body: FormData = new FormData()): FormData {
+  body.set("announce", "1");
+  return body;
+}
+
 async function save(): Promise<void> {
   const current = payload.value;
   const form = formEl.value;
@@ -75,6 +81,9 @@ async function save(): Promise<void> {
   // The compose card's inputs (the editors post through hidden inputs) are part of the form.
   const sent = guard.snapshot();
   const body = new FormData(form);
+  if (current.template === null) {
+    announce(body);
+  }
   // Cleared first, so a field refused again is marked again (see useFormValidation).
   applyFieldErrors(current.form.fields, {});
   const result = await postForm<{ id: number }>(props.bootstrap.submitUrl, body);
@@ -225,6 +234,7 @@ onMounted(async () => {
       confirm-label="Delete"
       confirm-title="Delete this template"
       :action-url="bootstrap.deleteUrl"
+      :action-body="announce()"
       @done="onDeleted"
       @close="deleteModalOpen = false"
     >

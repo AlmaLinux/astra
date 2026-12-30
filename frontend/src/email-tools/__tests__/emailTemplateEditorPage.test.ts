@@ -235,7 +235,7 @@ describe("EmailTemplateEditorPage", () => {
   });
 
   it("opens the new template's edit page after creating it", async () => {
-    stubApi({ ...unlockedPayload, mode: "create", template: null }, () => new Response(JSON.stringify({ ok: true, id: 42 })));
+    const fetchMock = stubApi({ ...unlockedPayload, mode: "create", template: null }, () => new Response(JSON.stringify({ ok: true, id: 42 })));
     const assign = vi.fn();
     vi.stubGlobal("location", { ...window.location, assign });
 
@@ -247,6 +247,8 @@ describe("EmailTemplateEditorPage", () => {
     await flushPromises();
 
     expect(assign).toHaveBeenCalledWith("/email-tools/templates/42/");
+    // The next page is the one to say it was created.
+    expect(posts(fetchMock)[0]!.body.get("announce")).toBe("1");
   });
 
   it("deletes the template from a Vue-controlled modal and returns to the list", async () => {
@@ -265,6 +267,7 @@ describe("EmailTemplateEditorPage", () => {
     await flushPromises();
 
     expect(posts(fetchMock)[0]!.url).toBe("/api/v1/email-tools/templates/7/delete");
+    expect(posts(fetchMock)[0]!.body.get("announce")).toBe("1");
     expect(assign).toHaveBeenCalledWith("/email-tools/templates/");
   });
 

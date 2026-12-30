@@ -3,6 +3,7 @@ from collections.abc import Collection
 from functools import partial
 
 from django.conf import settings
+from django.contrib import messages
 from django.core import signing
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
@@ -252,6 +253,7 @@ def organization_claim_api(request: HttpRequest, token: str) -> JsonResponse:
     except IntegrityError:
         return json_error(_already_represent_message("claim"), status=409)
 
+    messages.success(request, f"You now represent {committed_organization.name}.")
     return JsonResponse({"ok": True, "organization_id": organization.pk})
 
 
@@ -771,6 +773,7 @@ def organization_create_api(request: HttpRequest) -> JsonResponse:
         actor=username,
     )
 
+    messages.success(request, "Organization created.")
     # Only the representative can request a membership, so the page sends them on to do so.
     return JsonResponse(
         {"ok": True, "id": organization.pk, "is_representative": organization.representative == username}
@@ -880,6 +883,7 @@ def organization_delete_api(request: HttpRequest, organization_id: int) -> JsonR
             default_storage.delete(logo_name)
         except Exception:
             logger.exception("Failed to delete organization logo name=%s", logo_name, extra=current_exception_log_fields())
+    messages.success(request, f"{organization.name} was deleted.")
     return JsonResponse({"ok": True})
 
 
@@ -943,8 +947,9 @@ def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonRes
     if "logo" in request.FILES and (rate_limited := _organization_change_rate_limited(get_username(request))) is not None:
         return rate_limited
 
-    # Validation copies the posted values onto the instance, so remember the old country first.
+    # Validation copies the posted values onto the instance, so remember the old ones first.
     old_country_code = organization.country_code
+    old_representative = organization.representative
     form =_organization_form(request, organization, request.POST, request.FILES)
     if not form.is_valid():
         return form_errors_response(form)
@@ -1008,5 +1013,19 @@ def organization_edit_api(request: HttpRequest, organization_id: int) -> JsonRes
             new_country=persisted_organization.country_code,
             actor=actor_username,
         )
+
+    # One message for the save, which the organization's page shows.
+    new_representative = persisted_organization.representative
+    name = persisted_organization.name
+    outcomes: list[str] = []
+    if representative_edited and new_representative != old_representative:
+        outcomes.append(
+            f"{new_representative} now represents {name}."
+            if new_representative
+            else f"{name} has no representative now."
+        )
+    if not outcomes or set(changed_fields) - {"representative"}:
+        outcomes.insert(0, "Details saved.")
+    messages.success(request, " ".join(outcomes))
 
     return JsonResponse({"ok": True, "id": organization.pk})

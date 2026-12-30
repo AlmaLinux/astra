@@ -3,6 +3,7 @@ from collections.abc import Callable
 from typing import cast
 
 import requests
+from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -68,7 +69,7 @@ def _freeipa_operation_response(
     operation: Callable[[], object],
     *,
     failure: str,
-    success: dict[str, object],
+    success: dict[str, object] | None = None,
 ) -> JsonResponse:
     """Run a FreeIPA write and map its outcome onto the API's JSON error contract.
 
@@ -83,7 +84,7 @@ def _freeipa_operation_response(
     except Exception as exc:
         logger.exception("Group operation failed: %s", failure, extra=exception_log_fields(exc))
         return json_error(f"Failed to {failure} due to an internal error.", status=500)
-    return JsonResponse({"ok": True, **success})
+    return JsonResponse({"ok": True, **(success or {})})
 
 
 @json_get_only
@@ -375,18 +376,14 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
             return json_error("You are not a member of this group.", status=400)
         return _freeipa_operation_response(
             lambda: cast(FreeIPAUser, request.user).remove_from_group(group.cn),
-            failure="leave group",
-            success={"message": "You have left the group."},
-        )
+            failure="leave group",        )
 
     if action == "stop_sponsoring":
         if not is_sponsor:
             return json_error("You are not a Team Lead of this group.", status=403)
         return _freeipa_operation_response(
             lambda: group.remove_sponsor(username),
-            failure="update sponsor status",
-            success={"message": "You are no longer a Team Lead of this group."},
-        )
+            failure="update sponsor status",        )
 
     user_actions = {"add_member", "remove_member", "promote_member", "demote_sponsor"}
     group_actions = {"add_member_group", "remove_member_group", "promote_member_group", "demote_sponsor_group"}
@@ -417,15 +414,11 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 )
             return _freeipa_operation_response(
                 lambda: group.add_member(target),
-                failure="add member",
-                success={"message": f"Added {target} to the group."},
-            )
+                failure="add member",            )
         case "remove_member":
             return _freeipa_operation_response(
                 lambda: group.remove_member(target),
-                failure="remove member",
-                success={"message": f"Removed {target} from the group."},
-            )
+                failure="remove member",            )
         case "promote_member":
             if target in sponsors:
                 return json_error(f"{target} is already a Team Lead of this group.", status=400)
@@ -433,9 +426,7 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 return json_error("User must be a member before being promoted to Team Lead.", status=400)
             return _freeipa_operation_response(
                 lambda: group.add_sponsor(target),
-                failure="update sponsor status",
-                success={"message": f"Promoted {target} to Team Lead."},
-            )
+                failure="update sponsor status",            )
         case "demote_sponsor":
             if target == username:
                 return json_error("Use the Team membership box to stop being a Team Lead.", status=400)
@@ -443,9 +434,7 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 return json_error("User is not a Team Lead of this group.", status=400)
             return _freeipa_operation_response(
                 lambda: group.remove_sponsor(target),
-                failure="update sponsor status",
-                success={"message": f"Removed {target} as a Team Lead."},
-            )
+                failure="update sponsor status",            )
         case "add_member_group":
             # Nesting runs as the service account, so apply the add_member rules to the whole subtree here.
             child = FreeIPAGroup.get(target_group)
@@ -466,15 +455,11 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 return json_error("Groups that require an agreement can't contain other groups.", status=400)
             return _freeipa_operation_response(
                 lambda: group.add_member_group(target_group),
-                failure="add member group",
-                success={"message": f"Added {target_group} to the group."},
-            )
+                failure="add member group",            )
         case "remove_member_group":
             return _freeipa_operation_response(
                 lambda: group.remove_member_group(target_group),
-                failure="remove member group",
-                success={"message": f"Removed {target_group} from the group."},
-            )
+                failure="remove member group",            )
         case "promote_member_group":
             if target_group in sponsor_groups:
                 return json_error(f"{target_group} is already a Team Lead of this group.", status=400)
@@ -482,17 +467,13 @@ def group_action_api(request: HttpRequest, name: str) -> JsonResponse:
                 return json_error("Group must be a member before being promoted to Team Lead.", status=400)
             return _freeipa_operation_response(
                 lambda: group.add_sponsor_group(target_group),
-                failure="update sponsor status",
-                success={"message": f"Promoted {target_group} to Team Lead."},
-            )
+                failure="update sponsor status",            )
         case _:  # demote_sponsor_group
             if target_group not in sponsor_groups:
                 return json_error("Group is not a Team Lead of this group.", status=400)
             return _freeipa_operation_response(
                 lambda: group.remove_sponsor_group(target_group),
-                failure="update sponsor status",
-                success={"message": f"Removed {target_group} as a Team Lead."},
-            )
+                failure="update sponsor status",            )
 
 
 @json_methods_only("GET", "PUT")
@@ -526,8 +507,12 @@ def group_edit_api(request: HttpRequest, name: str) -> JsonResponse:
     group.fas_discussion_url = form.cleaned_data["fas_discussion_url"] or None
     group.fas_irc_channels = list(form.cleaned_data["fas_irc_channels"])
 
-    return _freeipa_operation_response(
+    response = _freeipa_operation_response(
         group.save,
         failure="save group info",
         success={"group": _group_edit_payload(group)},
     )
+    if response.status_code == 200:
+        # The editor goes back to the group's page, which shows this.
+        messages.success(request, "Group saved.")
+    return response

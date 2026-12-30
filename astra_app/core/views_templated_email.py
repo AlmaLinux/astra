@@ -3,6 +3,7 @@ from typing import Any, override
 
 from django import forms
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -40,6 +41,14 @@ from core.templated_email import (
 )
 from core.text import normalize_str
 from core.views_utils import json_error, json_get_only, json_post_only, url_template
+
+
+def _moves_on(request: HttpRequest) -> bool:
+    """Whether the caller leaves its page afterwards, so the next page has to say what was done.
+
+    The editor posts `announce`; compose cards and the template list stay and say it themselves.
+    """
+    return request.POST.get("announce") == "1"
 
 
 def _preview_and_variables(
@@ -352,6 +361,8 @@ def email_template_edit_api(request: HttpRequest, template_id: int | None = None
         _audit_template_change(
             request, template, ADDITION if is_new else CHANGE, before=before, after=_audited_fields(template)
         )
+    if is_new and _moves_on(request):
+        messages.success(request, f"Template {template.name} created.")
     return JsonResponse({"ok": True, "id": template.pk, "name": template.name})
 
 
@@ -378,6 +389,8 @@ def email_template_delete_api(request: HttpRequest, template_id: int) -> JsonRes
             template.delete()
     except ProtectedError:
         return json_error("This template is in use and cannot be deleted.", status=400)
+    if _moves_on(request):
+        messages.success(request, f"Deleted template: {template.name}.")
     return JsonResponse({"ok": True})
 
 

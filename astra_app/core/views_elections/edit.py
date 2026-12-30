@@ -3,6 +3,7 @@
 import datetime
 
 from django.conf import settings
+from django.contrib import messages
 from django.db import transaction
 from django.forms import BaseForm, BaseModelFormSet
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -335,6 +336,9 @@ def election_save_draft_api(request: HttpRequest, election_id: int) -> JsonRespo
                         return json_error(_NOT_DRAFT_ERROR, status=400)
                     draft.save(update_fields=[*update_fields, "updated_at"])
                 _save_candidates_and_groups(draft, candidate_formset, group_formset)
+            # A first save moves to the draft's own page; later ones stay, and the editor says it.
+            if election is None:
+                messages.success(request, "Draft saved.")
             saved: dict[str, object] = {"ok": True, "election": {"id": draft.id}}
             # What a partial draft did not take or cannot start with.
             if problems := wrong_values(details_form):
@@ -367,4 +371,5 @@ def election_delete_draft_api(request: HttpRequest, election_id: int) -> JsonRes
         if not Election.objects.select_for_update().filter(pk=election.pk, status=Election.Status.draft).exists():
             return json_error("Only draft elections can be deleted.", status=400)
         election.delete()
+    messages.success(request, f"{election.name} was deleted.")
     return JsonResponse({"ok": True})
