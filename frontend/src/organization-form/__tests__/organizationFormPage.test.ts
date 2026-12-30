@@ -340,6 +340,34 @@ describe("OrganizationFormPage", () => {
     expect(wrapper.find("form").exists()).toBe(false);
   });
 
+  it("asks before Cancel drops an edit, and not once it is saved", async () => {
+    const { assign } = stubApi(detailPayload({ representative: "bob" }), { status: 200, body: { ok: true, id: 7 } });
+    const wrapper = await mountPage(editBootstrap);
+    const cancel = wrapper.get('a[href="/organization/7/"]');
+    const asked = async () => {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      // jsdom follows no links: keep it from trying, after the page has had its say.
+      window.addEventListener("click", (event) => event.preventDefault(), { once: true });
+      cancel.element.dispatchEvent(click);
+      await flushPromises();
+      return wrapper.find('[role="dialog"]').exists();
+    };
+
+    expect(await asked()).toBe(false);
+    await wrapper.get("#id_name").setValue("Acme Corp");
+    expect(await asked()).toBe(true);
+    expect(wrapper.get('[role="dialog"]').text()).toContain("Your changes to Acme will be lost.");
+    await wrapper.findAll("button").find((button) => button.text() === "Keep editing")!.trigger("click");
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(assign).toHaveBeenCalledOnce();
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(false);
+    window.dispatchEvent(new PageTransitionEvent("pageshow"));
+  });
+
   it("goes to a logo the server refuses and says so beside Create", async () => {
     stubApi(detailPayload(), { status: 400, body: { ok: false, errors: { logo: ["Upload a valid image."] } } });
     const wrapper = await mountPage(createBootstrap);

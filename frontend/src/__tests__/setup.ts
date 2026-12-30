@@ -5,6 +5,9 @@ import { afterEach, beforeEach } from "vitest";
 // jsdom is torn down ("window is not defined"), which fails the whole run.
 enableAutoUnmount(afterEach);
 
+// jsdom stays on the page after a redirect: a real one would be gone (see shared/leaving.ts).
+afterEach(() => window.dispatchEvent(new Event("pageshow")));
+
 // What base.html renders for these routes (core/tests/test_base_branding_shell.py checks the same values).
 const SITE_URL_TEMPLATES = {
   user_profile: "/user/__username__/",

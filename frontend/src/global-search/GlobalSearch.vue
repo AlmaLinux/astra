@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 
 
 import { useLatestRequest } from "../shared/composables/useLatestRequest";
 import { getJson } from "../shared/http";
+import { navigate } from "../shared/leaving";
 import { groupDetailUrl, organizationDetailUrl, userProfileUrl } from "../shared/urlTemplates";
 import type { GlobalSearchBootstrap, GlobalSearchPayload } from "./types";
 
@@ -102,7 +103,7 @@ function hide(): void {
 function openMarked(): void {
   const href = view.value.hrefs[marked.value];
   if (href) {
-    window.location.assign(href);
+    navigate(href);
   }
 }
 

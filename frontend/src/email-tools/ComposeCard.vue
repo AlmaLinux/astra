@@ -24,8 +24,12 @@ const props = withDefaults(
     subjectField: ComposeFieldSpec;
     htmlContentField: ComposeFieldSpec;
     textContentField: ComposeFieldSpec;
+    // Set by a page that saves the content itself and knows whether it has; else against the card's own.
+    unsaved?: boolean;
   }>(),
   {
+    // Not the false Vue would give an absent flag.
+    unsaved: undefined,
     title: "Compose",
     helpText: "Edit the template subject and body.",
     templateSelectorDisabled: false,
@@ -87,7 +91,7 @@ const vFocus = { mounted: (element: HTMLElement) => element.focus() };
           <div v-if="showCard" class="card-header">
             <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: .5rem;">
               <h3 class="card-title mb-0">{{ title }}</h3>
-              <span class="badge text-bg-warning" :class="{ 'd-none': !dirty }" data-compose-unsaved-badge>Unsaved changes</span>
+              <span class="badge text-bg-warning" :class="{ 'd-none': !(unsaved ?? dirty) }" data-compose-unsaved-badge>Unsaved changes</span>
             </div>
           </div>
           <div :class="showCard ? 'card-body' : undefined">

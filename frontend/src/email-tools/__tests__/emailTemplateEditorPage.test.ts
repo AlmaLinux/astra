@@ -286,6 +286,32 @@ describe("EmailTemplateEditorPage", () => {
     expect(wrapper.get("[data-compose-unsaved-badge]").classes()).not.toContain("d-none");
   });
 
+  it("has one unsaved state for the mark and the question, which a failed save keeps", async () => {
+    let status = 400;
+    stubApi(unlockedPayload, () => new Response(JSON.stringify(status === 200 ? { ok: true, id: 7 } : { ok: false, error: "No." }), { status }));
+    const wrapper = mount(EmailTemplateEditorPage, { props: { bootstrap }, attachTo: document.body });
+    await flushPromises();
+    const badge = () => !wrapper.get("[data-compose-unsaved-badge]").classes().includes("d-none");
+    const unloadHeld = () => {
+      const unload = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(unload);
+      return unload.defaultPrevented;
+    };
+
+    await wrapper.get("#id_description").setValue("Another");
+    await flushPromises();
+    expect([badge(), unloadHeld()]).toEqual([true, true]);
+
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect([badge(), unloadHeld()]).toEqual([true, true]);
+
+    status = 200;
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect([badge(), unloadHeld()]).toEqual([false, false]);
+  });
+
   it("goes to a name that is taken and says so beside Save", async () => {
     stubApi(unlockedPayload, () => new Response(
       JSON.stringify({ ok: false, errors: { name: ["A template with this name already exists."] } }),

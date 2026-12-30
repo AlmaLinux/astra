@@ -1,4 +1,5 @@
 import { readCsrfToken } from "./csrf";
+import { leavePage } from "./leaving";
 import { loginUrl } from "./urlTemplates";
 
 /**
@@ -66,7 +67,8 @@ function redirectToLoginIfSessionExpired(status: number, payload: unknown): void
     return;
   }
   const next = new URLSearchParams({ next: `${window.location.pathname}${window.location.search}` });
-  window.location.assign(`${login}?${next}`);
+  // Without a question, unsaved changes or not: nothing here can be saved any more.
+  leavePage(`${login}?${next}`);
 }
 
 /** GET a JSON API; a non-2xx answer throws `HttpError`, network and parse failures throw as-is. */

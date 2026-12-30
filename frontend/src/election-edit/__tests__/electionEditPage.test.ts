@@ -373,6 +373,25 @@ describe("ElectionEditPage", () => {
     expect(wrapper.get("#exclusion-groups-collapse").classes()).toContain("show");
   });
 
+  it("asks before a changed draft is left, and not for an untouched one", async () => {
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+    const unloadHeld = () => {
+      const unload = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(unload);
+      return unload.defaultPrevented;
+    };
+
+    expect(unloadHeld()).toBe(false);
+    await wrapper.get("#candidates-add-row").trigger("click");
+    await flushPromises();
+    expect(unloadHeld()).toBe(true);
+    const removes = wrapper.findAll(".candidate-form-row .election-edit-remove-row");
+    await removes.at(-1)!.trigger("click");
+    await flushPromises();
+    expect(unloadHeld()).toBe(false);
+  });
+
   it("goes to a candidate row that is refused and says so beside Save Draft", async () => {
     stubFetch(editBootstrap, editPayload(), (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
       ? { status: 400, body: { ok: false, candidate_errors: [{ nominated_by: ["This field is required."] }] } }

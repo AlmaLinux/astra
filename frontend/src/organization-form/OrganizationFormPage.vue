@@ -3,9 +3,12 @@ import { computed, onMounted, ref } from "vue";
 
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
+import LeaveDialog from "../shared/components/LeaveDialog.vue";
 import RemoteSelect from "../shared/components/RemoteSelect.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
 import { applyFieldErrors, postForm } from "../shared/http";
+import { leavePage } from "../shared/leaving";
 import { userChoices } from "../shared/selectChoices";
 import type { ServerFormField } from "../shared/serverForm";
 import { fillUrlTemplate, organizationDetailUrl } from "../shared/urlTemplates";
@@ -50,6 +53,8 @@ const submitError = ref("");
 const isSubmitting = ref(false);
 const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFormValidation();
 const formRef = ref<HTMLFormElement | null>(null);
+const loadedName = ref("");
+const guard = useUnsavedChanges(formRef, { name: () => loadedName.value });
 // Tabs holding fields the browser found invalid on the last submit attempt.
 const clientTabErrors = ref(new Set<string>());
 const activeTab = ref("business");
@@ -106,7 +111,7 @@ async function handleSubmit(): Promise<void> {
     "Unable to save the organization right now.",
   );
   if (result.ok && result.data?.id) {
-    window.location.assign(
+    leavePage(
       result.data.is_representative
         ? fillUrlTemplate(props.bootstrap.membershipRequestUrlTemplate, "__organization_id__", result.data.id)
         : organizationDetailUrl(result.data.id),
@@ -129,7 +134,9 @@ onMounted(async () => {
     return;
   }
   renderedRepresentative.value = representativeField.value?.value ?? "";
+  loadedName.value = isCreate ? "" : field("name").value;
   activeTab.value = tabKeys.value[0];
+  await guard.markSaved();
 });
 </script>
 
@@ -323,5 +330,6 @@ onMounted(async () => {
         </div>
       </div>
     </form>
+    <LeaveDialog :guard="guard" />
   </div>
 </template>

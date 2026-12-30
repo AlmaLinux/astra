@@ -467,6 +467,31 @@ describe("SendMailPage", () => {
     Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   });
 
+  it("holds on to a message being written until it is sent", async () => {
+    stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 2 }) });
+    const wrapper = mountForm();
+    await flushPromises();
+    const unloadHeld = () => {
+      const unload = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(unload);
+      return unload.defaultPrevented;
+    };
+    expect(unloadHeld()).toBe(false);
+
+    await wrapper.get("#id_subject").setValue("Typed subject");
+    await flushPromises();
+    expect(unloadHeld()).toBe(true);
+    await wrapper.get("#id_subject").setValue("Hello {{ email }}");
+    await wrapper.get("#id_cc").setValue("cc@example.com");
+    await flushPromises();
+    expect(unloadHeld()).toBe(true);
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+    expect(unloadHeld()).toBe(false);
+  });
+
   it("checks the addresses before asking to send", async () => {
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload } });
     await wrapper.get("#id_cc").setValue("nope");

@@ -8,7 +8,9 @@ import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
 import GuardedButton from "../shared/components/GuardedButton.vue";
+import LeaveDialog from "../shared/components/LeaveDialog.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
 import { applyFieldErrors, postForm } from "../shared/http";
 import { plural } from "../shared/plural";
 import { fieldAttrs, fieldClass, type ServerFormOption } from "../shared/serverForm";
@@ -102,6 +104,13 @@ const compose = useComposeCard({
     templateOptions: payload.value.templates,
     selectedTemplateId: payload.value.compose.selectedTemplateId,
   },
+});
+
+// The message counts against the template or draft it started from (the card's own mark), the
+// rest of the form against what was loaded or sent. The open tab is nothing to lose.
+const guard = useUnsavedChanges(formEl, {
+  ignore: ["recipient_mode", "action_status", "email_template_id", "subject", "html_content", "text_content"],
+  also: () => compose.dirty.value,
 });
 
 const recipientsLoading = ref(false);
@@ -365,6 +374,8 @@ async function confirmSend(): Promise<void> {
     // The server forgets uploaded CSV recipients once they have been sent to.
     current.hasSavedCsvRecipients = false;
   }
+  compose.markSaved();
+  await guard.markSaved();
   await adopt();
 }
 
@@ -394,6 +405,7 @@ extraOptionsOpen.value = [cc, bcc, replyTo].some((address) => address.value.trim
 
 onMounted(async () => {
   initUsersSelect2();
+  await guard.markSaved();
   await adopt();
 });
 
@@ -612,6 +624,8 @@ onBeforeUnmount(cancelScheduledLoad);
         </div>
       </div>
     </form>
+
+    <LeaveDialog :guard="guard" />
 
     <ConfirmModal
       v-if="sendConfirmOpen"

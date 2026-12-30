@@ -5,7 +5,10 @@ import { applyFieldErrors, postForm } from "../shared/http";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
+import LeaveDialog from "../shared/components/LeaveDialog.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
+import { leavePage } from "../shared/leaving";
 import GuardedButton from "../shared/components/GuardedButton.vue";
 import { fieldAttrs, fieldClass } from "../shared/serverForm";
 import { fillUrlTemplate } from "../shared/urlTemplates";
@@ -32,6 +35,7 @@ const formEl = ref<HTMLFormElement | null>(null);
 const saving = ref(false);
 const successMessage = ref("");
 const deleteModalOpen = ref(false);
+const guard = useUnsavedChanges(formEl, { name: () => payload.value?.template?.name ?? "" });
 
 const fieldLabels: Record<string, string> = {
   name: "Name",
@@ -69,6 +73,7 @@ async function save(): Promise<void> {
   saving.value = true;
   successMessage.value = "";
   // The compose card's inputs (the editors post through hidden inputs) are part of the form.
+  const sent = guard.snapshot();
   const body = new FormData(form);
   // Cleared first, so a field refused again is marked again (see useFormValidation).
   applyFieldErrors(current.form.fields, {});
@@ -83,17 +88,18 @@ async function save(): Promise<void> {
     return;
   }
   if (current.template === null) {
-    window.location.assign(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__template_id__", result.data!.id));
+    leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__template_id__", result.data!.id));
     return;
   }
   current.template.name = templateField("name")?.value ?? current.template.name;
   successMessage.value = `Saved template: ${current.template.name}.`;
-  // The saved content is the new reference point for the compose card's "Unsaved changes" badge.
+  // What Restore goes back to.
   compose.markSaved();
+  await guard.markSaved(sent);
 }
 
 function onDeleted(): void {
-  window.location.assign(props.bootstrap.listUrl);
+  leavePage(props.bootstrap.listUrl);
 }
 
 onMounted(async () => {
@@ -109,6 +115,7 @@ onMounted(async () => {
   compose.load({ subject: text("subject"), html: text("html_content"), text: text("text_content") }, composePayload.selectedTemplateId);
   // The API already rendered the first preview.
   compose.preview.value = composePayload.preview;
+  await guard.markSaved();
 });
 </script>
 
@@ -156,6 +163,7 @@ onMounted(async () => {
 
       <ComposeCard
         :compose="compose"
+        :unsaved="guard.unsaved.value"
         :template-selector-disabled="payload.mode === 'edit'"
         :available-variables="payload.compose.availableVariables"
         :subject-field="subjectField"
@@ -207,6 +215,8 @@ onMounted(async () => {
         </div>
       </div>
     </form>
+
+    <LeaveDialog :guard="guard" />
 
     <ConfirmModal
       v-if="deleteModalOpen && payload?.template && bootstrap.deleteUrl"

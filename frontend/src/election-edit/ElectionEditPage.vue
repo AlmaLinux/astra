@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 
 import ElectionStartAutomation from "../election-detail/ElectionStartAutomation.vue";
 import type { ElectionStartAutomationBootstrap, SaveOutcome } from "../election-detail/types";
@@ -9,7 +9,10 @@ import { useComposeCard } from "../email-tools/useComposeCard";
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
 import FormProblemLine from "../shared/components/FormProblemLine.vue";
+import LeaveDialog from "../shared/components/LeaveDialog.vue";
 import { useFormValidation } from "../shared/composables/useFormValidation";
+import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
+import { leavePage, reloadPage } from "../shared/leaving";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import RemoteSelect, { type SelectChoice } from "../shared/components/RemoteSelect.vue";
 import VueModal from "../shared/components/VueModal.vue";
@@ -125,8 +128,17 @@ type EmailSaveMode = "keep_existing" | "save";
 const templateChangedOpen = ref(false);
 // Resumes the save that is waiting on that question; null answers that it was cancelled.
 let answerEmailQuestion: (mode: EmailSaveMode | null) => void = () => {};
-// What the form would post as the server has it: anything else is unsaved.
-let savedForm = "";
+const guard = useUnsavedChanges(formEl, { name: () => savedName.value });
+const savedName = ref("");
+// The email as the election has it, which the compose card's mark compares with: saving over a
+// template from the card saves nothing of the election.
+const savedEmail = ref({ subject: "", html: "", text: "" });
+const emailUnsaved = computed(() => {
+  const lines = (text: string) => text.replaceAll("\r\n", "\n");
+  return lines(compose.subject.value) !== lines(savedEmail.value.subject)
+    || lines(compose.html.value) !== lines(savedEmail.value.html)
+    || lines(compose.text.value) !== lines(savedEmail.value.text);
+});
 const deleteOpen = ref(false);
 
 const isEdit = computed(() => electionId.value !== null);
@@ -203,6 +215,7 @@ function applyEditPayload(payload: ElectionEditPayload): void {
   autoStartEnabled.value = election.auto_start_enabled;
   minMembershipAgeDays.value = payload.min_membership_age_days;
   details.name = election.name;
+  savedName.value = election.id === null ? "" : election.name;
   details.description = election.description;
   details.url = election.url;
   details.start_datetime = datetimeLocalValue(election.start_datetime);
@@ -225,7 +238,8 @@ function applyEditPayload(payload: ElectionEditPayload): void {
 function applyEmailPayload(payload: CredentialEmailTemplatePayload): void {
   // The saved email is what Restore goes back to and what "Unsaved changes" compares with.
   compose.templateOptions.value = payload.template_options;
-  compose.load({ subject: payload.subject, html: payload.html_content, text: payload.text_content }, payload.selected_template_id);
+  savedEmail.value = { subject: payload.subject, html: payload.html_content, text: payload.text_content };
+  compose.load(savedEmail.value, payload.selected_template_id);
   availableVariables.value = payload.variables;
   originalTemplateId.value = payload.selected_template_id === null ? "" : String(payload.selected_template_id);
   emailSaveMode.value = "";
@@ -245,15 +259,10 @@ async function loadEditor(): Promise<boolean> {
     return false;
   }
   loaded.value = true;
-  await nextTick();
-  savedForm = formSnapshot();
+  await guard.markSaved();
   // The API sends no preview with the saved email.
   void compose.refreshPreview();
   return true;
-}
-
-function formSnapshot(): string {
-  return JSON.stringify([...new FormData(formEl.value!)]);
 }
 
 function searchParams(params: Record<string, string>, { withGroup }: { withGroup: boolean }): Record<string, string> {
@@ -417,7 +426,7 @@ function chooseEmailSaveMode(mode: EmailSaveMode | null): void {
 
 /** For the start card: save whatever is unsaved, as the Save Draft button does. */
 async function saveChanges(): Promise<SaveOutcome> {
-  if (formSnapshot() === savedForm) {
+  if (!guard.isUnsaved()) {
     return "unchanged";
   }
   return validateForm(formEl.value!) && (await requestSave()) ? "saved" : "stopped";
@@ -445,6 +454,7 @@ async function save(): Promise<boolean> {
   }
   saving.value = true;
   successMessage.value = "";
+  const sent = guard.snapshot();
   const body = new FormData(formEl.value);
   body.set("email_save_mode", emailSaveMode.value);
   // Cleared first, so a field refused again is marked again (see useFormValidation).
@@ -462,8 +472,9 @@ async function save(): Promise<boolean> {
     await showRefusal(formEl.value);
     return false;
   }
+  await guard.markSaved(sent);
   if (!isEdit.value) {
-    window.location.assign(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id));
+    leavePage(fillUrlTemplate(props.bootstrap.editUrlTemplate, "__election_id__", result.data!.election!.id));
     return true;
   }
   applySaveErrors(null, "");
@@ -477,12 +488,12 @@ async function save(): Promise<boolean> {
 }
 
 function onDeleted(): void {
-  window.location.assign(props.bootstrap.electionsUrl);
+  leavePage(props.bootstrap.electionsUrl);
 }
 
 // A started election can no longer be edited: its edit route redirects to the election's page.
 function onStarted(): void {
-  window.location.reload();
+  reloadPage();
 }
 
 onMounted(async () => {
@@ -781,6 +792,7 @@ onMounted(async () => {
 
       <ComposeCard
         :compose="compose"
+        :unsaved="emailUnsaved"
         title="Voting credential email"
         help-text="Use election variables to personalize the subject and content."
         :available-variables="availableVariables"
@@ -789,6 +801,8 @@ onMounted(async () => {
         :text-content-field="textContentField"
       />
     </form>
+
+    <LeaveDialog :guard="guard" />
 
     <VueModal
       v-if="templateChangedOpen"
