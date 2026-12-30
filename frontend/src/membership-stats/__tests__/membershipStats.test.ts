@@ -199,10 +199,23 @@ describe("MembershipStatsPage", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Member Renewal by Join Month (12-Month Cohorts)");
-    expect(wrapper.text()).toContain("Cohorts Tracked (12m)");
+    expect(wrapper.text()).toContain("Months followed");
     expect(wrapper.text()).toContain("No join-month cohorts have reached the 12-month renewal window yet.");
     expect(wrapper.find("#retention-cohorts-chart").exists()).toBe(false);
     expect(chartCtor).toHaveBeenCalledTimes(7);
+  });
+
+  it("has every bar chart write its numbers", async () => {
+    vi.stubGlobal("fetch", makeSuccessfulFetch());
+
+    mount(MembershipStatsPage, { props: { bootstrap: BOOTSTRAP } });
+    await flushPromises();
+    await flushPromises();
+
+    const bars = chartCtor.mock.calls.map(([, config]) => config).filter((config) => config.type === "bar");
+    // Decisions, expirations and renewals.
+    expect(bars.length).toBeGreaterThanOrEqual(3);
+    expect(bars.every((config) => config.plugins?.some((plugin: { id: string }) => plugin.id === "barTotals"))).toBe(true);
   });
 
   it("renders days filter buttons with the active preset highlighted", async () => {

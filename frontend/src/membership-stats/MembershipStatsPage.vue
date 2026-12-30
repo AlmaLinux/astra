@@ -3,6 +3,7 @@ import type { ChartConfiguration } from "chart.js";
 import { DateTime } from "luxon";
 import { nextTick, onMounted, ref, watch } from "vue";
 
+import { barTotals } from "../shared/barTotals";
 import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import "../shared/chartTime";
@@ -298,6 +299,7 @@ function renderTimestampStackedBar(
       data: {
         datasets: colorSeries(datasets),
       },
+      plugins: [barTotals],
       options: {
         responsive: true,
         maintainAspectRatio: false,
@@ -318,7 +320,8 @@ function renderTimestampStackedBar(
               unit: periodBucket,
             },
           },
-          y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } },
+          // `grace` leaves room above the tallest bar for its number.
+          y: { stacked: true, beginAtZero: true, grace: "8%", ticks: { precision: 0 } },
         },
       },
     });
@@ -332,6 +335,7 @@ function renderTimestampBar(key: ChartKey, periodBucket: PeriodBucket, datasets:
       data: {
         datasets: colorSeries(datasets),
       },
+      plugins: [barTotals],
       options: {
         responsive: true,
         maintainAspectRatio: false,
@@ -351,7 +355,7 @@ function renderTimestampBar(key: ChartKey, periodBucket: PeriodBucket, datasets:
               unit: periodBucket,
             },
           },
-          y: { beginAtZero: true, ticks: { precision: 0 } },
+          y: { beginAtZero: true, grace: "8%", ticks: { precision: 0 } },
         },
       },
     });
@@ -506,12 +510,12 @@ function hasNoRetentionCohorts(): boolean {
       {{ stats.error.value }}
     </div>
 
-    <div class="row membership-stats-summary">
+    <div class="row membership-stats-summary membership-stats-tiles">
       <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
         <div class="info-box">
           <span class="info-box-icon text-bg-primary"><i class="fas fa-users"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Total FreeIPA Users</span>
+            <span class="info-box-text">Accounts</span>
             <span class="info-box-number" data-stat-key="total_freeipa_users">
               <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.total_freeipa_users }}</template>
@@ -573,7 +577,7 @@ function hasNoRetentionCohorts(): boolean {
       </div>
     </div>
 
-    <div class="row">
+    <div class="row membership-stats-tiles">
       <div class="col-12 col-md-4">
         <div class="info-box">
           <span class="info-box-icon text-bg-success"><i class="fas fa-stopwatch"></i></span>
@@ -611,7 +615,7 @@ function hasNoRetentionCohorts(): boolean {
           <span class="info-box-icon text-bg-success"><i class="fas fa-chart-line"></i></span>
           <div class="info-box-content">
             <span class="info-box-text">
-              Approval Time (P90)<br />
+              9 in 10 decided within<br />
               <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
             </span>
             <span class="info-box-number" data-stat-key="approval_time_p90_hours">
@@ -623,12 +627,12 @@ function hasNoRetentionCohorts(): boolean {
       </div>
     </div>
 
-    <div class="row">
-      <div class="col-12 col-md-3">
+    <div class="row membership-stats-tiles">
+      <div class="col-12 col-sm-6 col-lg-3">
         <div class="info-box">
           <span class="info-box-icon text-bg-primary"><i class="fas fa-layer-group"></i></span>
           <div class="info-box-content">
-            <span class="info-box-text">Cohorts Tracked (12m)</span>
+            <span class="info-box-text">Months followed</span>
             <span class="info-box-number" data-stat-key="retention_cohorts_count">
               <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
               <template v-else>{{ stats.summary.value.retention_cohort_12m.cohorts }}</template>
@@ -637,7 +641,7 @@ function hasNoRetentionCohorts(): boolean {
         </div>
       </div>
 
-      <div class="col-12 col-md-3">
+      <div class="col-12 col-sm-6 col-lg-3">
         <div class="info-box">
           <span class="info-box-icon text-bg-success"><i class="fas fa-user-check"></i></span>
           <div class="info-box-content">
@@ -650,7 +654,7 @@ function hasNoRetentionCohorts(): boolean {
         </div>
       </div>
 
-      <div class="col-12 col-md-3">
+      <div class="col-12 col-sm-6 col-lg-3">
         <div class="info-box">
           <span class="info-box-icon text-bg-warning"><i class="fas fa-user-clock"></i></span>
           <div class="info-box-content">
@@ -663,7 +667,7 @@ function hasNoRetentionCohorts(): boolean {
         </div>
       </div>
 
-      <div class="col-12 col-md-3">
+      <div class="col-12 col-sm-6 col-lg-3">
         <div class="info-box">
           <span class="info-box-icon text-bg-danger"><i class="fas fa-user-times"></i></span>
           <div class="info-box-content">
@@ -829,23 +833,31 @@ function hasNoRetentionCohorts(): boolean {
 
 <style>
 /* Bootstrap grid has no 5-across column size; keep legacy 20% desktop summary columns. */
-@media (min-width: 992px) {
+@media (min-width: 1200px) {
   .membership-stats-summary .membership-stats-summary-col {
     flex: 0 0 20%;
     max-width: 20%;
   }
 }
 
+/* The tiles of a row are equally tall. */
+#membership-stats-root .membership-stats-tiles > * {
+  display: flex;
+}
+
+#membership-stats-root .membership-stats-tiles .info-box {
+  flex: 1;
+}
+
 #membership-stats-root .info-box-content {
   min-width: 0;
 }
 
-/* Long labels should wrap instead of overflowing the card. */
+/* Long labels wrap between words, never inside one. */
 #membership-stats-root .info-box-text {
   white-space: normal;
   overflow: visible;
   text-overflow: initial;
-  overflow-wrap: anywhere;
   line-height: 1.25;
 }
 </style>
