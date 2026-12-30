@@ -122,6 +122,8 @@ test("groups-detail-member-buttons-leave-a-long-username-whole-on-a-phone", asyn
   await expect(card.getByRole("button")).toHaveCount(2);
   const [cardBox, nameBox] = [(await card.boundingBox())!, (await name.boundingBox())!];
   expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+  // The made-up member has no profile for the link guard to open.
+  await page.close();
 });
 
 // As a sponsor/team lead, I can inspect management controls, searchable select2 pickers, and agreement prerequisites before taking action.
