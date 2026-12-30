@@ -749,7 +749,7 @@ class ElectionsApiTests(TestCase):
         self.assertNotIn("submit_url", payload["election"])
         self.assertEqual(
             payload["candidates"],
-            [{"id": candidate.id, "username": "alice", "full_name": "Alice User"}],
+            [{"id": candidate.id, "username": "alice", "full_name": "Alice User", "description": "", "url": ""}],
         )
         self.assertEqual(
             payload["vote_weight_breakdown"],

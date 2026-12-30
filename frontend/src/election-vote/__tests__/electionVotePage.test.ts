@@ -118,18 +118,50 @@ describe("ElectionVotePage", () => {
     await flushPromises();
 
     const submit = wrapper.get("#election-submit-button");
-    const tooltip = () => submit.element.parentElement?.getAttribute("title");
+    // Text above the button, which a phone can read, in a region screen readers announce.
+    const missing = () => wrapper.get("#election-missing-step[role='status']").text();
     expect(submit.attributes("disabled")).toBeDefined();
-    expect(tooltip()).toBe("Add a candidate to your ranking first.");
+    expect(submit.attributes("aria-describedby")).toBe("election-missing-step");
+    expect(missing()).toBe("Add at least one candidate to your ranking first.");
 
-    await wrapper.get("button.btn-outline-primary").trigger("click");
+    await wrapper.get('[data-action="election-add"]').trigger("click");
     expect(submit.attributes("disabled")).toBeDefined();
-    expect(tooltip()).toBe("Enter your voting credential first.");
+    expect(missing()).toBe("Enter your voting credential first.");
 
     await wrapper.get("#election-credential").setValue("cred-1");
     expect(submit.attributes("disabled")).toBeUndefined();
-    expect(tooltip()).toBe("Submit your ballot");
-    expect(wrapper.find('#election-ranking-error').exists()).toBe(false);
+    expect(missing()).toBe("");
+  });
+
+  it("opens a candidate's statement and link in place, without touching the ranking", async () => {
+    const wrapper = await mountBallot({
+      candidates: [
+        { id: 11, username: "alice", full_name: "alice", description: "I run a mirror.", url: "https://example.org/me" },
+        { id: 12, username: "bob", full_name: "bob", description: "", url: "" },
+      ],
+    });
+    const ranking = () => wrapper.get<HTMLInputElement>("#election-ranking-input").element.value;
+    const toggle = () => wrapper.get("[data-candidate-statement-toggle]");
+    const panel = () => wrapper.get(`#${toggle().attributes("aria-controls")}`);
+    await wrapper.get('[data-action="election-add"][data-candidate-id="12"]').trigger("click");
+
+    // Only a candidate with something to read opens.
+    expect(wrapper.findAll("[data-candidate-statement-toggle]")).toHaveLength(1);
+    expect(toggle().attributes("aria-expanded")).toBe("false");
+    expect(panel().attributes("style")).toContain("display: none");
+
+    await toggle().trigger("click");
+
+    expect(toggle().attributes("aria-expanded")).toBe("true");
+    expect(panel().attributes("style") ?? "").not.toContain("display: none");
+    expect(panel().text()).toContain("I run a mirror.");
+    // A new tab: following the link here would lose the ranking.
+    expect(panel().get('a[href="https://example.org/me"]').attributes("target")).toBe("_blank");
+    expect(ranking()).toBe("12");
+
+    // It stays open where the candidate goes.
+    await wrapper.get('[data-action="election-add"][data-candidate-id="11"]').trigger("click");
+    expect(wrapper.get("#election-ranking-list [data-candidate-statement-toggle]").attributes("aria-expanded")).toBe("true");
   });
 
   it.each([

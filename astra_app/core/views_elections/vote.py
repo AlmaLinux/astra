@@ -22,7 +22,7 @@ from core.elections_services.ballots import VOTE_SUBMIT_RATE_LIMIT_SCOPE, creden
 from core.elections_services.manifest import candidate_username_by_id_map, election_algorithm
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.logging_extras import current_exception_log_fields
-from core.models import Election, VotingCredential
+from core.models import Candidate, Election, VotingCredential
 from core.rate_limit import allow_request
 from core.text import normalize_str
 from core.views_elections._helpers import (
@@ -245,6 +245,7 @@ def election_vote_api(request, election_id: int):
     random.shuffle(candidate_ids)
     users_by_username = _load_candidate_users(set(username_by_id.values()))
     algorithm = election_algorithm(election=election)
+    rows_by_id = Candidate.objects.only("description", "url").in_bulk(candidate_ids)
 
     return JsonResponse(
         {
@@ -272,6 +273,8 @@ def election_vote_api(request, election_id: int):
                     "id": candidate_id,
                     "username": username_by_id[candidate_id],
                     "full_name": users_by_username[username_by_id[candidate_id]].full_name,
+                    "description": rows_by_id[candidate_id].description,
+                    "url": rows_by_id[candidate_id].url,
                 }
                 for candidate_id in candidate_ids
             ],

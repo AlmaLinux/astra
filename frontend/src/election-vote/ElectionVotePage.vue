@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useTemplateRef } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, useTemplateRef } from "vue";
 
 import { copyToClipboard } from "../shared/clipboard";
 import FormField from "../shared/components/FormField.vue";
-import GuardedButton from "../shared/components/GuardedButton.vue";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { errorMessage, getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import { electionAlgorithmUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
 
+import CandidateRow from "./CandidateRow.vue";
 import {
   type ElectionVoteBootstrap,
   type ElectionVoteCandidate,
@@ -31,6 +31,8 @@ const credentialSentTo = ref<string | null>(null);
 const credentialPublicId = ref("");
 const ranking = ref<ElectionVoteCandidate[]>([]);
 const rankingUsernameFallback = ref("");
+// Kept here, so a statement stays open when its candidate moves into or out of the ranking.
+const openStatements = reactive(new Set<number>());
 const resultMessage = ref("");
 const resultIsError = ref(false);
 const isSubmitting = ref(false);
@@ -54,10 +56,10 @@ const credentialHelp = computed(() =>
 const deadlinePassed = computed(() => election.value !== null && new Date(election.value.end_datetime) < new Date());
 const hasRankingInput = computed(() => ranking.value.length > 0 || rankingUsernameFallback.value.trim() !== "");
 
-// Why the ballot can't be submitted yet, or "" when it can.
-const blockedReason = computed(() => {
+// What the voter still has to do, or "" when the ballot is complete.
+const missingStep = computed(() => {
   if (!hasRankingInput.value) {
-    return "Add a candidate to your ranking first.";
+    return "Add at least one candidate to your ranking first.";
   }
   return credentialPublicId.value.trim() ? "" : "Enter your voting credential first.";
 });
@@ -118,7 +120,13 @@ function setReceipt(payload: VoteSubmitSuccess): void {
   chainHash.value = payload.chain_hash;
 }
 
-type CandidateAction = "add" | "up" | "down" | "remove";
+function toggleStatement(candidateId: number): void {
+  if (!openStatements.delete(candidateId)) {
+    openStatements.add(candidateId);
+  }
+}
+
+type CandidateAction ="add" | "up" | "down" | "remove";
 
 /** Once the list has re-rendered, which drops the focus of a button that moved or went. */
 async function focusCandidate(candidateId: number, action: CandidateAction): Promise<void> {
@@ -193,7 +201,7 @@ async function load(): Promise<void> {
 }
 
 async function submitVote(): Promise<void> {
-  if (election.value === null || blockedReason.value) {
+  if (election.value === null || missingStep.value) {
     return;
   }
 
@@ -254,10 +262,14 @@ onMounted(async () => {
             </div>
             <div class="card-body p-0">
               <div id="election-ranking-list" class="list-group list-group-flush" role="group" aria-labelledby="election-ranking-label">
-                <div v-for="(candidate, index) in ranking" :key="candidate.id" class="list-group-item d-flex align-items-center gap-2">
-                  <span class="fw-bold flex-shrink-0" style="width: 1.5rem">{{ index + 1 }}</span>
-                  <span class="flex-grow-1 text-break">{{ userLabel(candidate.username, candidate.full_name) }}</span>
-                  <div class="d-flex flex-shrink-0 gap-1">
+                <CandidateRow
+                  v-for="(candidate, index) in ranking"
+                  :key="candidate.id"
+                  :candidate="candidate"
+                  :number="index + 1"
+                  :open="openStatements.has(candidate.id)"
+                  @toggle="toggleStatement(candidate.id)"
+                >
                     <template v-if="ranking.length > 1">
                       <button
                         type="button"
@@ -284,16 +296,19 @@ onMounted(async () => {
                       :aria-label="`Remove ${userLabel(candidate.username, candidate.full_name)}`"
                       @click="removeCandidate(candidate.id)"
                     >Remove</button>
-                  </div>
-                </div>
+                </CandidateRow>
               </div>
               <div class="list-group list-group-flush" :class="{ 'border-top': ranking.length > 0 && availableCandidates.length > 0 }">
-                <div v-for="candidate in availableCandidates" :key="candidate.id" class="list-group-item d-flex align-items-center gap-2">
-                  <span class="flex-shrink-0" style="width: 1.5rem"></span>
-                  <span class="flex-grow-1 text-break">{{ userLabel(candidate.username, candidate.full_name) }}</span>
+                <CandidateRow
+                  v-for="candidate in availableCandidates"
+                  :key="candidate.id"
+                  :candidate="candidate"
+                  :open="openStatements.has(candidate.id)"
+                  @toggle="toggleStatement(candidate.id)"
+                >
                   <button
                     type="button"
-                    class="btn btn-sm btn-outline-primary flex-shrink-0"
+                    class="btn btn-sm btn-outline-primary"
                     data-action="election-add"
                     :data-candidate-id="candidate.id"
                     :data-candidate-label="userLabel(candidate.username, candidate.full_name)"
@@ -302,7 +317,7 @@ onMounted(async () => {
                   >
                     Add to ranking
                   </button>
-                </div>
+                </CandidateRow>
               </div>
               <input id="election-ranking-input" type="hidden" name="ranking" :value="ranking.map((candidate) => candidate.id).join(',')" />
             </div>
@@ -419,17 +434,21 @@ onMounted(async () => {
                 </FormField>
               </div>
 
-              <GuardedButton
+              <!-- Always here, so that screen readers announce what appears in it. -->
+              <p id="election-missing-step" class="fw-bold mb-2" role="status">
+                <template v-if="missingStep">
+                  <i class="fas fa-exclamation-triangle me-2" aria-hidden="true"></i>{{ missingStep }}
+                </template>
+              </p>
+              <button
                 id="election-submit-button"
                 type="submit"
                 class="btn btn-primary w-100"
-                wrapper-class="d-block mt-2"
-                :blocked-reason="blockedReason"
-                :busy="isSubmitting || !election.can_submit_vote"
-                title="Submit your ballot"
+                :disabled="Boolean(missingStep) || isSubmitting || !election.can_submit_vote"
+                aria-describedby="election-missing-step"
               >
                 {{ submitLabel }}
-              </GuardedButton>
+              </button>
 
               <p class="text-muted small mt-3 mb-2">You can vote again until voting closes. Only your latest ballot counts.</p>
 

@@ -150,3 +150,17 @@ class VoterPagesAreNotKeptTests(_OpenElectionCase):
             with self.subTest(route=route):
                 response = self._get("voter1", route, *args)
                 self.assertContains(response, '<meta name="sentry-replay" content="">', html=True)
+
+
+class VotePageCandidateTests(_OpenElectionCase):
+    def test_each_candidate_comes_with_their_statement_and_link(self) -> None:
+        Candidate.objects.filter(pk=self.candidate.pk).update(
+            description="I run a mirror.", url="https://example.org/me"
+        )
+
+        candidates = self._get("voter1", "api-election-vote", self.election.id).json()["candidates"]
+
+        self.assertEqual(
+            [(row["description"], row["url"]) for row in candidates],
+            [("I run a mirror.", "https://example.org/me")],
+        )

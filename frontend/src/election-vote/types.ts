@@ -11,6 +11,9 @@ export interface ElectionVoteCandidate {
   id: number;
   username: string;
   full_name: string;
+  // The candidate's statement and link; either may be "".
+  description: string;
+  url: string;
 }
 
 export interface ElectionVotePayload {
