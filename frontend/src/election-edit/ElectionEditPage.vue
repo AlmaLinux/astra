@@ -403,12 +403,14 @@ function addGroup(): void {
 }
 
 /** Saved rows are deleted on save; unsaved ones simply go away. */
-function removeRow<T extends { id: number | null; deleted: boolean }>(rows: T[], row: T): void {
+function removeRow<T extends { id: number | null; deleted: boolean }>(rows: T[], row: T, addButtonId: string): void {
   if (row.id !== null) {
     row.deleted = true;
-    return;
+  } else {
+    rows.splice(rows.indexOf(row), 1);
   }
-  rows.splice(rows.indexOf(row), 1);
+  // The focused button goes with its block: stay at this list rather than at the top of the page.
+  document.getElementById(addButtonId)!.focus();
 }
 
 function initialFormCount(rows: Array<{ id: number | null }>): number {
@@ -682,7 +684,7 @@ onMounted(async () => {
         <div class="col-lg-12">
           <div class="card">
             <div class="card-header">
-              <h3 class="card-title">Candidates &amp; exclusion groups</h3>
+              <h3 class="card-title">Candidates and exclusion groups</h3>
             </div>
             <div class="card-body">
               <div class="text-muted mb-3">Eligible members: <span class="js-eligible-voters-count">{{ eligibleCount }}</span></div>
@@ -693,67 +695,48 @@ onMounted(async () => {
               <input type="hidden" name="candidates-MIN_NUM_FORMS" value="0">
               <input type="hidden" name="candidates-MAX_NUM_FORMS" value="1000">
 
-              <div class="table-responsive">
-                <table class="table table-sm">
-                  <thead>
-                    <tr>
-                      <th style="width: 18%">Candidate</th>
-                      <th style="width: 18%">Nominated by</th>
-                      <th>Blurb</th>
-                      <th style="width: 22%">URL</th>
-                      <th style="width: 6%">Remove</th>
-                    </tr>
-                  </thead>
-                  <tbody id="candidates-formset-body">
-                    <tr v-for="(row, index) in candidateRows" v-show="!row.deleted" :key="row.key" class="candidate-form-row">
-                      <td>
-                        <input type="hidden" :name="`candidates-${index}-id`" :value="row.id ?? ''">
-                        <input type="hidden" :name="`candidates-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
-                        <FormField class="mb-0" label="Candidate" label-hidden :input-id="`id_candidates-${index}-freeipa_username`" :errors="errorsFor(row.errors, 'freeipa_username')">
-                          <RemoteSelect
-                            :id="`id_candidates-${index}-freeipa_username`"
-                            :name="`candidates-${index}-freeipa_username`"
-                            :value="row.freeipa_username"
-                            :label="row.candidateLabel"
-                            :ajax-url="bootstrap.eligibleUsersSearchApiUrl"
-                            :invalid="errorsFor(row.errors, 'freeipa_username').length > 0"
-                            :extra-params="candidateSearchParams"
-                            :to-choices="userChoices"
-                            @change="onCandidatePicked(row, $event)"
-                          />
-                        </FormField>
-                      </td>
-                      <td>
-                        <FormField class="mb-0" label="Nominated by" label-hidden :input-id="`id_candidates-${index}-nominated_by`" :errors="errorsFor(row.errors, 'nominated_by')">
-                          <RemoteSelect
-                            :id="`id_candidates-${index}-nominated_by`"
-                            :name="`candidates-${index}-nominated_by`"
-                            :value="row.nominated_by"
-                            :label="row.nominatorLabel"
-                            :ajax-url="bootstrap.nominationUsersSearchApiUrl"
-                            :invalid="errorsFor(row.errors, 'nominated_by').length > 0"
-                            :extra-params="nominatorSearchParams"
-                            :to-choices="nominatorChoices"
-                            @change="onNominatorPicked(row, $event)"
-                          />
-                        </FormField>
-                      </td>
-                      <td>
-                        <FormField class="mb-0" label="Blurb" label-hidden :input-id="`id_candidates-${index}-description`" :errors="errorsFor(row.errors, 'description')">
-                          <textarea :id="`id_candidates-${index}-description`" v-model="row.description" :name="`candidates-${index}-description`" class="form-control" rows="2" spellcheck="true" :class="{ 'is-invalid': errorsFor(row.errors, 'description').length }"></textarea>
-                        </FormField>
-                      </td>
-                      <td>
-                        <FormField class="mb-0" label="Candidate URL" label-hidden :input-id="`id_candidates-${index}-url`" :errors="[...errorsFor(row.errors, 'url'), ...errorsFor(row.errors, '__all__')]">
-                          <input :id="`id_candidates-${index}-url`" v-model="row.url" type="url" :name="`candidates-${index}-url`" class="form-control" :class="{ 'is-invalid': errorsFor(row.errors, 'url').length }">
-                        </FormField>
-                      </td>
-                      <td class="text-center">
-                        <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this candidate" @click="removeRow(candidateRows, row)">Remove</button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div id="candidates-formset-body">
+                <div v-for="(row, index) in candidateRows" v-show="!row.deleted" :key="row.key" class="border rounded p-3 mb-3 candidate-form-row">
+                  <input type="hidden" :name="`candidates-${index}-id`" :value="row.id ?? ''">
+                  <input type="hidden" :name="`candidates-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
+                  <div class="row gx-2">
+                    <FormField class="col-md-6" label="Candidate" :input-id="`id_candidates-${index}-freeipa_username`" :errors="errorsFor(row.errors, 'freeipa_username')">
+                      <RemoteSelect
+                        :id="`id_candidates-${index}-freeipa_username`"
+                        :name="`candidates-${index}-freeipa_username`"
+                        :value="row.freeipa_username"
+                        :label="row.candidateLabel"
+                        :ajax-url="bootstrap.eligibleUsersSearchApiUrl"
+                        :invalid="errorsFor(row.errors, 'freeipa_username').length > 0"
+                        :extra-params="candidateSearchParams"
+                        :to-choices="userChoices"
+                        @change="onCandidatePicked(row, $event)"
+                      />
+                    </FormField>
+                    <FormField class="col-md-6" label="Nominated by" :input-id="`id_candidates-${index}-nominated_by`" :errors="errorsFor(row.errors, 'nominated_by')">
+                      <RemoteSelect
+                        :id="`id_candidates-${index}-nominated_by`"
+                        :name="`candidates-${index}-nominated_by`"
+                        :value="row.nominated_by"
+                        :label="row.nominatorLabel"
+                        :ajax-url="bootstrap.nominationUsersSearchApiUrl"
+                        :invalid="errorsFor(row.errors, 'nominated_by').length > 0"
+                        :extra-params="nominatorSearchParams"
+                        :to-choices="nominatorChoices"
+                        @change="onNominatorPicked(row, $event)"
+                      />
+                    </FormField>
+                  </div>
+                  <FormField label="Statement" :input-id="`id_candidates-${index}-description`" :errors="errorsFor(row.errors, 'description')">
+                    <textarea :id="`id_candidates-${index}-description`" v-model="row.description" :name="`candidates-${index}-description`" class="form-control" rows="3" spellcheck="true" :class="{ 'is-invalid': errorsFor(row.errors, 'description').length }"></textarea>
+                  </FormField>
+                  <div class="d-flex flex-column flex-md-row align-items-md-end gap-2">
+                    <FormField class="mb-0 flex-grow-1" label="Link" :input-id="`id_candidates-${index}-url`" :errors="[...errorsFor(row.errors, 'url'), ...errorsFor(row.errors, '__all__')]">
+                      <input :id="`id_candidates-${index}-url`" v-model="row.url" type="url" :name="`candidates-${index}-url`" class="form-control" :class="{ 'is-invalid': errorsFor(row.errors, 'url').length }">
+                    </FormField>
+                    <button type="button" class="btn btn-outline-danger election-edit-remove-row" title="Remove this candidate" @click="removeRow(candidateRows, row, 'candidates-add-row')">Remove</button>
+                  </div>
+                </div>
               </div>
 
               <button id="candidates-add-row" type="button" class="btn btn-outline-primary btn-sm" title="Add another candidate" @click="addCandidate">Add candidate</button>
@@ -784,50 +767,32 @@ onMounted(async () => {
                   <input type="hidden" name="groups-MIN_NUM_FORMS" value="0">
                   <input type="hidden" name="groups-MAX_NUM_FORMS" value="1000">
 
-                  <div class="table-responsive">
-                    <table class="table table-sm mb-2">
-                      <thead>
-                        <tr>
-                          <th style="width: 30%">Group Name</th>
-                          <th style="width: 12%">Max electable</th>
-                          <th>Candidates</th>
-                          <th style="width: 6%">Remove</th>
-                        </tr>
-                      </thead>
-                      <tbody id="groups-formset-body">
-                        <tr v-for="(row, index) in groupRows" v-show="!row.deleted" :key="row.key" class="group-form-row">
-                          <td>
-                            <input type="hidden" :name="`groups-${index}-id`" :value="row.id ?? ''">
-                            <input type="hidden" :name="`groups-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
-                            <FormField class="mb-0" label="Group name" label-hidden :input-id="`id_groups-${index}-name`" :errors="errorsFor(row.errors, 'name')">
-                              <input :id="`id_groups-${index}-name`" v-model="row.name" type="text" :name="`groups-${index}-name`" class="form-control" placeholder="Employees of X" :class="{ 'is-invalid': errorsFor(row.errors, 'name').length }">
-                            </FormField>
-                          </td>
-                          <td>
-                            <FormField class="mb-0" label="Max electable" label-hidden :input-id="`id_groups-${index}-max_elected`" :errors="errorsFor(row.errors, 'max_elected')">
-                              <input :id="`id_groups-${index}-max_elected`" v-model="row.max_elected" type="number" :name="`groups-${index}-max_elected`" class="form-control" min="1" :class="{ 'is-invalid': errorsFor(row.errors, 'max_elected').length }">
-                            </FormField>
-                          </td>
-                          <td>
-                            <FormField
-                              class="mb-0"
-                              label="Group candidates"
-                              label-hidden
-                              help-text="Select candidates included in this group."
-                              :input-id="`id_groups-${index}-candidate_usernames`"
-                              :errors="[...errorsFor(row.errors, 'candidate_usernames'), ...errorsFor(row.errors, '__all__')]"
-                            >
-                              <select :id="`id_groups-${index}-candidate_usernames`" v-model="row.candidate_usernames" :name="`groups-${index}-candidate_usernames`" class="form-select" multiple size="6" :class="{ 'is-invalid': errorsFor(row.errors, 'candidate_usernames').length }">
-                                <option v-for="choice in groupCandidateChoices" :key="choice.id" :value="choice.id">{{ choice.text }}</option>
-                              </select>
-                            </FormField>
-                          </td>
-                          <td class="text-center">
-                            <button type="button" class="btn btn-sm btn-outline-danger election-edit-remove-row" title="Remove this exclusion group" @click="removeRow(groupRows, row)">Remove</button>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
+                  <div id="groups-formset-body">
+                    <div v-for="(row, index) in groupRows" v-show="!row.deleted" :key="row.key" class="border rounded p-3 mb-3 group-form-row">
+                      <input type="hidden" :name="`groups-${index}-id`" :value="row.id ?? ''">
+                      <input type="hidden" :name="`groups-${index}-DELETE`" :value="row.deleted ? 'on' : ''">
+                      <div class="row gx-2">
+                        <FormField class="col-md-8" label="Group name" :input-id="`id_groups-${index}-name`" :errors="errorsFor(row.errors, 'name')">
+                          <input :id="`id_groups-${index}-name`" v-model="row.name" type="text" :name="`groups-${index}-name`" class="form-control" placeholder="Employees of X" :class="{ 'is-invalid': errorsFor(row.errors, 'name').length }">
+                        </FormField>
+                        <FormField class="col-md-4" label="Max electable" :input-id="`id_groups-${index}-max_elected`" :errors="errorsFor(row.errors, 'max_elected')">
+                          <input :id="`id_groups-${index}-max_elected`" v-model="row.max_elected" type="number" :name="`groups-${index}-max_elected`" class="form-control" min="1" :class="{ 'is-invalid': errorsFor(row.errors, 'max_elected').length }">
+                        </FormField>
+                      </div>
+                      <FormField
+                        label="Group candidates"
+                        help-text="Select candidates included in this group."
+                        :input-id="`id_groups-${index}-candidate_usernames`"
+                        :errors="[...errorsFor(row.errors, 'candidate_usernames'), ...errorsFor(row.errors, '__all__')]"
+                      >
+                        <select :id="`id_groups-${index}-candidate_usernames`" v-model="row.candidate_usernames" :name="`groups-${index}-candidate_usernames`" class="form-select" multiple size="6" :class="{ 'is-invalid': errorsFor(row.errors, 'candidate_usernames').length }">
+                          <option v-for="choice in groupCandidateChoices" :key="choice.id" :value="choice.id">{{ choice.text }}</option>
+                        </select>
+                      </FormField>
+                      <div class="text-end">
+                        <button type="button" class="btn btn-outline-danger election-edit-remove-row" title="Remove this exclusion group" @click="removeRow(groupRows, row, 'groups-add-row')">Remove</button>
+                      </div>
+                    </div>
                   </div>
 
                   <button id="groups-add-row" type="button" class="btn btn-outline-primary btn-sm" title="Add another exclusion group" @click="addGroup">Add exclusion group</button>

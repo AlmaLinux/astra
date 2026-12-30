@@ -212,7 +212,7 @@ describe("ElectionEditPage", () => {
     expect(data.get("candidates-TOTAL_FORMS")).toBe("2");
     expect(data.get("candidates-0-DELETE")).toBe("on");
     expect(data.get("candidates-1-DELETE")).toBe("");
-    expect((wrapper.findAll("#candidates-formset-body tr")[0]!.element as HTMLElement).style.display).toBe("none");
+    expect((wrapper.findAll(".candidate-form-row")[0]!.element as HTMLElement).style.display).toBe("none");
 
     // A removed candidate can no longer be part of an exclusion group.
     const group = wrapper.get('select[name="groups-0-candidate_usernames"]').element as HTMLSelectElement;
@@ -935,6 +935,40 @@ describe("ElectionEditPage", () => {
     window.dispatchEvent(unload);
     expect(unload.defaultPrevented).toBe(true);
     expect(fetchMock.mock.calls.some(([input]) => String(input) === editBootstrap.startPreviewApiUrl)).toBe(false);
+  });
+
+  it("gives each candidate and group a block of labelled fields, and each refusal to its own block", async () => {
+    const two = editPayload();
+    two.candidates.push({ ...two.candidates[0]!, id: 12, freeipa_username: "bob", full_name: "Bob B", description: "One.\n\nTwo." });
+    stubFetch(editBootstrap, two, (url, init) => (url === editBootstrap.saveApiUrl && init?.method === "POST"
+      ? { status: 400, body: { ok: false, candidate_errors: [{}, { url: ["Enter a valid URL."] }] } }
+      : undefined));
+    wrapper = await mountPage(editBootstrap);
+    await wrapper.get("form#election-edit-form").trigger("submit");
+    await flushPromises();
+
+    const labels = (block: string) => wrapper!.get(block).findAll("label:not(.visually-hidden)")
+      .map((label) => label.element.childNodes[0]!.textContent!.trim());
+    expect(labels(".candidate-form-row")).toEqual(["Candidate", "Nominated by", "Statement", "Link"]);
+    expect(labels(".group-form-row")).toEqual(["Group name", "Max electable", "Group candidates"]);
+
+    const [first, second] = wrapper.findAll(".candidate-form-row");
+    expect(second!.text()).toContain("Enter a valid URL.");
+    expect(first!.text()).not.toContain("Enter a valid URL.");
+    expect((second!.get("textarea").element as HTMLTextAreaElement).value).toBe("One.\n\nTwo.");
+    expect(formData(wrapper).get("candidates-1-description")).toContain("\n");
+  });
+
+  it("keeps the keyboard's place when a row is removed", async () => {
+    stubFetch(editBootstrap, editPayload());
+    wrapper = await mountPage(editBootstrap);
+
+    for (const [row, add] of [[".candidate-form-row", "#candidates-add-row"], [".group-form-row", "#groups-add-row"]]) {
+      const remove = wrapper.get(`${row} .election-edit-remove-row`);
+      (remove.element as HTMLButtonElement).focus();
+      await remove.trigger("click");
+      expect(document.activeElement).toBe(wrapper.get(add!).element);
+    }
   });
 
   it("keeps the delete modal open with the error when deleting fails", async () => {
