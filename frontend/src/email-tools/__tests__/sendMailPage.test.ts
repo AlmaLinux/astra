@@ -410,6 +410,7 @@ describe("SendMailPage", () => {
       [bootstrap.sendUrl]: () =>
         jsonResponse({ ok: true, sent: 1, membership_request: { id: 15560, status: "approved", target: "regular19" } }),
     });
+    window.history.replaceState(null, "", "/email-tools/send-mail/?type=users&to=regular19&action_status=approved");
     const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
 
     await wrapper.get("#send-mail-send-btn").trigger("click");
@@ -420,6 +421,11 @@ describe("SendMailPage", () => {
     expect(banner.get("span").text()).toBe("Email sent to regular19. Their request #15560 is approved.");
     expect(banner.get("a").attributes("href")).toBe("/membership/requests/");
     expect(wrapper.text()).not.toContain("1 email queued.");
+    // The person pressed Send at the foot of the page.
+    expect(document.activeElement).toBe(banner.element);
+    // A reload must not say that no email has been sent.
+    expect(window.location.search).toBe("?type=users&to=regular19");
+    window.history.replaceState(null, "", "/");
   });
 
   it("warns about a large run in the modal and tells the server it was confirmed", async () => {
@@ -1001,6 +1007,15 @@ describe("SendMailPage", () => {
     expect(wrapper.get("#send-mail-send-btn").attributes("disabled")).toBeDefined();
   });
 
+  it("speaks of several addresses listed twice in the plural", () => {
+    const duplicates = [{ address: "a@example.com", rows: [2, 4], count: 2 }, { address: "b@example.com", rows: [], count: 3 }];
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: payloadWith({ recipientPreview: { duplicates } }) } });
+
+    expect(wrapper.text()).toContain(
+      "Listed twice or more, and get an email for each: a@example.com (rows 2, 4), b@example.com (3 times).",
+    );
+  });
+
   it("names the rows and addresses left out or listed twice, and shows who is left", async () => {
     const recipients = Array.from({ length: 30 }, (_, index) => ({ email: `p${index}@example.com`, name: `Person ${index}`, username: "" }));
     const wrapper = mount(SendMailForm, {
@@ -1018,7 +1033,7 @@ describe("SendMailPage", () => {
     });
 
     expect(wrapper.text()).toContain("30 recipients. 1 row left out: 'not-an-address' (row 3).");
-    expect(wrapper.text()).toContain("Listed twice or more, one email each time: p1@example.com (rows 2, 4).");
+    expect(wrapper.text()).toContain("Listed twice or more, and gets an email for each: p1@example.com (rows 2, 4).");
     expect(wrapper.text()).not.toContain("p0@example.com");
 
     await wrapper.findAll("button").find((button) => button.text() === "Show recipients")!.trigger("click");

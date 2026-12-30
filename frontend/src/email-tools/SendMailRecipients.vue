@@ -49,7 +49,7 @@ const leftOut = computed(() => {
 
 const duplicates = computed(() => (
   props.preview.duplicates.length
-    ? `Listed twice or more, one email each time: ${named(props.preview.duplicates, duplicateName)}.`
+    ? `Listed twice or more, and ${plural(props.preview.duplicates.length, "gets", "get")} an email for each: ${named(props.preview.duplicates, duplicateName)}.`
     : ""
 ));
 

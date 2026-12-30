@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRaw } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useTemplateRef } from "vue";
 
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
@@ -126,6 +126,7 @@ const recipientsWarningKind = ref("");
 const sendConfirmOpen = ref(false);
 const sending = ref(false);
 const successMessage = ref("");
+const confirmation = useTemplateRef<HTMLElement>("confirmation");
 const sendError = ref("");
 // The request whose decision the email just sent told of.
 const toldRequest = ref<SendMailMembershipRequest | null>(null);
@@ -399,6 +400,12 @@ async function confirmSend(): Promise<void> {
   }
 
   const sent = result.data!.sent;
+  if (payload.value.actionStatus) {
+    // Or a reload would say that no email has been sent, and invite a second one.
+    const address = new URL(window.location.href);
+    address.searchParams.delete("action_status");
+    window.history.replaceState(null, "", address);
+  }
   sendError.value = "";
   const current = payload.value;
   // Only for the email a decision was waiting for: the page was opened to write it.
@@ -415,6 +422,9 @@ async function confirmSend(): Promise<void> {
     current.hasSavedCsvRecipients = false;
   }
   compose.markSaved();
+  // Send was pressed at the foot of the page; the confirmation is at its top.
+  await nextTick();
+  confirmation.value?.focus();
   await guard.markSaved();
   await adopt();
 }
@@ -474,8 +484,8 @@ onBeforeUnmount(cancelScheduledLoad);
       <input type="hidden" name="invitation_org_id" :id="field('invitation_org_id')?.id || 'id_invitation_org_id'" :value="stringFieldValue('invitation_org_id')">
       <input type="hidden" name="extra_context_json" :id="field('extra_context_json')?.id || 'id_extra_context_json'" :value="stringFieldValue('extra_context_json')">
 
-      <div v-if="successMessage" class="alert alert-success" role="status">{{ successMessage }}</div>
-      <div v-if="toldRequest" class="alert alert-success d-flex flex-wrap justify-content-between gap-2" role="status">
+      <div v-if="successMessage" ref="confirmation" class="alert alert-success" role="status" tabindex="-1">{{ successMessage }}</div>
+      <div v-else-if="toldRequest" ref="confirmation" class="alert alert-success d-flex flex-wrap justify-content-between gap-2" role="status" tabindex="-1">
         <span><strong>Email sent to {{ toldRequest.target }}.</strong> Their request #{{ toldRequest.id }} is {{ toldStatus }}.</span>
         <a class="alert-link" :href="bootstrap.membershipRequestsUrl">Back to requests</a>
       </div>
