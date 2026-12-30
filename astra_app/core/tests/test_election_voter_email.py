@@ -242,6 +242,28 @@ class ElectionVoterEmailTests(TestCase):
                 self.assertIn("extends", self._send(election, **data).json()["error"])
                 EmailTemplate.objects.filter(pk=layout.pk).update(html_content=layout.html_content)
 
+    def test_no_stored_text_can_include_another_template(self) -> None:
+        # `{% include %}` would load any stored template without `{% extends %}`; the engine for
+        # operator texts has no such tag, so it needs no parent rule of its own.
+        EmailTemplate.objects.create(name="election-look", html_content="<p>Anyone's words</p>")
+        include = '{% include "election-look" %}'
+        layout = EmailTemplate.objects.get(name=EMAIL_LAYOUT_TEMPLATE_NAME)
+        election = self._election()
+        for source, layout_html in (
+            (include, None),
+            (f"{{% if False %}}{include}{{% endif %}}", None),
+            (f'{{% with a="b" %}}{{% for x in a %}}{include}{{% endfor %}}{{% endwith %}}', None),
+            ('{% include "election-voting-reminder" %}', None),
+            (f'{{% extends "{EMAIL_LAYOUT_TEMPLATE_NAME}" %}}', f"{{% block content %}}{include}{{% endblock %}}"),
+        ):
+            with self.subTest(source=source, layout=layout_html):
+                if layout_html is not None:
+                    EmailTemplate.objects.filter(pk=layout.pk).update(html_content=layout_html)
+                data = self._store("election-voting-reminder", source)
+
+                self._assert_refused(election, 400, **data)
+                EmailTemplate.objects.filter(pk=layout.pk).update(html_content=layout.html_content)
+
     def test_the_system_template_permission_allows_any_parent(self) -> None:
         grant_permission("manager", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
         EmailTemplate.objects.create(name="election-look", html_content="<p>Ours</p>")
