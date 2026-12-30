@@ -62,7 +62,7 @@ async function confirmSendAndExpectQueued(page: Page, recipientCount: number): P
   ).toBeVisible();
   await expect(sendModal.locator("#send-mail-send-confirm-btn")).toBeVisible();
   await sendModal.locator("#send-mail-send-confirm-btn").click();
-  await expect(page.locator("#main").getByText(`Sending ${recipientCount} email${plural}.`, { exact: true })).toBeVisible();
+  await expect(page.locator("#main").getByText(`${recipientCount} email${plural} queued.`, { exact: true })).toBeVisible();
   // Delivery runs in the background; the page reports it until acknowledged.
   await expectMailProgressToComplete(page, new RegExp(`\\d+ of ${recipientCount} emails? queued`));
 }
@@ -97,7 +97,7 @@ test("mail-tools-send-mail-workflow", async ({ page }) => {
   await expect(page.locator("#send-mail-recipients-users")).toHaveClass(/active/);
 
   await page.getByRole("tab", { name: "Manual", exact: true }).click();
-  await expect(page.getByLabel("Manual to:", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Addresses", { exact: true })).toBeVisible();
 
   await page.getByRole("tab", { name: "CSV file", exact: true }).click();
   await page.locator("#id_csv_file").setInputFiles({
@@ -174,7 +174,7 @@ test("mail-tools-send-mail-attachments", async ({ page }) => {
 
   await page.getByRole("tab", { name: "Manual", exact: true }).click();
   const recipientsLoad = waitForRecipientsLoad(page);
-  await page.getByLabel("Manual to:", { exact: true }).fill("attachments01@example.test");
+  await page.getByLabel("Addresses", { exact: true }).fill("attachments01@example.test");
   await recipientsLoad;
   await expect(page.locator("#send-mail-recipient-count")).toHaveText("1");
   await selectExistingTemplate(page);
