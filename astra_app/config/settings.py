@@ -621,6 +621,8 @@ JAZZMIN_SETTINGS = {
     # Jazzmin reads this one from settings, not tweaks; it also shows its change-form layout picker.
     "show_theme_chooser": True,
     "custom_css": "core/css/admin.css",
+    "custom_js": "core/js/admin_see_profile.js",
+    "topmenu_links": [{"name": "Back to Astra", "url": "home"}],
     # Jazzmin gives a custom_links key that isn't an app label a section of its own, and
     # hide_models keeps the same models out of their app's section.
     "custom_links": {

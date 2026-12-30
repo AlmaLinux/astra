@@ -44,3 +44,13 @@
 .sidebar-menu .nav-link:has(> p > .nav-badge) {
   padding-right: 3rem;
 }
+
+/* Jazzmin folds the top menu into "⋮" below 1400px, and drops it on phones. Its one link, the way
+   back to Astra, stays in sight. */
+#jazzy-navbar .nav-item.d-xxl-inline-block {
+  display: inline-block !important;
+}
+
+#jazzy-navbar .nav-item.dropdown.d-xxl-none {
+  display: none !important;
+}

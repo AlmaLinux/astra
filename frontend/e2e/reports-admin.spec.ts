@@ -106,7 +106,7 @@ test("reports-admin-account-deletion-object-tools", async ({ page }) => {
   await rejectModal.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
-// As staff/superuser, I can open the Django admin from the global sidebar.
+// As staff/superuser, I can open the Django admin from the global sidebar, and get back to Astra or my profile from it.
 // As an admin on the IPA user change form, I can use templated object-tool buttons to queue a password reset email or disable all OTP tokens for that user.
 // As an admin running the membership CSV importer, I can upload a CSV, preview the mapping results, inspect match stats, and verify the preview exposes the confirm-import affordance.
 // As an admin running the organization CSV importer, I can upload a CSV, preview organizations to import, and inspect the representative selectors before any import submission.
@@ -117,6 +117,13 @@ test("reports-admin-django-admin-and-imports", async ({ page }) => {
 
   await expect(page).toHaveURL(/\/admin\/?$/);
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to Astra", exact: true }).click();
+  await expect(page).toHaveURL(/\/user\/admin\/$/);
+  await page.goto("/admin/core/membership/");
+  await page.locator("#jazzy-navbar .user-menu > a").click();
+  await page.getByRole("link", { name: "See Profile", exact: true }).click();
+  await expect(page).toHaveURL(/\/user\/admin\/$/);
 
   await page.goto("/admin/core/ipauser/regular01/change/");
   await expect(page.getByRole("button", { name: "Reset user's password", exact: true })).toBeVisible();
