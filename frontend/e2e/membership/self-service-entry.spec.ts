@@ -2,7 +2,7 @@ import { expect, test } from "../support/test";
 
 import { readSelfServiceResetState } from "./self-service-reset-state";
 import { loginViaForm } from "../support/auth";
-import { endingWith } from "../support/text";
+import { endingWith, WAITING_STATUS } from "../support/text";
 import { profileRequestLink } from "../support/ui";
 
 // As a user, I can open the membership request form, choose a membership type, and see conditional question sets.
@@ -25,7 +25,7 @@ test("membership-create-individual submits a new individual request and opens th
 
   // The submit API answers with the new request's id, and the form opens its detail.
   await expect(page).toHaveURL(/\/membership\/request\/\d+\/?$/);
-  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
+  await expect(page.getByText(WAITING_STATUS)).toBeVisible();
   await expect(page.getByText("We received your request.")).toBeVisible();
 
   await page.goto(actor.profile_route);
@@ -69,7 +69,7 @@ test("membership-organization-target-form submits an organization-target request
 
   // The submit API answers with the new request's id, and the form opens its detail.
   await expect(page).toHaveURL(/\/membership\/request\/\d+\/?$/);
-  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
+  await expect(page.getByText(WAITING_STATUS)).toBeVisible();
 
   await page.goto(organization.detail_route);
   await expect(page.getByRole("listitem").filter({ hasText: /Gold Sponsor/ })).toContainText("Under review");

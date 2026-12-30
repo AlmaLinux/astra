@@ -2,6 +2,7 @@ import { expect, test } from "../support/test";
 
 import { readSelfServiceResetState } from "./self-service-reset-state";
 import { loginViaForm } from "../support/auth";
+import { WAITING_STATUS } from "../support/text";
 
 // As an authenticated user viewing my profile membership card, I can follow a link to request membership.
 test("membership-profile-membership-card-links expose request-membership navigation", async ({ page }) => {
@@ -30,7 +31,7 @@ test("membership-organization-target-detail-links exposes the requested-for orga
 
   await page.goto(organizationRequest.detail_route);
   await expect(page.locator("[data-membership-request-detail-root]")).toBeVisible();
-  await expect(page.getByText("Under review", { exact: true })).toBeVisible();
+  await expect(page.getByText(WAITING_STATUS)).toBeVisible();
   await expect(page.getByRole("link", { name: organization.name, exact: true })).toHaveAttribute(
     "href",
     organization.detail_route,
