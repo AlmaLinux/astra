@@ -57,6 +57,7 @@ DRAFT_ELECTION_NAME: Final[str] = "Wave 6 Draft Election"
 MANAGER_OPEN_ELECTION_NAME: Final[str] = "Wave 6 Manager Open Election"
 TALLIED_ELECTION_NAME: Final[str] = "Wave 6 Tallied Election"
 LARGE_START_ELECTION_NAME: Final[str] = "Wave 6 Large Start Election"
+RENAMED_LARGE_START_ELECTION_NAME: Final[str] = "Large electorate, revised"
 
 MANAGER_ELIGIBLE_USERNAME: Final[str] = MANAGER_USERNAME
 CANDIDATE_ONE_USERNAME: Final[str] = "regular18"
@@ -233,6 +234,9 @@ class Command(E2EResetCommand):
             MANAGER_OPEN_ALIAS,
         }
         definitions = self._slice_election_definitions()
+        # The lifecycle spec renames the large start election, so its own name no longer finds it.
+        for election in Election.objects.active().filter(name=RENAMED_LARGE_START_ELECTION_NAME):
+            self._retire_contaminated_slice_election(election=election)
 
         elections_by_alias: dict[str, Election] = {}
         for alias, defaults in definitions:
