@@ -249,6 +249,7 @@ test("organizations-edit-billing-notes saves billing notes shown on the detail p
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
+  await expect(page.locator("#main").getByText("Details saved.", { exact: true })).toBeVisible();
   const infoCard = page.locator(".organization-info-card");
   await expect(infoCard.getByText("Billing notes", { exact: true })).toBeVisible();
   await expect(infoCard.getByText("PO: 4500012345", { exact: true })).toBeVisible();
@@ -433,4 +434,40 @@ test("organizations-form-footer ends Save at the footer's right edge", async ({ 
     return contentRight - button.getBoundingClientRect().right;
   });
   expect(Math.abs(gap)).toBeLessThan(1);
+});
+
+// As a user, I am told on the page I land on that my organization was created, and later that it was deleted.
+test("organizations-create-and-delete says what was done, once", async ({ page }) => {
+  const resetState = readOrganizationsResetState();
+  const actor = resetState.actors.no_org_actor;
+  const name = `Confirmed Org ${Date.now()}`;
+  const said = (text: string) => page.locator("#main").getByText(text, { exact: true });
+
+  await loginViaForm(page, actor.username, actor.password);
+  await page.goto("/organizations/");
+  await page.getByRole("link", { name: "Create organization", exact: true }).click();
+  await page.getByLabel("Organization name").fill(name);
+  await page.getByLabel("Website logo (URL)").fill("https://example.test/logo");
+  await page.getByLabel("Website URL").fill("https://example.test/");
+  await page.locator('select[name="country_code"]').selectOption({ label: "United States - US" });
+  for (const [tab, prefix] of [["Business", "business_contact"], ["PR and marketing", "pr_marketing_contact"]]) {
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    await page.locator(`input[name="${prefix}_name"]`).fill("Contact");
+    await page.locator(`input[name="${prefix}_email"]`).fill("contact@example.test");
+  }
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+
+  // Its representative goes straight on to request a membership.
+  await expect(page.locator("[data-membership-request-form-root]")).toBeVisible();
+  await expect(said("Organization created.")).toBeVisible();
+
+  const organizationPath = new URL(page.url()).pathname.replace(/membership\/request\/$/, "");
+  await page.goto(organizationPath);
+  await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
+  await expect(said("Organization created.")).toHaveCount(0);
+  await page.getByRole("button", { name: /Delete organization$/ }).click();
+  await page.locator("#organization-delete-modal").getByRole("button", { name: "Delete organization", exact: true }).click();
+
+  await expect(page).toHaveURL(/\/organizations\/$/);
+  await expect(said(`${name} was deleted.`)).toBeVisible();
 });

@@ -53,6 +53,10 @@ async function confirmPendingAction(page: Page, action: string): Promise<void> {
   await response;
 }
 
+async function expectDone(page: Page, message: string): Promise<void> {
+  await expect(page.locator("#main").getByText(message, { exact: true })).toBeVisible();
+}
+
 async function signRequiredAgreement(page: Page): Promise<void> {
   await loginViaForm(page, USERS.detailDirectMember, SPONSOR.password);
   await page.goto(`/settings/?tab=agreements&agreement=${encodeURIComponent(REQUIRED_AGREEMENT)}`);
@@ -136,6 +140,7 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
   await directMemberCard.getByRole("button", { name: "Promote to Team Lead", exact: true }).click();
   await confirmPendingAction(page, "promote_member");
 
+  await expectDone(page, `${USERS.detailDirectMember} is now a Team Lead.`);
   await expect(userCard(page, membersCard, USERS.detailDirectMember)).toBeVisible();
   const leadersPageTwoResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/groups/${GROUPS.detailFocus}/leaders?page=2`)
@@ -156,6 +161,7 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
 
   await directMemberCard.getByRole("button", { name: "Remove Team Lead", exact: true }).click();
   await confirmPendingAction(page, "demote_sponsor");
+  await expectDone(page, `${USERS.detailDirectMember} is no longer a Team Lead.`);
   teamLeadsCard = cardByHeading(page, /^Team Leads?$/);
   membersCard = cardByHeading(page, /^Members$/);
   await expect(userCard(page, teamLeadsCard, USERS.detailDirectMember)).toHaveCount(0);
@@ -170,6 +176,7 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
 
   await directMemberCard.getByRole("button", { name: "Remove member", exact: true }).click();
   await confirmPendingAction(page, "remove_member");
+  await expectDone(page, `${USERS.detailDirectMember} was removed from the group.`);
   teamLeadsCard = cardByHeading(page, /^Team Leads?$/);
   membersCard = cardByHeading(page, /^Members$/);
   await expect(userCard(page, membersCard, USERS.detailDirectMember)).toHaveCount(0);
@@ -179,6 +186,7 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
   await selectFromSelect2(page, "username", USERS.detailDirectMember);
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await addMemberResponse;
+  await expectDone(page, `${USERS.detailDirectMember} was added to the group.`);
   membersCard = cardByHeading(page, /^Members$/);
   directMemberCard = userCard(page, membersCard, USERS.detailDirectMember);
   await expect(directMemberCard).toBeVisible();
@@ -202,6 +210,7 @@ test("groups-detail-team-lead-manages-member-actions", async ({ page }) => {
 
   await page.getByRole("button", { name: "Stop being a Team Lead", exact: true }).click();
   await confirmPendingAction(page, "stop_sponsoring");
+  await expectDone(page, "You are no longer a Team Lead of this group.");
   teamLeadsCard = cardByHeading(page, /^Team Leads?$/);
   await expect(page.getByRole("button", { name: "Stop being a Team Lead", exact: true })).toHaveCount(0);
   await expect(userCard(page, teamLeadsCard, SPONSOR.username)).toHaveCount(0);

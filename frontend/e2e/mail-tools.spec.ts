@@ -233,6 +233,7 @@ test("mail-tools-template-manager-and-images", async ({ page }) => {
   // Creating opens the new template's edit page.
   await expect(page).toHaveURL(/\/email-tools\/templates\/\d+\/?$/);
   await expect(page.locator("[data-email-template-editor-root]")).toBeVisible();
+  await expect(page.locator("#main").getByText(`Template ${templateName} created.`, { exact: true })).toBeVisible();
   await expect(page.getByLabel("Description:", { exact: true })).toHaveValue("Wave 7 browser-created template");
   await page.getByLabel("Description:", { exact: true }).fill("Wave 7 browser-edited template");
   await page.getByRole("button", { name: "Save", exact: true }).click();

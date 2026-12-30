@@ -23,6 +23,10 @@ test("organizations-claim-happy-path uses the reset-issued claim URL and redirec
     page.getByRole("button", { name: "Claim organization", exact: true }).click(),
   ]);
 
-  // The claim API answers with the organization's id; the page opens its detail without a flash message.
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
+  const said = page.locator("#main").getByText(`You now represent ${resetState.organizations.claimable_org.name}.`, { exact: true });
+  await expect(said).toBeVisible();
+  await page.reload();
+  await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
+  await expect(said).toHaveCount(0);
 });
