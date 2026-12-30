@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { expectBroughtIntoView, watchScroll } from "../../shared/__tests__/confirmationSupport";
 import SettingsPage from "../SettingsPage.vue";
 import SettingsTabs from "../SettingsTabs.vue";
 import type { SettingsBootstrap, SettingsField, SettingsForm, SettingsPayload } from "../types";
@@ -747,14 +748,43 @@ describe("SettingsTabs", () => {
       },
     });
 
+    const scroll = watchScroll();
     await wrapper.get('[data-settings-tab-pane="agreements"] form').trigger("submit");
     await flushPromises();
 
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/settings/agreements/sign");
     expect(postedBody(fetchMock).get("cn")).toBe("cla");
+    // The page stays, and says so itself.
+    expect(postedBody(fetchMock).get("announce")).toBeNull();
     expect(fetchMock.mock.calls[1][0]).not.toContain("agreement=");
     expect(window.location.search).toBe("?tab=agreements");
     expect(wrapper.text()).toContain("Agreement signed.");
+    expectBroughtIntoView(wrapper.get('[data-settings-tab-pane="agreements"] [data-settings-notices]').element, scroll);
+  });
+
+  it("asks the next page to say the agreement was signed, when signing moves on", async () => {
+    window.history.replaceState({}, "", "/settings/?tab=agreements&agreement=cla&return=profile");
+    const assign = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, search: originalLocation.search, origin: originalLocation.origin, assign } });
+    onTestFinished(() => {
+      Object.defineProperty(window, "location", { configurable: true, value: originalLocation });
+    });
+    const fetchMock = stubFetch([{ ok: true, already_signed: false }]);
+    const wrapper = mountWith({
+      activeTab: "agreements",
+      tabs: ["profile", "agreements"],
+      agreements: {
+        agreement: { cn: "cla", descriptionHtml: "Terms", groups: [], fasGroups: [], signed: false, required: false },
+        agreements: [{ cn: "cla", groups: [], fasGroups: [], signed: false, required: false }],
+      },
+    });
+
+    await wrapper.get('[data-settings-tab-pane="agreements"] form').trigger("submit");
+    await flushPromises();
+
+    expect(postedBody(fetchMock).get("announce")).toBe("1");
+    expect(assign).toHaveBeenCalledWith("/users/alice/profile/");
   });
 
   it("renders the agreement description as HTML, not literal text", () => {

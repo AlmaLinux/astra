@@ -21,7 +21,12 @@ function agreementDetailUrl(agreementCn: string): string {
 }
 
 async function signAgreement(event: Event): Promise<void> {
-  const result = await page.submitSettings<{ already_signed: boolean }>(bootstrap.routeConfig.agreementSignUrl, event, null, agreements);
+  const body = new FormData(event.target as HTMLFormElement);
+  if (page.returnTarget() !== null) {
+    // The page left for is the one to say it.
+    body.set("announce", "1");
+  }
+  const result = await page.submitSettings<{ already_signed: boolean }>(bootstrap.routeConfig.agreementSignUrl, body, null, agreements);
   if (result === null || page.followReturnTarget()) {
     return;
   }

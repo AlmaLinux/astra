@@ -145,6 +145,14 @@ class RequestThrottled(Exception):
     """Raised from deep inside a view when a client's budget is spent; `ApiJsonErrorMiddleware` answers 429."""
 
 
+def moves_on(request: HttpRequest) -> bool:
+    """Whether the caller leaves its page afterwards, so the next page has to say what was done.
+
+    Such a caller posts `announce`; one that stays says it itself.
+    """
+    return request.POST.get("announce") == "1"
+
+
 def json_methods_only[**P](*methods: str) -> Callable[[Callable[P, HttpResponse]], Callable[P, HttpResponse]]:
     """Answer other methods to a JSON endpoint with a JSON 405.
 

@@ -1,6 +1,7 @@
 import logging
 
 from django.conf import settings
+from django.contrib import messages
 from django.http import HttpRequest, JsonResponse
 
 from core.agreements import get_agreement_for_user, has_enabled_agreements
@@ -8,7 +9,7 @@ from core.freeipa.agreement import FreeIPAFASAgreement
 from core.logging_extras import exception_log_fields
 from core.text import normalize_str
 from core.views_settings._helpers import _settings_user
-from core.views_utils import get_username, json_error, json_post_only
+from core.views_utils import get_username, json_error, json_post_only, moves_on
 
 logger = logging.getLogger(__name__)
 
@@ -65,4 +66,6 @@ def settings_agreement_sign_api(request: HttpRequest) -> JsonResponse:
             return json_error(f"Failed to sign agreement (debug): {error}", status=500)
         return json_error("Failed to sign agreement due to an internal error.", status=500)
 
+    if moves_on(request):
+        messages.success(request, "Agreement signed.")
     return JsonResponse({"ok": True, "already_signed": False})

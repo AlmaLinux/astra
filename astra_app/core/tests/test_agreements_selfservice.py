@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 from django.conf import settings
+from django.contrib.messages import get_messages
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -51,6 +52,28 @@ class AgreementSigningFreeIPATests(TestCase):
 
         self.assertEqual(response.json(), {"ok": True, "already_signed": True})
         self.assertEqual(self.freeipa.writes, [])
+
+    def _sign_and_move_on(self) -> tuple[int, list[str]]:
+        """Sign as a page that goes elsewhere afterwards: the status, and what the next page will say."""
+        response = self.client.post(reverse("api-settings-agreement-sign"), {"cn": "coc", "announce": "1"})
+        return response.status_code, [str(message) for message in get_messages(response.wsgi_request)]
+
+    def test_a_signature_is_confirmed_on_the_next_page_when_the_signer_moves_on(self) -> None:
+        self.assertEqual(self._sign_and_move_on(), (200, ["Agreement signed."]))
+
+    def test_nothing_is_confirmed_when_there_was_nothing_left_to_sign(self) -> None:
+        self.freeipa.agreements["coc"]["memberuser_user"] = ["alice"]
+
+        self.assertEqual(self._sign_and_move_on(), (200, []))
+
+    def test_a_signer_who_stays_leaves_nothing_for_the_next_page(self) -> None:
+        response = self._sign()
+
+        self.assertEqual(list(get_messages(response.wsgi_request)), [])
+
+    def test_a_refused_signature_is_not_confirmed(self) -> None:
+        with patch.object(FreeIPAFASAgreement, "add_user", side_effect=RuntimeError("no")):
+            self.assertEqual(self._sign_and_move_on(), (500, []))
 
     def test_nothing_is_signed_while_freeipa_is_known_to_be_down(self) -> None:
         # The listing is cached, as it is when FreeIPA goes down under a page in use.
