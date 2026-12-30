@@ -4,8 +4,8 @@ import json
 import logging
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
-from typing import Any, override
+from dataclasses import dataclass, field, replace
+from typing import Any, TypedDict, override
 
 from django import forms
 from django.conf import settings
@@ -18,6 +18,7 @@ from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_safe
 from post_office.models import EmailTemplate
+from post_office.validators import validate_email_with_name
 
 from core import mail_runs
 from core.account_invitations import send_organization_claim_invitation
@@ -46,6 +47,8 @@ from core.permissions import (
 )
 from core.rate_limit import allow_request
 from core.templated_email import (
+    EmailCheck,
+    check_email_template,
     render_templated_email_preview,
     render_templated_email_preview_response,
     sendable_email_templates,
@@ -61,10 +64,28 @@ logger = logging.getLogger(__name__)
 
 
 # The version changes with the stored shape, so an older entry is left unread.
-_CSV_SESSION_KEY = "send_mail_csv_payload_v3"
+_CSV_SESSION_KEY = "send_mail_csv_payload_v4"
 _PREVIEW_CONTEXT_SESSION_KEY = "send_mail_preview_first_context_v2"
+# Each variable of the loaded recipients with how many of them have nothing for it, to check messages against.
+_VARIABLES_SESSION_KEY = "send_mail_recipient_variables_v1"
 # The variables every user-derived recipient context (users, group, manual) provides.
 _USER_VAR_NAMES = ["username", "first_name", "last_name", "email", "full_name"]
+
+
+class LeftOut(TypedDict):
+    """A recipient the list named that cannot be mailed: by CSV row, or by username."""
+
+    row: int | None
+    username: str | None
+    address: str
+
+
+class Duplicate(TypedDict):
+    """An address listed more than once; `rows` only for a CSV. Each listing gets its own email."""
+
+    address: str
+    rows: list[int]
+    count: int
 
 
 @dataclass(frozen=True)
@@ -72,7 +93,39 @@ class RecipientPreview:
     variables: list[tuple[str, str]]
     recipient_count: int
     first_context: dict[str, str]
-    skipped_count: int = 0
+    left_out: list[LeftOut] = field(default_factory=list)
+    listing: list[dict[str, str]] = field(default_factory=list)
+    duplicates: list[Duplicate] = field(default_factory=list)
+
+
+def _is_deliverable(address: str) -> bool:
+    # What queueing the email accepts, so nothing fails there that was counted here.
+    try:
+        validate_email_with_name(address)
+    except ValidationError:
+        return False
+    return True
+
+
+def _duplicates(recipients: list[dict[str, str]], rows: list[int]) -> list[Duplicate]:
+    positions: dict[str, list[int]] = {}
+    for position, recipient in enumerate(recipients):
+        positions.setdefault(recipient["email"].lower(), []).append(position)
+    return [
+        {"address": address, "rows": [rows[i] for i in found] if rows else [], "count": len(found)}
+        for address, found in positions.items()
+        if len(found) > 1
+    ]
+
+
+def _listing_entry(recipient: dict[str, str]) -> dict[str, str]:
+    """Who one recipient is, for the list shown before sending; CSV columns may name them in other ways."""
+    name = (
+        recipient.get("full_name")
+        or recipient.get("name")
+        or " ".join(filter(None, (recipient.get("first_name"), recipient.get("last_name"))))
+    )
+    return {"email": recipient["email"], "name": name, "username": recipient.get("username", "")}
 
 
 def _best_example_context(*, recipients: list[dict[str, str]], var_names: list[str]) -> dict[str, str]:
@@ -104,7 +157,8 @@ def _preview_from_recipients(
     *,
     recipients: list[dict[str, str]],
     var_names: list[str],
-    skipped_count: int = 0,
+    left_out: list[LeftOut] | None = None,
+    rows: list[int] | None = None,
 ) -> RecipientPreview:
     example_context = _best_example_context(recipients=recipients, var_names=var_names)
     variables = [(v, str(example_context.get(v, ""))) for v in var_names]
@@ -112,7 +166,9 @@ def _preview_from_recipients(
         variables=variables,
         recipient_count=len(recipients),
         first_context=example_context,
-        skipped_count=skipped_count,
+        left_out=left_out or [],
+        listing=[_listing_entry(recipient) for recipient in recipients],
+        duplicates=_duplicates(recipients, rows or []),
     )
 
 
@@ -160,10 +216,8 @@ def _extra_context_from_query(query: QueryDict) -> dict[str, str]:
         if not skey or skey in reserved:
             continue
         cleaned_values = [normalize_str(v) for v in values]
-        joined = ", ".join([v for v in cleaned_values if v])
-        if not joined:
-            continue
-        raw_items.append((skey, joined))
+        # A blank value is kept: the link knows the variable, it just has nothing to say.
+        raw_items.append((skey, ", ".join([v for v in cleaned_values if v])))
 
     names = _unique_identifiers(key for key, _value in raw_items)
     return dict(zip(names, (value for _key, value in raw_items), strict=True))
@@ -193,21 +247,13 @@ def _apply_extra_context(
         example_context = {v: str(extra_context.get(v) or f"-{v}-") for v in var_names}
         variables = [(v, str(example_context.get(v, ""))) for v in var_names]
         return (
-            RecipientPreview(
-                variables=variables,
-                recipient_count=0,
-                first_context=example_context,
-                skipped_count=preview.skipped_count,
-            ),
+            replace(preview, variables=variables, first_context=example_context),
             merged_recipients,
         )
 
+    merged = _preview_from_recipients(recipients=merged_recipients, var_names=var_names)
     return (
-        _preview_from_recipients(
-            recipients=merged_recipients,
-            var_names=var_names,
-            skipped_count=preview.skipped_count,
-        ),
+        replace(preview, variables=merged.variables, first_context=merged.first_context),
         merged_recipients,
     )
 
@@ -227,19 +273,26 @@ def _parse_csv_upload(file_obj) -> tuple[RecipientPreview, list[dict[str, str]],
         raise ValueError("CSV must contain an Email column.")
 
     recipients: list[dict[str, str]] = []
-    skipped_count = 0
-    for row_number, row in enumerate(filter(None, reader), start=1):
-        if row_number > settings.SEND_MAIL_CSV_MAX_ROWS:
+    rows: list[int] = []
+    left_out: list[LeftOut] = []
+    data_rows = 0
+    # Rows are numbered as a spreadsheet shows them: the header is row 1.
+    for row_number, row in enumerate(reader, start=2):
+        if not row:
+            continue
+        data_rows += 1
+        if data_rows > settings.SEND_MAIL_CSV_MAX_ROWS:
             raise ValueError(f"The CSV has too many rows: the limit is {settings.SEND_MAIL_CSV_MAX_ROWS}.")
         # A short row lacks its last cells, and cells beyond the last header have no name.
         cells = (cell.strip() for cell in row)
         ctx = dict.fromkeys(var_names, "") | dict(zip(var_names, cells, strict=False))
-        if ctx["email"]:
+        if _is_deliverable(ctx["email"]):
             recipients.append(ctx)
+            rows.append(row_number)
         elif any(ctx.values()):
-            skipped_count += 1
+            left_out.append({"row": row_number, "username": None, "address": ctx["email"]})
 
-    preview = _preview_from_recipients(recipients=recipients, var_names=var_names, skipped_count=skipped_count)
+    preview = _preview_from_recipients(recipients=recipients, var_names=var_names, left_out=left_out, rows=rows)
     return preview, recipients, var_names
 
 
@@ -247,9 +300,9 @@ def _preview_from_csv_session_payload(payload: dict[str, Any]) -> tuple[Recipien
     """The preview of a CSV upload kept in the session by _recipients_for_mode."""
     recipients: list[dict[str, str]] = payload["recipients"]
     preview = _preview_from_recipients(
-        recipients=recipients, var_names=payload["var_names"], skipped_count=payload["skipped_count"]
+        recipients=recipients, var_names=payload["var_names"], left_out=payload["left_out"]
     )
-    return preview, recipients
+    return replace(preview, duplicates=payload["duplicates"]), recipients
 
 
 def _group_select_choices() -> list[tuple[str, str]]:
@@ -429,10 +482,7 @@ class SendMailForm(StyledForm):
         out: dict[str, str] = {}
         for k, v in parsed.items():
             key = _normalize_identifier(str(k))
-            value = normalize_str(v)
-            if not value:
-                continue
-            out[key] = value
+            out[key] = normalize_str(v)
         return out
 
 
@@ -499,27 +549,23 @@ def _preview_for_users(
     *,
     log_extra: dict[str, str],
 ) -> tuple[RecipientPreview, list[dict[str, str]]]:
-    """Recipients for FreeIPA users; those without a deliverable email are skipped and logged.
+    """Recipients for FreeIPA users; those without a deliverable email are left out and logged.
 
     *log_extra* says which recipient mode (and group) the usernames came from.
     """
     FreeIPAUser.warm_user_cache(usernames)
     recipients: list[dict[str, str]] = []
-    skipped_usernames: list[str] = []
+    left_out: list[LeftOut] = []
     for username in usernames:
         user = try_get_user(username, respect_privacy=False)
         ctx = user_email_context(username=username, user=user) if user is not None else None
-        if ctx is None or not ctx["email"].strip():
-            skipped_usernames.append(username)
+        if ctx is None or not _is_deliverable(ctx["email"]):
+            left_out.append({"row": None, "username": username, "address": "" if ctx is None else ctx["email"]})
             continue
         recipients.append(ctx)
 
-    preview = _preview_from_recipients(
-        recipients=recipients,
-        var_names=_USER_VAR_NAMES,
-        skipped_count=len(skipped_usernames),
-    )
-    if skipped_usernames:
+    preview = _preview_from_recipients(recipients=recipients, var_names=_USER_VAR_NAMES, left_out=left_out)
+    if left_out:
         logger.warning(
             "Send-mail preview skipped recipients with missing deliverable email",
             extra={
@@ -527,8 +573,8 @@ def _preview_for_users(
                 "component": "send_mail",
                 "outcome": "warning",
                 **log_extra,
-                "skipped_count": len(skipped_usernames),
-                "skipped_usernames": skipped_usernames[:20],
+                "skipped_count": len(left_out),
+                "skipped_usernames": [entry["username"] for entry in left_out[:20]],
             },
         )
     return preview, recipients
@@ -575,7 +621,8 @@ def _recipients_for_mode(
             request.session[_CSV_SESSION_KEY] = {
                 "var_names": var_names,
                 "recipients": recipients,
-                "skipped_count": preview.skipped_count,
+                "left_out": preview.left_out,
+                "duplicates": preview.duplicates,
             }
         else:
             payload = request.session.get(_CSV_SESSION_KEY)
@@ -589,10 +636,23 @@ def _recipients_for_mode(
     preview, recipients = _apply_extra_context(
         preview=preview,
         recipients=recipients,
-        extra_context={**extra_context, **system_email_context()},
+        extra_context={**{k: v for k, v in extra_context.items() if v}, **system_email_context()},
     )
     request.session[_PREVIEW_CONTEXT_SESSION_KEY] = preview.first_context
+    variables = {name for name, _example in preview.variables} | extra_context.keys()
+    request.session[_VARIABLES_SESSION_KEY] = {
+        name: sum(1 for recipient in recipients if not str(recipient.get(name, "")).strip()) for name in variables
+    }
     return preview, recipients
+
+
+def _check_send_mail_message(request: HttpRequest, *, subject: str, html_content: str, text_content: str) -> EmailCheck:
+    return check_email_template(
+        subject=subject,
+        html_content=html_content,
+        text_content=text_content,
+        empty_counts=request.session.get(_VARIABLES_SESSION_KEY, {}),
+    )
 
 
 def _render_send_mail_preview(
@@ -641,12 +701,7 @@ def _serialize_send_mail_field(bound_field: forms.BoundField) -> dict[str, objec
 
 def _serialize_recipient_preview(*, preview: RecipientPreview | None) -> dict[str, object]:
     if preview is None:
-        return {
-            "variables": [],
-            "recipient_count": 0,
-            "first_context": {},
-            "skipped_count": 0,
-        }
+        preview = RecipientPreview(variables=[], recipient_count=0, first_context={})
 
     return {
         "variables": [
@@ -655,7 +710,9 @@ def _serialize_recipient_preview(*, preview: RecipientPreview | None) -> dict[st
         ],
         "recipient_count": preview.recipient_count,
         "first_context": preview.first_context,
-        "skipped_count": preview.skipped_count,
+        "left_out": preview.left_out,
+        "duplicates": preview.duplicates,
+        "recipients": preview.listing,
     }
 
 
@@ -780,11 +837,19 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
         except ValueError as error:
             load_errors.append({"code": "recipients", "value": str(error)})
 
+    subject = selected_template.subject if selected_template else ""
+    html_content = selected_template.html_content if selected_template else ""
+    text_content = selected_template.content if selected_template else ""
     rendered_preview = _render_send_mail_preview(
-        subject=selected_template.subject if selected_template else "",
-        html_content=selected_template.html_content if selected_template else "",
-        text_content=selected_template.content if selected_template else "",
+        subject=subject,
+        html_content=html_content,
+        text_content=text_content,
         context=preview.first_context if preview else {},
+    )
+    check = (
+        _check_send_mail_message(request, subject=subject, html_content=html_content, text_content=text_content)
+        if preview
+        else None
     )
 
     attachments, attachment_error = _available_mail_attachments(request.GET.getlist("attachment"))
@@ -806,6 +871,7 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
             "compose": {
                 "selected_template_id": selected_template.pk if selected_template else None,
                 "preview": rendered_preview,
+                "check": check,
             },
             "attachments": [_serialize_mail_attachment(attachment) for attachment in attachments],
             "load_errors": load_errors,
@@ -1023,6 +1089,7 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     if deliverable:
         request.session.pop(_CSV_SESSION_KEY, None)
         request.session.pop(_PREVIEW_CONTEXT_SESSION_KEY, None)
+        request.session.pop(_VARIABLES_SESSION_KEY, None)
     payload: dict[str, object] = {"ok": True, "sent": len(deliverable)}
     # So the page can say which request's target was just told, when the email reaches them.
     if membership_request is not None and any(row["note"] for row in rows):
@@ -1052,4 +1119,8 @@ def send_mail_render_preview(request: HttpRequest) -> JsonResponse:
     context = request.session.get(_PREVIEW_CONTEXT_SESSION_KEY)
     if not context:
         return json_error("Load recipients first.", status=400)
-    return render_templated_email_preview_response(request=request, context=context)
+    return render_templated_email_preview_response(
+        request=request,
+        context=context,
+        check=lambda **sources: _check_send_mail_message(request, **sources),
+    )

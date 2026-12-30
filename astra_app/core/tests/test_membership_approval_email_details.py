@@ -142,6 +142,7 @@ class ApprovalEmailDetailTests(TestCase):
             query = {key: handoff[key] for key in ("type", "to", "template", "action_status")} | handoff["context"]
             page = self.client.get(f"{reverse('api-send-mail-detail')}?{urlencode(query)}")
 
+        self.assertEqual(page.json()["compose"]["check"]["unknown_variables"], [])
         preview = page.json()["compose"]["preview"]
         start = handoff["context"]["membership_start_date"]
         end = handoff["context"]["membership_end_date"]

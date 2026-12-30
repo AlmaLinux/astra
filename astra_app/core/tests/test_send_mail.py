@@ -201,7 +201,9 @@ class SendMailTests(TestCase):
                 "variables": [],
                 "recipient_count": 0,
                 "first_context": {},
-                "skipped_count": 0,
+                "left_out": [],
+                "duplicates": [],
+                "recipients": [],
             },
         )
         self.assertEqual(
@@ -291,7 +293,7 @@ class SendMailTests(TestCase):
         self.assertEqual(set(payload), {"ok", "recipient_preview"})
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["recipient_preview"]["recipient_count"], 2)
-        self.assertEqual(payload["recipient_preview"]["skipped_count"], 0)
+        self.assertEqual(payload["recipient_preview"]["left_out"], [])
         self.assertIn(
             {"name": "full_name", "example": "Alice User"},
             payload["recipient_preview"]["variables"],
@@ -447,7 +449,9 @@ class SendMailTests(TestCase):
         # The saved upload is used again without the file, and says the same.
         for answer in (response, self._post_as_reviewer("api-send-mail-recipients", {"recipient_mode": "csv"})):
             preview = answer.json()["recipient_preview"]
-            self.assertEqual((preview["recipient_count"], preview["skipped_count"]), (1, 1))
+            self.assertEqual(
+                (preview["recipient_count"], preview["left_out"]), (1, [{"row": 3, "username": None, "address": ""}])
+            )
 
     def test_csv_columns_with_the_same_header_are_all_kept(self) -> None:
         for headers, values, expected in (
@@ -767,7 +771,7 @@ class SendMailTests(TestCase):
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
 
         session = self.client.session
-        session[_CSV_SESSION_KEY] = {"var_names": ["email"], "recipients": [], "skipped_count": 0}
+        session[_CSV_SESSION_KEY] = {"var_names": ["email"], "recipients": [], "left_out": [], "duplicates": []}
         session.save()
 
         with (
@@ -945,7 +949,9 @@ class SendMailTests(TestCase):
         payload = self._send_mail_initial_payload(resp)
         self.assertEqual(payload["selected_recipient_mode"], "users")
         self.assertEqual(payload["recipient_preview"]["recipient_count"], 0)
-        self.assertEqual(payload["recipient_preview"]["skipped_count"], 1)
+        self.assertEqual(
+            payload["recipient_preview"]["left_out"], [{"row": None, "username": "bob", "address": ""}]
+        )
         self.assertTrue(any("skipped recipients" in line.lower() for line in captured.output))
 
     def test_variable_examples_choose_best_context_and_placeholder_missing(self) -> None:
@@ -1110,7 +1116,8 @@ class SendMailTests(TestCase):
         session = self.client.session
         session[_CSV_SESSION_KEY] = {
             "var_names": ["email"],
-            "skipped_count": 0,
+            "left_out": [],
+            "duplicates": [],
             "recipients": [{"email": "alice@example.com"}],
         }
         session.save()
@@ -1143,7 +1150,8 @@ class SendMailTests(TestCase):
         session = self.client.session
         session[_CSV_SESSION_KEY] = {
             "var_names": ["email"],
-            "skipped_count": 0,
+            "left_out": [],
+            "duplicates": [],
             "recipients": [
                 {
                     "email": "alice@example.com",
@@ -1192,7 +1200,8 @@ class SendMailTests(TestCase):
         session = self.client.session
         session[_CSV_SESSION_KEY] = {
             "var_names": ["email", "election_id"],
-            "skipped_count": 0,
+            "left_out": [],
+            "duplicates": [],
             "recipients": [
                 {
                     "email": "alice@example.com",

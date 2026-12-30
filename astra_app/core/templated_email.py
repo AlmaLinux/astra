@@ -1,15 +1,16 @@
 import datetime
+import difflib
 import hashlib
 import logging
 import posixpath
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from email.mime.image import MIMEImage
 from html.parser import HTMLParser
-from typing import Literal, override
+from typing import Literal, TypedDict, override
 from urllib.parse import urlsplit
 
 import css_inline
@@ -21,8 +22,8 @@ from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
 from django.template import Context, Library, Node, Origin, Template, TemplateDoesNotExist, TemplateSyntaxError, engines
 from django.template.base import FilterExpression, NodeList, Parser, Token, VariableNode
-from django.template.defaultfilters import escape_filter, force_escape
-from django.template.defaulttags import TemplateLiteral
+from django.template.defaultfilters import default, default_if_none, escape_filter, force_escape
+from django.template.defaulttags import ForNode, IfNode, TemplateLiteral, WithNode
 from django.template.loader_tags import ExtendsNode
 from django.template.loaders.base import Loader
 from django.template.smartif import TokenBase
@@ -826,6 +827,133 @@ def validate_email_template_sources(*, name: str, subject: str, html_content: st
         raise ValueError(f"Template error: {exc}") from exc
 
 
+class TemplateMistake(TypedDict):
+    """Why a message cannot be sent. `tag` and `end_tag` only for a tag that is never closed."""
+
+    part: Literal["subject", "html", "text"] | None
+    line: int | None
+    message: str
+    tag: str | None
+    end_tag: str | None
+
+
+class UnknownVariable(TypedDict):
+    name: str
+    suggestion: str | None
+
+
+class EmptyVariable(TypedDict):
+    name: str
+    count: int
+
+
+class EmailCheck(TypedDict):
+    errors: list[TemplateMistake]
+    unknown_variables: list[UnknownVariable]
+    empty_variables: list[EmptyVariable]
+
+
+# Names the template language itself provides.
+_BUILTIN_NAMES = frozenset({"True", "False", "None", "block", "forloop"})
+
+
+@dataclass
+class _VariableUse:
+    """The names the templates read, and set themselves."""
+
+    known: Mapping[str, object]
+    read: set[str] = field(default_factory=set)
+    # Read where an empty value would show: not behind an `{% if %}` that tests it or that
+    # tests something the recipients don't have, and without a `default`.
+    required: set[str] = field(default_factory=set)
+    bound: set[str] = field(default_factory=set)
+
+    def walk(self, nodes: Iterable[Node], tested: frozenset[str] = frozenset(), optional: bool = False) -> None:
+        for node in nodes:
+            if isinstance(node, IfNode):
+                seen, maybe = tested, optional
+                for condition, branch in node.conditions_nodelists:
+                    names = {name for expression in _expressions_in(condition) for name in _expression_names(expression)}
+                    self.read |= names
+                    seen |= names
+                    # E.g. a sentence only organizations get, in a mail that individuals get too.
+                    maybe = maybe or not names <= self.known.keys() | self.bound | _BUILTIN_NAMES
+                    self.walk(branch, seen, maybe)
+                continue
+            if isinstance(node, ForNode):
+                self.bound.update(node.loopvars)
+            elif isinstance(node, WithNode):
+                self.bound.update(node.extra_context)
+            for expression in _expressions_in(list(vars(node).values())):
+                names = _expression_names(expression)
+                self.read |= names
+                if not optional and not any(func in (default, default_if_none) for func, _args in expression.filters):
+                    self.required |= names - tested
+            # Node.child_nodelists is Django's own list of a tag's nested node lists.
+            for attribute in node.child_nodelists:
+                # getattr: a custom tag may name a list it does not set.
+                self.walk(getattr(node, attribute, None) or [], tested, optional)
+
+
+def check_email_template(
+    *, subject: str, html_content: str, text_content: str, empty_counts: Mapping[str, int]
+) -> EmailCheck:
+    """What is wrong with a message for recipients who have the variables of `empty_counts`.
+
+    `empty_counts` says for each variable how many recipients have nothing for it.
+    """
+    errors: list[TemplateMistake] = []
+    use = _VariableUse(known=empty_counts)
+    sources = (("subject", subject), ("html", html_content), ("text", text_content))
+    # The preview refuses longer sources, which it says itself; they are not compiled here either.
+    if max(len(source) for _part, source in sources) <= _MAX_TEMPLATE_SOURCE_CHARS:
+        for part, source in sources:
+            try:
+                template = engines["post_office"].engine.from_string(source)
+            except TemplateSyntaxError as exc:
+                # Django's parser notes the tag it stopped at; errors raised elsewhere have none.
+                token = exc.token if hasattr(exc, "token") else None
+                unclosed = token is not None and str(exc).startswith("Unclosed tag")
+                errors.append(
+                    {
+                        "part": part,
+                        "line": None if token is None else token.lineno,
+                        "message": str(exc),
+                        "tag": token.contents if unclosed else None,
+                        "end_tag": f"end{token.contents.split()[0]}" if unclosed else None,
+                    }
+                )
+            except Exception:  # noqa: BLE001, S112  whatever else a tag raises, the validation below reports
+                continue
+            else:
+                use.walk(template.nodelist)
+    if not errors:
+        try:
+            # What only rendering finds, e.g. a missing `{% extends %}` parent.
+            validate_email_template_sources(
+                name="", subject=subject, html_content=html_content, text_content=text_content
+            )
+        except ValueError as exc:
+            message = str(exc).removeprefix("Template error: ")
+            errors.append({"part": None, "line": None, "message": message, "tag": None, "end_tag": None})
+
+    unknown: list[UnknownVariable] = []
+    for name in sorted(use.read - use.bound - _BUILTIN_NAMES - empty_counts.keys()):
+        close = difflib.get_close_matches(name, empty_counts, n=1, cutoff=0.8)
+        # A name only ever allowed to be empty is an optional value, unless it looks mistyped.
+        if close or name in use.required:
+            unknown.append({"name": name, "suggestion": close[0] if close else None})
+    return {
+        "errors": errors,
+        "unknown_variables": unknown,
+        "empty_variables": [
+            {"name": name, "count": empty_counts[name]}
+            for name in sorted(use.required - use.bound)
+            if empty_counts.get(name)
+        ],
+    }
+
+
 # Tags and attributes a mail client fetches on its own; only an attached image (`cid:`) is safe.
 _AUTO_FETCHED_TAGS = frozenset({"link", "iframe", "script", "object", "embed", "video", "audio", "source", "base"})
 # `<meta>` is standard email boilerplate (charset, viewport); only a refresh or a URL in it navigates or fetches.
@@ -894,11 +1022,15 @@ class _ElementCollector(HTMLParser):
             self.style_text += data
 
 
-def _reads_voter_variable(expression: FilterExpression) -> bool:
-    """Whether the expression, or an argument of one of its filters, is a voter-specific variable."""
+def _expression_names(expression: FilterExpression) -> set[str]:
+    """The context names an expression reads, in its value or an argument of its filters."""
     variables = [expression.var] if expression.is_var else []
     variables += [arg for _, args in expression.filters for is_var, arg in args if is_var]
-    return any(variable.var.split(".")[0] in _VOTER_SPECIFIC_VARIABLES for variable in variables)
+    return {variable.var.split(".")[0] for variable in variables}
+
+
+def _reads_voter_variable(expression: FilterExpression) -> bool:
+    return not _expression_names(expression).isdisjoint(_VOTER_SPECIFIC_VARIABLES)
 
 
 def _expressions_in(value: object) -> Iterator[FilterExpression]:
@@ -1142,12 +1274,15 @@ def render_templated_email_preview(*, subject: str, html_content: str, text_cont
     }
 
 
-def render_templated_email_preview_response(*, request: HttpRequest, context: Mapping[str, object]) -> JsonResponse:
+def render_templated_email_preview_response(
+    *, request: HttpRequest, context: Mapping[str, object], check: Callable[..., EmailCheck] | None = None
+) -> JsonResponse:
     """Render preview from request.POST and return a JSON response.
 
     This keeps view code focused on gathering context. Rendering and template
     error handling (syntax errors surfaced as 400s) is centralized here. Every email
     preview endpoint goes through it, so the per-user throttle lives here too.
+    What `check` finds in the posted sources goes out with the preview or the refusal.
     """
 
     if not allow_request(
@@ -1158,14 +1293,9 @@ def render_templated_email_preview_response(*, request: HttpRequest, context: Ma
     ):
         return json_error("Too many previews. Please wait a moment and try again.", status=429)
 
+    sources = {name: str(request.POST.get(name) or "") for name in ("subject", "html_content", "text_content")}
+    extra = {} if check is None else {"check": check(**sources)}
     try:
-        return JsonResponse(
-            render_templated_email_preview(
-                subject=str(request.POST.get("subject") or ""),
-                html_content=str(request.POST.get("html_content") or ""),
-                text_content=str(request.POST.get("text_content") or ""),
-                context=context,
-            )
-        )
+        return JsonResponse(render_templated_email_preview(**sources, context=context) | extra)
     except ValueError as exc:
-        return json_error(f"Template error: {exc}", status=400)
+        return JsonResponse({"ok": False, "error": f"Template error: {exc}", **extra}, status=400)
