@@ -45,13 +45,12 @@ const isWritingEmail = ref(false);
 // "Rejected, but regular20 hasn't been told." until the committee's own email has gone out.
 const untoldLead = computed(() => {
   const untold = payload.value?.committee?.untold_decision;
-  const target = payload.value?.request.requested_for;
-  if (!untold || !target) {
+  if (!untold) {
     return "";
   }
   const word = { approved: "Approved", rejected: "Rejected", on_hold: "On hold" }[untold] ?? untold;
-  const name = target.kind === "organization" ? target.name : target.username;
-  return `${word}, but ${name} hasn't been told.`;
+  const { organizationName, username } = subject();
+  return `${word}, but ${organizationName || username} hasn't been told.`;
 });
 
 const selfServiceForm = computed(() => payload.value?.self_service?.form ?? null);
@@ -105,20 +104,25 @@ function actorLabel(): string {
   return actor ? userLabel(actor.username, actor.full_name) : "";
 }
 
-function targetLabel(): string {
-  const target = payload.value?.request.requested_for;
-  if (!target) {
-    return "";
+// Who the request is for. The API leaves a person out of requested_for when they sent it themselves.
+function subject(): { organizationName: string; username: string; full_name: string } {
+  const request = payload.value?.request;
+  const target = request?.requested_for;
+  if (target?.kind === "organization") {
+    return { organizationName: target.name, username: "", full_name: "" };
   }
-  return target.kind === "organization" ? target.name : userLabel(target.username, target.full_name);
+  const person = target?.show ? target : request?.requested_by;
+  return { organizationName: "", username: person?.username ?? "", full_name: person?.full_name ?? "" };
+}
+
+function targetLabel(): string {
+  const { organizationName, username, full_name } = subject();
+  return organizationName || userLabel(username, full_name);
 }
 
 function targetSentenceName(): string {
-  const target = payload.value?.request.requested_for;
-  if (!target) {
-    return "";
-  }
-  return target.kind === "organization" ? target.name : target.full_name || target.username;
+  const { organizationName, username, full_name } = subject();
+  return organizationName || full_name || username;
 }
 
 function actorUrl(): string {

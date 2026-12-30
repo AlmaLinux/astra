@@ -795,6 +795,42 @@ describe("MembershipRequestDetailPage", () => {
     vi.unstubAllGlobals();
   });
 
+  // The API leaves the target out when it is whoever sent the request.
+  it("names the sender of their own request where a decision needs a name", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      viewer: { mode: "committee" },
+      request: {
+        id: 42,
+        status: "approved",
+        requested_at: "2026-04-26T10:00:00+00:00",
+        requested_by: { show: true, username: "regular20", full_name: "Regular 20 User", deleted: false },
+        requested_for: { show: false, kind: "user", name: "", full_name: "", username: "", organization_id: null, deleted: false },
+        membership_type: { name: "Mirror" },
+        responses: [],
+      },
+      committee: { reopen: { show: false }, untold_decision: "approved", review_counts: null, actions: { can_send_mail: true, show_on_hold_approve: false } },
+    }))));
+    const wrapper = mount(MembershipRequestDetailPage, {
+      props: { bootstrap },
+      global: {
+        stubs: {
+          MembershipNotesCard: true,
+          MembershipRequestDetailActions: {
+            props: ["requestTarget", "requestTargetName"],
+            template: '<div data-test="actions">{{ requestTarget }} | {{ requestTargetName }}</div>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.get('[data-test="untold-decision"] span').text()).toBe(
+      "Approved, but regular20 hasn't been told. No email was sent.",
+    );
+    expect(wrapper.get('[data-test="actions"]').text()).toBe("Regular 20 User (regular20) | Regular 20 User");
+    vi.unstubAllGlobals();
+  });
+
   function selfServicePayload(status: string, canRescind: boolean): Response {
     return new Response(
       JSON.stringify({
