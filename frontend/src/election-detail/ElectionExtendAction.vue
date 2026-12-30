@@ -57,23 +57,23 @@ function onExtended(): void {
     <ConfirmElectionActionModal
       v-if="isOpen"
       id-prefix="extend"
-      title="Extend election?"
+      title="Extend election"
       :election-name="electionName"
       :api-url="apiUrl"
-      submit-label="Extend Election"
+      submit-label="Extend election"
       busy-label="Extending..."
       submit-title="Extend the election end date"
       cancel-title="Close dialog without extending"
-      button-class="btn btn-warning"
+      button-class="btn btn-primary"
       failure-message="Unable to extend the election right now."
       :extra-body="{ end_datetime: newEndValue }"
       :extra-blocked-reason="newEndValue.trim() ? '' : 'Choose the new end date and time first.'"
       @close="isOpen = false"
       @done="onExtended"
     >
-      <p class="mb-3">Set a new end datetime. It must be later than the current end.</p>
+      <p class="mb-3">Voting now ends on <b>{{ currentEndLabel }}</b>.</p>
 
-      <FormField class="mb-0" label="New end datetime" input-id="extend-end-datetime" required>
+      <FormField class="mb-2" label="New end" input-id="extend-end-datetime" required>
         <input
           id="extend-end-datetime"
           v-model="newEndValue"
@@ -83,8 +83,8 @@ function onExtended(): void {
           :min="currentEndValue"
           required
         >
-        <template #help>Current end: {{ currentEndLabel }}</template>
       </FormField>
+      <p class="text-muted small">No email goes out to voters. Their invitation still shows the old end.</p>
 
       <hr>
     </ConfirmElectionActionModal>

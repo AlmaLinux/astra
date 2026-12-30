@@ -73,6 +73,7 @@ function onTallied(): void {
         <li>The count uses the ballots locked at close and the seats, candidates, exclusion groups and counting rules recorded when the election started.</li>
         <li>A successful tally publishes the results and every step of the count. The ballots ledger has been public since the election closed.</li>
       </ul>
+      <p class="text-muted small">No email goes out; the winners are announced separately.</p>
     </ConfirmElectionActionModal>
   </div>
 </template>

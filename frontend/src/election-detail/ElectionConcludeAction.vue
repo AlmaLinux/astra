@@ -126,6 +126,7 @@ function continueAfterTallyError(): void {
         <li><strong>Published immediately:</strong> the ballots ledger (every ranking with its weight, without names) and the public audit log become available as soon as the election is closed, whether or not you tally now.</li>
         <li>If you tally now, the results are published too.</li>
       </ul>
+      <p class="text-muted small">No email goes out; the winners are announced separately.</p>
 
       <div class="form-check">
         <input id="conclude-skip-tally" v-model="skipTally" type="checkbox" class="form-check-input">

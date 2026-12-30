@@ -50,6 +50,14 @@ describe("ElectionConcludeAction", () => {
     expect(wrapper.get("#conclude-submit").attributes("disabled")).toBeUndefined();
   });
 
+  it("says that concluding emails nobody", async () => {
+    const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
+
+    await wrapper.get("button.btn-danger").trigger("click");
+
+    expect(wrapper.get(".modal-body").text()).toContain("No email goes out; the winners are announced separately.");
+  });
+
   it("shows no delivery warning when every voter was reached", async () => {
     const wrapper = mount(ElectionConcludeAction, { props: quorumMetProps });
 

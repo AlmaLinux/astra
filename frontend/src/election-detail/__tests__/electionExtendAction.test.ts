@@ -40,6 +40,17 @@ describe("ElectionExtendAction", () => {
     expect(submit.element.parentElement?.getAttribute("title")).toBe("Choose the new end date and time first.");
   });
 
+  it("says when voting ends now, and that no email goes out", async () => {
+    const wrapper = mount(ElectionExtendAction, { props });
+
+    await wrapper.get("button.btn-warning").trigger("click");
+
+    expect(wrapper.get(".modal-title").text()).toBe("Extend election");
+    expect(wrapper.get(".modal b").element.parentElement?.textContent?.trim()).toBe("Voting now ends on Apr 10, 2026, 10:00 (UTC).");
+    expect(wrapper.text()).toContain("No email goes out to voters. Their invitation still shows the old end.");
+    expect(wrapper.get("#extend-submit").text()).toBe("Extend election");
+  });
+
   it("keeps submit disabled for a name the server would reject", async () => {
     const wrapper = mount(ElectionExtendAction, { props: { ...props, electionName: "Élection" } });
 
@@ -59,7 +70,7 @@ describe("ElectionExtendAction", () => {
     const input = wrapper.get<HTMLInputElement>("#extend-end-datetime");
     expect(input.element.value).toBe("2026-04-10T12:00");
     expect(input.attributes("min")).toBe("2026-04-10T12:00");
-    expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 12:00 (Europe/Paris)");
+    expect(wrapper.text()).toContain("Voting now ends on Apr 10, 2026, 12:00 (Europe/Paris).");
   });
 
   // The server may name a zone this browser's Intl does not have.
@@ -69,7 +80,7 @@ describe("ElectionExtendAction", () => {
     await wrapper.get("button.btn-warning").trigger("click");
 
     expect(wrapper.get<HTMLInputElement>("#extend-end-datetime").element.value).toBe("2026-04-10T10:00");
-    expect(wrapper.text()).toContain("Current end: Apr 10, 2026, 10:00 (UTC)");
+    expect(wrapper.text()).toContain("Voting now ends on Apr 10, 2026, 10:00 (UTC).");
   });
 
   it("forgets a typed end date when the dialog is cancelled", async () => {

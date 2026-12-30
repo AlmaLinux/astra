@@ -29,6 +29,14 @@ describe("ElectionTallyAction", () => {
     vi.restoreAllMocks();
   });
 
+  it("says that counting emails nobody", async () => {
+    const wrapper = mount(ElectionTallyAction, { props });
+
+    await wrapper.get("button.btn-primary").trigger("click");
+
+    expect(wrapper.get(".modal-body").text()).toContain("No email goes out; the winners are announced separately.");
+  });
+
   it("submits to the tally endpoint and reports the tally", async () => {
     vi.stubGlobal(
       "fetch",
