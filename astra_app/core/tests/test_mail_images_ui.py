@@ -9,11 +9,17 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
+from post_office.models import EmailTemplate
 
 from core.freeipa.user import FreeIPAUser
-from core.models import FreeIPAPermissionGrant
-from core.permissions import ASTRA_ADD_SEND_MAIL
-from core.tests.utils_test_data import grant_permission, login_as_freeipa, patch_freeipa_users
+from core.models import FreeIPAPermissionGrant, MembershipType
+from core.permissions import ASTRA_ADD_SEND_MAIL, ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE
+from core.tests.utils_test_data import (
+    ensure_core_categories,
+    grant_permission,
+    login_as_freeipa,
+    patch_freeipa_users,
+)
 
 
 def _image_bytes(image_format: str) -> bytes:
@@ -25,6 +31,7 @@ def _image_bytes(image_format: str) -> bytes:
 class MailImagesUiTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
+        ensure_core_categories()
         grant_permission(
             settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP,
             ASTRA_ADD_SEND_MAIL,
@@ -83,6 +90,7 @@ class MailImagesUiTests(TestCase):
             [
                 {
                     "key": "mail-images/a.png",
+                    "used_by_system_email": False,
                     "relative_key": "a.png",
                     "url": "https://cdn.example/mail-images/a.png",
                     "size_bytes": 123,
@@ -90,6 +98,7 @@ class MailImagesUiTests(TestCase):
                 },
                 {
                     "key": "mail-images/sub/b.jpg",
+                    "used_by_system_email": False,
                     "relative_key": "sub/b.jpg",
                     "url": "https://cdn.example/mail-images/sub/b.jpg",
                     "size_bytes": 123,
@@ -264,6 +273,98 @@ class MailImagesUiTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         delete.assert_called_once_with("mail-images/sub/pic.png")
+
+    def _use_images_in_system_emails(self) -> None:
+        """One image behind a configured email, one behind a layout of a membership type's approval mail."""
+        EmailTemplate.objects.update_or_create(
+            name=settings.PASSWORD_RESET_EMAIL_TEMPLATE_NAME,
+            defaults={"html_content": "<img src=\"{% inline_image 'mail-images/brand/./logo.png' %}\">"},
+        )
+        EmailTemplate.objects.create(
+            name="mirror-layout",
+            html_content='<img src="https://cdn.example/mail-images/mirror%20banner.png?v=1">{% block content %}{% endblock %}',
+        )
+        approval = EmailTemplate.objects.create(name="approved-mirror", html_content='{% extends "mirror-layout" %}')
+        MembershipType.objects.update_or_create(
+            code="mirror", defaults={"name": "Mirror", "category_id": "mirror", "acceptance_template": approval}
+        )
+        # Used by no email Astra sends itself.
+        EmailTemplate.objects.create(name="newsletter", html_content="{% inline_image 'mail-images/news.png' %}")
+
+    def _write_attempts(self) -> dict[str, tuple[str, dict[str, object]]]:
+        def upload(folder: str, name: str, image_format: str = "PNG") -> tuple[str, dict[str, object]]:
+            file = SimpleUploadedFile(name, _image_bytes(image_format))
+            return "api-email-images-upload", {"upload_path": folder, "overwrite": "1", "file": file}
+
+        def delete(key: str) -> tuple[str, dict[str, object]]:
+            return "api-email-images-delete", {"key": key}
+
+        return {
+            "overwrite": upload("brand", "logo.png"),
+            "overwrite with another format, stored as PNG": upload("brand", "logo.jpg", "JPEG"),
+            "overwrite through a dotted folder": upload("./brand/", "logo.png"),
+            "overwrite an image of a layout": upload("", "mirror banner.png"),
+            "delete": delete("mail-images/brand/logo.png"),
+            "delete by another spelling": delete("mail-images/brand\\.\\logo.png"),
+            "delete an image of a layout": delete("mail-images/mirror banner.png"),
+        }
+
+    def test_images_of_system_emails_are_changed_only_with_the_system_template_permission(self) -> None:
+        self._use_images_in_system_emails()
+        login_as_freeipa(self.client, "reviewer")
+        refusal = "Astra's own emails use this image. Changing it needs the system email template permission."
+
+        with (
+            patch_freeipa_users(self._reviewer()),
+            patch("core.views_mail_images.default_storage.exists", return_value=True),
+            patch("core.views_mail_images.default_storage.delete") as delete,
+            patch("core.views_mail_images.default_storage.save") as save,
+        ):
+            for attempt, (route, data) in self._write_attempts().items():
+                with self.subTest(attempt=attempt):
+                    response = self.client.post(reverse(route), data=data)
+
+                    self.assertIn(refusal, response.content.decode())
+                    self.assertEqual(response.status_code, 400 if route.endswith("upload") else 403)
+            delete.assert_not_called()
+            save.assert_not_called()
+
+        grant_permission("reviewer", ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE)
+        # A new user object: permissions are remembered on the one that asked.
+        with (
+            patch_freeipa_users(self._reviewer()),
+            patch("core.views_mail_images.default_storage.exists", return_value=True),
+            patch("core.views_mail_images.default_storage.delete"),
+            patch("core.views_mail_images.default_storage.save"),
+        ):
+            for attempt, (route, data) in self._write_attempts().items():
+                with self.subTest(permitted=attempt):
+                    self.assertEqual(self.client.post(reverse(route), data=data).json(), {"ok": True})
+
+    def test_other_images_stay_open_to_send_mail_and_the_list_says_which_are_not(self) -> None:
+        self._use_images_in_system_emails()
+        login_as_freeipa(self.client, "reviewer")
+        dt = datetime(2026, 1, 1, tzinfo=UTC)
+        keys = ["mail-images/brand/logo.png", "mail-images/mirror banner.png", "mail-images/news.png", "mail-images/logo.png"]
+        storage = MagicMock()
+        storage.bucket.objects.filter.return_value = [SimpleNamespace(key=key, size=1, last_modified=dt) for key in keys]
+        storage.url.side_effect = lambda key: f"https://cdn.example/{key}"
+        storage.exists.return_value = True
+
+        with patch_freeipa_users(self._reviewer()), patch("core.views_mail_images.default_storage", storage):
+            listed = self.client.get(reverse("api-email-images-detail")).json()
+            replaced = self.client.post(
+                reverse("api-email-images-upload"),
+                data={"overwrite": "1", "file": SimpleUploadedFile("news.png", _image_bytes("PNG"))},
+            )
+            deleted = self.client.post(reverse("api-email-images-delete"), data={"key": "mail-images/logo.png"})
+
+        self.assertFalse(listed["can_edit_system_templates"])
+        self.assertEqual(
+            {image["key"] for image in listed["images"] if image["used_by_system_email"]},
+            {"mail-images/brand/logo.png", "mail-images/mirror banner.png"},
+        )
+        self.assertEqual([replaced.json(), deleted.json()], [{"ok": True}, {"ok": True}])
 
     def test_image_mutation_apis_require_permission_and_post(self) -> None:
         login_as_freeipa(self.client, "alice")

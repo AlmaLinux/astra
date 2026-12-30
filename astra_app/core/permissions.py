@@ -46,7 +46,7 @@ PERMISSION_DESCRIPTIONS: dict[str, str] = {
     ),
     ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE: (
         "Edit the emails Astra sends by itself, which carry sign-in links and voting credentials, and each "
-        "membership type's approval mail. "
+        "membership type's approval mail, and replace or delete the images they use. "
         "Editing templates also needs astra.add_sendmail. With astra.add_election, write an election's voting email."
     ),
     ASTRA_ADD_ELECTION: "Create and run elections, see drafts and the turnout report, and search groups.",

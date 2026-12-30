@@ -151,23 +151,27 @@ export interface MailImageItem {
   url: string;
   sizeBytes: number;
   modifiedAt: string;
+  usedBySystemEmail: boolean;
 }
 
 export interface MailImagesPayload {
   mailImagesPrefix: string;
   exampleImageUrl: string;
+  canEditSystemTemplates: boolean;
   images: MailImageItem[];
 }
 
 interface MailImagesApiPayload {
   mail_images_prefix: string;
   example_image_url: string;
+  can_edit_system_templates: boolean;
   images: Array<{
     key: string;
     relative_key: string;
     url: string;
     size_bytes: number;
     modified_at: string;
+    used_by_system_email: boolean;
   }>;
 }
 
@@ -373,12 +377,14 @@ function normalizeMailImagesPayload(payload: MailImagesApiPayload): MailImagesPa
   return {
     mailImagesPrefix: payload.mail_images_prefix,
     exampleImageUrl: payload.example_image_url,
+    canEditSystemTemplates: payload.can_edit_system_templates,
     images: payload.images.map((image) => ({
       key: image.key,
       relativeKey: image.relative_key,
       url: image.url,
       sizeBytes: image.size_bytes,
       modifiedAt: image.modified_at,
+      usedBySystemEmail: image.used_by_system_email,
     })),
   };
 }

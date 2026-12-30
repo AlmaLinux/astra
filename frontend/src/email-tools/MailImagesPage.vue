@@ -3,6 +3,7 @@ import { onMounted, ref } from "vue";
 
 import ConfirmModal from "../shared/components/ConfirmModal.vue";
 import FormField from "../shared/components/FormField.vue";
+import GuardedButton from "../shared/components/GuardedButton.vue";
 import { copyToClipboard } from "../shared/clipboard";
 import { formatUtcDateTime } from "../shared/dateFormatting";
 import { formatFileSize } from "../shared/fileSize";
@@ -55,6 +56,13 @@ async function onDeleted(): Promise<void> {
   errorMessages.value = [];
   successMessage.value = "Deleted image.";
   await loadPayload();
+}
+
+/** Why this person may not replace or delete the image; "" when they may. */
+function withheld(image: MailImageItem): string {
+  return image.usedBySystemEmail && !payload.value?.canEditSystemTemplates
+    ? "Astra's own emails use this image. Changing it needs the system email template permission."
+    : "";
 }
 
 const copiedKey = ref("");
@@ -177,6 +185,7 @@ onMounted(loadPayload);
                 <td>
                   <div class="small text-muted">{{ payload.mailImagesPrefix }}</div>
                   <div class="fw-bold">{{ image.relativeKey }}</div>
+                  <div v-if="withheld(image)" class="small text-muted" style="min-width: 14rem;">{{ withheld(image) }}</div>
                 </td>
                 <td class="text-muted text-nowrap">{{ formatFileSize(image.sizeBytes) }}</td>
                 <td class="text-muted">{{ formatUtcDateTime(image.modifiedAt, { seconds: true }) }}</td>
@@ -190,12 +199,13 @@ onMounted(loadPayload);
                 </td>
                 <td class="text-end">
                   <a class="btn btn-sm btn-outline-secondary" :href="image.url" target="_blank" rel="noopener" title="Download this image">Download</a>
-                  <button
+                  <GuardedButton
                     type="button"
                     class="btn btn-sm btn-outline-danger"
+                    :blocked-reason="withheld(image)"
                     title="Delete this image"
                     @click="deleteTarget = image"
-                  >Delete</button>
+                  >Delete</GuardedButton>
                 </td>
               </tr>
               <tr v-if="payload.images.length === 0">

@@ -1,6 +1,8 @@
+import contextlib
 import datetime
 import difflib
 import hashlib
+import html
 import logging
 import posixpath
 import re
@@ -11,7 +13,7 @@ from dataclasses import dataclass, field
 from email.mime.image import MIMEImage
 from html.parser import HTMLParser
 from typing import Literal, TypedDict, override
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import css_inline
 import post_office.mail
@@ -194,6 +196,44 @@ def locked_email_template_names() -> frozenset[str]:
             locked.add(membership_type.acceptance_template.name)
 
     return frozenset(locked)
+
+
+_EXTENDS_PARENT_PATTERN = re.compile(r"{%\s*extends\s+(['\"])(.+?)\1")
+_INLINE_IMAGE_ARG_PATTERN = re.compile(r"""{%\s*inline_image\s+('[^']*'|"[^"]*"|[^\s%]+)""")
+
+
+def system_email_image_test() -> Callable[[str], bool]:
+    """A test for whether a mail-images key is shown by a protected template or a layout of one.
+
+    It reads the stored sources, not parsed templates, so that a broken one still counts. An
+    image whose name a template builds from a variable is not recognised.
+    """
+    pending = set(locked_email_template_names())
+    seen: set[str] = set()
+    sources: list[str] = []
+    while pending:
+        seen |= pending
+        rows = EmailTemplate.objects.filter(name__in=pending).values_list("subject", "html_content", "content")
+        found = [source for row in rows for source in row]
+        sources += found
+        pending = {match[2] for source in found for match in _EXTENDS_PARENT_PATTERN.finditer(source)} - seen
+
+    # Keys as `{% inline_image %}` reads them, which may spell them differently from storage.
+    embedded: set[str] = set()
+    for source in sources:
+        for arg in _INLINE_IMAGE_ARG_PATTERN.findall(source):
+            with contextlib.suppress(ValueError):
+                embedded.add(join_under_mail_images(_storage_key_from_inline_image_arg(arg.strip("'\""))))
+
+    # Plain URLs, which may be escaped.
+    text = "\n".join(sources)
+    text = f"{text}\n{unquote(html.unescape(text))}"
+
+    def is_used(key: str) -> bool:
+        # "logo.png" is not used by a mention of "logo.png.bak" or "logo.png-old".
+        return key in embedded or re.search(rf"{re.escape(key)}(?![\w/-]|\.\w)", text) is not None
+
+    return is_used
 
 
 def _storage_key_from_inline_image_arg(raw: str) -> str:

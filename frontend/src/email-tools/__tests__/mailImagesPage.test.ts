@@ -13,8 +13,9 @@ const bootstrap: MailImagesBootstrap = {
 const initialPayload = {
   mail_images_prefix: "mail-images/",
   example_image_url: "https://cdn.example/mail-images/path/to/image.png",
+  can_edit_system_templates: false,
   images: [
-    { key: "mail-images/logo.png", relative_key: "logo.png", url: "https://cdn.example/mail-images/logo.png", size_bytes: 123, modified_at: "2026-01-01T00:00:00+00:00" },
+    { key: "mail-images/logo.png", relative_key: "logo.png", url: "https://cdn.example/mail-images/logo.png", size_bytes: 123, modified_at: "2026-01-01T00:00:00+00:00", used_by_system_email: false },
   ],
 };
 
@@ -22,7 +23,7 @@ const refreshedPayload = {
   ...initialPayload,
   images: [
     ...initialPayload.images,
-    { key: "mail-images/logos/new.png", relative_key: "logos/new.png", url: "https://cdn.example/mail-images/logos/new.png", size_bytes: 9, modified_at: "2026-01-02T00:00:00+00:00" },
+    { key: "mail-images/logos/new.png", relative_key: "logos/new.png", url: "https://cdn.example/mail-images/logos/new.png", size_bytes: 9, modified_at: "2026-01-02T00:00:00+00:00", used_by_system_email: false },
   ],
 };
 
@@ -84,6 +85,26 @@ describe("MailImagesPage", () => {
 
     expect(writeText).toHaveBeenCalledWith("https://cdn.example/mail-images/logo.png");
     expect(wrapper.findAll("button").some((button) => button.text() === "Copied")).toBe(true);
+  });
+
+  it("says why an image of Astra's own emails can't be deleted, to those who may not change it", async () => {
+    const used = { ...initialPayload.images[0]!, used_by_system_email: true };
+    const other = { ...used, key: "mail-images/news.png", relative_key: "news.png", used_by_system_email: false };
+    const reason = "Astra's own emails use this image. Changing it needs the system email template permission.";
+
+    async function rows(canEdit: boolean) {
+      const payload = { ...initialPayload, can_edit_system_templates: canEdit, images: [used, other] };
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload))));
+      const wrapper = mount(MailImagesPage, { props: { bootstrap } });
+      await flushPromises();
+      return wrapper.findAll("tbody tr").map((row) => ({
+        saysWhy: row.text().includes(reason),
+        deletable: row.findAll("button").find((button) => button.text() === "Delete")!.attributes("disabled") === undefined,
+      }));
+    }
+
+    expect(await rows(false)).toEqual([{ saysWhy: true, deletable: false }, { saysWhy: false, deletable: true }]);
+    expect(await rows(true)).toEqual([{ saysWhy: false, deletable: true }, { saysWhy: false, deletable: true }]);
   });
 
   it("says so when the images cannot be listed", async () => {
@@ -151,7 +172,7 @@ describe("MailImagesPage", () => {
     const wrapper = mount(MailImagesPage, { props: { bootstrap } });
     await flushPromises();
 
-    await wrapper.get('button[title="Delete this image"]').trigger("click");
+    await wrapper.get('[title="Delete this image"] button').trigger("click");
     await wrapper.get("#delete-mail-image-modal .modal-footer button:not(.btn-danger)").trigger("click");
 
     expect(wrapper.find("#delete-mail-image-modal").exists()).toBe(false);
@@ -164,7 +185,7 @@ describe("MailImagesPage", () => {
     const wrapper = mount(MailImagesPage, { props: { bootstrap } });
     await flushPromises();
     expect(wrapper.find("#delete-mail-image-modal").exists()).toBe(false);
-    await wrapper.get('button[title="Delete this image"]').trigger("click");
+    await wrapper.get('[title="Delete this image"] button').trigger("click");
     await wrapper.get("#delete-mail-image-modal button.btn-danger").trigger("click");
     await flushPromises();
 
@@ -181,7 +202,7 @@ describe("MailImagesPage", () => {
 
     const wrapper = mount(MailImagesPage, { props: { bootstrap } });
     await flushPromises();
-    await wrapper.get('button[title="Delete this image"]').trigger("click");
+    await wrapper.get('[title="Delete this image"] button').trigger("click");
     await wrapper.get("#delete-mail-image-modal button.btn-danger").trigger("click");
     await flushPromises();
 
