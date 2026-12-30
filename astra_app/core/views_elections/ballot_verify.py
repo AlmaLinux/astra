@@ -5,6 +5,7 @@ import re
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
 from core.elections_services.manifest import candidate_username_by_id_map, election_algorithm
@@ -17,6 +18,7 @@ from core.views_utils import get_username, json_error, json_post_only, request_d
 _RECEIPT_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+@never_cache
 @require_GET
 def ballot_verify(request: HttpRequest) -> HttpResponse:
     return render(
@@ -29,6 +31,7 @@ def ballot_verify(request: HttpRequest) -> HttpResponse:
     )
 
 
+@never_cache
 @json_post_only
 def ballot_verify_api(request: HttpRequest) -> JsonResponse:
     # POST with the receipt in the body: a URL (query string) would put the voter's ballot hash

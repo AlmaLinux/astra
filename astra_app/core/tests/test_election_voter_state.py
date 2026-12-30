@@ -141,10 +141,19 @@ class VoterPagesAreNotKeptTests(_OpenElectionCase):
             ("api-election-detail-page", (self.election.id,)),
             ("election-vote", (self.election.id,)),
             ("api-election-vote", (self.election.id,)),
+            ("ballot-verify", ()),
         ]
         for route, args in routes:
             with self.subTest(route=route):
                 self.assertIn("no-store", self._get("voter1", route, *args)["Cache-Control"])
+        with self.subTest(route="api-ballot-verify"):
+            with patch_freeipa_users(*self.users):
+                response = self.client.post(
+                    reverse("api-ballot-verify"),
+                    data=json.dumps({"receipt": "0" * 64}),
+                    content_type="application/json",
+                )
+            self.assertIn("no-store", response["Cache-Control"])
 
     @override_settings(SENTRY_DSN="https://public@example.ingest.sentry.io/1")
     def test_session_replay_does_not_record_the_pages_that_say_who_voted(self) -> None:
