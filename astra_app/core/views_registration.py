@@ -731,7 +731,6 @@ def address_api(request: HttpRequest) -> HttpResponse:
     form = RegistrationAddressForm(request_data(request))
     if not form.is_valid():
         return form_errors_response(form)
-    email = form.cleaned_data["email"]
 
     if _resend_budget_spent(request, username=username, endpoint="register-address"):
         return json_error(RESEND_THROTTLED_MESSAGE, status=429)
@@ -954,7 +953,7 @@ def _activate_registration(
             # stage user's may have changed since it was compared.
             try:
                 client.user_mod(username, o_userpassword=password, o_mail=proven_email)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  logged without its message, which may name the address
                 # Activating again cannot work, as the stage user is gone; a password reset does.
                 logger.error(
                     "Activation succeeded but the password could not be set username=%s",

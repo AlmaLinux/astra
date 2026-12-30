@@ -1787,9 +1787,9 @@ class RegistrationFailureTests(TestCase):
             with self.subTest(error=type(error).__name__):
                 self.client = Client()
 
-                def _refuse_the_password(username: str, **kwargs: object) -> None:
+                def _refuse_the_password(username: str, refusal: Exception = error, **kwargs: object) -> None:
                     if "o_userpassword" in kwargs:
-                        raise error
+                        raise refusal
 
                 response = self._activate(self._ipa_client(user_mod=Mock(side_effect=_refuse_the_password)))
 
