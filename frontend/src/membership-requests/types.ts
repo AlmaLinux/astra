@@ -224,7 +224,8 @@ export interface MembershipActionSuccessEventDetail {
 
 // What the page says after a decision that leaves the request on screen or takes it off it.
 export interface DecisionNotice {
-  requestId: number;
+  // Absent for a confirmation that is about no request, such as a dismissed invitation's.
+  requestId?: number;
   lead: string;
   rest: string;
 }

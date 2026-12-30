@@ -37,7 +37,7 @@ defineExpose({
     >
       <span><strong>{{ notice.lead }}</strong> {{ notice.rest }}</span>
       <a
-        v-if="props.linkRequest"
+        v-if="props.linkRequest && notice.requestId !== undefined"
         class="alert-link"
         :href="membershipRequestDetailUrl(notice.requestId)"
       >View request #{{ notice.requestId }}</a>

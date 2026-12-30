@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import MailProgressModal from "../../mail-progress/MailProgressModal.vue";
 import { mailDeliverySummary, mailProgressProblem, type MailProgress } from "../../mail-progress/types";
 import { useMailProgress } from "../../mail-progress/useMailProgress";
+import DecisionNotice from "../../membership-requests/components/DecisionNotice.vue";
 import ConfirmModal from "../../shared/components/ConfirmModal.vue";
 import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase, { type BulkSubmitPayload } from "../../shared/components/TableBase.vue";
@@ -41,6 +42,8 @@ const bulkError = ref("");
 const actionError = ref("");
 const bulkSuccess = ref("");
 const actionSuccess = ref("");
+// A dismissed row takes its button with it, far down the list: this line takes the focus.
+const dismissedNotice = ref<InstanceType<typeof DecisionNotice> | null>(null);
 const searchText = ref(props.q);
 watch(() => props.q, (q) => { searchText.value = q; });
 
@@ -116,6 +119,7 @@ function clearInlineErrors(): void {
   actionError.value = "";
   bulkSuccess.value = "";
   actionSuccess.value = "";
+  dismissedNotice.value!.clear();
 }
 
 async function handleResend(invitationId: number): Promise<void> {
@@ -200,9 +204,12 @@ async function dismiss(): Promise<void> {
   dismissal.value = null;
   // The single dismissal's answer has no count.
   const dismissed = result.data.dismissed ?? 1;
-  actionSuccess.value = rows.length === 1 && dismissed === 1
-    ? `Invitation for ${personName(rows[0])} dismissed.`
-    : `${dismissed} ${plural(dismissed, "invitation")} dismissed.`;
+  void dismissedNotice.value!.show({
+    lead: rows.length === 1 && dismissed === 1
+      ? `Invitation for ${personName(rows[0])} dismissed.`
+      : `${dismissed} ${plural(dismissed, "invitation")} dismissed.`,
+    rest: "",
+  });
   emit("bulk-success");
 }
 
@@ -273,6 +280,8 @@ async function handleBulkAction(payload: BulkSubmitPayload): Promise<void> {
     <p class="mb-0">{{ dismissWording.text }}</p>
     <p v-if="dismissWording.claim" class="mt-2 mb-0">{{ dismissWording.claim }}</p>
   </ConfirmModal>
+
+  <DecisionNotice ref="dismissedNotice" />
 
   <TableBase
     :rows="rows"

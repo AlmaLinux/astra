@@ -188,8 +188,9 @@ describe("InvitationsTable", () => {
     expect(wrapper.emitted("bulk-success")).toHaveLength(1);
   });
 
-  function mountTable(rows: AccountInvitationRow[], scope: "pending" | "accepted" = "pending") {
+  function mountTable(rows: AccountInvitationRow[], scope: "pending" | "accepted" = "pending", attachTo?: Element) {
     return mount(InvitationsTable, {
+      attachTo,
       props: {
         bootstrap,
         rows,
@@ -227,7 +228,7 @@ describe("InvitationsTable", () => {
   it("dismisses one invitation once confirmed, and says whose", async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true })));
     vi.stubGlobal("fetch", fetchMock);
-    const wrapper = mountTable([row]);
+    const wrapper = mountTable([row], "pending", document.body);
 
     await wrapper.get('[data-test="dismiss-invitation"]').trigger("click");
     // Dismissing doesn't withdraw an organization's claim link.
@@ -237,8 +238,10 @@ describe("InvitationsTable", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/account/invitations/10/dismiss");
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("POST");
     expect(wrapper.find(".modal").exists()).toBe(false);
-    expect(wrapper.text()).toContain("Invitation for Alice dismissed.");
+    // The pressed button goes with its row, so the line that says it takes the focus.
+    expect(document.activeElement?.textContent?.trim()).toBe("Invitation for Alice dismissed.");
     expect(wrapper.emitted("bulk-success")).toHaveLength(1);
+    wrapper.unmount();
   });
 
   it("says that an accepted invitation's link has already stopped counting", async () => {
