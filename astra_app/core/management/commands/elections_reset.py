@@ -94,6 +94,10 @@ def _dt(*, year: int, month: int, day: int, hour: int = 9, minute: int = 0) -> d
     return datetime.datetime(year, month, day, hour, minute, 0, tzinfo=datetime.UTC)
 
 
+# Far in the future: only a membership that is active when the spec runs makes a voter eligible for a draft.
+_MEMBERSHIP_EXPIRES_AT = _dt(year=2099, month=12, day=31)
+
+
 def _ballot_hash_for_seed(
     *,
     election_id: int,
@@ -216,7 +220,7 @@ class Command(E2EResetCommand):
                     "username": username,
                     "membership_type_code": "individual",
                     "created_at": _dt(year=2026, month=1, day=5, hour=10),
-                    "expires_at": _dt(year=2026, month=12, day=31, hour=10),
+                    "expires_at": _MEMBERSHIP_EXPIRES_AT,
                 }
                 for username in LARGE_VOTER_USERNAMES
             )
@@ -479,26 +483,25 @@ class Command(E2EResetCommand):
         manager_open_election = elections_by_alias[MANAGER_OPEN_ALIAS]
         tallied_election = elections_by_alias[DETAIL_TALLIED_ALIAS]
 
-        active_membership_expires_at = _dt(year=2026, month=12, day=31, hour=10)
         self._upsert_memberships(
             definitions=(
                 {
                     "username": MANAGER_ELIGIBLE_USERNAME,
                     "membership_type_code": "individual",
                     "created_at": _dt(year=2026, month=1, day=5, hour=10),
-                    "expires_at": active_membership_expires_at,
+                    "expires_at": _MEMBERSHIP_EXPIRES_AT,
                 },
                 {
                     "username": CANDIDATE_ONE_USERNAME,
                     "membership_type_code": "individual",
                     "created_at": _dt(year=2026, month=1, day=5, hour=10),
-                    "expires_at": active_membership_expires_at,
+                    "expires_at": _MEMBERSHIP_EXPIRES_AT,
                 },
                 {
                     "username": CANDIDATE_TWO_USERNAME,
                     "membership_type_code": "individual",
                     "created_at": _dt(year=2026, month=1, day=5, hour=10),
-                    "expires_at": active_membership_expires_at,
+                    "expires_at": _MEMBERSHIP_EXPIRES_AT,
                 },
             )
         )
