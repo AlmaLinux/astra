@@ -69,7 +69,7 @@ test("elections-detail-tallied-results renders winners, turnout history, and fol
   await candidatesResponse;
 
   await expect(page.getByText("Wave 6 Tallied Election", { exact: true })).toBeVisible();
-  await expect(page.getByText("Results", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Results", exact: true })).toBeVisible();
   await expect(page.locator(`a[href="/user/alice/"]`).first()).toBeVisible();
   await expect(page.getByText("Empty seats: 1", { exact: true })).toBeVisible();
   await expect(page.getByText("Ballots submitted over time (including superseded ballots)", { exact: true })).toBeVisible();
