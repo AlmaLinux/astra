@@ -20,6 +20,7 @@
     data-organization-claim-root
     data-claim-state="{{ state }}"
     data-membership-committee-email="{{ membership_committee_email }}"
+    data-organization-id="{{ organization.pk|default:'' }}"
     data-organization-name="{% if organization %}{{ organization.name }}{% endif %}"
     data-organization-website="{% if organization %}{{ organization.website|default:'' }}{% endif %}"
     data-organization-contact-email="{% if organization %}{{ organization.primary_contact_email|default:'' }}{% endif %}"

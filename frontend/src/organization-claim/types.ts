@@ -1,9 +1,13 @@
-export type OrganizationClaimState = "invalid" | "already_claimed" | "ready";
+// "own": the viewer already represents the organization the link is for. A link that can't be used
+// for any reason is "invalid", which names no organization.
+export type OrganizationClaimState = "invalid" | "own" | "ready";
 
 export interface OrganizationClaimBootstrap {
   state: OrganizationClaimState;
   membershipCommitteeEmail: string;
   organizationName: string;
+  // 0 when the state names no organization.
+  organizationId: number;
   organizationWebsite: string;
   organizationContactEmail: string;
   apiUrl: string;
@@ -13,7 +17,7 @@ export interface OrganizationClaimBootstrap {
 export interface OrganizationClaimResponse {
   organization_id?: number;
   // Set when the claim link is no longer usable.
-  state?: Exclude<OrganizationClaimState, "ready">;
+  state?: "invalid";
 }
 
 function readString(root: HTMLElement, name: string): string {
@@ -22,7 +26,7 @@ function readString(root: HTMLElement, name: string): string {
 
 export function readOrganizationClaimBootstrap(root: HTMLElement): OrganizationClaimBootstrap | null {
   const state = readString(root, "claimState");
-  if (state !== "invalid" && state !== "already_claimed" && state !== "ready") {
+  if (state !== "invalid" && state !== "own" && state !== "ready") {
     return null;
   }
 
@@ -30,6 +34,7 @@ export function readOrganizationClaimBootstrap(root: HTMLElement): OrganizationC
     state,
     membershipCommitteeEmail: readString(root, "membershipCommitteeEmail"),
     organizationName: readString(root, "organizationName"),
+    organizationId: Number(readString(root, "organizationId")),
     organizationWebsite: readString(root, "organizationWebsite"),
     organizationContactEmail: readString(root, "organizationContactEmail"),
     apiUrl: readString(root, "organizationClaimApiUrl"),

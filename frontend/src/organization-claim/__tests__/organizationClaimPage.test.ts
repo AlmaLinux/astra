@@ -8,6 +8,7 @@ const readyBootstrap: OrganizationClaimBootstrap = {
   state: "ready",
   membershipCommitteeEmail: "committee@example.com",
   organizationName: "Claimable Org",
+  organizationId: 12,
   organizationWebsite: "https://example.com",
   organizationContactEmail: "contact@example.com",
   apiUrl: "/api/v1/organizations/claim/token",
@@ -73,22 +74,24 @@ describe("OrganizationClaimPage", () => {
   });
 
   it("switches to the state the API reports when the claim link stopped working", async () => {
-    stubClaim(409, { ok: false, state: "already_claimed" });
+    stubClaim(400, { ok: false, state: "invalid" });
     const wrapper = mount(OrganizationClaimPage, { props: { bootstrap: readyBootstrap } });
 
     await wrapper.get('[data-claim-action="claim"]').trigger("click");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("This organization has already been claimed.");
+    expect(wrapper.text()).toContain("This claim link no longer works.");
+    expect(wrapper.text()).not.toContain("Claimable Org");
     expect(wrapper.find('[data-claim-action="claim"]').exists()).toBe(false);
   });
 
-  it("renders the invalid claim state", () => {
+  it("offers the committee for a link that no longer works", () => {
     const wrapper = mount(OrganizationClaimPage, {
       props: {
         bootstrap: {
           ...readyBootstrap,
           state: "invalid",
+          organizationId: 0,
           organizationName: "",
           organizationWebsite: "",
           organizationContactEmail: "",
@@ -96,6 +99,15 @@ describe("OrganizationClaimPage", () => {
       },
     });
 
-    expect(wrapper.text()).toContain("invalid or has expired");
+    expect(wrapper.text()).toContain("It may be old or incomplete. Try the newest email");
+    expect(wrapper.get("a.btn").attributes("href")).toBe("mailto:committee@example.com");
+  });
+
+  it("takes the representative to their organization", () => {
+    const wrapper = mount(OrganizationClaimPage, { props: { bootstrap: { ...readyBootstrap, state: "own" } } });
+
+    expect(wrapper.text()).toContain("You already represent Claimable Org.");
+    expect(wrapper.get("a.btn").attributes("href")).toBe("/organization/12/");
+    expect(wrapper.find('[data-claim-action="claim"]').exists()).toBe(false);
   });
 });

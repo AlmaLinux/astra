@@ -59,15 +59,17 @@ class OrganizationClaimFlowTests(TestCase):
         self.assertNotEqual(organization.claim_secret, "")
         self.assertNotEqual(organization.claim_secret, old_secret)
 
-        # The rotated secret retires the link.
-        with (
-            patch("core.views_organizations.block_action_without_coc", return_value=None),
-            patch("core.views_organizations.block_action_without_country_code", return_value=None),
-            patch("core.views_organizations.FreeIPAUser.get", return_value=alice),
-        ):
+        # Their own used link takes the representative to the organization, without claiming again.
+        secret = organization.claim_secret
+        with patch("core.views_organizations.FreeIPAUser.get", return_value=alice):
+            reused_page = self.client.get(reverse("organization-claim", args=[token]))
             reused_response = self.client.post(reverse("api-organization-claim", args=[token]))
-        self.assertEqual(reused_response.status_code, 409)
-        self.assertEqual(reused_response.json(), {"ok": False, "state": "already_claimed"})
+        self.assertContains(reused_page, 'data-claim-state="own"')
+        self.assertContains(reused_page, 'data-organization-name="Claimable Org"')
+        self.assertContains(reused_page, f'data-organization-id="{organization.pk}"')
+        self.assertEqual(reused_response.json(), {"ok": True, "organization_id": organization.pk})
+        organization.refresh_from_db()
+        self.assertEqual(organization.claim_secret, secret)
 
     def test_claim_api_rejects_invalid_tokens_and_get(self) -> None:
         organization = Organization.objects.create(name="Claimable Org")
@@ -128,8 +130,8 @@ class OrganizationClaimFlowTests(TestCase):
         ):
             response = self.client.post(reverse("api-organization-claim", args=[token]))
 
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json(), {"ok": False, "state": "already_claimed"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"ok": False, "state": "invalid"})
         organization.refresh_from_db()
         self.assertEqual(organization.representative, "carol")
 
@@ -374,30 +376,51 @@ class OrganizationClaimFlowTests(TestCase):
         self.assertEqual(organization.representative, "")
         self.assertEqual(organization.status, Organization.Status.unclaimed)
 
-    def test_claiming_already_claimed_org_shows_already_claimed_message(self) -> None:
-        organization = Organization.objects.create(
-            name="Already Claimed Org",
-            representative="carol",
-            claim_secret="already-claimed-secret",
-        )
-        token = make_organization_claim_token(organization)
-
+    def test_a_stranger_cannot_tell_a_used_link_from_a_broken_or_expired_one(self) -> None:
+        claimed = Organization.objects.create(name="Secretive Claimed Org", representative="carol")
+        # Claimed and cleared since the link was emailed, which rotated the secret.
+        cleared = Organization.objects.create(name="Secretive Cleared Org")
+        cleared_link = make_organization_claim_token(cleared)
+        cleared.claim_secret = "rotated"
+        cleared.save()
+        unclaimed = Organization.objects.create(name="Secretive Unclaimed Org")
+        with patch("django.core.signing.time.time", return_value=0):
+            expired_link = make_organization_claim_token(unclaimed)
+        links = {
+            "broken": "not-a-valid-token",
+            "expired": expired_link,
+            "used": make_organization_claim_token(claimed),
+            "retired": cleared_link,
+        }
         login_as_freeipa(self.client, "alice")
         alice = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": [], "c": ["US"]})
 
+        answers: dict[str, tuple[object, ...]] = {}
         with (
             patch("core.views_organizations.block_action_without_coc", return_value=None),
             patch("core.views_organizations.block_action_without_country_code", return_value=None),
-            patch("core.views_organizations.FreeIPAUser.get", return_value=alice),
+            patch_freeipa_users(alice),
         ):
-            page_response = self.client.get(reverse("organization-claim", args=[token]))
-            response = self.client.post(reverse("api-organization-claim", args=[token]))
+            for label, token in links.items():
+                page = self.client.get(reverse("organization-claim", args=[token]))
+                response = self.client.post(reverse("api-organization-claim", args=[token]))
+                body = page.content.decode()
+                self.assertNotIn("Secretive", body)
+                # The title and the app's own data; the rest of the page holds per-request tokens.
+                title = body[body.index("<title>") : body.index("</title>")]
+                root = body[body.index("data-organization-claim-root") :].partition("></div>")[0]
+                answers[label] = (
+                    page.status_code,
+                    title,
+                    root.replace(token, "TOKEN"),
+                    response.status_code,
+                    response.content,
+                )
 
-        self.assertContains(page_response, 'data-claim-state="already_claimed"')
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json(), {"ok": False, "state": "already_claimed"})
-        organization.refresh_from_db()
-        self.assertEqual(organization.representative, "carol")
+        for label in links:
+            with self.subTest(label):
+                self.assertEqual(answers[label], answers["broken"])
+        self.assertIn('data-claim-state="invalid"', str(answers["broken"][2]))
 
     def test_claim_requires_country_and_redirects_to_profile_when_missing(self) -> None:
         organization = Organization.objects.create(name="Country Gate Org")

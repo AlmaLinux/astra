@@ -29,4 +29,14 @@ test("organizations-claim-happy-path uses the reset-issued claim URL and redirec
   await page.reload();
   await expect(page.locator("[data-organization-detail-root]")).toBeVisible();
   await expect(said).toHaveCount(0);
+
+  // The emailed link, opened again by the person who used it, leads back to the organization.
+  await page.goto(claimRoute);
+  await expect(page.getByText(`You already represent ${resetState.organizations.claimable_org.name}.`)).toBeVisible();
+  await page.getByRole("link", { name: "Open the organization", exact: true }).click();
+  await expect(page).toHaveURL(endingWith(expectedDetailPath));
+
+  await page.goto("/organizations/claim/not-a-valid-token");
+  await expect(page.getByText("This claim link no longer works.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Contact the committee", exact: true })).toBeVisible();
 });

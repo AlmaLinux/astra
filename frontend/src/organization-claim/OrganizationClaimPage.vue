@@ -45,12 +45,18 @@ async function claim(): Promise<void> {
       <div class="col-lg-8">
         <div class="card">
           <div class="card-body">
-            <div v-if="state === 'invalid'" class="alert alert-danger mb-0">This claim link is invalid or has expired.</div>
+            <template v-if="state === 'invalid'">
+              <div class="alert alert-warning">
+                <strong class="d-block">This claim link no longer works.</strong>
+                It may be old or incomplete. Try the newest email, or ask the Membership Committee for a new link.
+              </div>
+              <a class="btn btn-outline-primary" :href="`mailto:${bootstrap.membershipCommitteeEmail}`">Contact the committee</a>
+            </template>
 
-            <div v-else-if="state === 'already_claimed'" class="alert alert-warning mb-0">
-              This organization has already been claimed. If you need access,
-              <a :href="`mailto:${bootstrap.membershipCommitteeEmail}`">contact the Membership Committee</a>.
-            </div>
+            <template v-else-if="state === 'own'">
+              <div class="alert alert-success fw-bold">You already represent {{ bootstrap.organizationName }}.</div>
+              <a class="btn btn-primary" :href="organizationDetailUrl(bootstrap.organizationId)">Open the organization</a>
+            </template>
 
             <template v-else>
               <p>

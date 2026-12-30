@@ -137,8 +137,13 @@ def _build_claim_invitation_context(
     }
 
 
-def _resolve_organization_claim(token: str) -> tuple[str, Organization | None, str]:
-    """A claim link's state ("invalid", "already_claimed" or "ready"), its organization and its claim secret."""
+def _resolve_organization_claim(request: HttpRequest, token: str) -> tuple[str, Organization | None, str]:
+    """A claim link's state for the viewer, its organization and its claim secret.
+
+    "own" is the representative opening their organization's link; "ready" is claimable. Every other
+    link is "invalid" without saying why, so a stranger can't learn which organization it was for
+    or that somebody claimed it.
+    """
     try:
         payload = read_organization_claim_token(token)
     except (signing.BadSignature, signing.SignatureExpired):
@@ -147,8 +152,10 @@ def _resolve_organization_claim(token: str) -> tuple[str, Organization | None, s
     organization = Organization.objects.filter(pk=payload.organization_id).first()
     if organization is None:
         return "invalid", None, ""
-    if organization.status != Organization.Status.unclaimed:
-        return "already_claimed", organization, payload.claim_secret
+    if _is_representative(request, organization):
+        return "own", organization, payload.claim_secret
+    if organization.status != Organization.Status.unclaimed or organization.claim_secret != payload.claim_secret:
+        return "invalid", None, ""
     return "ready", organization, payload.claim_secret
 
 
@@ -173,7 +180,7 @@ def _organization_claim_blocked(request: HttpRequest, *, username: str) -> Block
 @require_GET
 def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
     username = get_username(request)
-    state, organization, _claim_secret = _resolve_organization_claim(token)
+    state, organization, _claim_secret = _resolve_organization_claim(request, token)
     if state == "ready":
         blocked = _organization_claim_blocked(request, username=username)
         if blocked is not None:
@@ -184,7 +191,7 @@ def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
         "core/organization_claim.html",
         {
             "state": state,
-            "organization": organization if state == "ready" else None,
+            "organization": organization,
             "membership_committee_email": settings.MEMBERSHIP_COMMITTEE_EMAIL,
             "claim_api_url": reverse("api-organization-claim", args=[token]),
         },
@@ -194,11 +201,11 @@ def organization_claim(request: HttpRequest, token: str) -> HttpResponse:
 @json_post_only
 def organization_claim_api(request: HttpRequest, token: str) -> JsonResponse:
     username = get_username(request)
-    state, organization, claim_secret = _resolve_organization_claim(token)
+    state, organization, claim_secret = _resolve_organization_claim(request, token)
     if state == "invalid":
         return JsonResponse({"ok": False, "state": "invalid"}, status=400)
-    if state == "already_claimed":
-        return JsonResponse({"ok": False, "state": "already_claimed"}, status=409)
+    if state == "own":
+        return JsonResponse({"ok": True, "organization_id": organization.pk})
     blocked = _organization_claim_blocked(request, username=username)
     if blocked is not None:
         return json_error(blocked.reason, status=403)
@@ -210,10 +217,10 @@ def organization_claim_api(request: HttpRequest, token: str) -> JsonResponse:
             locked_organization = Organization.objects.select_for_update().get(pk=organization.pk)
 
             # Another claim may have won the race since the link was resolved.
-            if locked_organization.status != Organization.Status.unclaimed:
-                return JsonResponse({"ok": False, "state": "already_claimed"}, status=409)
-
-            if locked_organization.claim_secret != claim_secret:
+            if (
+                locked_organization.status != Organization.Status.unclaimed
+                or locked_organization.claim_secret != claim_secret
+            ):
                 return JsonResponse({"ok": False, "state": "invalid"}, status=400)
 
             accepted_invitation_ids: list[int] = []
