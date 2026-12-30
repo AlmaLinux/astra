@@ -601,6 +601,14 @@ class ElectionAuditLogPageTests(TestCase):
         # Only the event name goes out for the failed attempt: its error type stays out of the public log.
         self.assertEqual(public_view["rekor_attestation_failed"]["payload"], {})
 
+    def test_the_public_exports_of_an_election_still_voting_are_404(self) -> None:
+        # They name each ballot's replacement, which nothing may tell while voting is open.
+        election = self._closed_election(status=Election.Status.open)
+
+        for route in ("election-public-ballots", "election-public-audit"):
+            with self.subTest(route=route):
+                self.assertEqual(self.client.get(reverse(route, args=[election.id])).status_code, 404)
+
     def test_audit_log_apis_of_an_election_still_voting_are_404(self) -> None:
         election = self._closed_election(status=Election.Status.open)
         login_as_freeipa(self.client, "admin")
