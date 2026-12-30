@@ -4,6 +4,7 @@ import { expect, test } from "../support/test";
 import { readElectionsResetState } from "./resetState";
 import { loginViaForm } from "../support/auth";
 import { expectMailProgressToComplete, selectFromSelect2 } from "../support/ui";
+import { expectAccessible } from "../support/axe";
 
 const resetState = readElectionsResetState();
 
@@ -209,6 +210,7 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   await addButtons.first().click();
   await addButtons.first().click();
   await page.locator("#election-ranking-list").getByRole("button", { name: /^Move .+ up$/ }).last().click();
+  await expectAccessible(page);
 
   const submitResponse = page.waitForResponse((response) => {
     return response.url().includes(`/api/v1/elections/${electionId}/vote/submit`) && response.request().method() === "POST";
@@ -220,6 +222,8 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   await expect(page.locator("#election-receipt-box [role='status']")).toContainText("Your vote was recorded.");
   await expect(page.locator("[data-cast-ranking] li")).toHaveCount(2);
   await expect(receiptInput).toHaveValue(/[a-f0-9]{64}/);
+  await page.getByText("For checking the count yourself", { exact: true }).click();
+  await expectAccessible(page);
 
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   await expect(page.locator("#election-vote-result")).toContainText("Ballot receipt code copied to clipboard.");
@@ -245,6 +249,9 @@ test("elections-vote-ranking-submit-and-copy-receipt submits a ranked ballot and
   // The link opens a new tab, so follow its URL in this page.
   await page.goto(`${resetState.routes.ballot_verify}#receipt=${receiptValue}`);
   await expect(page.locator("[data-ballot-answer] strong")).toHaveText("This ballot is recorded. The votes haven't been counted yet.");
+  await page.getByText("Details and public ledger", { exact: true }).click();
+  await page.getByText("Check the count yourself (scripts)", { exact: true }).click();
+  await expectAccessible(page);
   // The page took the receipt out of the address bar.
   expect(new URL(page.url()).hash).toBe("");
 });
