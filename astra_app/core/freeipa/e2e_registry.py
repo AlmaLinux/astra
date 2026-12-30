@@ -408,6 +408,16 @@ class E2EFreeIPAClient:
             raise exceptions.NotFound("stage user not found")
         return {"result": stageuser}
 
+    def stageuser_mod(self, username: str, **kwargs: object) -> dict[str, object]:
+        registry = load_e2e_registry("stageusers")
+        stageuser = registry.get(_normalize_username(username))
+        if stageuser is None:
+            raise exceptions.NotFound("stage user not found")
+        for attr_name, value in _record_attrs(kwargs):
+            stageuser[attr_name] = _as_attr_values(value)
+        store_e2e_registry("stageusers", registry)
+        return {"result": stageuser}
+
     def stageuser_activate(self, username: str, **kwargs: object) -> dict[str, object]:
         target_username = _normalize_username(username)
         registry = load_e2e_registry("stageusers")

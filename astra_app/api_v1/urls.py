@@ -81,7 +81,7 @@ from core.views_organizations import (
     organization_sponsorship_invoice_regenerate_api,
     organizations_api,
 )
-from core.views_registration import activate_api, confirm_api, register_api
+from core.views_registration import activate_api, address_api, confirm_api, register_api
 from core.views_search import global_search_api
 from core.views_send_mail import (
     send_mail_attachments_upload,
@@ -138,6 +138,7 @@ urlpatterns = [
     path("auth/otp-sync", otp_sync_api, name="api-otp-sync"),
     path("auth/register", register_api, name="api-register"),
     path("auth/register/confirm", confirm_api, name="api-register-confirm"),
+    path("auth/register/address", address_api, name="api-register-address"),
     path("auth/register/activate", activate_api, name="api-register-activate"),
     path("search", global_search_api, name="api-search"),
     path(

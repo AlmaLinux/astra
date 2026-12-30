@@ -172,7 +172,85 @@ describe("registration pages", () => {
     expect(wrapper.find("form").exists()).toBe(false);
   });
 
-  const confirmBootstrap: RegisterConfirmBootstrap = { apiUrl: "/api/v1/auth/register/confirm", loginUrl: "/login/", csrfToken: "page-csrf" };
+  const confirmBootstrap: RegisterConfirmBootstrap = {
+    apiUrl: "/api/v1/auth/register/confirm",
+    addressApiUrl: "/api/v1/auth/register/address",
+    loginUrl: "/login/",
+    csrfToken: "page-csrf",
+  };
+  const confirmPayload = { username: "alice", form: apiForm(field("username", "hidden", "alice")) };
+
+  async function mountRegistrant(...replies: Reply[]) {
+    const fetchMock = stubApi({ body: { ...confirmPayload, email: "alice@example.test" } }, ...replies);
+    const location = stubLocation("?username=alice");
+    const wrapper = mount(RegistrationConfirmPage, { props: { bootstrap: confirmBootstrap }, attachTo: document.body });
+    await flushPromises();
+    return { fetchMock, wrapper, ...location };
+  }
+
+  const button = (wrapper: ReturnType<typeof mount>, text: string) =>
+    wrapper.findAll("button").find((item) => item.text() === text)!;
+
+  it("shows the registering browser its address, and sends a correction to the address endpoint", async () => {
+    const { fetchMock, wrapper, reload } = await mountRegistrant({ body: { ok: true } });
+    expect(wrapper.text()).toContain("We created the account alice and sent a link to");
+    expect(wrapper.text()).toContain("alice@example.test");
+    expect(wrapper.find("input[type=email]").exists()).toBe(false);
+
+    await button(wrapper, "Change address").trigger("click");
+    await wrapper.get("input[type=email]").setValue("alice@example.org");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/register/address?username=alice");
+    expect(postedBody(fetchMock, 1)).toEqual({ email: "alice@example.org" });
+    expect(reload).toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("keeps a refused correction on the page, with the reason at the field", async () => {
+    const { fetchMock, wrapper, reload } = await mountRegistrant({
+      body: { ok: false, errors: { email: ["The email address 'x@example.test' is already taken."] } },
+      status: 400,
+    });
+    await button(wrapper, "Change address").trigger("click");
+
+    // The current address is there to be corrected; an empty one is not sent.
+    expect(wrapper.get<HTMLInputElement>("input[type=email]").element.value).toBe("alice@example.test");
+    await wrapper.get("input[type=email]").setValue("");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await wrapper.get("input[type=email]").setValue("x@example.test");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("is already taken.");
+    expect(reload).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("sends the registrant's link again", async () => {
+    const { fetchMock, wrapper, reload } = await mountRegistrant({ body: { ok: true } });
+
+    await button(wrapper, "Send it again").trigger("click");
+    await flushPromises();
+
+    expect(postedBody(fetchMock, 1)).toEqual({ username: "alice" });
+    expect(reload).toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("offers any other browser no address and no way to change one", async () => {
+    stubApi({ body: confirmPayload });
+    stubLocation("?username=alice");
+    const wrapper = mount(RegistrationConfirmPage, { props: { bootstrap: confirmBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.findAll("button").map((item) => item.text())).toEqual(["Resend email"]);
+    expect(wrapper.text()).not.toContain("sent a link to");
+  });
 
   it("loads the confirm page for the username and reloads after a resend", async () => {
     const fetchMock = stubApi(
@@ -239,6 +317,23 @@ describe("registration pages", () => {
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/register/activate?token=abc");
     expect(postedBody(fetchMock, 1)).toEqual({ password: "pw", password_confirm: "pw" });
     expect(assign).toHaveBeenCalledWith("/login/");
+  });
+
+  it("states the password rules before anything is typed, under the password field only", async () => {
+    const policy = { attrs: { minlength: "14" } };
+    stubApi({
+      body: {
+        username: "alice",
+        form: apiForm(field("password", "password", "", policy), field("password_confirm", "password", "", policy)),
+      },
+    });
+    stubLocation("?token=abc");
+    const wrapper = mount(RegistrationActivatePage, { props: { bootstrap: activateBootstrap } });
+    await flushPromises();
+
+    expect(wrapper.findAll(".form-text").map((help) => help.text())).toEqual([
+      "At least 14 characters. Not only numbers, not a common password.",
+    ]);
   });
 
   it("activates nothing while a password is missing, and stays on the page when the server refuses", async () => {

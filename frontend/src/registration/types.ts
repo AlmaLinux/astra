@@ -11,6 +11,8 @@ export interface RegisterPageBootstrap {
 
 export interface RegisterConfirmBootstrap {
   apiUrl: string;
+  // Corrects the address; only the browser that registered is offered it.
+  addressApiUrl: string;
   loginUrl: string;
   csrfToken: string;
 }
@@ -36,12 +38,13 @@ export function readRegisterPageBootstrap(root: HTMLElement): RegisterPageBootst
 
 export function readRegisterConfirmBootstrap(root: HTMLElement): RegisterConfirmBootstrap | null {
   const apiUrl = readDatasetString(root.dataset.registerConfirmApiUrl);
+  const addressApiUrl = readDatasetString(root.dataset.registerConfirmAddressApiUrl);
   const loginUrl = readDatasetString(root.dataset.registerConfirmLoginUrl);
   const csrfToken = readDatasetString(root.dataset.registerConfirmCsrfToken);
-  if (!apiUrl || !loginUrl) {
+  if (!apiUrl || !addressApiUrl || !loginUrl) {
     return null;
   }
-  return { apiUrl, loginUrl, csrfToken };
+  return { apiUrl, addressApiUrl, loginUrl, csrfToken };
 }
 
 export function readRegisterActivateBootstrap(root: HTMLElement): RegisterActivateBootstrap | null {

@@ -24,9 +24,9 @@ from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import is_freeipa_availability_error
 from core.freeipa.client import build_freeipa_client, with_freeipa_service_client_retry
-from core.freeipa.stageuser import stage_creation_timestamp, stage_user_expires_at
+from core.freeipa.stageuser import CREATION_TIME_ATTR, stage_creation_timestamp, stage_user_expires_at
 from core.freeipa.user import FreeIPAUser
-from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
+from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache, parse_freeipa_datetime
 from core.logging_extras import exception_log_fields
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import (
@@ -44,7 +44,13 @@ from core.text import normalize_str
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
 from core.views_utils import json_anonymous_only, json_error, json_methods_only, request_data
 
-from .forms_registration import USERNAME_RE, PasswordSetForm, RegistrationForm, ResendRegistrationEmailForm
+from .forms_registration import (
+    USERNAME_RE,
+    PasswordSetForm,
+    RegistrationAddressForm,
+    RegistrationForm,
+    ResendRegistrationEmailForm,
+)
 from .tokens import make_registration_activation_token, read_registration_activation_token
 
 logger = logging.getLogger(__name__)
@@ -73,6 +79,15 @@ REGISTRATION_CONFIRM_RESENT_MESSAGE = (
 REGISTRATION_ACTIVATION_FOLLOW_UP_WARNING_MESSAGE = (
     "Your account may already be ready. Please try signing in. If you cannot sign in yet, wait a few minutes and try again."
 )
+RESEND_THROTTLED_MESSAGE = "Too many resend attempts. Please try again later."
+# The one answer for every username to a browser that may not change its address.
+REGISTRATION_ADDRESS_NOT_CHANGEABLE_MESSAGE = "This registration can't be changed from this browser."
+REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE = "Your address could not be changed, please try again later."
+REGISTRATION_ADDRESS_CHANGED_MESSAGE = "We sent a link to the address shown below."
+REGISTRATION_EMAIL_SEND_FAILED_MESSAGE = "We could not send you the address validation email, please retry later"
+
+# Which registration this browser made: its username and creation time, never the address.
+_MARKER_SESSION_KEY = "_registration_marker"
 
 
 def _registration_freeipa_log_extra(
@@ -131,7 +146,8 @@ def _load_registration_stage_data(
 
     def _load_stageuser(client: ClientMeta) -> object:
         try:
-            return client.stageuser_show(username)
+            # Everything: the creation time tells one registration of a username from the next.
+            return client.stageuser_show(username, o_all=True)
         except exceptions.NotFound:
             return not_found
 
@@ -150,6 +166,166 @@ def _load_registration_stage_data(
         return stage_client, stage_data
 
     return stage_data
+
+
+def _stage_value(stage_data: dict[str, object], attr: str) -> str:
+    """The first value of a stage user's attribute, or ""."""
+    value = stage_data.get(attr)
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    return str(value or "")
+
+
+def _link_ttl_seconds(stage_data: dict[str, object]) -> int:
+    """How long a new link may live: it must not outlive the stage user, which the sweep may not have reached yet."""
+    ttl_seconds = settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS
+    expires_at = stage_user_expires_at(stage_data)
+    if expires_at is None:
+        return ttl_seconds
+    return min(ttl_seconds, int((expires_at - timezone.now()).total_seconds()))
+
+
+def _marked_creation_time(request: HttpRequest, username: str) -> str | None:
+    """The creation time of the registration of `username` made in this browser, if it made one."""
+    marker = request.session.get(_MARKER_SESSION_KEY)
+    if marker is None or marker["username"] != username:
+        return None
+    return marker["created"]
+
+
+def _load_marked_stage_data(username: str, created: str) -> dict[str, object] | None:
+    """The stage user of the marked registration; None once it is gone, or the name registered again."""
+    stage_data = _load_registration_stage_data(username)
+    if stage_data is None:
+        return None
+    # An unreadable creation time reads as None, which matches nothing.
+    if parse_freeipa_datetime(stage_data.get(CREATION_TIME_ATTR)) != parse_freeipa_datetime({"__datetime__": created}):
+        return None
+    return stage_data
+
+
+def _marked_address(request: HttpRequest, username: str) -> str | None:
+    """The address to show the browser that registered `username`, or None for the ordinary page."""
+    created = _marked_creation_time(request, username)
+    if created is None or freeipa_cost_budget_error(
+        request, endpoint="register-confirm-status", message="", own_client_budget=True
+    ):
+        return None
+    try:
+        stage_data = _load_marked_stage_data(username, created)
+    except Exception as exc:  # noqa: BLE001  logged; the ordinary page needs no directory
+        logger.warning("Registration status lookup failed username=%s", username, extra=exception_log_fields(exc))
+        return None
+    if stage_data is None:
+        return None
+    return _stage_value(stage_data, "mail") or None
+
+
+def _pending_invitation_token(request: HttpRequest) -> str | None:
+    """The invitation this browser arrived with, while it is still good."""
+    token = normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
+    if token and load_account_invitation_from_token(token) is not None:
+        return token
+    return None
+
+
+def _is_invited_address(invitation_token: str | None, email: str) -> bool:
+    # An invitee signing up with the invited address is not held up by the site-wide cap,
+    # which strangers can spend. The per-client and per-inbox limits still apply.
+    invitation = load_account_invitation_from_token(invitation_token or "")
+    return invitation is not None and invitation_is_for_email(invitation, email)
+
+
+def _registration_client_allowed(request: HttpRequest, *, endpoint: str, subject: str) -> bool:
+    """Charge one registration attempt to the client."""
+    limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
+    window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
+    # Keyed on the client alone: the username and email are the attacker's choice, so keying
+    # on them would give every made-up account its own budget.
+    if allow_request(
+        scope="auth.registration_initiation",
+        key_parts=[request_client_ip(request)],
+        limit=limit,
+        window_seconds=window_seconds,
+    ):
+        return True
+    emit_rate_limit_denial_log(
+        request, endpoint=endpoint, limit=limit, window_seconds=window_seconds, subject=subject
+    )
+    return False
+
+
+def _charge_registration_mail(request: HttpRequest, *, email: str, invited: bool, endpoint: str, subject: str) -> bool:
+    """Spend the per-inbox and site-wide budgets; False once either is spent.
+
+    Called only for an attempt that will write a stage user and send mail, so a taken name, a
+    client already refused, or an invalid form cannot spend a budget that is shared with
+    strangers. Bounds the mail (SES bounce rate) and FreeIPA writes that rotating addresses
+    could buy. Refused before the write, so a denial reserves nothing.
+    """
+    if not allow_validation_mail_to(email):
+        emit_rate_limit_denial_log(
+            request,
+            endpoint=endpoint,
+            limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
+            window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+            subject=subject,
+        )
+        return False
+
+    global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
+    global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
+    if not invited and not allow_request(
+        scope=_GLOBAL_SCOPE, key_parts=[], limit=global_limit, window_seconds=global_window_seconds
+    ):
+        # No mail will be sent, so retrying while the cap is spent must not use up the inbox.
+        refund_validation_mail_to(email)
+        emit_rate_limit_denial_log(
+            request, endpoint=endpoint, limit=global_limit, window_seconds=global_window_seconds, subject=""
+        )
+        # Once per window, so an attack does not flood the alert channel.
+        if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
+            logger.error(
+                "Site-wide registration cap reached event=astra.security.registration.global_cap_exhausted",
+                extra={
+                    "event": "astra.security.registration.global_cap_exhausted",
+                    "component": "registration",
+                },
+            )
+        return False
+    return True
+
+
+def _refund_registration_mail(*, email: str, invited: bool) -> None:
+    """Give back what was charged when FreeIPA refused the write: no mail will follow."""
+    refund_validation_mail_to(email)
+    if not invited:
+        refund_request(scope=_GLOBAL_SCOPE, key_parts=[])
+
+
+def _resend_budget_spent(request: HttpRequest, *, username: str, endpoint: str) -> bool:
+    """Charge one mail to the pending registration of `username`; True once a budget is spent."""
+    # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
+    # must not buy more emails to the same inbox.
+    # Short windows renew all day, so a second, long window caps the total per stage user.
+    for scope, limit, window_seconds in (
+        (
+            _RESEND_SCOPE,
+            settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
+            settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
+        ),
+        (
+            _RESEND_LONG_SCOPE,
+            settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT,
+            settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS,
+        ),
+    ):
+        if not allow_request(scope=scope, key_parts=[username], limit=limit, window_seconds=window_seconds):
+            emit_rate_limit_denial_log(
+                request, endpoint=endpoint, limit=limit, window_seconds=window_seconds, subject=username
+            )
+            return True
+    return False
 
 
 def _send_registration_email(
@@ -223,23 +399,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
     # A throttled client gets only the message. Putting it on the form would validate the form,
     # and so answer whether the posted username is available.
-    limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
-    # Keyed on the client alone: the username and email are the attacker's choice, so keying
-    # on them would give every made-up account its own budget.
-    if not allow_request(
-        scope="auth.registration_initiation",
-        key_parts=[request_client_ip(request)],
-        limit=limit,
-        window_seconds=window_seconds,
+    if not _registration_client_allowed(
+        request,
+        endpoint="register",
+        subject=normalize_str(data.get("username")).lower() or normalize_str(data.get("email")).lower(),
     ):
-        emit_rate_limit_denial_log(
-            request,
-            endpoint="register",
-            limit=limit,
-            window_seconds=window_seconds,
-            subject=normalize_str(data.get("username")).lower() or normalize_str(data.get("email")).lower(),
-        )
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
 
     # Before the form and every FreeIPA call it makes, like the other anonymous FreeIPA routes.
@@ -265,58 +429,12 @@ def register_api(request: HttpRequest) -> HttpResponse:
         duplicate_entry_error: exceptions.DuplicateEntry | None = None
         username_taken = False
         budget_ok: bool | None = None
-        # An invitee signing up with the invited address is not held up by the site-wide cap,
-        # which strangers can spend. The per-client and per-inbox limits still apply.
-        invitation = load_account_invitation_from_token(invitation_token)
-        invited = invitation is not None and invitation_is_for_email(invitation, email)
-
-        def _charge_registration_budgets() -> bool:
-            """Spend the per-inbox and site-wide budgets; False once either is spent.
-
-            Called only for an attempt that will create a stage user and send mail, so a taken name,
-            a client already refused above, or an invalid form cannot spend a budget that is shared
-            with strangers. Bounds the mail (SES bounce rate) and FreeIPA writes that rotating
-            addresses could buy. Refused before the stage user exists, so a denial reserves nothing.
-            """
-            if not allow_validation_mail_to(email):
-                emit_rate_limit_denial_log(
-                    request,
-                    endpoint="register",
-                    limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
-                    window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
-                    subject=username,
-                )
-                return False
-
-            global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
-            global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
-            if not invited and not allow_request(
-                scope=_GLOBAL_SCOPE, key_parts=[], limit=global_limit, window_seconds=global_window_seconds
-            ):
-                # No mail will be sent, so retrying while the cap is spent must not use up the inbox.
-                refund_validation_mail_to(email)
-                emit_rate_limit_denial_log(
-                    request, endpoint="register", limit=global_limit, window_seconds=global_window_seconds, subject=""
-                )
-                # Once per window, so an attack does not flood the alert channel.
-                if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
-                    logger.error(
-                        "Site-wide registration cap reached event=astra.security.registration.global_cap_exhausted",
-                        extra={
-                            "event": "astra.security.registration.global_cap_exhausted",
-                            "component": "registration",
-                        },
-                    )
-                return False
-            return True
+        invited = _is_invited_address(invitation_token, email)
+        created = stage_creation_timestamp()
 
         def _refund_registration_budgets() -> None:
-            """Give back what was charged when FreeIPA refused the stage user: nothing was created."""
-            if not budget_ok:
-                return
-            refund_validation_mail_to(email)
-            if not invited:
-                refund_request(scope=_GLOBAL_SCOPE, key_parts=[])
+            if budget_ok:
+                _refund_registration_mail(email=email, invited=invited)
 
         def _get_service_client() -> ClientMeta:
             nonlocal freeipa_phase, get_client_calls, last_unauthorized_phase
@@ -348,7 +466,9 @@ def register_api(request: HttpRequest) -> HttpResponse:
                     return duplicate_stageuser_result
                 # Memoized: the retry after an expired service session must not charge twice.
                 if budget_ok is None:
-                    budget_ok = _charge_registration_budgets()
+                    budget_ok = _charge_registration_mail(
+                        request, email=email, invited=invited, endpoint="register", subject=username
+                    )
                 if not budget_ok:
                     return duplicate_stageuser_result
                 return client.stageuser_add(
@@ -359,7 +479,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                     o_mail=email,
                     o_loginshell=settings.FREEIPA_DEFAULT_LOGIN_SHELL,
                     fasstatusnote="active",
-                    fascreationtime=stage_creation_timestamp(),
+                    fascreationtime=created,
                 )
             except exceptions.Unauthorized:
                 last_unauthorized_phase = freeipa_phase
@@ -435,6 +555,10 @@ def register_api(request: HttpRequest) -> HttpResponse:
         for scope in (_RESEND_SCOPE, _RESEND_LONG_SCOPE):
             clear_rate_limit(scope=scope, key_parts=[username])
 
+        # A new key, so that a session somebody planted in this browser gets no say over the address.
+        request.session.cycle_key()
+        request.session[_MARKER_SESSION_KEY] = {"username": username, "created": created}
+
         retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
         if retry_attempted:
             logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
@@ -487,7 +611,11 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
 
     if request.method == "GET":
         form = ResendRegistrationEmailForm(initial={"username": username})
-        return JsonResponse({"username": username, "form": _serialize_registration_form(form=form)})
+        payload = {"username": username, "form": _serialize_registration_form(form=form)}
+        address = _marked_address(request, username)
+        if address is not None:
+            payload["email"] = address
+        return JsonResponse(payload)
 
     form = ResendRegistrationEmailForm(request_data(request), initial={"username": username})
     if form.is_valid():
@@ -498,35 +626,13 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
 
         # Before the username budgets: it bounds how many throttle rows one client can create.
         cost_error = freeipa_cost_budget_error(
-            request, endpoint="register-confirm", message="Too many resend attempts. Please try again later.", site_wide_ceiling=True
+            request, endpoint="register-confirm", message=RESEND_THROTTLED_MESSAGE, site_wide_ceiling=True
         )
         if cost_error is not None:
             return json_error(cost_error[1], status=cost_error[0])
 
-        # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
-        # must not buy more emails to the same inbox.
-        # Short windows renew all day, so a second, long window caps the total per stage user.
-        for scope, limit, window_seconds in (
-            (
-                _RESEND_SCOPE,
-                settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
-                settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
-            ),
-            (
-                _RESEND_LONG_SCOPE,
-                settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT,
-                settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS,
-            ),
-        ):
-            if not allow_request(scope=scope, key_parts=[username], limit=limit, window_seconds=window_seconds):
-                emit_rate_limit_denial_log(
-                    request,
-                    endpoint="register-confirm",
-                    limit=limit,
-                    window_seconds=window_seconds,
-                    subject=username,
-                )
-                return json_error("Too many resend attempts. Please try again later.", status=429)
+        if _resend_budget_spent(request, username=username, endpoint="register-confirm"):
+            return json_error(RESEND_THROTTLED_MESSAGE, status=429)
 
         # The stage user is only looked up to resend: anyone can open this page for any username,
         # so the GET must not reveal whether (or with which email) a registration is pending.
@@ -556,15 +662,8 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
             return JsonResponse({"ok": True})
 
-        email = (stage_data.get("mail") or [None])[0] if isinstance(stage_data.get("mail"), list) else stage_data.get("mail")
-        first_name = (stage_data.get("givenname") or [None])[0] if isinstance(stage_data.get("givenname"), list) else stage_data.get("givenname")
-        last_name = (stage_data.get("sn") or [None])[0] if isinstance(stage_data.get("sn"), list) else stage_data.get("sn")
-
-        # A resent link must not outlive the stage user, which the sweep may not have reached yet.
-        ttl_seconds = settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS
-        expires_at = stage_user_expires_at(stage_data)
-        if expires_at is not None:
-            ttl_seconds = min(ttl_seconds, int((expires_at - timezone.now()).total_seconds()))
+        email = _stage_value(stage_data, "mail")
+        ttl_seconds = _link_ttl_seconds(stage_data)
 
         # Other stage users may target the same inbox. Answering differently would reveal that
         # a registration is pending, so the send is skipped silently.
@@ -575,18 +674,14 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
             return JsonResponse({"ok": True})
 
-        invitation_token = None
-        pending_invitation_token = normalize_str(request.session.get(PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY))
-        if pending_invitation_token and load_account_invitation_from_token(pending_invitation_token) is not None:
-            invitation_token = pending_invitation_token
         try:
             _send_registration_email(
                 username=username,
-                email=(email or ""),
-                first_name=(first_name or ""),
-                last_name=(last_name or ""),
+                email=email,
+                first_name=_stage_value(stage_data, "givenname"),
+                last_name=_stage_value(stage_data, "sn"),
                 ttl_seconds=ttl_seconds,
-                invitation_token=invitation_token,
+                invitation_token=_pending_invitation_token(request),
             )
         except Exception as e:
             logger.exception(
@@ -594,11 +689,104 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
                 username,
                 extra=exception_log_fields(e),
             )
-            return json_error("We could not send you the address validation email, please retry later", status=502)
+            return json_error(REGISTRATION_EMAIL_SEND_FAILED_MESSAGE, status=502)
         messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
         return JsonResponse({"ok": True})
 
     return form_errors_response(form)
+
+
+@json_methods_only("POST")
+@json_anonymous_only
+def address_api(request: HttpRequest) -> HttpResponse:
+    """Correct the address of the pending registration this browser made, and mail a new link there."""
+    username = normalize_str(request.GET.get("username"))
+    # Before anything that differs by username: every other browser gets this one answer, at no cost.
+    created = _marked_creation_time(request, username)
+    if created is None:
+        return json_error(REGISTRATION_ADDRESS_NOT_CHANGEABLE_MESSAGE, status=403)
+    if not settings.REGISTRATION_OPEN:
+        return json_error("Registration is closed at the moment.", status=403)
+
+    if not _registration_client_allowed(request, endpoint="register-address", subject=username):
+        return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
+    cost_error = freeipa_cost_budget_error(request, endpoint="register-address", message=REGISTRATION_THROTTLED_MESSAGE)
+    if cost_error is not None:
+        return json_error(cost_error[1], status=cost_error[0])
+
+    form = RegistrationAddressForm(request_data(request))
+    if not form.is_valid():
+        return form_errors_response(form)
+    email = form.cleaned_data["email"]
+
+    if _resend_budget_spent(request, username=username, endpoint="register-address"):
+        return json_error(RESEND_THROTTLED_MESSAGE, status=429)
+
+    try:
+        stage_data = _load_marked_stage_data(username, created)
+    except Exception as exc:
+        if is_freeipa_availability_error(exc):
+            raise
+        logger.warning("Registration address lookup failed username=%s", username, extra=exception_log_fields(exc))
+        return json_error(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
+    ttl_seconds = 0 if stage_data is None else _link_ttl_seconds(stage_data)
+    if stage_data is None or ttl_seconds <= 0:
+        return json_error(REGISTRATION_ADDRESS_NOT_CHANGEABLE_MESSAGE, status=403)
+
+    invitation_token = _pending_invitation_token(request)
+    invited = _is_invited_address(invitation_token, email)
+    if not _charge_registration_mail(
+        request, email=email, invited=invited, endpoint="register-address", subject=username
+    ):
+        return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
+
+    def _change_address(client: ClientMeta) -> exceptions.FreeIPAError | None:
+        try:
+            client.stageuser_mod(username, o_mail=email)
+        except (exceptions.DuplicateEntry, exceptions.ValidationError) as refusal:
+            # A refusal, not a failure: returned so it is not logged with the address in it.
+            return refusal
+        return None
+
+    # FreeIPA refuses a change to what is already there; the link is just sent again.
+    if email != _stage_value(stage_data, "mail").lower():
+        try:
+            refusal = with_freeipa_service_client_retry(FreeIPAUser.get_client, _change_address)
+        except Exception as exc:
+            _refund_registration_mail(email=email, invited=invited)
+            if is_freeipa_availability_error(exc):
+                raise
+            # The type only: the message may name the address.
+            logger.warning(
+                "Registration address change failed username=%s", username, extra={"error_type": type(exc).__name__}
+            )
+            form.add_error(None, REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE)
+            return form_errors_response(form)
+        if refusal is not None:
+            _refund_registration_mail(email=email, invited=invited)
+            if isinstance(refusal, exceptions.DuplicateEntry):
+                form.add_error("email", f"The email address '{email}' is already taken.")
+            else:
+                form.add_error("email", str(refusal))
+            return form_errors_response(form)
+
+    try:
+        _send_registration_email(
+            username=username,
+            email=email,
+            first_name=_stage_value(stage_data, "givenname"),
+            last_name=_stage_value(stage_data, "sn"),
+            ttl_seconds=ttl_seconds,
+            invitation_token=invitation_token,
+        )
+    except Exception as exc:  # noqa: BLE001  the address is changed; "Send it again" can follow
+        # The type only: a mail error's message names the address.
+        logger.error(
+            "Registration address change email failed username=%s", username, extra={"error_type": type(exc).__name__}
+        )
+        return json_error(REGISTRATION_EMAIL_SEND_FAILED_MESSAGE, status=502)
+    messages.success(request, REGISTRATION_ADDRESS_CHANGED_MESSAGE)
+    return JsonResponse({"ok": True})
 
 
 @json_methods_only("GET", "POST")
@@ -674,6 +862,8 @@ def activate_api(request: HttpRequest) -> HttpResponse:
         password = form.cleaned_data["password"]
         try:
             client.stageuser_activate(username)
+            if _marked_creation_time(request, username) is not None:
+                del request.session[_MARKER_SESSION_KEY]
             # A batch lookup made before now may have remembered the username as unknown.
             invalidate_user_cache(username)
             invalidate_users_list_cache()

@@ -9,12 +9,16 @@
   {% vite_asset 'src/entrypoints/registration.ts' %}
 {% endblock %}
 
+{# The page can show the registrant's address. #}
+{% block sentry_replay_integration %}{% endblock %}
+
 {% block header %}<h1 class="m-0">Validate your email</h1>{% endblock %}
 
 {% block content %}
 <div
   data-register-confirm-root=""
   data-register-confirm-api-url="{% url 'api-register-confirm' %}"
+  data-register-confirm-address-api-url="{% url 'api-register-address' %}"
   data-register-confirm-login-url="{% url 'login' %}"
   data-register-confirm-csrf-token="{{ csrf_token }}"
 >

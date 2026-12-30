@@ -43,7 +43,18 @@ _RESERVED_USERNAMES = frozenset({
 })
 
 
-class RegistrationForm(StyledForm):
+class _PermanentEmailMixin:
+    """The rule an address must pass to hold a registration, at sign-up and when corrected."""
+
+    cleaned_data: dict[str, object]
+
+    def clean_email(self) -> str:
+        email = normalize_str(self.cleaned_data.get("email")).lower()
+        validate_permanent_email(email)
+        return email
+
+
+class RegistrationForm(_PermanentEmailMixin, StyledForm):
     username = forms.RegexField(
         regex=USERNAME_RE,
         label="Username",
@@ -89,11 +100,6 @@ class RegistrationForm(StyledForm):
             raise forms.ValidationError("This username is not available.")
         return username
 
-    def clean_email(self) -> str:
-        email = normalize_str(self.cleaned_data.get("email")).lower()
-        validate_permanent_email(email)
-        return email
-
     def clean_first_name(self) -> str:
         return validate_person_name(self.cleaned_data.get("first_name"), field_label="First name")
 
@@ -103,6 +109,10 @@ class RegistrationForm(StyledForm):
 
 class ResendRegistrationEmailForm(StyledForm):
     username = forms.CharField(widget=forms.HiddenInput, required=True)
+
+
+class RegistrationAddressForm(_PermanentEmailMixin, StyledForm):
+    email = forms.EmailField(label="Email address", required=True)
 
 
 class PasswordSetForm(PasswordConfirmationMixin, StyledForm):
