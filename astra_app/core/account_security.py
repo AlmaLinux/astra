@@ -11,7 +11,9 @@ from core.templated_email import queue_templated_email
 logger = logging.getLogger(__name__)
 
 
-def send_account_security_notice(*, username: str, change: str, also_notify: Iterable[str] = ()) -> None:
+def send_account_security_notice(
+    *, username: str, change: str, also_notify: Iterable[str] = (), replaced_address: str = ""
+) -> None:
     """Tell the owner that a security-relevant setting of their account changed.
 
     `change` is a full sentence for the email. The notice goes to the account's primary address and
@@ -20,6 +22,9 @@ def send_account_security_notice(*, username: str, change: str, also_notify: Ite
     failure must not turn it into an error for the user. An identical notice to the same user is
     skipped for `ACCOUNT_SECURITY_NOTICE_COALESCE_SECONDS`; the text is part of the key, so
     notices naming different values (such as address changes) are never merged.
+
+    Password resets no longer reach `replaced_address`, the former primary address, so the copy
+    sent there does not advise one.
     """
     try:
         if not allow_request(
@@ -37,7 +42,7 @@ def send_account_security_notice(*, username: str, change: str, also_notify: Ite
                 recipients=[address],
                 sender=settings.DEFAULT_FROM_EMAIL,
                 template_name=settings.ACCOUNT_SECURITY_CHANGE_EMAIL_TEMPLATE_NAME,
-                context=context,
+                context={**context, "sent_to_replaced_address": address.lower() == replaced_address.lower()},
             )
     except Exception:
         logger.exception(
@@ -49,13 +54,15 @@ def send_email_change_notice(*, username: str, attr: str, old: str, new: str) ->
     """Notice for an applied change of the primary (`mail`) or Red Hat Bugzilla (`fasRHBZEmail`) address.
 
     A replaced primary address is told too, as it may be the only way the real owner learns of a
-    takeover. The text carries no link: nothing in a notice may undo a change without authentication.
+    takeover. No link in a notice carries a token: nothing may undo a change without authentication.
     """
     if attr == "mail":
         send_account_security_notice(
             username=username,
             change=f"The primary email address of your account was changed from {old} to {new}.",
             also_notify=[old, new],
+            # A change of letter case only still delivers to the same mailbox.
+            replaced_address=old if old.lower() != new.lower() else "",
         )
     else:
         change = f"The Red Hat Bugzilla email address of your account was changed to {new}." if new else (

@@ -1,11 +1,10 @@
-from email.utils import parseaddr
-
 import sentry_sdk
 from django.conf import settings
 from django.templatetags.static import static
 from django.urls import reverse
 
 from core.build_info import get_build_sha
+from core.email_context import support_email_address
 from core.freeipa.utils import normalize_freeipa_name
 from core.membership import get_membership_review_badge_counts
 from core.models import AccountInvitation
@@ -61,7 +60,7 @@ def build_info(_request) -> dict[str, object]:
         "build_sha": build_sha,
         # Repository root at the commit this site runs, for links to the verification scripts and runbooks.
         "source_url": f"https://github.com/AlmaLinux/astra/blob/{build_sha or 'master'}/",
-        "default_from_email_address": parseaddr(settings.DEFAULT_FROM_EMAIL)[1].strip(),
+        "default_from_email_address": support_email_address(),
         "sentry_browser_bundle_src": sentry_browser_bundle_src,
         "sentry_browser_config": sentry_browser_config,
         "sentry_trace": sentry_trace,

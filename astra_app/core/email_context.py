@@ -1,6 +1,7 @@
 import datetime
 import html
 import logging
+from email.utils import parseaddr
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -112,6 +113,11 @@ def election_committee_email_context() -> dict[str, str]:
     }
 
 
+def support_email_address() -> str:
+    """Where "Contact Support" goes: the address the application sends from."""
+    return parseaddr(settings.DEFAULT_FROM_EMAIL)[1].strip()
+
+
 def system_email_context() -> dict[str, str]:
     public_base_url = normalize_public_base_url(settings.PUBLIC_BASE_URL)
     register_url = build_public_absolute_url(reverse("register"), on_missing="empty")
@@ -120,6 +126,8 @@ def system_email_context() -> dict[str, str]:
         "public_base_url": public_base_url,
         "register_url": register_url,
         "login_url": login_url,
+        "password_reset_url": build_public_absolute_url(reverse("password-reset"), on_missing="empty"),
+        "support_url": f"mailto:{support_email_address()}",
     }
 
 
