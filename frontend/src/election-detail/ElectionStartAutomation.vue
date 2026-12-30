@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import MailProgressModal from "../mail-progress/MailProgressModal.vue";
 import { useMailProgress } from "../mail-progress/useMailProgress";
 import VueModal from "../shared/components/VueModal.vue";
-import { formatUtcDateTime, parseDate } from "../shared/dateFormatting";
+import { formatUpcomingUtcDateTime, formatUtcDateTime, parseDate } from "../shared/dateFormatting";
 import { getJson, postJson } from "../shared/http";
 import { plural } from "../shared/plural";
 import type {
@@ -20,6 +20,8 @@ import { useAutomationToggle } from "./useAutomationToggle";
 const props = defineProps<{
   bootstrap: ElectionStartAutomationBootstrap;
   autoStartEnabled: boolean;
+  // The saved planned start; null when there is none to promise.
+  startDatetime: string | null;
   // Given by a page that edits the election: starting, by hand or automatically, acts on what is saved.
   saveChanges?: () => Promise<SaveOutcome>;
   // The page is busy saving.
@@ -51,6 +53,8 @@ const { progress, percent, finished, failed, track } = useMailProgress(
   props.bootstrap.startProgressApiUrl,
   () => finish(),
 );
+
+const scheduledStart = computed(() => formatUpcomingUtcDateTime(props.startDatetime));
 
 // Names every cause of a vacancy: too few candidates, the exclusion group limits, or both.
 const vacancyWarning = computed((): string => {
@@ -201,6 +205,17 @@ function finish(): void {
         @toggle="onToggleAutoStart"
       />
     </div>
+    <p class="text-muted small mt-2 mb-0" data-election-automation-note>
+      <template v-if="autoStartEnabled">
+        <b>Scheduled.</b>
+        <template v-if="scheduledStart"> Starts on its own on {{ scheduledStart }} and emails every eligible voter their credential.</template>
+        Pause cancels the schedule.
+      </template>
+      <template v-else>
+        Starting an election sends credential emails to all eligible voters and locks settings.
+        <template v-if="scheduledStart"> The triangle starts it on its own on {{ scheduledStart }}.</template>
+      </template>
+    </p>
 
     <VueModal
       v-if="preview && !progress"

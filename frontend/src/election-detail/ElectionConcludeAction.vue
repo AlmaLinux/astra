@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 import VueModal from "../shared/components/VueModal.vue";
+import { formatUpcomingUtcDateTime } from "../shared/dateFormatting";
 import { plural } from "../shared/plural";
 import ConfirmElectionActionModal from "./ConfirmElectionActionModal.vue";
 import ElectionAutomationToggle from "./ElectionAutomationToggle.vue";
@@ -14,6 +15,7 @@ const props = defineProps<{
   electionName: string;
   turnoutStats: ElectionTurnoutStats | null;
   autoEndEnabled: boolean;
+  endDatetime: string | null;
   votersUnreached: number;
   concludeApiUrl: string;
   autoEndApiUrl: string;
@@ -24,6 +26,9 @@ const emit = defineEmits<{
   // Closing changes the whole page (voter list, emails, artifacts), not just this card.
   (event: "concluded"): void;
 }>();
+
+// The automatic end waits for quorum and only closes: tallying stays manual.
+const scheduledEnd = computed(() => formatUpcomingUtcDateTime(props.endDatetime));
 
 const isOpen = ref(false);
 const skipTally = ref(false);
@@ -71,6 +76,14 @@ function continueAfterTallyError(): void {
         @toggle="toggleAutoEnd"
       />
     </div>
+    <p v-if="autoEndEnabled || scheduledEnd" class="text-muted small mt-2 mb-0" data-election-automation-note>
+      <template v-if="autoEndEnabled">
+        <b>Scheduled.</b>
+        Closes on its own {{ scheduledEnd ? `on ${scheduledEnd} if` : "once" }} quorum is met, without counting the votes.
+        Pause cancels the schedule.
+      </template>
+      <template v-else>The triangle closes it on its own on {{ scheduledEnd }} if quorum is met. It doesn't count the votes.</template>
+    </p>
 
     <ConfirmElectionActionModal
       v-if="isOpen"

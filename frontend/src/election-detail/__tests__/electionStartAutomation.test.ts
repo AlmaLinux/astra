@@ -77,7 +77,7 @@ describe("ElectionStartAutomation", () => {
       start_preview: preview({ start_datetime: "2998-12-31T10:00:00+00:00", number_of_seats: 2, candidate_count: 4, eligible_voter_count: 17 }),
     });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -100,7 +100,7 @@ describe("ElectionStartAutomation", () => {
   it("says only Now once the planned start has passed", async () => {
     stubFetch({ ok: true }, 200, { ok: true, start_preview: preview({ eligible_voter_count: 1 }) });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -114,7 +114,7 @@ describe("ElectionStartAutomation", () => {
       start_preview: preview({ number_of_seats: 3, candidate_count: 1 }),
     });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -128,7 +128,7 @@ describe("ElectionStartAutomation", () => {
       start_preview: preview({ number_of_seats: 3, candidate_count: 4, fillable_seat_count: 2 }),
     });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -143,7 +143,7 @@ describe("ElectionStartAutomation", () => {
       start_preview: preview({ number_of_seats: 4, candidate_count: 3, fillable_seat_count: 2 }),
     });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -155,7 +155,7 @@ describe("ElectionStartAutomation", () => {
   it("omits the vacant seat warning when every seat has a candidate", async () => {
     stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -165,7 +165,7 @@ describe("ElectionStartAutomation", () => {
   it("does nothing until the start is confirmed", async () => {
     const fetchMock = stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
 
@@ -178,7 +178,7 @@ describe("ElectionStartAutomation", () => {
   it("shows a progress modal with the share of credential emails queued", async () => {
     stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.find("#start-election-modal").exists()).toBe(false);
@@ -189,7 +189,7 @@ describe("ElectionStartAutomation", () => {
   it("ignores repeated clicks while a start is under way", async () => {
     const fetchMock = stubFetch({ ok: true, mail_progress: progress() });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     const startButton = wrapper.get("button.btn-success");
@@ -204,7 +204,7 @@ describe("ElectionStartAutomation", () => {
   it("reports a finished delivery and offers to continue", async () => {
     stubFetch({ ok: true, mail_progress: progress({ state: "done", processed: 200, emailed: 198, skipped: 2 }) });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.get(".modal-title").text()).toBe("Election started");
@@ -220,7 +220,7 @@ describe("ElectionStartAutomation", () => {
   it("reports the start at once when there is no delivery to follow", async () => {
     stubFetch({ ok: true, mail_progress: null });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.emitted("started")).toHaveLength(1);
@@ -229,7 +229,7 @@ describe("ElectionStartAutomation", () => {
   it("lists every reason the server rejected the start", async () => {
     stubFetch({ ok: false, errors: { __all__: ["Candidate is not eligible: alice", "No eligible voters were found for this election."] } }, 400);
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     const modal = wrapper.get("#start-election-modal");
@@ -241,7 +241,7 @@ describe("ElectionStartAutomation", () => {
   it("warns when delivery stopped before finishing", async () => {
     stubFetch({ ok: true, mail_progress: progress({ state: "stalled", message: "Credential delivery stopped before it finished." }) });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
 
     expect(wrapper.get(".progress-bar").classes()).toContain("bg-danger");
@@ -253,7 +253,7 @@ describe("ElectionStartAutomation", () => {
     ["has no preview", { ok: false }, 200],
   ])("offers no start when the server %s", async (_case, body, status) => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(body, status)));
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
 
     await wrapper.get("button.btn-success").trigger("click");
     await flushPromises();
@@ -265,7 +265,7 @@ describe("ElectionStartAutomation", () => {
 
   it("says so when the automatic start cannot be changed, and keeps the setting", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ ok: false, error: "Only draft elections can be changed." }, 400)));
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: true } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: true } });
 
     await wrapper.get('[aria-label="Cancel automatic start"]').trigger("click");
     await flushPromises();
@@ -279,7 +279,7 @@ describe("ElectionStartAutomation", () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => (url === bootstrap.startPreviewApiUrl
       ? Promise.resolve(jsonResponse({ ok: true, start_preview: preview() }))
       : new Promise<Response>(() => {}))));
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false }, attachTo: document.body });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false }, attachTo: document.body });
     await confirmStart(wrapper);
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
@@ -298,7 +298,7 @@ describe("ElectionStartAutomation", () => {
       }
       return jsonResponse({ ok: true, mail_progress: url === bootstrap.startApiUrl ? progress() : null });
     }));
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: false } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: false } });
     await confirmStart(wrapper);
     expect(wrapper.emitted("started")).toBeUndefined();
 
@@ -311,7 +311,7 @@ describe("ElectionStartAutomation", () => {
   it("shows the automatic start flag it is given and reports the server's answer to a toggle", async () => {
     stubFetch({ ok: true, election: { id: 1, status: "draft", auto_start_enabled: false, auto_end_enabled: false } });
 
-    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, autoStartEnabled: true } });
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime: null, autoStartEnabled: true } });
     const toggle = wrapper.get('[aria-label="Cancel automatic start"]');
     expect(toggle.attributes("aria-pressed")).toBe("true");
 
@@ -319,5 +319,24 @@ describe("ElectionStartAutomation", () => {
     await flushPromises();
 
     expect(wrapper.emitted("update:autoStartEnabled")).toEqual([[false]]);
+  });
+
+  const LOCKS = "Starting an election sends credential emails to all eligible voters and locks settings.";
+
+  it.each([
+    ["off with a start ahead", false, "2999-12-31T10:00:00+00:00", `${LOCKS} The triangle starts it on its own on Dec 31, 2999, 10:00 UTC.`],
+    ["off without a start", false, null, LOCKS],
+    ["off with a start passed", false, "2020-12-31T10:00:00+00:00", LOCKS],
+    [
+      "on",
+      true,
+      "2999-12-31T10:00:00+00:00",
+      "Scheduled. Starts on its own on Dec 31, 2999, 10:00 UTC and emails every eligible voter their credential. Pause cancels the schedule.",
+    ],
+    ["on with a start passed", true, "2020-12-31T10:00:00+00:00", "Scheduled. Pause cancels the schedule."],
+  ])("says below the buttons what they do: %s", (_state, autoStartEnabled, startDatetime, words) => {
+    const wrapper = mount(ElectionStartAutomation, { props: { bootstrap, startDatetime, autoStartEnabled } });
+
+    expect(wrapper.get("[data-election-automation-note]").text().replace(/\s+/g, " ")).toBe(words);
   });
 });

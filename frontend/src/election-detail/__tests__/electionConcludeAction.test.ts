@@ -23,6 +23,7 @@ const props = {
   turnoutStats: quorumNotMet,
   autoEndEnabled: false,
   votersUnreached: 0,
+  endDatetime: null as string | null,
   concludeApiUrl: "/api/v1/elections/1/conclude",
   autoEndApiUrl: "/api/v1/elections/1/auto-end",
 };
@@ -208,5 +209,36 @@ describe("ElectionConcludeAction", () => {
     await flushPromises();
 
     expect(wrapper.emitted("update:autoEndEnabled")).toEqual([[true]]);
+  });
+
+  it.each([
+    [
+      "off with an end ahead",
+      false,
+      "2999-01-07T10:00:00+00:00",
+      "The triangle closes it on its own on Jan 7, 2999, 10:00 UTC if quorum is met. It doesn't count the votes.",
+    ],
+    [
+      "on",
+      true,
+      "2999-01-07T10:00:00+00:00",
+      "Scheduled. Closes on its own on Jan 7, 2999, 10:00 UTC if quorum is met, without counting the votes. Pause cancels the schedule.",
+    ],
+    [
+      "on with the end passed",
+      true,
+      "2020-01-07T10:00:00+00:00",
+      "Scheduled. Closes on its own once quorum is met, without counting the votes. Pause cancels the schedule.",
+    ],
+  ])("says below the buttons what the triangle and pause do: %s", (_state, autoEndEnabled, endDatetime, words) => {
+    const wrapper = mount(ElectionConcludeAction, { props: { ...props, autoEndEnabled, endDatetime } });
+
+    expect(wrapper.get("[data-election-automation-note]").text().replace(/\s+/g, " ")).toBe(words);
+  });
+
+  it("says nothing about the triangle once the end has passed", () => {
+    const wrapper = mount(ElectionConcludeAction, { props: { ...props, endDatetime: "2020-01-07T10:00:00+00:00" } });
+
+    expect(wrapper.find("[data-election-automation-note]").exists()).toBe(false);
   });
 });

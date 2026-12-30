@@ -971,6 +971,21 @@ describe("ElectionEditPage", () => {
     }
   });
 
+  it("names the saved start beside the start button, not the unsaved one, and none for a draft with a problem", async () => {
+    const future = { ...editPayload().election, start_datetime: "2999-06-04T15:42:00+00:00" };
+    stubFetch(editBootstrap, editPayload({ election: future }));
+    wrapper = await mountPage(editBootstrap);
+    const note = () => wrapper!.get("[data-election-automation-note]").text().replace(/\s+/g, " ");
+
+    await wrapper.get("#id_start_datetime").setValue("2999-07-01T10:00");
+    expect(note()).toContain("The triangle starts it on its own on Jun 4, 2999, 15:42 UTC.");
+    wrapper.unmount();
+
+    stubFetch(editBootstrap, editPayload({ election: future, problems: END_PROBLEM }));
+    wrapper = await mountPage(editBootstrap);
+    expect(note()).not.toContain("triangle");
+  });
+
   it("keeps the delete modal open with the error when deleting fails", async () => {
     stubFetch(editBootstrap, editPayload(), (url) => (url === editBootstrap.deleteApiUrl
       ? { status: 400, body: { ok: false, error: "Only draft elections can be deleted." } }

@@ -48,6 +48,12 @@ export function formatUtcDateTime(value: string | null | undefined, options: { s
   return `${dateLabel(parsed, "UTC")}, ${time} UTC`;
 }
 
+/** As formatUtcDateTime, but only for an instant still ahead: "" once it has passed. */
+export function formatUpcomingUtcDateTime(value: string | null | undefined): string {
+  const parsed = parseDate(value);
+  return parsed && parsed.getTime() > Date.now() ? formatUtcDateTime(value) : "";
+}
+
 /** "Mar 6, 2026", the UTC calendar date (an ISO day such as "2026-03-06" is that day). */
 export function formatUtcDate(value: string | null | undefined): string {
   const parsed = parseDate(value);

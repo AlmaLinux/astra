@@ -69,6 +69,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
           :election-name="election.name"
           :turnout-stats="election.turnout_stats"
           :auto-end-enabled="Boolean(election.auto_end_enabled)"
+          :end-datetime="election.end_datetime"
           :voters-unreached="election.voters_unreached ?? 0"
           :conclude-api-url="bootstrap.manage.concludeApiUrl"
           :auto-end-api-url="bootstrap.manage.autoEndApiUrl"
@@ -81,6 +82,7 @@ const showManagerActions = computed(() => ["draft", "open", "closed"].includes(p
         v-else-if="election.status === 'draft'"
         :bootstrap="bootstrap.manage"
         :auto-start-enabled="Boolean(election.auto_start_enabled)"
+        :start-datetime="election.start_datetime"
         @update:auto-start-enabled="emit('update', { auto_start_enabled: $event })"
         @started="emit('refresh')"
       />

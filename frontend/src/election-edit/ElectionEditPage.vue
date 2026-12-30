@@ -67,6 +67,8 @@ const { validateForm, showRefusal, problem, onFieldBlur, onFieldInput } = useFor
 
 const electionId = ref<number | null>(null);
 const autoStartEnabled = ref(false);
+// What the start card can promise: the saved start, not the one being typed.
+const savedStart = ref<string | null>(null);
 const minMembershipAgeDays = ref(0);
 const details = reactive({
   name: "",
@@ -239,6 +241,7 @@ function applyEditPayload(payload: ElectionEditPayload): void {
   const election = payload.election;
   electionId.value = election.id;
   autoStartEnabled.value = election.auto_start_enabled;
+  savedStart.value = election.start_datetime;
   minMembershipAgeDays.value = payload.min_membership_age_days;
   details.name = election.name;
   savedName.value = election.id === null ? "" : election.name;
@@ -665,14 +668,11 @@ onMounted(async () => {
                   <ElectionStartAutomation
                     v-model:auto-start-enabled="autoStartEnabled"
                     :bootstrap="startBootstrap"
+                    :start-datetime="draftProblems.length ? null : savedStart"
                     :save-changes="saveChanges"
                     :disabled="saving"
                     @started="onStarted"
                   />
-                </div>
-
-                <div class="text-muted small mt-2">
-                  Starting an election sends credential emails to all eligible voters and locks settings.
                 </div>
               </template>
             </div>
