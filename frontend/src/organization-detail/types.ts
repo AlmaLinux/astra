@@ -94,7 +94,7 @@ export function readOrganizationDetailBootstrap(root: HTMLElement): Organization
     || !membershipRequestUrl
     || !membershipHistoryUrl
     || !membershipCommitteeEmail
-    ||!membershipUpdateUrlTemplate
+    || !membershipUpdateUrlTemplate
     || !membershipTerminateUrlTemplate
     || !sponsorshipInvoiceRegenerateUrlTemplate
   ) {
