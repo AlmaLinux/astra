@@ -4,17 +4,23 @@ from django import forms
 from django.contrib import admin
 from django.http import HttpRequest, JsonResponse
 from django.urls import path
+from django.utils.html import format_html
 
 from core.admin._helpers import _freeipa_group_names, _freeipa_user_data
+from core.permissions import PERMISSION_DESCRIPTIONS
 from core.text import normalize_str
 from core.user_labels import user_choice, user_choice_with_fallback
 
 from ..models import FreeIPAPermissionGrant
 
+_UNKNOWN = "Unknown, grants nothing"
+
 
 @admin.register(FreeIPAPermissionGrant)
 class FreeIPAPermissionGrantAdmin(admin.ModelAdmin):
     class FreeIPAPermissionGrantAdminForm(forms.ModelForm):
+        permission = forms.ChoiceField(widget=forms.RadioSelect)
+
         principal_type = forms.ChoiceField(
             label="Principal Type",
             choices=FreeIPAPermissionGrant.PrincipalType.choices,
@@ -33,6 +39,16 @@ class FreeIPAPermissionGrantAdmin(admin.ModelAdmin):
         @override
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
+
+            choices = [
+                (name, format_html("<code>{}</code> {}", name, description))
+                for name, description in PERMISSION_DESCRIPTIONS.items()
+            ]
+            # An old grant of an unknown value stays selected, so the page shows what was stored.
+            stored = self.instance.permission
+            if stored and stored not in PERMISSION_DESCRIPTIONS:
+                choices.append((stored, format_html('<code>{}</code> <strong class="text-danger">{}</strong>', stored, _UNKNOWN)))
+            self.fields["permission"].choices = choices
 
             raw_selected_type = self.data.get("principal_type")
             selected_type = (
@@ -70,10 +86,16 @@ class FreeIPAPermissionGrantAdmin(admin.ModelAdmin):
 
     form = FreeIPAPermissionGrantAdminForm
 
-    list_display = ("permission", "principal_type", "principal_name", "created_at")
+    list_display = ("permission_display", "principal_type", "principal_name", "created_at")
     list_filter = ("principal_type",)
     search_fields = ("permission", "principal_name")
     ordering = ("permission", "principal_type", "principal_name")
+
+    @admin.display(description="Permission", ordering="permission")
+    def permission_display(self, obj: FreeIPAPermissionGrant) -> str:
+        if obj.permission in PERMISSION_DESCRIPTIONS:
+            return obj.permission
+        return format_html('{} <span class="badge text-bg-danger">{}</span>', obj.permission, _UNKNOWN)
 
     @override
     def get_urls(self):

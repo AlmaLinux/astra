@@ -2161,6 +2161,16 @@ class FreeIPAPermissionGrant(models.Model):
         return f"{self.permission} -> {self.principal_type}:{self.principal_name}"
 
     @override
+    def clean(self) -> None:
+        # Imported here: core.permissions imports the views' helpers, which import the models.
+        from core.permissions import PERMISSION_DESCRIPTIONS
+
+        super().clean()
+        # Checked on validation only, so grants made before stay readable and deletable.
+        if self.permission.strip().lower() not in PERMISSION_DESCRIPTIONS:
+            raise ValidationError({"permission": "Astra doesn't know this permission."})
+
+    @override
     def save(self, *args, **kwargs) -> None:
         # Normalize for stable matching (FreeIPA names are case-insensitive in practice).
         self.permission = self.permission.strip().lower()

@@ -23,6 +23,35 @@ ASTRA_ADD_ELECTION = "astra.add_election"
 
 ASTRA_VIEW_USER_DIRECTORY = "astra.view_user_directory"
 
+# Every permission that can be granted, with what it allows as the admin reads it.
+PERMISSION_DESCRIPTIONS: dict[str, str] = {
+    ASTRA_VIEW_MEMBERSHIP: (
+        "See memberships and their history, all organizations, committee notes, the audit log, "
+        "meeting minutes, sponsors and statistics. Changes nothing."
+    ),
+    ASTRA_ADD_MEMBERSHIP: (
+        "Decide on membership requests, send invitations, edit any organization, and create organizations "
+        "and request memberships for them. Can write committee notes."
+    ),
+    ASTRA_CHANGE_MEMBERSHIP: (
+        "Edit any organization and choose its representative, and set the dues when approving a sponsorship. "
+        "Can write committee notes. Changing or ending a membership also needs astra.delete_membership."
+    ),
+    ASTRA_DELETE_MEMBERSHIP: (
+        "Edit or delete any organization. Can write committee notes. "
+        "Changing or ending a membership also needs astra.change_membership."
+    ),
+    ASTRA_ADD_SEND_MAIL: (
+        "Send email with Send Mail, and create, edit and delete email templates other than the system ones."
+    ),
+    ASTRA_CHANGE_SYSTEM_EMAIL_TEMPLATE: (
+        "Edit the emails Astra sends by itself, which carry sign-in links and voting credentials. "
+        "Editing templates also needs astra.add_sendmail. With astra.add_election, write an election's voting email."
+    ),
+    ASTRA_ADD_ELECTION: "Create and run elections, see drafts and the turnout report, and search groups.",
+    ASTRA_VIEW_USER_DIRECTORY: "See the list of all users, and find people and organizations in the search.",
+}
+
 MEMBERSHIP_PERMISSIONS: frozenset[str] = frozenset(
     {
         ASTRA_ADD_MEMBERSHIP,

@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
@@ -48,15 +49,54 @@ class AdminPermissionGrantFormMediaTests(TestCase):
         with patch_freeipa_users(freeipa_admin), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[FreeIPAGroup("group-a")]):
             response = self.client.post(
                 reverse("admin:core_freeipapermissiongrant_add"),
-                data={"permission": "core.add_election", "principal_type": "group", "principal_name": "group-a"},
+                data={"permission": "astra.add_election", "principal_type": "group", "principal_name": "group-a"},
             )
 
         self.assertEqual(response.status_code, 302)
         self.assertTrue(
             FreeIPAPermissionGrant.objects.filter(
-                permission="core.add_election", principal_type="group", principal_name="group-a",
+                permission="astra.add_election", principal_type="group", principal_name="group-a",
             ).exists()
         )
+
+    def test_a_permission_astra_does_not_know_is_refused(self) -> None:
+        freeipa_admin = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, "alice")
+
+        with patch_freeipa_users(freeipa_admin), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[FreeIPAGroup("group-a")]):
+            response = self.client.post(
+                reverse("admin:core_freeipapermissiongrant_add"),
+                # One letter too many.
+                data={"permission": "astra.add_memberships", "principal_type": "group", "principal_name": "group-a"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("permission", response.context["adminform"].form.errors)
+        self.assertFalse(FreeIPAPermissionGrant.objects.filter(principal_name="group-a").exists())
+
+        # The model refuses it too, so no other way of creating a grant can validate it.
+        grant = FreeIPAPermissionGrant(permission="astra.add_memberships", principal_type="group", principal_name="group-a")
+        with self.assertRaises(ValidationError) as raised:
+            grant.full_clean()
+        self.assertEqual(list(raised.exception.message_dict), ["permission"])
+
+    def test_a_grant_of_an_unknown_permission_opens_is_marked_and_can_be_deleted(self) -> None:
+        freeipa_admin = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
+        login_as_freeipa(self.client, "alice")
+        grant = FreeIPAPermissionGrant.objects.create(
+            permission="astra.add_memberships", principal_type="group", principal_name="group-a",
+        )
+
+        with patch_freeipa_users(freeipa_admin), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[FreeIPAGroup("group-a")]):
+            changelist = self.client.get(reverse("admin:core_freeipapermissiongrant_changelist"))
+            change = self.client.get(reverse("admin:core_freeipapermissiongrant_change", args=[grant.pk]))
+            self.client.post(reverse("admin:core_freeipapermissiongrant_delete", args=[grant.pk]), data={"post": "yes"})
+
+        self.assertContains(changelist, "Unknown, grants nothing")
+        # Kept selected, so the admin sees what was typed.
+        self.assertEqual(change.context["adminform"].form["permission"].value(), "astra.add_memberships")
+        self.assertContains(change, "Unknown, grants nothing")
+        self.assertFalse(FreeIPAPermissionGrant.objects.filter(pk=grant.pk).exists())
 
     def test_the_change_form_keeps_a_principal_freeipa_no_longer_has(self) -> None:
         freeipa_admin = FreeIPAUser("alice", {"uid": ["alice"], "memberof_group": ["admins"]})
