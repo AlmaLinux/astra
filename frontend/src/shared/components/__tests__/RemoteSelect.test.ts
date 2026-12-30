@@ -77,6 +77,16 @@ describe("RemoteSelect", () => {
     document.body.innerHTML = "";
   });
 
+  it("shows why an option can't be picked under its name", () => {
+    const { options } = stubSelect2();
+    mount(RemoteSelect, { props });
+    const { templateResult } = options() as unknown as { templateResult: (choice: object) => string | HTMLElement };
+
+    expect(templateResult({ id: "carol", text: "Carol (carol)" })).toBe("Carol (carol)");
+    const shown = templateResult({ id: "dan", text: "Dan (dan)", disabled: true, note: "Already <taken>." }) as HTMLElement;
+    expect([...shown.children].map((line) => line.textContent)).toEqual(["Dan (dan)", "Already <taken>."]);
+  });
+
   it("searches for what was typed, with the page's own parameters", () => {
     const { options } = stubSelect2();
     mount(RemoteSelect, { props: { ...props, extraParams: () => ({ organization: "7" }) } });

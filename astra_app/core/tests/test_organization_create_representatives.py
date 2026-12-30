@@ -30,19 +30,8 @@ class OrganizationCreateRepresentativesTests(TestCase):
         bobby = FreeIPAUser("bobby", {"uid": ["bobby"], "memberof_group": []})
         helper_calls: list[dict[str, object]] = []
 
-        def fake_search_freeipa_users(
-            *,
-            query: str,
-            limit: int,
-            exclude_usernames=None,
-        ) -> list[FreeIPAUser]:
-            helper_calls.append(
-                {
-                    "query": query,
-                    "limit": limit,
-                    "exclude_usernames": set(exclude_usernames or set()),
-                }
-            )
+        def fake_search_freeipa_users(*, query: str, limit: int) -> list[FreeIPAUser]:
+            helper_calls.append({"query": query, "limit": limit})
             return [bob, bobby]
 
         with (
@@ -55,19 +44,10 @@ class OrganizationCreateRepresentativesTests(TestCase):
                 resp.json(),
                 {
                     "users": [
-                        {"username": "bob", "full_name": "Bob Example"},
-                        {"username": "bobby", "full_name": "bobby"},
+                        {"username": "bob", "full_name": "Bob Example", "represented_organization_name": ""},
+                        {"username": "bobby", "full_name": "bobby", "represented_organization_name": ""},
                     ]
                 },
             )
 
-        self.assertEqual(
-            helper_calls,
-            [
-                {
-                    "query": "bo",
-                    "limit": 20,
-                    "exclude_usernames": set(),
-                }
-            ],
-        )
+        self.assertEqual(helper_calls, [{"query": "bo", "limit": 20}])

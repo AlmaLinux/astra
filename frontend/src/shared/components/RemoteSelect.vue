@@ -8,6 +8,9 @@ import { announcePick, vSelect2Invalid } from "../select2";
 export interface SelectChoice {
   id: string;
   text: string;
+  // Listed but not selectable, with `note` saying why.
+  disabled?: boolean;
+  note?: string;
 }
 
 // A single-choice select whose options come from a search API. When select2 is loaded it
@@ -57,6 +60,20 @@ function report(id: string, text: string): void {
   emit("change", { id, text: text || id });
 }
 
+// How select2 lists an option; a plain string is shown as text.
+function listedChoice(choice: SelectChoice): string | HTMLElement {
+  if (!choice.note) {
+    return choice.text;
+  }
+  const option = document.createElement("div");
+  for (const [text, className] of [[choice.text, ""], [choice.note, "small"]]) {
+    const line = option.appendChild(document.createElement("div"));
+    line.className = className;
+    line.textContent = text;
+  }
+  return option;
+}
+
 function onNativeChange(): void {
   const element = selectEl.value!;
   report(element.value, element.selectedOptions.item(0)?.textContent || "");
@@ -74,6 +91,7 @@ onMounted(() => {
     allowClear: true,
     placeholder: props.placeholder || "",
     minimumInputLength: props.minimumInputLength,
+    templateResult: listedChoice,
     ajax: {
       url: props.ajaxUrl,
       dataType: "json",

@@ -9,7 +9,7 @@ import { useFormValidation } from "../shared/composables/useFormValidation";
 import { useUnsavedChanges } from "../shared/composables/useUnsavedChanges";
 import { applyFieldErrors, postForm } from "../shared/http";
 import { leavePage } from "../shared/leaving";
-import { userChoices } from "../shared/selectChoices";
+import { representativeChoices } from "../shared/selectChoices";
 import type { ServerFormField } from "../shared/serverForm";
 import { fillUrlTemplate, organizationDetailUrl } from "../shared/urlTemplates";
 import { userLabel } from "../shared/userLabel";
@@ -281,7 +281,7 @@ onMounted(async () => {
                   placeholder="Search users…"
                   :invalid="representativeField.errors.length > 0"
                   :minimum-input-length="1"
-                  :to-choices="userChoices"
+                  :to-choices="representativeChoices"
                   @change="representativeField.value = $event.id"
                 />
               </FormField>

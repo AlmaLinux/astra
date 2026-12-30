@@ -10,6 +10,17 @@ export function userChoices(payload: unknown): SelectChoice[] {
   return users.map((user) => ({ id: user.username, text: userLabel(user.username, user.full_name) }));
 }
 
+/** `userChoices` where somebody who already represents an organization can't be picked. */
+export function representativeChoices(payload: unknown): SelectChoice[] {
+  const users = (payload as { users?: Array<{ represented_organization_name: string }> } | null)?.users ?? [];
+  return userChoices(payload).map((choice, index) => {
+    const organization = users[index].represented_organization_name;
+    return organization
+      ? { ...choice, disabled: true, note: `Already represents ${organization}. One person can represent one organization.` }
+      : choice;
+  });
+}
+
 export function groupChoices(payload: unknown): SelectChoice[] {
   const groups = (payload as { groups?: Array<{ cn: string; description: string }> } | null)?.groups ?? [];
   return groups.map((group) => {

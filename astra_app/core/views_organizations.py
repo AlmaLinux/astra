@@ -803,20 +803,30 @@ def organization_representatives_search_api(request: HttpRequest) -> HttpRespons
     if not q:
         return JsonResponse({"users": []})
 
-    taken_representatives = set(
-        Organization.objects.exclude(representative="").values_list("representative", flat=True)
-    )
-
+    taken = Organization.objects.exclude(representative="")
     organization_id = normalize_str(request.GET.get("organization_id"))
     if organization_id and organization_id.isdigit():
-        org = Organization.objects.filter(pk=int(organization_id)).only("representative").first()
-        if org is not None:
-            current_rep = org.representative
-            if current_rep:
-                taken_representatives.discard(current_rep)
+        # The edited organization's own representative stays selectable.
+        taken = taken.exclude(pk=int(organization_id))
+    organization_names = dict(taken.values_list("representative", "name"))
 
-    users = search_freeipa_users(query=q, limit=20, exclude_usernames=taken_representatives)
-    return JsonResponse({"users": [{"username": user.username, "full_name": user.full_name} for user in users]})
+    # Taken people are listed too, so they don't look like missing accounts. They have their own
+    # allowance: the search fetches enough rows that they can't push free people out of the results.
+    limit = 20
+    users: list[dict[str, str]] = []
+    listed = {True: 0, False: 0}
+    for user in search_freeipa_users(query=q, limit=limit + len(organization_names)):
+        represented = organization_names.get(user.username, "")
+        if listed[bool(represented)] < limit:
+            listed[bool(represented)] += 1
+            users.append(
+                {
+                    "username": user.username,
+                    "full_name": user.full_name,
+                    "represented_organization_name": represented,
+                }
+            )
+    return JsonResponse({"users": users})
 
 
 @require_safe

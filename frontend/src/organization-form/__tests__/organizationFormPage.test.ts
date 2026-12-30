@@ -284,9 +284,21 @@ describe("OrganizationFormPage", () => {
     );
     // The API returns users as data; the page builds select2's options from them.
     const { ajax } = select2.mock.calls[0][0] as { ajax: { processResults: (data: unknown) => unknown } };
-    expect(ajax.processResults({ users: [{ username: "carol", full_name: "Carol Example" }, { username: "dan", full_name: "" }] })).toEqual({
+    expect(
+      ajax.processResults({
+        users: [
+          { username: "carol", full_name: "Carol Example", represented_organization_name: "Wave 4 Org" },
+          { username: "dan", full_name: "", represented_organization_name: "" },
+        ],
+      }),
+    ).toEqual({
       results: [
-        { id: "carol", text: "Carol Example (carol)" },
+        {
+          id: "carol",
+          text: "Carol Example (carol)",
+          disabled: true,
+          note: "Already represents Wave 4 Org. One person can represent one organization.",
+        },
         { id: "dan", text: "dan" },
       ],
     });
