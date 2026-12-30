@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.freeipa.user import FreeIPAUser
-from core.models import Membership, MembershipLog, MembershipRequest, Note, Organization
+from core.models import Membership, MembershipLog, MembershipRequest, MembershipType, Note, Organization
 from core.permissions import (
     ASTRA_ADD_MEMBERSHIP,
     ASTRA_CHANGE_MEMBERSHIP,
