@@ -81,9 +81,9 @@ def form_errors(form: forms.BaseForm) -> dict[str, list[str]]:
     return {name: [str(error) for error in field_errors] for name, field_errors in form.errors.items()}
 
 
-def form_errors_response(form: forms.BaseForm, *, status: int = 400) -> JsonResponse:
-    """Reject an /api/v1/ form submission with the form's errors."""
-    return JsonResponse({"ok": False, "errors": form_errors(form)}, status=status)
+def form_errors_response(form: forms.BaseForm, *, status: int = 400, **data: object) -> JsonResponse:
+    """Reject an /api/v1/ form submission with the form's errors, and whatever else the page needs to show them."""
+    return JsonResponse({"ok": False, "errors": form_errors(form), **data}, status=status)
 
 
 def form_payload(

@@ -20,7 +20,8 @@ export const settingsTabLabels: Record<string, string> = {
 // `saved`: the value the server holds, stamped by useSettingsSection.
 export type SettingsField = ServerFormField<SettingsWidget> & { saved?: string };
 
-export type SettingsForm = ServerForm<SettingsField>;
+// `refusedLines`: by list field, which lines of its value the last save was refused for.
+export type SettingsForm = ServerForm<SettingsField> & { refusedLines?: Record<string, number[]> };
 
 export interface SettingsRouteConfig {
   profileUrl: string;
@@ -135,6 +136,7 @@ export interface SettingsPayload {
       createdAt: string;
       action: string;
       endedByMember: boolean;
+      hasRequest: boolean;
     }>;
   };
 }
@@ -229,7 +231,7 @@ interface SettingsApiPayload {
       expires_at: string;
       termination_form: SettingsFormApiPayload;
     }>;
-    history: Array<{ membership_type_name: string; created_at: string; action: string; ended_by_member: boolean }>;
+    history: Array<{ membership_type_name: string; created_at: string; action: string; ended_by_member: boolean; has_request: boolean }>;
   };
 }
 
@@ -328,6 +330,7 @@ function normalizePayload(payload: SettingsApiPayload): SettingsPayload {
         createdAt: entry.created_at,
         action: entry.action,
         endedByMember: entry.ended_by_member,
+        hasRequest: entry.has_request,
       })),
     },
   };

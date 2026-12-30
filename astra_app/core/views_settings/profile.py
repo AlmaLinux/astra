@@ -385,7 +385,8 @@ def _refused_keys_response(keys_form: KeysForm, error: exceptions.ValidationErro
             return None
         which = f"key {suspects[0]}" if len(suspects) == 1 else f"one of keys {', '.join(suspects)}"
         keys_form.add_error(field_name, f"FreeIPA refused {which}.")
-        return form_errors_response(keys_form)
+        refused_lines = {field_name: [int(number) - 1 for number in suspects]}
+        return form_errors_response(keys_form, refused_lines=refused_lines)
     return None
 
 
@@ -574,7 +575,7 @@ def settings_keys_api(request: HttpRequest) -> JsonResponse:
     keys_form = KeysForm(request.POST, initial=_keys_initial(data))
     if not keys_form.is_valid():
         _log_invalid_form(form_label="Keys", username=username, form=keys_form)
-        return form_errors_response(keys_form)
+        return form_errors_response(keys_form, refused_lines=keys_form.refused_lines)
 
     addattrs, setattrs, delattrs = _build_keys_changes(keys_form=keys_form, data=data)
     return _apply_attr_changes(

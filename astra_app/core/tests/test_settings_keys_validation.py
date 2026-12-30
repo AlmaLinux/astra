@@ -80,6 +80,23 @@ class KeysRefusalTests(_SettingsRequestMixin, TestCase):
         with patch("core.views_settings._helpers._update_user_attrs", autospec=True, side_effect=error):
             return settings_keys_api(self._post({"fasGPGKeyId": "", "ipasshpubkey": "\n".join(keys)}))
 
+    def test_the_refused_lines_are_given_so_only_their_rows_are_marked(self) -> None:
+        good = ssh_public_key("good")
+        for keys, expected in (
+            ({"ipasshpubkey": f"{good}\n\nmy laptop key\n{good}"}, {"ipasshpubkey": [1]}),
+            # Commas separate GPG IDs, so a line is refused when any of its parts is.
+            ({"fasGPGKeyId": "0123456789ABCDEF\n0123456789ABCDEF, nope\n0123"}, {"fasGPGKeyId": [1, 2]}),
+        ):
+            with self.subTest(keys=keys):
+                response = settings_keys_api(self._post({"fasGPGKeyId": "", "ipasshpubkey": "", **keys}))
+
+                self.assertEqual(self._json(response)["refused_lines"], expected)
+
+        refusal = exceptions.ValidationError("invalid 'sshpubkey': invalid SSH public key", 3009)
+        response = self._save(self.stored, ssh_public_key("new"), error=refusal)
+
+        self.assertEqual(self._json(response)["refused_lines"], {"ipasshpubkey": [1]})
+
     def test_a_key_freeipa_refuses_is_named(self) -> None:
         refusal = exceptions.ValidationError("invalid 'sshpubkey': invalid SSH public key", 3009)
         for keys, expected in (

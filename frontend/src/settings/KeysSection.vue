@@ -32,11 +32,11 @@ const keysFields = computed(() => fieldsByName(keys.data.form));
         <FormAlerts :form="keys.data.form" :labels="fieldLabels" />
 
         <FormField v-if="keysFields.fasGPGKeyId" input-id="id_fasGPGKeyId" :field="keysFields.fasGPGKeyId" :label="fieldLabels.fasGPGKeyId">
-          <ListEditor v-model="keysFields.fasGPGKeyId.value" v-bind="lists.fasGPGKeyId" :invalid="hasFieldErrors(keysFields.fasGPGKeyId)" name="fasGPGKeyId" input-id="id_fasGPGKeyId" :label="fieldLabels.fasGPGKeyId" add-label="Add GPG key ID" add-title="Add another GPG key ID" placeholder="Key ID" />
+          <ListEditor v-model="keysFields.fasGPGKeyId.value" v-bind="lists.fasGPGKeyId" :invalid="hasFieldErrors(keysFields.fasGPGKeyId)" :refused-lines="keys.data.form.refusedLines?.fasGPGKeyId" name="fasGPGKeyId" input-id="id_fasGPGKeyId" :label="fieldLabels.fasGPGKeyId" add-label="Add GPG key ID" add-title="Add another GPG key ID" placeholder="Key ID" />
         </FormField>
 
         <FormField v-if="keysFields.ipasshpubkey" input-id="id_ipasshpubkey" :field="keysFields.ipasshpubkey" :label="fieldLabels.ipasshpubkey">
-          <ListEditor v-model="keysFields.ipasshpubkey.value" v-bind="lists.ipasshpubkey" :invalid="hasFieldErrors(keysFields.ipasshpubkey)" name="ipasshpubkey" input-id="id_ipasshpubkey" :label="fieldLabels.ipasshpubkey" add-label="Add SSH key" add-title="Add another SSH key" input-type="textarea" placeholder="Paste a key" />
+          <ListEditor v-model="keysFields.ipasshpubkey.value" v-bind="lists.ipasshpubkey" :invalid="hasFieldErrors(keysFields.ipasshpubkey)" :refused-lines="keys.data.form.refusedLines?.ipasshpubkey" name="ipasshpubkey" input-id="id_ipasshpubkey" :label="fieldLabels.ipasshpubkey" add-label="Add SSH key" add-title="Add another SSH key" input-type="textarea" placeholder="Paste a key" />
         </FormField>
 
         <template #footer>

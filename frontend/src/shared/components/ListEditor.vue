@@ -23,10 +23,12 @@ const props = withDefaults(
     // Plain lists only: commas also separate entries (pasted URL lists).
     splitComma?: boolean;
     chat?: { kind: ChatKind; defaults: ChatDefaults };
-    // The server refused the list without saying which entry, so every row is marked.
+    // The server refused the list.
     invalid?: boolean;
+    // Which lines of the sent value it refused; without them every row is marked.
+    refusedLines?: number[];
   }>(),
-  { inputId: undefined, addTitle: undefined, name: undefined, inputType: "text", placeholder: "", splitComma: false, chat: undefined },
+  { inputId: undefined, addTitle: undefined, name: undefined, inputType: "text", placeholder: "", splitComma: false, chat: undefined, refusedLines: undefined },
 );
 
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
@@ -64,6 +66,26 @@ watch(() => props.modelValue, (value) => {
     seed(value);
   }
 });
+
+// The rows holding the refused lines, kept by row so that adding or removing one moves no mark.
+const refusedRows = ref<Set<number> | null>(null);
+watch(() => props.refusedLines, (refused) => {
+  if (refused === undefined) {
+    refusedRows.value = null;
+    return;
+  }
+  // The server counts the non-blank lines of what was sent; a row may hold several.
+  let next = 0;
+  refusedRows.value = new Set(rows.value.flatMap((row) => {
+    const first = next;
+    next += row.value.split(/\r\n|\r|\n/).filter((line) => line.trim()).length;
+    return refused.some((line) => line >= first && line < next) ? [row.key] : [];
+  }));
+});
+
+function isRefused(row: Row): boolean {
+  return props.invalid === true && (refusedRows.value === null || refusedRows.value.has(row.key));
+}
 
 function placeholderFor(row: Row): string {
   if (props.chat?.kind === "nickname") {
@@ -106,7 +128,7 @@ function removeRow(row: Row): void {
               ref="inputs"
               v-model="row.value"
               class="form-control form-control-sm font-monospace"
-              :class="{ 'is-invalid': invalid }"
+              :class="{ 'is-invalid': isRefused(row) }"
               rows="2"
               :placeholder="placeholderFor(row)"
               :aria-label="label"
@@ -118,7 +140,7 @@ function removeRow(row: Row): void {
               v-model="row.value"
               :type="inputType"
               class="form-control form-control-sm"
-              :class="{ 'font-monospace': !chat, 'is-invalid': invalid }"
+              :class="{ 'font-monospace': !chat, 'is-invalid': isRefused(row) }"
               :placeholder="placeholderFor(row)"
               :aria-label="label"
             >

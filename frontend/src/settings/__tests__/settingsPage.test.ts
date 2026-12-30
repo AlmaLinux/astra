@@ -615,6 +615,27 @@ describe("SettingsTabs", () => {
     await wrapper.findAll("button").find((button) => button.text() === "Request deletion...")!.trigger("click");
   }
 
+  it("tells the member's history as events, and keeps today's word for what had no request", () => {
+    const history = ["requested", "on_hold", "resubmitted", "approved", "rejected", "rescinded", "approved"].map((action, index) => ({
+      membershipTypeName: "Individual",
+      createdAt: `2026-01-0${index + 1}T00:00:00Z`,
+      action,
+      endedByMember: false,
+      hasRequest: index < 6,
+    }));
+    const wrapper = mountWith({ activeTab: "membership", membership: { ...buildPayload().membership, history } });
+
+    expect(wrapper.get('[data-settings-tab-pane="membership"]').findAll(".list-group-item .badge").map((badge) => badge.text())).toEqual([
+      "Request sent",
+      "We asked you a question",
+      "You answered",
+      "Request approved",
+      "Request rejected",
+      "Request withdrawn",
+      "Approved",
+    ]);
+  });
+
   it("leaves a membership from the dialog and refetches", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-05-04T09:00:00Z"));
@@ -805,6 +826,56 @@ describe("SettingsTabs", () => {
         "Your changes are not saved yet. Check Website or blog and GitHub username below.",
       );
       expect(dottedTabs(wrapper)).toEqual(["socials"]);
+    });
+
+    const savedKeys = (): SettingsPayload["keys"] => ({
+      form: form([field("ipasshpubkey", "textarea", { value: "ssh-ed25519 AAAA one" })]),
+    });
+    const keyRows = (wrapper: ReturnType<typeof mountWith>) =>
+      wrapper.findAll<HTMLTextAreaElement>('textarea[aria-label="SSH public keys"]');
+
+    it("marks only the rows the server refused, and moves the focus to the first of them", async () => {
+      stubFetch([{ ok: false, errors: { ipasshpubkey: ["Key 3 isn't an SSH public key."] }, refused_lines: { ipasshpubkey: [2] } }, 400]);
+      const wrapper = mountWith({ activeTab: "keys", keys: savedKeys() });
+      const add = wrapper.get('button[title="Add another SSH key"]');
+      await add.trigger("click");
+      // A wrapped key: two lines in one row.
+      await keyRows(wrapper)[1].setValue("ssh-ed25519\nAAAA two");
+      await add.trigger("click");
+      await keyRows(wrapper)[1].setValue("ssh-ed25519 AAAA two");
+      await keyRows(wrapper)[2].setValue("my laptop key");
+      (document.activeElement as HTMLElement).blur();
+
+      await submit(wrapper, "keys");
+
+      expect(keyRows(wrapper).map((row) => row.classes().includes("is-invalid"))).toEqual([false, false, true]);
+      expect(keyRows(wrapper).map((row) => row.attributes("aria-invalid"))).toEqual([undefined, undefined, "true"]);
+      expect(document.activeElement).toBe(keyRows(wrapper)[2].element);
+    });
+
+    it("counts a row's own lines when finding the refused one, and keeps the mark on it when a row goes", async () => {
+      stubFetch([{ ok: false, errors: { ipasshpubkey: ["Refused."] }, refused_lines: { ipasshpubkey: [2] } }, 400]);
+      const wrapper = mountWith({ activeTab: "keys", keys: savedKeys() });
+      const add = wrapper.get('button[title="Add another SSH key"]');
+      await add.trigger("click");
+      await keyRows(wrapper)[1].setValue("first half\nsecond half");
+      await add.trigger("click");
+      await keyRows(wrapper)[2].setValue("fine");
+
+      await submit(wrapper, "keys");
+
+      expect(keyRows(wrapper).map((row) => row.classes().includes("is-invalid"))).toEqual([false, true, false]);
+      await wrapper.get('button[aria-label="Remove ssh-ed25519 AAAA one"]').trigger("click");
+      expect(keyRows(wrapper).map((row) => row.classes().includes("is-invalid"))).toEqual([true, false]);
+    });
+
+    it("moves the focus to the first refused field", async () => {
+      stubFetch(refusedTimezone);
+      const wrapper = mountWith({ activeTab: "profile", profile: savedProfile() });
+
+      await submit(wrapper, "profile");
+
+      expect(document.activeElement?.id).toBe("id_fasTimezone");
     });
 
     it("keeps what was typed while a save cannot reach the server", async () => {
@@ -2033,7 +2104,7 @@ describe("Settings saving, avatar and account state", () => {
       membership: {
         reasonRetentionDays: 30,
         activeMemberships: [],
-        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action: "expiry_changed", endedByMember: false }],
+        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action: "expiry_changed", endedByMember: false, hasRequest: true }],
       },
     });
     const [, history] = pane(wrapper, "membership").findAll(".card");
@@ -2044,26 +2115,8 @@ describe("Settings saving, avatar and account state", () => {
     expect(history.text()).not.toContain("expiry_changed");
   });
 
-  it.each([
-    ["on_hold", "Action required"],
-    ["approved", "Approved"],
-    ["rejected", "Rejected"],
-    ["rescinded", "Withdrawn"],
-  ])("words a %s history entry for the member", (action, label) => {
-    const wrapper = mountWith({
-      activeTab: "membership",
-      membership: {
-        reasonRetentionDays: 30,
-        activeMemberships: [],
-        history: [{ membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", action, endedByMember: false }],
-      },
-    });
-
-    expect(pane(wrapper, "membership").findAll(".card")[1].get(".badge").text()).toBe(label);
-  });
-
   it("words the member's own exit and withdrawal as theirs", () => {
-    const entry = { membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z" };
+    const entry = { membershipTypeName: "Contributor", createdAt: "2026-03-06T12:00:00Z", hasRequest: true };
     const wrapper = mountWith({
       activeTab: "membership",
       membership: {
@@ -2082,6 +2135,6 @@ describe("Settings saving, avatar and account state", () => {
     expect(left.text()).toContain("You left on Mar 6, 2026");
     expect(left.text()).not.toContain("Terminated");
     expect(ended.text()).toContain("Terminated");
-    expect(withdrawn.text()).toContain("Withdrawn");
+    expect(withdrawn.text()).toContain("Request withdrawn");
   });
 });

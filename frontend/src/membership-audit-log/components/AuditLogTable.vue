@@ -150,7 +150,7 @@ function requestHref(row: AuditLogRow): string {
       </td>
       <td class="stack-inline"><span class="membership-name">{{ asRow(row).membership_name }}</span></td>
       <td class="stack-first stack-title">
-        {{ membershipLogActionLabel(asRow(row).action) }}
+        {{ membershipLogActionLabel(asRow(row).action, asRow(row).request !== null) }}
         <div v-if="asRow(row).invoice" class="small">
           <a
             v-if="invoiceHref(asRow(row))"

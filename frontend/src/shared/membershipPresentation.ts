@@ -46,13 +46,36 @@ const MEMBERSHIP_LOG_ACTION_LABELS: Record<string, string> = {
   invoice_regenerated: "Invoice regenerated",
 };
 
-export function membershipLogActionLabel(action: string): string {
+// A log entry about a request is an event, so it reads as one. Without a request (a membership added
+// by hand or imported) there was no such event, and the words above stay.
+const COMMITTEE_EVENT_LABELS: Record<string, string> = {
+  requested: "Request sent",
+  on_hold: "Information requested",
+  resubmitted: "Information sent",
+  approved: "Request approved",
+  rejected: "Request rejected",
+  ignored: "Request ignored",
+  reopened: "Request reopened",
+  rescinded: "Request withdrawn",
+};
+
+const MEMBER_EVENT_LABELS: Record<string, string> = {
+  ...COMMITTEE_EVENT_LABELS,
+  on_hold: "We asked you a question",
+  resubmitted: "You answered",
+};
+
+export function membershipLogActionLabel(action: string, hasRequest: boolean): string {
   const normalized = String(action || "").trim().toLowerCase();
-  return MEMBERSHIP_LOG_ACTION_LABELS[normalized] || normalized.replace(/_/g, " ");
+  return (hasRequest ? COMMITTEE_EVENT_LABELS[normalized] : undefined)
+    ?? MEMBERSHIP_LOG_ACTION_LABELS[normalized]
+    ?? normalized.replace(/_/g, " ");
 }
 
-export function memberLogActionLabel(action: string): string {
-  return MEMBER_STATUS_LABELS[action] ?? membershipLogActionLabel(action);
+export function memberLogActionLabel(action: string, hasRequest: boolean): string {
+  return (hasRequest ? MEMBER_EVENT_LABELS[action] : undefined)
+    ?? MEMBER_STATUS_LABELS[action]
+    ?? membershipLogActionLabel(action, hasRequest);
 }
 
 // Mirrors MembershipTerminationFeedback.ReasonCategory.

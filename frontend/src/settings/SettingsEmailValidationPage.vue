@@ -62,7 +62,7 @@ onMounted(async () => {
             You requested to update your <strong>{{ attributeLabel }}</strong> to <strong>{{ payload.email }}</strong>.
           </p>
           <p class="text-muted mb-0">
-            Click <strong>Confirm</strong> to save the new address. A brief verification may take effect immediately.
+            Click <strong>Confirm</strong> to save the new address.
             If you did not request this change, you can cancel below.
           </p>
         </template>

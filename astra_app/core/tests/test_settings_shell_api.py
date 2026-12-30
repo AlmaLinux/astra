@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.freeipa.user import FreeIPAUser
-from core.models import MembershipLog
+from core.models import MembershipLog, MembershipRequest
 from core.tests.utils_test_data import ensure_membership_type, login_as_freeipa, patch_freeipa_users
 
 
@@ -354,12 +354,13 @@ class SettingsShellApiTests(TestCase):
 class SettingsMembershipHistoryApiTests(TestCase):
     """The member's own history, which leaves out what only concerns the committee."""
 
-    def _log(self, action: str, *, actor: str) -> None:
+    def _log(self, action: str, *, actor: str, membership_request: MembershipRequest | None = None) -> None:
         MembershipLog.objects.create(
             actor_username=actor,
             target_username="alice",
             membership_type_id="individual",
             action=action,
+            membership_request=membership_request,
         )
 
     def test_history_hides_ignored_and_reopened_and_says_who_ended_a_membership(self) -> None:
@@ -384,4 +385,26 @@ class SettingsMembershipHistoryApiTests(TestCase):
         self.assertEqual(
             [(entry["action"], entry["ended_by_member"]) for entry in response.json()["membership"]["history"]],
             [("terminated", True), ("terminated", False), ("requested", False)],
+        )
+
+    def test_history_says_which_entries_belong_to_a_request(self) -> None:
+        ensure_membership_type("individual")
+        # Added by hand or imported: there was no request.
+        self._log(MembershipLog.Action.terminated, actor="reviewer")
+        membership_request = MembershipRequest.objects.create(requested_username="alice", membership_type_id="individual")
+        self._log(MembershipLog.Action.requested, actor="alice", membership_request=membership_request)
+        login_as_freeipa(self.client, "alice")
+        alice = FreeIPAUser("alice", {"uid": ["alice"], "fasstatusnote": ["US"]})
+
+        with (
+            patch_freeipa_users(alice),
+            patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
+            patch("core.freeipa.user.FreeIPAUser.otp_tokens", autospec=True, return_value=[]),
+            patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+        ):
+            response = self.client.get(f'{reverse("api-settings-detail")}?tab=membership')
+
+        self.assertEqual(
+            [(entry["action"], entry["has_request"]) for entry in response.json()["membership"]["history"]],
+            [("requested", True), ("terminated", False)],
         )

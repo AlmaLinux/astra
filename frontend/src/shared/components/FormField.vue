@@ -57,9 +57,12 @@ function describeControls(): void {
   const shown = messages.filter((message) => message.classList.contains("d-block"));
   const own = (id: string): boolean => id === `${prefix}-help` || id.startsWith(`${prefix}-error-`);
 
-  for (const control of wrapper.querySelectorAll<HTMLElement>("input, select, textarea, [contenteditable='true']")) {
+  const controls = [...wrapper.querySelectorAll<HTMLElement>("input, select, textarea, [contenteditable='true']")];
+  // A list marks its refused rows itself; the message is then not about the first one.
+  const anyMarked = controls.some((control) => control.classList.contains("is-invalid"));
+  for (const control of controls) {
     const marked = control.classList.contains("is-invalid");
-    const invalid = marked || (control.id === prefix && shown.length > 0);
+    const invalid = marked || (control.id === prefix && shown.length > 0 && !anyMarked);
     const others = (control.getAttribute("aria-describedby") ?? "").split(" ").filter((id) => id && !own(id));
     const described = invalid ? [help, ...(marked ? messages : shown)].flatMap((element) => element?.id ?? []) : [];
     const ids = [...others, ...described].join(" ");

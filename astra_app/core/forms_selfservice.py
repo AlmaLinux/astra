@@ -2,6 +2,7 @@
 import locale
 import re
 import zoneinfo
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Any, override
 from urllib.parse import urlparse
@@ -32,6 +33,7 @@ _GITHUB_USERNAME_RE = re.compile(r"^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}(?<!-)$")
 _GITLAB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9])?$")
 
 _HEX_RE = re.compile(r"[0-9A-Fa-f]+")
+_GPG_KEY_ID_LENGTHS = range(16, 41)
 
 
 def _normalize_profile_handle(value: object, *, expected_host: str) -> str:
@@ -189,7 +191,7 @@ class FasProfileCleanMixin:
         items = split_list_field(value)
         if not all(_HEX_RE.fullmatch(item) for item in items):
             raise forms.ValidationError("Use only 0-9 and A-F.")
-        if any(len(item) < 16 or len(item) > 40 for item in items):
+        if any(len(item) not in _GPG_KEY_ID_LENGTHS for item in items):
             raise forms.ValidationError("Invalid GPG key IDs: each value must be 16 to 40 characters")
         return "\n".join(items)
 
@@ -485,14 +487,35 @@ class KeysForm(FasProfileCleanMixin, StyledForm):
         help_text="One per block/line.",
     )
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Which lines of a field were refused, counted from 0, for the page to mark their rows.
+        self.refused_lines: dict[str, list[int]] = {}
+
+    def _note_refused_lines(self, name: str, value: str, is_refused: Callable[[str], bool]) -> None:
+        if refused := [number for number, line in enumerate(_split_lines(value)) if is_refused(line)]:
+            self.refused_lines[name] = refused
+
+    @override
+    def clean_fasGPGKeyId(self) -> str:
+        self._note_refused_lines(
+            "fasGPGKeyId",
+            self.cleaned_data.get("fasGPGKeyId", ""),
+            lambda line: any(
+                not _HEX_RE.fullmatch(item) or len(item) not in _GPG_KEY_ID_LENGTHS for item in split_list_field(line)
+            ),
+        )
+        return super().clean_fasGPGKeyId()
+
     def clean_ipasshpubkey(self) -> str:
         value = self.cleaned_data.get("ipasshpubkey", "")
-        for number, line in enumerate(_split_lines(value), start=1):
+        self._note_refused_lines("ipasshpubkey", value, lambda line: not is_ssh_public_key(line))
+        if "ipasshpubkey" in self.refused_lines:
             # Only the first: what follows a wrapped or private key is one bad line after another.
-            if not is_ssh_public_key(line):
-                raise forms.ValidationError(
-                    f"Key {number} isn't an SSH public key. It should start with ssh-ed25519, ssh-rsa or ecdsa-."
-                )
+            raise forms.ValidationError(
+                f"Key {self.refused_lines['ipasshpubkey'][0] + 1} isn't an SSH public key. "
+                "It should start with ssh-ed25519, ssh-rsa or ecdsa-."
+            )
         return value
 
 

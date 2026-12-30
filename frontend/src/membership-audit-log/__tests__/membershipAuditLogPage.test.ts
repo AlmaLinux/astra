@@ -65,7 +65,7 @@ describe("MembershipAuditLogPage", () => {
     expect(wrapper.text()).toContain("reviewer");
     expect(wrapper.text()).toContain("alice");
     expect(wrapper.text()).toContain("Individual");
-    expect(wrapper.text()).toContain("Requested");
+    expect(wrapper.text()).toContain("Request sent");
     expect(wrapper.text()).toContain("Apr 23, 2026, 12:00 UTC");
     expect(wrapper.text()).not.toContain("Thu, 23 Apr 2026 12:00:00 +0000");
     expect(wrapper.text()).toContain("Request responses");
@@ -114,10 +114,51 @@ describe("MembershipAuditLogPage", () => {
     expect(rowText[2]).toContain("$20,000 → $5,000");
     expect(rowText[3]).toContain("Not a sponsor");
     expect(rowText[4]).toContain("Which products?");
-    expect(rowText[4]).toContain("On hold");
+    expect(rowText[4]).toContain("Information requested");
     expect(rowText[5]).toContain("Privacy");
     // Each detail belongs to its own row only.
     expect(rowText[0]).not.toMatch(/→|\$|Not a sponsor|Privacy/);
+  });
+
+  it("reads a request's entry as an event, and one added by hand by today's word", async () => {
+    const actions = ["requested", "on_hold", "resubmitted", "approved", "rejected", "ignored", "reopened", "rescinded"];
+    const entry = {
+      created_at: "2026-10-18T10:00:00+00:00",
+      actor_username: "committee",
+      target: { kind: "user", id: null, name: "alice", deleted: false },
+      membership_name: "Individual",
+      expires_at: null,
+      invoice: null,
+      representative: null,
+      reason: null,
+      previous_expires_at: null,
+      dues: null,
+      termination_reason_category: null,
+    };
+    const data = [
+      ...actions.map((action) => ({ ...entry, action, request: { request_id: 4, responses: [] } })),
+      { ...entry, action: "approved", request: null },
+    ].map((row, index) => ({ ...row, log_id: index + 1 }));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      pagination: { count: data.length, page: 1, num_pages: 1, page_size: 25 },
+      data,
+    }))));
+
+    const wrapper = mount(MembershipAuditLogPage, { props: { bootstrap } });
+    await flushPromises();
+    await flushPromises();
+
+    expect(wrapper.findAll("tbody tr td.stack-title").map((cell) => cell.text())).toEqual([
+      "Request sent",
+      "Information requested",
+      "Information sent",
+      "Request approved",
+      "Request rejected",
+      "Request ignored",
+      "Request reopened",
+      "Request withdrawn",
+      "Approved",
+    ]);
   });
 
   it("labels invoice renders and links the stored PDF", async () => {

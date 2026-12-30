@@ -76,7 +76,7 @@ async function leaveMembership(event: Event, entry: SettingsMembership): Promise
               <strong>{{ entry.membershipTypeName }}</strong>
               <div class="small text-muted mt-1">{{ entry.endedByMember ? `You left on ${formatUtcDate(entry.createdAt)}` : formatUtcDateTime(entry.createdAt) }}</div>
             </div>
-            <span v-if="!entry.endedByMember" class="badge text-bg-secondary mt-2 mt-md-0">{{ memberLogActionLabel(entry.action) }}</span>
+            <span v-if="!entry.endedByMember" class="badge text-bg-secondary mt-2 mt-md-0">{{ memberLogActionLabel(entry.action, entry.hasRequest) }}</span>
           </li>
           <li v-if="membership.data.history.length === 0" class="list-group-item text-muted">No membership history is available yet.</li>
         </ul>

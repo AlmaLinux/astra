@@ -235,6 +235,7 @@ def _build_settings_payload(request: HttpRequest, *, fu: FreeIPAUser) -> dict[st
                     "created_at": entry.created_at.isoformat(),
                     "action": entry.action,
                     "ended_by_member": entry.action == MembershipLog.Action.terminated and entry.actor_username == username,
+                    "has_request": entry.membership_request_id is not None,
                 }
                 for entry in MembershipLog.objects.filter(target_username=username)
                 # How the committee handles its queue is not the member's history.

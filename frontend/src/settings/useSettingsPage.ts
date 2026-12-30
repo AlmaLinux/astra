@@ -36,7 +36,7 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
   // Who is signed in: shown beside every section, and never edited here.
   const identity = shallowRef(payload.profile);
   const avatarDialogOpen = ref(false);
-  const { validateForm, onFieldBlur, onFieldInput } = useFormValidation();
+  const { validateForm, showRefusal, onFieldBlur, onFieldInput } = useFormValidation();
 
   /** Each section owns its data, so saving one leaves unsaved edits in the others alone. */
   function section<Name extends SectionName>(
@@ -175,6 +175,7 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     if (form !== null) {
       // Cleared first, so a field refused again is marked again (see useFormValidation).
       form.nonFieldErrors = applyFieldErrors(form.fields, {});
+      form.refusedLines = undefined;
     }
     const result = await postForm<T>(url, body);
     submitting.value = false;
@@ -184,6 +185,7 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
     }
     if (form !== null) {
       form.nonFieldErrors = applyFieldErrors(form.fields, result.errors);
+      form.refusedLines = (result.data as { refused_lines?: SettingsForm["refusedLines"] } | null)?.refused_lines;
     }
     if (result.ok) {
       form?.fields.forEach((field, index) => {
@@ -195,7 +197,9 @@ function createSettingsPage(bootstrap: SettingsBootstrap, payload: SettingsPaylo
       if (result.error) {
         form.nonFieldErrors.push(result.error);
       }
-      reveal(element?.querySelector("[data-settings-form-alerts]"));
+      if (element) {
+        await showRefusal(element);
+      }
     } else {
       report.notices = [{ level: "danger", text: result.error || Object.values(result.errors).flat().join(" ") }];
       if ("name" in report) {
