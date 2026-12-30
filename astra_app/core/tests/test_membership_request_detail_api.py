@@ -320,7 +320,7 @@ class MembershipRequestDetailApiTests(TestCase):
         self.assertIsNotNone(payload["self_service"]["form"])
         self.assertEqual(
             [field["name"] for field in payload["self_service"]["form"]["fields"]],
-            ["q_domain", "q_pull_request", "q_additional_information"],
+            ["q_domain", "q_pull_request", "q_additional_information", "answer"],
         )
 
     @override_settings(MEMBERSHIP_EMBARGOED_COUNTRY_CODES=["IR"])

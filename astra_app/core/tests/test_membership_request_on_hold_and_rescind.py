@@ -112,7 +112,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertNotIn("action_url", payload["self_service"]["form"])
         self.assertEqual(
             [field["name"] for field in payload["self_service"]["form"]["fields"]],
-            ["q_domain", "q_pull_request", "q_additional_information"],
+            ["q_domain", "q_pull_request", "q_additional_information", "answer"],
         )
 
     def test_self_service_resubmit_api_returns_field_errors(self) -> None:
@@ -1395,7 +1395,7 @@ class MembershipRequestOnHoldAndRescindTests(TestCase):
         self.assertEqual(resp.status_code, 400)
         payload = resp.json()
         self.assertFalse(payload["ok"])
-        self.assertTrue("cannot" in payload["error"].lower() or "rescinded" in payload["error"].lower())
+        self.assertTrue("cannot" in payload["error"].lower() or "withdrawn" in payload["error"].lower())
 
     def test_membership_action_api_endpoints_read_json_bodies(self) -> None:
 
