@@ -134,8 +134,7 @@ const chosenEmail = computed(() => {
 const previewDocument = computed(() => {
   if (previewError.value) return htmlPreviewDocument(PREVIEW_UNAVAILABLE_HTML);
   const { html, text } = preview.value;
-  const asText = text !== "" && (!showWholeEmail.value || html === "");
-  return asText ? textPreviewDocument(text) : htmlPreviewDocument(html);
+  return html === "" && text !== "" ? textPreviewDocument(text) : htmlPreviewDocument(html);
 });
 
 const canSend = computed(() => offeredEmails.value.length > 0 || props.bootstrap.canEditSystemTemplates);
@@ -327,7 +326,7 @@ async function send(): Promise<void> {
                   title="Email preview"
                   sandbox="allow-popups"
                   referrerpolicy="no-referrer"
-                  :style="{ display: 'block', width: '100%', height: showWholeEmail ? '400px' : '8rem', border: 0, background: '#fff' }"
+                  :style="{ display: 'block', width: '100%', height: showWholeEmail ? '36rem' : '16rem', border: 0, background: '#fff' }"
                   :srcdoc="previewDocument"
                 />
               </div>

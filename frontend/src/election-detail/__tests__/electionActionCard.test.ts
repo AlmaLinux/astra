@@ -209,10 +209,11 @@ describe("ElectionActionCard", () => {
       dialog.findAll("dt").map((term) => [term.text(), term.element.nextElementSibling?.textContent?.trim()]),
     );
     expect(rows).toEqual({ Email: "Voting reminder", Subject: "Vote soon, Ann", Ends: "Apr 10, 2026, 10:00 UTC" });
-    // Cut short it shows the words, not the layout's header; opened, the email as it arrives.
-    expect(dialog.get("iframe").attributes("srcdoc")).toContain("<pre>Hello Ann</pre>");
-    await dialog.get("[aria-expanded]").trigger("click");
+    // The email as it arrives from the start: a changed HTML part must not hide behind the plain text.
     expect(dialog.get("iframe").attributes("srcdoc")).toContain("<p>Hello Ann</p>");
+    const shortHeight = dialog.get("iframe").element.style.height;
+    await dialog.get("[aria-expanded]").trigger("click");
+    expect(dialog.get("iframe").element.style.height).not.toBe(shortHeight);
     // Nothing to write or change the text with, and no voter named for the preview.
     expect(dialog.find('input[name="subject"]').exists()).toBe(false);
     expect(dialog.find("[data-testid='edit-email-text']").exists()).toBe(false);
