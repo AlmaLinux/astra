@@ -416,9 +416,10 @@ onBeforeUnmount(() => {
                             <thead><tr><th>Username</th><th>ID</th><th>Tie-break UUID</th></tr></thead>
                             <tbody>
                               <tr v-for="candidate in payloadCandidates(item)" :key="String(candidate.id)">
-                                <td>{{ candidate.freeipa_username }}</td>
+                                <td class="text-break">{{ candidate.freeipa_username }}</td>
                                 <td>{{ candidate.id }}</td>
-                                <td><code>{{ candidate.tiebreak_uuid }}</code></td>
+                                <!-- Firefox would not wrap the identifier by itself, widening the page on a phone. -->
+                                <td class="text-break"><code>{{ candidate.tiebreak_uuid }}</code></td>
                               </tr>
                             </tbody>
                           </table>

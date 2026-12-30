@@ -132,4 +132,12 @@ test("elections-audit-log-finished-shell renders jump links and the tally Sankey
   await expect(rounds.getByRole("cell", { name: "Elected", exact: true }).first()).toBeVisible();
   // How each candidate ended is in view: neither the page nor the table's box scrolls sideways.
   await expectNoSidewaysScroll(page);
+
+  // On the narrowest phones the tie-break identifiers wrap instead of widening their table past its box.
+  await page.setViewportSize({ width: 320, height: 700 });
+  const tiebreaks = page.getByRole("table").filter({ hasText: "Tie-break UUID" });
+  await expect.poll(() => tiebreaks.evaluate(
+    (table) => table.getBoundingClientRect().width - table.parentElement!.getBoundingClientRect().width,
+  )).toBeLessThanOrEqual(0.5);
+  await expectNoSidewaysScroll(page);
 });
