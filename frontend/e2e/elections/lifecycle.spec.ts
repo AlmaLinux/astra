@@ -45,6 +45,21 @@ test("elections-edit-manage-candidates-exclusion-groups-and-email opens the draf
   await expect(page.locator('select[name="candidates-0-freeipa_username"]')).toHaveValue("regular18");
   await expect(page.locator('input[name="groups-0-name"]')).toHaveValue("Lifecycle Group");
 
+  // A draft that ends before it starts is saved, and says so, also when it is opened again.
+  const end = page.getByLabel("End (UTC)");
+  const savedEnd = await end.inputValue();
+  await end.fill("2020-01-01T10:00");
+  await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+  const warning = page.locator("#main [data-draft-problem]");
+  await expect(warning).toContainText("Draft saved, but it can't start yet: the end must be after the start.");
+  await page.reload();
+  await expect(warning).toContainText("it can't start yet");
+  await expect(page.getByText("The end must be after the start.", { exact: true })).toBeVisible();
+  await end.fill(savedEnd);
+  await page.getByRole("button", { name: "Save Draft", exact: true }).click();
+  await expect(page.locator("#main").getByText("Draft saved.", { exact: true })).toBeVisible();
+  await expect(warning).toHaveCount(0);
+
   // Writing the credential email needs the system email template permission, which this manager lacks.
   await subjectField.fill("Wave 7 lifecycle credential email");
   await page.getByRole("button", { name: "Save Draft", exact: true }).click();
