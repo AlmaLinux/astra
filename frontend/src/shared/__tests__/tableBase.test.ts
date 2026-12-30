@@ -52,6 +52,40 @@ describe("TableBase", () => {
     expect(wrapper.find(".name-cell").text()).toBe("Alice");
   });
 
+  it("keeps a table that stacks its rows readable as a table, with a visible select all", async () => {
+    const wrapper = mount(TableBase, {
+      props: {
+        rows,
+        count: 2,
+        currentPage: 1,
+        pageSize: 30,
+        isLoading: false,
+        error: "",
+        getRowId: (row) => (row as { id: number }).id,
+        columns: [{ key: "name", label: "Name" }],
+        checkboxClass: "shared-checkbox",
+        paginationAriaLabel: "Shared pagination",
+        buildPageHref: (pageNumber: number) => `?page=${pageNumber}`,
+        stacked: true,
+      },
+      slots: { "row-cells": "<td>{{ row.name }}</td>" },
+    });
+
+    // Laying the rows out as blocks can drop the built-in semantics, so they are stated.
+    expect(wrapper.get("table").attributes("role")).toBe("table");
+    expect(wrapper.findAll("thead th").map((th) => th.attributes("role"))).toEqual(["columnheader", "columnheader"]);
+    expect(wrapper.findAll("tbody tr").map((tr) => tr.attributes("role"))).toEqual(["row", "row"]);
+    expect(wrapper.findAll("tbody td").every((td) => td.attributes("role") === "cell")).toBe(true);
+
+    expect(wrapper.get("thead label").text()).toBe("Select all");
+    await wrapper.get("thead input").setValue(true);
+    expect(wrapper.findAll<HTMLInputElement>("tbody input").map((box) => box.element.checked)).toEqual([true, true]);
+
+    // Rows that arrive later get the roles too.
+    await wrapper.setProps({ rows: [...rows, { id: 13, name: "Carol", status: "pending" }] });
+    expect(wrapper.findAll("tbody tr")[2].attributes("role")).toBe("row");
+  });
+
   it("pages through the shared pager and clears the selection on page change", async () => {
     const wrapper = mount(TableBase, {
       props: {

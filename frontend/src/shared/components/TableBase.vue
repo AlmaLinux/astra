@@ -2,6 +2,7 @@
 import { computed, useSlots } from "vue";
 
 import { useBulkSelection } from "../composables/useBulkSelection";
+import { vStackedTable } from "../stackedTable";
 import BulkActionForm, { type BulkActionOption } from "./BulkActionForm.vue";
 import PaginationNav from "./PaginationNav.vue";
 
@@ -11,6 +12,8 @@ export interface ColumnDef {
   width?: string;
   noWrap?: boolean;
   align?: "left" | "center" | "right";
+  // A heading for screen readers only, e.g. over a column of buttons.
+  hideLabel?: boolean;
 }
 
 export interface BulkSubmitPayload {
@@ -45,8 +48,11 @@ const props = withDefaults(defineProps<{
   headerError?: string;
   headerSuccess?: string;
   showSelection?: boolean;
+  // Show each row as a block on a phone (see stackedTable.ts).
+  stacked?: boolean;
 }>(), {
   showSelection: true,
+  stacked: false,
 });
 
 const emit = defineEmits<{
@@ -90,6 +96,8 @@ function alignClass(col: ColumnDef): string {
 
 // Every slot but the row cells is optional (the template has fallbacks or hides the area).
 defineSlots<{
+  // Tabs above the table, in the card's header.
+  "tabs"?(): any;
   "header-tools"?(): any;
   "header-meta"?(): any;
   "row-cells"(props: { row: unknown }): any;
@@ -100,6 +108,9 @@ defineSlots<{
 
 <template>
   <div class="card">
+    <div v-if="slots.tabs" class="card-header border-bottom-0 pb-0">
+      <slot name="tabs" />
+    </div>
     <div class="card-header">
         <div class="d-flex align-items-center justify-content-between flex-wrap" style="gap: 0.5rem;">
           <div class="d-flex align-items-center flex-wrap" style="gap: 0.5rem;">
@@ -129,11 +140,14 @@ defineSlots<{
 
       <div class="card-body p-0">
         <div class="table-responsive">
-          <table class="table table-striped mb-0 w-100">
+          <table v-stacked-table="stacked" class="table table-striped mb-0 w-100">
             <thead>
               <tr>
-                <th v-if="showSelection" style="width: 40px;" class="text-center">
-                  <input v-model="allSelected" type="checkbox" :class="checkboxClass" :aria-label="selectAllAriaLabel">
+                <th v-if="showSelection" style="width: 40px;" class="text-center stack-select">
+                  <label class="d-inline-flex align-items-center gap-2 m-0">
+                    <input v-model="allSelected" type="checkbox" :class="checkboxClass" :aria-label="selectAllAriaLabel">
+                    <span v-if="stacked" class="d-md-none fw-normal">Select all</span>
+                  </label>
                 </th>
                 <th
                   v-for="col in columns"
@@ -141,7 +155,8 @@ defineSlots<{
                   :style="col.width ? `width: ${col.width}` : undefined"
                   :class="[col.noWrap ? 'text-nowrap' : '', alignClass(col)]"
                 >
-                  {{ col.label }}
+                  <span v-if="col.hideLabel" class="visually-hidden">{{ col.label }}</span>
+                  <template v-else>{{ col.label }}</template>
                 </th>
               </tr>
             </thead>
@@ -161,7 +176,7 @@ defineSlots<{
 
               <template v-for="row in rows" :key="rowIdString(row)">
                 <tr>
-                  <td v-if="showSelection" class="text-center align-top">
+                  <td v-if="showSelection" class="text-center align-top stack-select">
                     <input
                       v-model="selectedIds"
                       :class="checkboxClass"

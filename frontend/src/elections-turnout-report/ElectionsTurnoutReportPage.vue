@@ -5,6 +5,7 @@ import { Chart } from "../shared/chart";
 import { seriesColor } from "../shared/chartPalette";
 import { formatUtcDate } from "../shared/dateFormatting";
 import { getJson } from "../shared/http";
+import { vStackedTable } from "../shared/stackedTable";
 import type { ElectionsTurnoutReportBootstrap, ElectionsTurnoutReportResponse, ElectionsTurnoutReportRow } from "./types";
 import { electionDetailUrl } from "../shared/urlTemplates";
 
@@ -158,7 +159,7 @@ onBeforeUnmount(() => {
             <div class="card-body p-0">
               <div v-if="isLoading" class="p-3 text-muted">Loading turnout report...</div>
               <div v-else class="table-responsive">
-                <table class="table table-sm table-striped table-hover mb-0">
+                <table v-stacked-table class="table table-sm table-striped table-hover mb-0">
                   <thead>
                     <tr>
                       <th>Election</th>
@@ -176,23 +177,23 @@ onBeforeUnmount(() => {
                   </thead>
                   <tbody>
                     <tr v-for="row in rows" :key="row.election.id">
-                      <td><a :href="electionDetailUrl(row.election.id)">{{ row.election.name }}</a></td>
-                      <td class="text-nowrap">{{ startDateText(row) }}</td>
-                      <td>{{ row.election.status }}</td>
-                      <td class="text-end">{{ row.eligible_count }}</td>
-                      <td class="text-end">{{ row.eligible_weight }}</td>
-                      <td class="text-end">{{ row.participating_count }}</td>
-                      <td class="text-end">{{ row.participating_weight }}</td>
-                      <td class="text-end">
+                      <td class="stack-title"><a :href="electionDetailUrl(row.election.id)">{{ row.election.name }}</a></td>
+                      <td class="text-nowrap stack-aside">{{ startDateText(row) }}</td>
+                      <td data-stack-label="Status">{{ row.election.status }}</td>
+                      <td class="text-end" data-stack-label="Eligible voters">{{ row.eligible_count }}</td>
+                      <td class="text-end" data-stack-label="Eligible weight">{{ row.eligible_weight }}</td>
+                      <td class="text-end" data-stack-label="Participating voters">{{ row.participating_count }}</td>
+                      <td class="text-end" data-stack-label="Participating weight">{{ row.participating_weight }}</td>
+                      <td class="text-end" data-stack-label="Turnout % (count)">
                         <template v-if="row.credentials_issued">{{ row.turnout_count_pct }}%</template>
                         <span v-else class="text-muted">credentials not yet issued</span>
                       </td>
-                      <td class="text-end">
+                      <td class="text-end" data-stack-label="Turnout % (weight)">
                         <template v-if="row.credentials_issued">{{ row.turnout_weight_pct }}%</template>
                         <span v-else class="text-muted">credentials not yet issued</span>
                       </td>
-                      <td class="text-end">{{ row.candidates_count }} / {{ row.seats }}</td>
-                      <td class="text-end">{{ row.contest_ratio }}</td>
+                      <td class="text-end" data-stack-label="Candidates / seats">{{ row.candidates_count }} / {{ row.seats }}</td>
+                      <td class="text-end" data-stack-label="Contest ratio">{{ row.contest_ratio }}</td>
                     </tr>
                     <tr v-if="rows.length === 0">
                       <td colspan="11" class="text-center text-muted">No non-draft elections are available yet.</td>

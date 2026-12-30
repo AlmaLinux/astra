@@ -6,6 +6,7 @@ import SearchInput from "../../shared/components/SearchInput.vue";
 import TableBase from "../../shared/components/TableBase.vue";
 import { csvLine } from "../../shared/csv";
 import { formatDateInputValue, formatUtcDate } from "../../shared/dateFormatting";
+import { downloadFile } from "../../shared/download";
 import { formatUsd } from "../../shared/membershipPresentation";
 import { plural } from "../../shared/plural";
 import { organizationDetailUrl, userProfileUrl } from "../../shared/urlTemplates";
@@ -124,18 +125,6 @@ async function buildFullCsv(): Promise<string | null> {
   }
 }
 
-function download(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
-}
-
 async function copyRows(): Promise<void> {
   const csv = await buildFullCsv();
   if (csv !== null && !(await copyToClipboard(csv))) {
@@ -146,7 +135,7 @@ async function copyRows(): Promise<void> {
 async function exportCsv(): Promise<void> {
   const csv = await buildFullCsv();
   if (csv !== null) {
-    download("sponsors.csv", csv, "text/csv;charset=utf-8");
+    downloadFile("sponsors.csv", csv, "text/csv;charset=utf-8");
   }
 }
 
@@ -177,6 +166,7 @@ defineSlots<{
     :build-page-href="buildPageHref"
     empty-message="No active sponsors found."
     :show-selection="false"
+    stacked
     @page-change="emit('page-change', $event)"
   >
     <template #header-tools>
@@ -227,7 +217,7 @@ defineSlots<{
       <td v-if="columnState.find((item) => item.key === 'organization')?.visible">
         <a :href="organizationDetailUrl(asRow(row).organization.id)">{{ asRow(row).organization.name }}</a>
       </td>
-      <td v-if="columnState.find((item) => item.key === 'representative')?.visible">
+      <td v-if="columnState.find((item) => item.key === 'representative')?.visible" data-stack-label="Representative">
         <template v-if="asRow(row).representative.username">
           <a :href="userProfileUrl(asRow(row).representative.username)">{{ userLabel(asRow(row).representative.username, asRow(row).representative.full_name) }}</a>
         </template>
@@ -236,14 +226,15 @@ defineSlots<{
       <td v-if="columnState.find((item) => item.key === 'sponsorship_level')?.visible">
         {{ asRow(row).sponsorship_level }}
       </td>
-      <td v-if="columnState.find((item) => item.key === 'dues')?.visible" data-sponsor-dues>
+      <td v-if="columnState.find((item) => item.key === 'dues')?.visible" data-sponsor-dues data-stack-label="Dues">
         {{ formatUsd(asRow(row).dues_usd) }}
         <div v-if="asRow(row).dues_reason" class="small text-muted" data-sponsor-dues-reason>{{ asRow(row).dues_reason }}</div>
       </td>
       <td
         v-if="columnState.find((item) => item.key === 'expires')?.visible"
-        class="text-nowrap"
+        class="text-nowrap stack-first"
         style="width: 1%;"
+        data-stack-label="Expires"
       >
         <span v-if="asRow(row).is_expiring_soon" class="text-danger">{{ expiresText(asRow(row), formatUtcDate) }}</span>
         <template v-else>{{ expiresText(asRow(row), formatUtcDate) }}</template>

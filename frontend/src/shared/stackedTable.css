@@ -1,0 +1,101 @@
+@media (max-width: 767.98px) {
+  table.table-stacked,
+  .table-stacked > thead,
+  .table-stacked > tbody {
+    display: block;
+    width: 100%;
+  }
+
+  /* Column headings stay for screen readers; only "select all" is still of use on screen. */
+  .table-stacked > thead > tr {
+    display: block;
+  }
+
+  .table-stacked > thead th:not(.stack-select) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table-stacked > thead th.stack-select {
+    display: block;
+    width: auto !important;
+    padding: 0.5rem 0.75rem;
+    text-align: start !important;
+  }
+
+  .table-stacked > tbody > tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    padding: 0.75rem;
+    border-bottom: var(--bs-border-width) solid var(--bs-border-color);
+  }
+
+  /* Stripes go on the block: on its cells they would leave gaps. */
+  .table-stacked.table-striped > tbody > tr:nth-of-type(odd) {
+    background-color: var(--bs-table-striped-bg);
+  }
+
+  .table-stacked > tbody > tr > * {
+    --bs-table-bg-type: transparent;
+  }
+
+  .table-stacked > tbody > tr > td {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+    width: auto !important;
+    padding: 0.125rem 0;
+    border: 0;
+    box-shadow: none;
+    text-align: start !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+
+  .table-stacked > tbody > tr > td[data-stack-label]::before {
+    content: attr(data-stack-label) " ";
+    color: var(--bs-secondary-color);
+  }
+
+  /* The order of a block: title and its aside first, then the cells as written. */
+  .table-stacked > tbody > tr > td.stack-first {
+    order: -2;
+  }
+
+  .table-stacked > tbody > tr > td.stack-title {
+    flex: 1 1 0;
+    font-weight: 600;
+  }
+
+  .table-stacked > tbody > tr > td.stack-aside {
+    order: -1;
+    flex: 0 0 auto;
+    font-size: 0.875em;
+  }
+
+  .table-stacked > tbody > tr > td.stack-inline {
+    flex: 0 1 auto;
+  }
+
+  /* The selection box stands beside the block. */
+  .table-stacked > tbody > tr:has(> td.stack-select) {
+    padding-left: 2.75rem;
+  }
+
+  .table-stacked > tbody > tr > td.stack-select {
+    position: absolute;
+    top: 0.75rem;
+    left: 0.75rem;
+  }
+
+  .table-stacked > tbody > tr > td.stack-actions {
+    padding-top: 0.5rem;
+  }
+}
