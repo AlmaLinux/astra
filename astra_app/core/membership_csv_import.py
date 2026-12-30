@@ -18,11 +18,12 @@ from core.csv_import_utils import (
     MembershipCSVImportMixin,
     RowDecision,
     attach_unmatched_csv_to_result,
+    format_term,
     norm_csv_header,
     normalize_csv_email,
     normalize_csv_name,
     parse_csv_bool,
-    parse_csv_datetime_utc,
+    parse_csv_term,
 )
 from core.freeipa.user import FreeIPAEmailIndex
 from core.logging_extras import current_exception_log_fields
@@ -47,8 +48,20 @@ class _RowDecision(RowDecision):
     match_method: str
     start_at: datetime.datetime | None
     end_at: datetime.datetime | None
+    date_error: str
     row_note: str
     responses: list[dict[str, str]]
+
+
+@dataclass(frozen=True)
+class _Term:
+    """What applying a row does to the membership's dates; the preview shows the same."""
+
+    starts_at: datetime.datetime
+    decided_at: datetime.datetime
+    previous_expires_at: datetime.datetime | None
+    # The expiry to set after the approval; None keeps what the approval computed.
+    expires_at: datetime.datetime | None
 
 
 # Header aliases each logical column is auto-detected from.
@@ -131,6 +144,12 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
     matched_username = fields.Field(attribute="_matched_username", column_name="Matched Username", readonly=True)
     match_method = fields.Field(attribute="_match_method", column_name="Matched By", readonly=True)
     matched_email = fields.Field(attribute="_matched_email", column_name="Matched Account Email", readonly=True)
+    membership_end_date = fields.Field(
+        attribute="_csv_membership_end_date",
+        column_name="Membership End Date",
+        readonly=True,
+    )
+    membership_term = fields.Field(attribute="membership_term", column_name="Membership", readonly=True)
     decision = fields.Field(attribute="decision", column_name="Decision", readonly=True)
     decision_reason = fields.Field(attribute="decision_reason", column_name="Decision Reason", readonly=True)
 
@@ -179,19 +198,23 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         # ModelInstanceLoader trying to resolve an instance via the model's
         # default id field (which is not in the CSV).
         import_id_fields = ()
+        # The preview template styles the last three columns by their position.
         fields = (
             "name",
             "email",
             "active_member",
-            "membership_start_date",
             "csv_membership_type",
             "committee_notes",
             "matched_username",
             "match_method",
             "matched_email",
+            "membership_start_date",
+            "membership_end_date",
+            "membership_term",
             "decision",
             "decision_reason",
         )
+        import_order = fields
         # FreeIPA operations can't be rolled back, so using a single DB
         # transaction for the full import is counterproductive: one failing row
         # would rollback DB changes while leaving FreeIPA side-effects applied.
@@ -365,9 +388,9 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
 
     def _evaluate_row(self, row: Any) -> _RowDecision:
         membership_type = self._membership_type
-        start_at = parse_csv_datetime_utc(self._row_value(row, "membership_start_date"))
-        raw_end = self._row_value(row, "membership_end_date")
-        end_at = parse_csv_datetime_utc(raw_end)
+        start_at, end_at, date_error = parse_csv_term(
+            self._row_value(row, "membership_start_date"), self._row_value(row, "membership_end_date")
+        )
         row_note = self._row_note(row)
         responses = self._row_responses(row)
 
@@ -379,6 +402,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 match_method=match_method,
                 start_at=start_at,
                 end_at=end_at,
+                date_error=date_error,
                 row_note=row_note,
                 responses=responses,
             )
@@ -417,10 +441,10 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 match_method=match_method,
             )
 
-        if raw_end and end_at is None:
+        if date_error:
             return row_decision(
                 decision="SKIP",
-                reason="Invalid membership end date",
+                reason=date_error,
                 username=username,
                 match_method=match_method,
             )
@@ -567,6 +591,38 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         instance.needs_review = row_decision.match_method == "name"
         instance.decision = row_decision.decision
         instance.decision_reason = row_decision.reason
+        instance._csv_membership_end_date = self._row_value(row, "membership_end_date")
+        instance.date_error = row_decision.date_error
+        instance.membership_term = row_decision.date_error or self._term_preview(row_decision)
+
+    def _term_for(self, membership_request: MembershipRequest, row_decision: _RowDecision) -> _Term:
+        now = timezone.now().astimezone(datetime.UTC)
+        starts_at = row_decision.start_at or now
+        # The CSV start date is the membership's "effective since" time. A past one (say, a "member
+        # since" field) as the approval time would expire the membership at once, so approve now.
+        decided_at = max(starts_at, now)
+        previous_expires_at = previous_expires_at_for_extension(
+            membership_request=membership_request, membership_type=self._membership_type
+        )
+        # Without an end date, an unexpired membership keeps its expiry instead of extending; a lapsed
+        # one the request held keeps the extension the approval computed from its old end.
+        keeps_expiry = previous_expires_at is not None and previous_expires_at > decided_at
+        expires_at = row_decision.end_at or (previous_expires_at if keeps_expiry else None)
+        return _Term(starts_at, decided_at, previous_expires_at, expires_at)
+
+    def _term_preview(self, row_decision: _RowDecision) -> str:
+        # An on-hold request only gets the row's note.
+        if row_decision.decision != "IMPORT" or MembershipRequest.objects.open().filter(
+            requested_username=row_decision.username,
+            membership_type=self._membership_type,
+            status=MembershipRequest.Status.on_hold,
+        ).exists():
+            return ""
+        term = self._term_for(MembershipRequest(requested_username=row_decision.username), row_decision)
+        expires_at = term.expires_at or MembershipLog.expiry_for_approval_at(
+            approved_at=term.decided_at, previous_expires_at=term.previous_expires_at
+        )
+        return format_term(term.starts_at, expires_at)
 
     @override
     def _row_responses(self, row: Any) -> list[dict[str, str]]:
@@ -618,7 +674,8 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         elif row_decision.username and row_decision.match_method == "name":
             self._matched_by_name += 1
 
-        if not row_decision.username:
+        # The download holds the rows the admin has to fix in the file.
+        if not row_decision.username or (row_decision.date_error and row_decision.reason == row_decision.date_error):
             self._record_unmatched(row=row, reason=row_decision.reason or "No match")
             return
 
@@ -709,11 +766,8 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
         row_number: int | None,
         email: str,
         username: str,
-        start_at: datetime.datetime,
-        end_at: datetime.datetime | None,
-        decided_at: datetime.datetime,
+        term: _Term,
         row_decision: _RowDecision,
-        previous_expires_at: datetime.datetime | None,
     ) -> None:
         # This runs only during the confirm step (dry_run=False). Keep a clear,
         # INFO-level breadcrumb per row so production logs show that approvals
@@ -784,7 +838,7 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
                 membership_request=instance,
                 actor_username=self._actor_username,
                 send_approved_email=send_approved_email,
-                decided_at=decided_at,
+                decided_at=term.decided_at,
                 # Recorded only once the group add succeeds, so a failed approval leaves no "[Import]" note.
                 on_group_add_success=_record_import_note if import_note_content else None,
             )
@@ -792,17 +846,14 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             # requested_at is auto_now_add, so Django overwrites it on create.
             # For CSV imports we want request time to reflect the CSV start date
             # (or now if none was provided).
-            MembershipRequest.objects.filter(pk=instance.pk).update(requested_at=start_at)
+            MembershipRequest.objects.filter(pk=instance.pk).update(requested_at=term.starts_at)
 
-            # The approval starts or extends the term now; the CSV start date backdates it, and its end
-            # date sets the expiry. Without one, an unexpired membership keeps its expiry instead of extending;
-            # a lapsed one the request held keeps the extension the approval computed from its old end.
-            keeps_expiry = previous_expires_at is not None and previous_expires_at > decided_at
+            # The approval starts or extends the term now; this backdates it and sets the expiry.
             update_direct_membership_dates(
                 actor_username=self._actor_username,
                 membership=Membership.objects.get(target_username=username, membership_type=self._membership_type),
-                starts_at=start_at,
-                expires_at=end_at or (previous_expires_at if keeps_expiry else None),
+                starts_at=term.starts_at,
+                expires_at=term.expires_at,
                 membership_request=instance,
             )
 
@@ -842,34 +893,13 @@ class MembershipCSVImportResource(MembershipCSVImportMixin, resources.ModelResou
             return
 
         username = row_decision.username or instance.requested_username
-        start_at = row_decision.start_at
-        end_at = row_decision.end_at
-        now = timezone.now().astimezone(datetime.UTC)
-        if start_at is None:
-            start_at = now
-
-        # The CSV start date is the membership's "effective since" time.
-        # However, if the start date is in the past (e.g. a "member since"
-        # field), treating it as the approval timestamp would immediately
-        # expire memberships (because expiry is derived from approval time).
-        #
-        # Use "now" for approval/expiry when the start date is in the past,
-        # while still backfilling created/request times from the CSV.
-        decided_at = max(start_at, now)
-        previous_expires_at = previous_expires_at_for_extension(
-            membership_request=instance, membership_type=self._membership_type
-        )
-
         self._apply_row(
             instance=instance,
             row_number=row_number if isinstance(row_number, int) else None,
             email=email,
             username=username,
-            start_at=start_at,
-            end_at=end_at,
-            decided_at=decided_at,
+            term=self._term_for(instance, row_decision),
             row_decision=row_decision,
-            previous_expires_at=previous_expires_at,
         )
 
     @override

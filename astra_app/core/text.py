@@ -1,5 +1,13 @@
 """Text helpers with no Django or app dependencies, importable from any module."""
 
+import datetime
+
+
+def format_calendar_date(value: datetime.date, *, with_year: bool = True) -> str:
+    """A date in the one style Astra shows it: "Mar 6, 2026", or "Mar 6" without the year."""
+    day = f"{value:%b} {value.day}"
+    return f"{day}, {value.year}" if with_year else day
+
 
 def normalize_str(value: object) -> str:
     """The stripped text of *value*, "" for None.

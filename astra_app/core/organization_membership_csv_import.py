@@ -18,10 +18,11 @@ from core.csv_import_utils import (
     OrganizationPreviewRowMixin,
     RowDecision,
     attach_unmatched_csv_to_result,
-    parse_csv_datetime_utc,
+    format_term,
+    parse_csv_term,
 )
 from core.membership_request_workflow import grant_direct_membership
-from core.models import Membership, MembershipType, Organization
+from core.models import Membership, MembershipLog, MembershipType, Organization
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ class _OrganizationRowDecision(RowDecision):
     row_note: str = ""
     start_at: datetime.datetime | None = None
     end_at: datetime.datetime | None = None
+    date_error: str = ""
 
 
 @dataclass(frozen=True)
@@ -262,15 +264,11 @@ class OrganizationMembershipCSVImportResource(
         if organization is None:
             return skip(match_reason)
 
-        raw_start = self._row_value(row, "membership_start_date")
-        start_at = parse_csv_datetime_utc(raw_start)
-        if raw_start and start_at is None:
-            return skip("Invalid membership start date")
-
-        raw_end = self._row_value(row, "membership_end_date")
-        end_at = parse_csv_datetime_utc(raw_end)
-        if raw_end and end_at is None:
-            return skip("Invalid membership end date")
+        start_at, end_at, date_error = parse_csv_term(
+            self._row_value(row, "membership_start_date"), self._row_value(row, "membership_end_date")
+        )
+        if date_error:
+            return _OrganizationRowDecision("SKIP", date_error, responses, date_error=date_error)
 
         if start_at is not None and end_at is not None and end_at <= start_at:
             return skip("Membership end date must be after start date")
@@ -308,6 +306,41 @@ class OrganizationMembershipCSVImportResource(
         instance.matched_organization = organization.name if organization is not None else ""
         instance.decision = row_decision.decision
         instance.decision_reason = row_decision.reason
+        instance.date_error = row_decision.date_error
+        instance.membership_term = row_decision.date_error or self._term_preview(row_decision)
+
+    def _previous_expires_at(self, organization: Organization, at: datetime.datetime) -> datetime.datetime | None:
+        # Unlike a request approval, which extends the same tier only, an import extends the
+        # organization's current term in the whole category, so a tier change keeps its paid-up time.
+        return (
+            Membership.objects.filter(
+                target_organization=organization,
+                membership_type__category=self._membership_type.category,
+                expires_at__gt=at,
+            )
+            .values_list("expires_at", flat=True)
+            .first()
+        )
+
+    def _term_preview(self, row_decision: _OrganizationRowDecision) -> str:
+        organization = row_decision.organization
+        if row_decision.decision != "IMPORT" or organization is None:
+            return ""
+        now = timezone.now()
+        starts_at = row_decision.start_at
+        if starts_at is None:
+            # The grant keeps the start of the membership the organization has in the category.
+            starts_at = (
+                Membership.objects.filter(
+                    target_organization=organization, membership_type__category=self._membership_type.category
+                )
+                .values_list("created_at", flat=True)
+                .first()
+            ) or now
+        expires_at = row_decision.end_at or MembershipLog.expiry_for_approval_at(
+            approved_at=now, previous_expires_at=self._previous_expires_at(organization, now)
+        )
+        return format_term(starts_at, expires_at)
 
     def _record_unmatched(self, *, row: Any, row_number: int, reason: str) -> None:
         self._unmatched.append(
@@ -353,15 +386,7 @@ class OrganizationMembershipCSVImportResource(
             expires_at=row_decision.end_at,
             target_organization=organization,
             approved_at=approved_at,
-            # Unlike a request approval, which extends the same tier only, an import extends the
-            # organization's current term in the whole category, so a tier change keeps its paid-up time.
-            previous_expires_at=Membership.objects.filter(
-                target_organization=organization,
-                membership_type__category=self._membership_type.category,
-                expires_at__gt=approved_at,
-            )
-            .values_list("expires_at", flat=True)
-            .first(),
+            previous_expires_at=self._previous_expires_at(organization, approved_at),
             responses=row_decision.responses,
             note=f"[Import] {row_decision.row_note}" if row_decision.row_note else "",
             import_batch_id=self._import_batch_id,

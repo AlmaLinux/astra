@@ -191,8 +191,8 @@ class OrganizationMembershipCSVImportResourceTests(TestCase):
             ("acme", "", "", "", "Invalid organization ID"),
             (unknown, "", "", "", "Organization not found"),
             ("", "Globex", "", "", "Organization not found"),
-            (str(acme.pk), "", "soon", "", "Invalid membership start date"),
-            (str(acme.pk), "", "", "later", "Invalid membership end date"),
+            (str(acme.pk), "", "soon", "", "This isn't a date."),
+            (str(acme.pk), "", "", "01/11/2026", "Jan 11 or Nov 1? Write the date as 2026-11-01."),
             (str(acme.pk), "", "2024-01-02", "2024-01-02", "Membership end date must be after start date"),
             # An ID that does not help falls back to the name.
             ("acme", "ACME", "", "", ""),
@@ -833,6 +833,65 @@ class OrganizationMembershipCSVImportAdminFlowTests(TestCase):
         decoded = unmatched_download.content.decode("utf-8")
         self.assertIn("Missing Org", decoded)
         self.assertIn("Organization not found", decoded)
+
+    def test_preview_shows_the_term_as_saved_and_refuses_unclear_dates(self) -> None:
+        silver = self._membership_type(code="silver")
+        gold = self._membership_type(code="gold")
+        names = ("New", "Backdated", "Changing", "Ambiguous")
+        organizations = {
+            name: Organization.objects.create(name=name, business_contact_email="biz@example.com") for name in names
+        }
+        # A tier change keeps the running term's start and adds to its expiry.
+        Membership.objects.create(
+            target_organization=organizations["Changing"],
+            membership_type=silver,
+            created_at=datetime.datetime(2024, 5, 6, tzinfo=datetime.UTC),
+            expires_at=timezone.now() + datetime.timedelta(days=30),
+        )
+        login_as_freeipa(self.client, "alex")
+        admin_user = make_freeipa_user("alex", groups=["admins"])
+        content = (
+            "organization_name,membership_start_date,membership_end_date\n"
+            "New,,\n"
+            "Backdated,2024-01-02,25/12/2099\n"
+            "Changing,,\n"
+            "Ambiguous,2024-01-02,01/11/2099\n"
+        )
+
+        with patch_freeipa_users(admin_user):
+            preview = self.client.post(
+                reverse("admin:core_organizationmembershipcsvimportlink_import"),
+                data={
+                    "resource": "0",
+                    "format": "0",
+                    "membership_type": gold.code,
+                    "import_file": SimpleUploadedFile("orgs.csv", content.encode(), content_type="text/csv"),
+                },
+            )
+            terms = {
+                row.instance.csv_organization_name: row.instance.membership_term
+                for row in preview.context["result"].rows
+            }
+            confirm_data = dict(preview.context["confirm_form"].initial)
+            confirm_data["selected_row_numbers"] = "1,2,3,4"
+            self.client.post(
+                reverse("admin:core_organizationmembershipcsvimportlink_process_import"), data=confirm_data
+            )
+
+        refusal = "Jan 11 or Nov 1? Write the date as 2099-11-01."
+        self.assertEqual(terms["Ambiguous"], refusal)
+        self.assertContains(preview, f'<td class="text-danger">{refusal}</td>', count=1, html=True)
+        # The file's text stands next to it, in the skipped rows too.
+        self.assertContains(preview, "<td>01/11/2099</td>", html=True)
+        saved = {
+            membership.target_organization.name: " to ".join(
+                f"{moment:%b} {moment.day}, {moment.year}"
+                for moment in (membership.created_at, membership.expires_at)
+            )
+            for membership in Membership.objects.all()
+        }
+        self.assertEqual(saved, {name: terms[name] for name in ("New", "Backdated", "Changing")})
+        self.assertTrue(terms["Changing"].startswith("May 6, 2024 to "))
 
     def test_live_import_persists_membership_request_question_responses(self) -> None:
         membership_type = self._membership_type(code="questionresponses")

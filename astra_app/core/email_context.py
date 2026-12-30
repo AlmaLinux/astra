@@ -13,6 +13,7 @@ from django.utils.safestring import SafeString, mark_safe
 
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.public_urls import build_public_absolute_url, normalize_public_base_url
+from core.text import format_calendar_date
 
 if TYPE_CHECKING:
     from core.models import Membership, Organization
@@ -139,10 +140,9 @@ def membership_term_email_context(*, membership: Membership) -> dict[str, str]:
         if organization is None
         else reverse("organization-detail", args=[organization.pk])
     )
-    # Calendar dates in UTC, in the one style the pages use: "Mar 6, 2026".
+    # Calendar dates in UTC.
     start, end = (
-        f"{moment:%b} {moment.day}, {moment.year}"
-        for moment in (value.astimezone(datetime.UTC) for value in (membership.created_at, membership.expires_at))
+        format_calendar_date(value.astimezone(datetime.UTC)) for value in (membership.created_at, membership.expires_at)
     )
     context = {
         "membership_start_date": start,

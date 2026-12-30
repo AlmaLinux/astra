@@ -3,13 +3,14 @@ import datetime
 import io
 import itertools
 import logging
+import re
 import secrets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar, override
 
-from dateutil import parser
+from dateutil import parser as dateutil_parser
 from django import forms
 from django.conf import settings
 from django.core.files.uploadedfile import UploadedFile
@@ -21,7 +22,7 @@ from tablib import Dataset
 from core.forms_membership import MembershipRequestForm
 from core.logging_extras import current_exception_log_fields
 from core.models import MembershipType, Organization
-from core.text import normalize_str
+from core.text import format_calendar_date, normalize_str
 
 logger = logging.getLogger(__name__)
 
@@ -196,23 +197,126 @@ def parse_csv_bool(value: object) -> bool:
     return normalized in {"1", "y", "yes", "true", "t", "active", "activemember", "active member"}
 
 
+_MONTHS = (
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+)
+_ORDINAL = r"(?:st|nd|rd|th)?"
+# The date in the ways spreadsheets and exports write it, with an optional time and zone behind it,
+# which are ignored: the date is taken as written.
+_CSV_DATE = re.compile(
+    rf"""
+    (?:
+        (?P<first>\d{{1,4}}) (?P<sep>[-/.]) (?P<second>\d{{1,2}}) (?P=sep) (?P<third>\d{{1,4}})
+      | (?P<basic>\d{{8}})
+      | (?P<name_first>[a-z]+)\.?\ (?P<day_after>\d{{1,2}}){_ORDINAL},?\ (?P<year_after>\d{{2}}|\d{{4}})
+      | (?P<before>\d{{1,4}}){_ORDINAL}[- ](?P<name_middle>[a-z]+)\.?,?[- ](?P<after>\d{{1,4}})
+    )
+    (?:
+        [T ] (?:[01]?\d|2[0-3]) : [0-5]\d (?: :[0-5]\d (?:\.\d+)? )?
+        (?:\ ?[ap]m)?
+        (?:\ ?(?:z|utc|gmt)? (?:[+-]\d{{2}}(?::?\d{{2}})?)? )
+    )?
+    """,
+    re.VERBOSE | re.IGNORECASE | re.ASCII,
+)
+
+
+def _month_number(name: str) -> int | None:
+    name = name.lower()
+    if name == "sept":
+        return 9
+    return next((number for number, month in enumerate(_MONTHS, start=1) if name in (month, month[:3])), None)
+
+
+def _date_or_none(year: str, month: int | None, day: str) -> datetime.date | None:
+    if len(year) not in (2, 4) or len(day) > 2 or month is None:
+        return None
+    # A two-digit year means the one within fifty years of today.
+    full_year = int(year) if len(year) == 4 else dateutil_parser.parserinfo().convertyear(int(year))
+    try:
+        return datetime.date(full_year, month, int(day))
+    except ValueError:
+        return None
+
+
+def _date_readings(match: re.Match[str]) -> list[datetime.date]:
+    """Every date the matched text could mean: month first, day first, year first."""
+    if basic := match["basic"]:
+        candidates = [_date_or_none(basic[:4], int(basic[4:6]), basic[6:])]
+    elif name := match["name_first"]:
+        candidates = [_date_or_none(match["year_after"], _month_number(name), match["day_after"])]
+    elif name := match["name_middle"]:
+        month = _month_number(name)
+        before, after = match["before"], match["after"]
+        if len(before) == 4:
+            candidates = [_date_or_none(before, month, after)]
+        else:
+            candidates = [_date_or_none(after, month, before)]
+    else:
+        first, second, third = match["first"], match["second"], match["third"]
+        year_first = _date_or_none(first, int(second), third)
+        # Nobody writes the day between a four-digit year and the month.
+        if len(first) == 4:
+            candidates = [year_first]
+        else:
+            candidates = [
+                _date_or_none(third, int(first), second) if len(first) <= 2 else None,
+                _date_or_none(third, int(second), first),
+                year_first,
+            ]
+    return list(dict.fromkeys(date for date in candidates if date is not None))
+
+
 def parse_csv_date(value: object) -> datetime.date | None:
+    """The date a CSV cell states, None for an empty cell.
+
+    Raises ValueError, with the words shown to the admin, for text that isn't a whole date or that
+    could mean two dates: a guess would silently move a membership term by months.
+    """
     raw = normalize_str(value)
     if not raw:
         return None
 
-    try:
-        parsed = parser.parse(raw, dayfirst=False, yearfirst=False)
-    except (parser.ParserError, TypeError, ValueError, OverflowError):
-        return None
-
-    return parsed.date()
+    match = _CSV_DATE.fullmatch(raw)
+    readings = _date_readings(match) if match else []
+    if not readings:
+        raise ValueError("This isn't a date.")
+    if len(readings) > 1:
+        first, second = readings[:2]
+        with_year = first.year != second.year
+        raise ValueError(
+            f"{format_calendar_date(first, with_year=with_year)} or "
+            f"{format_calendar_date(second, with_year=with_year)}? Write the date as {second.isoformat()}."
+        )
+    return readings[0]
 
 
 def parse_csv_datetime_utc(value: object) -> datetime.datetime | None:
     """A CSV date as midnight UTC, which the importers use for membership term boundaries."""
     parsed = parse_csv_date(value)
     return None if parsed is None else datetime.datetime.combine(parsed, datetime.time(), tzinfo=datetime.UTC)
+
+
+def parse_csv_term(
+    raw_start: str, raw_end: str
+) -> tuple[datetime.datetime | None, datetime.datetime | None, str]:
+    """A row's start and end, and why the first unreadable one of them refuses the row ("" if neither)."""
+    parsed: list[datetime.datetime | None] = []
+    error = ""
+    for raw in (raw_start, raw_end):
+        try:
+            parsed.append(parse_csv_datetime_utc(raw))
+        except ValueError as exc:
+            parsed.append(None)
+            error = error or str(exc)
+    return parsed[0], parsed[1], error
+
+
+def format_term(starts_at: datetime.datetime, expires_at: datetime.datetime) -> str:
+    """A membership term as the import preview shows it: its UTC calendar dates."""
+    start, end = (format_calendar_date(value.astimezone(datetime.UTC)) for value in (starts_at, expires_at))
+    return f"{start} to {end}"
 
 
 def decode_csv_bytes(raw: bytes) -> str:

@@ -26,6 +26,7 @@ from core.tests.utils_test_data import (
     ensure_email_templates,
     ensure_membership_type,
     login_as_freeipa,
+    make_freeipa_user,
     patch_freeipa_users,
 )
 
@@ -1243,7 +1244,7 @@ class AdminImportMembershipsCSVTests(TestCase):
             ("", "alice@example.org", "no", "", "", "", "", "Not an Active Member"),
             ("", "alice@example.org", "yes", "", "", "mirror", "", "CSV type 'mirror' does not match selected 'individual'"),
             ("", "alice@example.org", "yes", "", "", membership_type.name, "", "New request will be created"),
-            ("", "alice@example.org", "yes", "", "someday", "", "", "Invalid membership end date"),
+            ("", "alice@example.org", "yes", "", "someday", "", "", "This isn't a date."),
             ("", "alice@example.org", "yes", "2024-01-02", "2023-01-01", "", "", "Membership end date must be after start date"),
             (
                 "",
@@ -1336,6 +1337,78 @@ class AdminImportMembershipsCSVTests(TestCase):
             list(csv.DictReader(io.StringIO(result.unmatched_csv_content))),
             [{"Name": "Bob Builder", "Email": "", "reason": "Missing Email"}],
         )
+
+    def test_preview_shows_the_term_as_saved_and_refuses_unclear_dates(self) -> None:
+        membership_type = ensure_membership_type("individual")
+        login_as_freeipa(self.client, "alex")
+        admin_user = FreeIPAUser("alex", {"uid": ["alex"], "mail": ["alex@example.org"], "memberof_group": ["admins"]})
+        users = [
+            make_freeipa_user(username, email=f"{username}@example.org")
+            for username in ("alice", "bob", "carol", "dave", "erin", "frank")
+        ]
+        # An active membership keeps its expiry when the file has no end date.
+        Membership.objects.create(
+            target_username="erin",
+            membership_type=membership_type,
+            expires_at=timezone.now() + datetime.timedelta(days=30),
+        )
+        content = (
+            "Email,Start date,End date\n"
+            "alice@example.org,2024-01-02,\n"
+            "bob@example.org,01/11/2026,\n"
+            "carol@example.org,31/31/2026,\n"
+            "dave@example.org,,25/12/2099\n"
+            "erin@example.org,2024-03-04,\n"
+            "frank@example.org,2024-03-04,12\n"
+        )
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.all", return_value=[admin_user, *users]),
+            patch_freeipa_users(admin_user, *users),
+            patch("core.membership_csv_import.missing_required_agreements_for_user_in_group", return_value=[]),
+            patch.object(FreeIPAUser, "add_to_group", autospec=True),
+        ):
+            preview = self.client.post(
+                reverse("admin:core_membershipcsvimportlink_import"),
+                data={
+                    "resource": "0",
+                    "format": "0",
+                    "membership_type": "individual",
+                    "import_file": SimpleUploadedFile("members.csv", content.encode(), content_type="text/csv"),
+                },
+            )
+            terms = {row.instance._csv_email.split("@")[0]: row.instance.membership_term for row in preview.context["result"].rows}
+            download = self.client.get(preview.context["unmatched_download_url"]).content.decode()
+            confirm_data = dict(preview.context["confirm_form"].initial)
+            # Asking for every row must not import a refused one.
+            confirm_data["selected_row_numbers"] = "1,2,3,4,5,6"
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(reverse("admin:core_membershipcsvimportlink_process_import"), data=confirm_data)
+
+        self.assertContains(preview, '<td class="text-danger">', count=3)
+        self.assertEqual(
+            {name: terms[name] for name in ("bob", "carol", "frank")},
+            {
+                "bob": "Jan 11 or Nov 1? Write the date as 2026-11-01.",
+                "carol": "This isn't a date.",
+                "frank": "This isn't a date.",
+            },
+        )
+        self.assertEqual(
+            {row["Email"].split("@")[0]: row["reason"] for row in csv.DictReader(io.StringIO(download))},
+            {name: terms[name] for name in ("bob", "carol", "frank")},
+        )
+
+        saved = {
+            membership.target_username: " to ".join(
+                f"{moment:%b} {moment.day}, {moment.year}"
+                for moment in (membership.created_at, membership.expires_at)
+            )
+            for membership in Membership.objects.all()
+        }
+        self.assertEqual(saved, {name: terms[name] for name in ("alice", "dave", "erin")})
+        self.assertTrue(terms["alice"].startswith("Jan 2, 2024 to "))
+        self.assertTrue(terms["dave"].endswith(" to Dec 25, 2099"))
 
     def _import_alice_rows(self, dataset: Dataset) -> None:
         membership_type = ensure_membership_type("individual")

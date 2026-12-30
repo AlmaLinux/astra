@@ -35,6 +35,12 @@
       background-color: var(--bs-success-bg-subtle) !important;
     }
 
+    /* A refused date: the change highlight would hide the warning colour. */
+    table.import-preview td.text-danger ins {
+      background-color: transparent !important;
+      text-decoration: none;
+    }
+
     table.import-preview a {
       color: inherit;
       text-decoration: underline;
@@ -327,7 +333,13 @@
                               {% endif %}
                             </td>
                             {% for field in row.diff %}
-                              <td>{{ field }}</td>
+                              {% if forloop.revcounter == 3 and row.instance.date_error %}
+                                <td class="text-danger">{{ field }}</td>
+                              {% elif forloop.last and row.instance.date_error == row.instance.decision_reason %}
+                                <td></td>{# The Membership column already says why. #}
+                              {% else %}
+                                <td>{{ field }}</td>
+                              {% endif %}
                             {% endfor %}
                           </tr>
                         {% empty %}

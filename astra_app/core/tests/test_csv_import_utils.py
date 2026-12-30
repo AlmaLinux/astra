@@ -24,46 +24,77 @@ _SANITIZE_CASES = json.loads((Path(__file__).parent / "data" / "csv_cell_sanitiz
 
 
 class ParseCsvDateTests(TestCase):
-    def test_parse_csv_date_preserves_date_only_formats(self) -> None:
+    def test_dates_that_can_be_read_only_one_way_are_accepted(self) -> None:
         cases = [
             ("2022-07-12", datetime.date(2022, 7, 12)),
             ("2022/07/12", datetime.date(2022, 7, 12)),
-            ("07/12/2022", datetime.date(2022, 7, 12)),
-            ("07/12/22", datetime.date(2022, 7, 12)),
-        ]
-
-        for raw_value, expected in cases:
-            with self.subTest(raw_value=raw_value):
-                parsed = parse_csv_date(raw_value)
-                self.assertEqual(parsed, expected)
-                self.assertNotIsInstance(parsed, datetime.datetime)
-
-    def test_parse_csv_date_accepts_us_timestamp_values(self) -> None:
-        cases = [
-            ("7/12/2022 5:52:20", datetime.date(2022, 7, 12)),
+            ("2022.7.2", datetime.date(2022, 7, 2)),
+            ("20220712", datetime.date(2022, 7, 12)),
+            ("25/12/2026", datetime.date(2026, 12, 25)),
+            ("12/25/2026", datetime.date(2026, 12, 25)),
+            ("25.12.2026", datetime.date(2026, 12, 25)),
+            ("12/25/26", datetime.date(2026, 12, 25)),
+            ("03/03/2026", datetime.date(2026, 3, 3)),
+            ("Nov 1, 2026", datetime.date(2026, 11, 1)),
+            ("november 1st 2026", datetime.date(2026, 11, 1)),
+            ("Sept. 3, 2026", datetime.date(2026, 9, 3)),
+            ("1 November 2026", datetime.date(2026, 11, 1)),
+            ("1-Nov-26", datetime.date(2026, 11, 1)),
+            ("2026-Nov-01", datetime.date(2026, 11, 1)),
+            # A time or a zone behind the date, as exports write it.
+            ("2026-11-01 00:00:00", datetime.date(2026, 11, 1)),
+            ("2026-11-01T23:30:00+02:00", datetime.date(2026, 11, 1)),
+            ("2022-07-12T05:52:20.123456Z", datetime.date(2022, 7, 12)),
+            ("2026-11-01 00:00 UTC", datetime.date(2026, 11, 1)),
             ("11/21/2023 19:41:09", datetime.date(2023, 11, 21)),
-            ("8/10/2022 10:18:27", datetime.date(2022, 8, 10)),
+            ("25/12/2026 9:30 PM", datetime.date(2026, 12, 25)),
         ]
 
         for raw_value, expected in cases:
             with self.subTest(raw_value=raw_value):
                 self.assertEqual(parse_csv_date(raw_value), expected)
 
-    def test_parse_csv_date_accepts_iso_datetime_with_timezone(self) -> None:
-        self.assertEqual(
-            parse_csv_date("2022-07-12T05:52:20Z"),
-            datetime.date(2022, 7, 12),
-        )
+    def test_an_empty_value_is_no_date(self) -> None:
+        for raw_value in ("", "   ", None):
+            with self.subTest(raw_value=raw_value):
+                self.assertIsNone(parse_csv_date(raw_value))
 
-    def test_parse_csv_date_passes_explicit_dayfirst_yearfirst_flags(self) -> None:
-        with patch(
-            "core.csv_import_utils.parser.parse",
-            return_value=datetime.datetime(2023, 1, 2, 12, 0, 0),
-        ) as parse:
-            parsed = parse_csv_date("01/02/2023")
+    def test_a_date_with_two_readings_is_refused_with_both(self) -> None:
+        cases = [
+            ("01/11/2026", "Jan 11 or Nov 1? Write the date as 2026-11-01."),
+            ("7/12/2022 5:52:20", "Jul 12 or Dec 7? Write the date as 2022-12-07."),
+            ("01-11-26", "Jan 11 or Nov 1? Write the date as 2026-11-01."),
+            # A two-digit year may also come first.
+            ("25/12/26", "Dec 25, 2026 or Dec 26, 2025? Write the date as 2025-12-26."),
+        ]
 
-        self.assertEqual(parsed, datetime.date(2023, 1, 2))
-        parse.assert_called_once_with("01/02/2023", dayfirst=False, yearfirst=False)
+        for raw_value, message in cases:
+            with self.subTest(raw_value=raw_value):
+                with self.assertRaises(ValueError) as raised:
+                    parse_csv_date(raw_value)
+                self.assertEqual(str(raised.exception), message)
+
+    def test_what_is_not_a_whole_date_is_refused(self) -> None:
+        # Fragments too: nothing is filled in from today.
+        for raw_value in (
+            "31/31/2026",
+            "2026-02-30",
+            "13/13/2026",
+            "12",
+            "Jan",
+            "2026",
+            "10:30",
+            "Nov 2026",
+            "1 Nov",
+            "01/11-2026",
+            "123/1/2026",
+            "soon",
+            "2026-11-01 or later",
+        ):
+            with self.subTest(raw_value=raw_value):
+                with self.assertRaises(ValueError) as raised:
+                    parse_csv_date(raw_value)
+                self.assertEqual(str(raised.exception), "This isn't a date.")
 
 
 class SanitizeCsvCellTests(TestCase):
