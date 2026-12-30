@@ -130,12 +130,12 @@ const chosenEmail = computed(() => {
   ));
 });
 
-// A text-only email is previewed as text.
+// Cut short, the HTML version would show little but its header, so the text version stands in.
 const previewDocument = computed(() => {
   if (previewError.value) return htmlPreviewDocument(PREVIEW_UNAVAILABLE_HTML);
-  return preview.value.html || !preview.value.text
-    ? htmlPreviewDocument(preview.value.html)
-    : textPreviewDocument(preview.value.text);
+  const { html, text } = preview.value;
+  const asText = text !== "" && (!showWholeEmail.value || html === "");
+  return asText ? textPreviewDocument(text) : htmlPreviewDocument(html);
 });
 
 const canSend = computed(() => offeredEmails.value.length > 0 || props.bootstrap.canEditSystemTemplates);
@@ -289,11 +289,11 @@ async function send(): Promise<void> {
           <template v-else>
             <dl class="row mb-2">
               <template v-if="offeredEmails.length">
-                <dt class="col-sm-3">
+                <dt class="col-sm-2">
                   <label v-if="offeredEmails.length > 1" class="mb-0" for="voter-email-kind">Email</label>
                   <template v-else>Email</template>
                 </dt>
-                <dd class="col-sm-9">
+                <dd class="col-sm-10">
                   <select
                     v-if="offeredEmails.length > 1"
                     id="voter-email-kind"
@@ -309,11 +309,11 @@ async function send(): Promise<void> {
                   <template v-else>{{ chosenEmail ? EMAIL_NAMES[chosenEmail.kind] : "Your own text" }}</template>
                 </dd>
               </template>
-              <dt class="col-sm-3">Subject</dt>
-              <dd class="col-sm-9">{{ preview.subject }}</dd>
+              <dt class="col-sm-2">Subject</dt>
+              <dd class="col-sm-10">{{ preview.subject }}</dd>
               <template v-if="isOpen">
-                <dt class="col-sm-3">Ends</dt>
-                <dd class="col-sm-9">{{ formatUtcDateTime(bootstrap.endDatetime) }}</dd>
+                <dt class="col-sm-2">Ends</dt>
+                <dd class="col-sm-10">{{ formatUtcDateTime(bootstrap.endDatetime) }}</dd>
               </template>
             </dl>
 
@@ -353,7 +353,7 @@ async function send(): Promise<void> {
           </template>
         </template>
         <template v-if="!isLoadingTemplate && !templateLoadError" #footer>
-          <button data-testid="send-credentials-cancel" type="button" class="btn btn-secondary" :disabled="isSubmitting" @click="close">Cancel</button>
+          <button data-testid="send-credentials-cancel" type="button" class="btn btn-outline-secondary" :disabled="isSubmitting" @click="close">Cancel</button>
           <button
             v-if="canSend"
             data-testid="send-credentials-confirm"
