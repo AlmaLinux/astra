@@ -331,11 +331,12 @@ async function send(): Promise<void> {
               <!-- The email is shown as the recipient sees it, on white, and stays light in dark mode. -->
               <div class="border rounded p-2 bg-white" data-bs-theme="light">
                 <!-- The rendered email is operator-authored: only a sandbox without scripts may show it. -->
+                <!-- Taller on a phone, where the header and the wrapped lines push the first paragraph down. -->
                 <iframe
                   title="Email preview"
                   sandbox="allow-popups"
                   referrerpolicy="no-referrer"
-                  :style="{ display: 'block', width: '100%', height: showWholeEmail ? '36rem' : '16rem', border: 0, background: '#fff' }"
+                  :style="{ display: 'block', width: '100%', height: showWholeEmail ? '36rem' : 'max(16rem, calc(48rem - 100vw))',border: 0, background: '#fff' }"
                   :srcdoc="previewDocument"
                 />
               </div>
