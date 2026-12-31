@@ -585,6 +585,10 @@ reset_membership_committee() {
   compose exec -T web python manage.py membership_committee_reset
 }
 
+reset_statistics() {
+  compose exec -T web python manage.py statistics_reset
+}
+
 normalize_spec_path() {
   local spec_path="$1"
   spec_path="${spec_path#./}"
@@ -791,6 +795,7 @@ run_theme_resets() {
   local include_groups_reset="no"
   local include_elections_reset="no"
   local include_membership_reset="no"
+  local include_statistics_reset="no"
   local restart_web_after_resets="no"
 
   for theme_name in "$@"; do
@@ -835,6 +840,7 @@ run_theme_resets() {
         include_auth_reset="yes"
         include_membership_committee_reset="yes"
         include_organizations_reset="yes"
+        include_statistics_reset="yes"
         ;;
       "$SELF_SERVICE_THEME")
         include_auth_reset="yes"
@@ -882,6 +888,10 @@ run_theme_resets() {
     restart_web_after_resets="yes"
   else
     cleanup_self_service_reset_state
+  fi
+  if [[ "$include_statistics_reset" == "yes" ]]; then
+    reset_statistics
+    restart_web_after_resets="yes"
   fi
 
   if [[ "$restart_web_after_resets" == "yes" ]]; then
