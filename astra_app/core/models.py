@@ -15,6 +15,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator, validate_domain_name, validate_email
 from django.db import IntegrityError, models, transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
@@ -418,6 +419,28 @@ class Organization(models.Model):
 class MembershipRequestQuerySet(models.QuerySet["MembershipRequest"]):
     def open(self) -> MembershipRequestQuerySet:
         return self.filter(status__in=MembershipRequest.OPEN_STATUSES)
+
+    def made_by_applicants(self) -> MembershipRequestQuerySet:
+        """Leave out the requests a CSV import made; annotate ``received_at``, when each was sent.
+
+        The importers tag the `requested` log of the requests they make. An import can also approve
+        somebody's own request: it then backdates ``requested_at`` to the start date in the file.
+        """
+        logs = MembershipLog.objects.filter(membership_request=models.OuterRef("pk"))
+        requested = logs.filter(action=MembershipLog.Action.requested)
+        imported_approval = logs.filter(action=MembershipLog.Action.approved, import_batch_id__isnull=False)
+        return self.exclude(models.Exists(requested.filter(import_batch_id__isnull=False))).annotate(
+            received_at=models.Case(
+                models.When(
+                    models.Exists(imported_approval),
+                    then=Coalesce(
+                        models.Subquery(requested.order_by("created_at", "pk").values("created_at")[:1]),
+                        "requested_at",
+                    ),
+                ),
+                default=models.F("requested_at"),
+            )
+        )
 
 
 class MembershipRequest(MembershipTargetMixin, models.Model):
