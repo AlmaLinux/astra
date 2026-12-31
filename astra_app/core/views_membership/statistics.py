@@ -1,7 +1,8 @@
 """The statistics page, and its data: today, renewals, a period, and the accounts.
 
 All of it in UTC. The counts of members come from `core.membership_history`; the figures on
-requests leave out what CSV imports made (`MembershipRequest.objects.made_by_applicants`).
+requests cover only what somebody sent (`MembershipRequest.objects.made_by_applicants`), not
+what CSV imports and grants by hand made.
 """
 
 import datetime

@@ -98,7 +98,7 @@ def _replay(now: datetime.datetime) -> tuple[list[tuple[TermKey, Term]], dict[Te
     ):
         requested_at_by_request.setdefault(request_id, created_at)
 
-    made_by_applicants = set(MembershipRequest.objects.made_by_applicants().values_list("pk", flat=True))
+    imported_requests = set(MembershipRequest.objects.imported().values_list("pk", flat=True))
     requests: dict[TermKey, list[RequestSpan]] = defaultdict(list)
     requests_by_id: dict[int, RequestSpan] = {}
     for membership_request in MembershipRequest.objects.select_related("membership_type"):
@@ -133,7 +133,7 @@ def _replay(now: datetime.datetime) -> tuple[list[tuple[TermKey, Term]], dict[Te
         if log.action == MembershipLog.Action.approved and request is not None:
             # Imports and start date corrections backdate the approval log, never the decision.
             sent_at, decided_at = request
-            imported = log.membership_request_id not in made_by_applicants
+            imported = log.membership_request_id in imported_requests
             happened_at = sent_at if imported else decided_at or happened_at
         events.append((min(happened_at, now), log.pk, imported, log))
 

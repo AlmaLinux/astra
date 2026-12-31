@@ -235,7 +235,9 @@ class RequestFigureTests(StatisticsTestCase):
         self.assertIsNotNone(self.renewals()["received_last_year"])
         decide("04", 2)
         self.import_members([("imported", "2025-01-01")], "2026-04-09")
-        # June is not over, May had none: the median of 1, 3, 2 and 0, rounded up.
+        for index in range(5):
+            self.grant(f"hand{index}", "individual", "2026-05-04")
+        # June is not over, and nobody asked in May: the median of 1, 3, 2 and 0, rounded up.
         decide("06", 7)
 
         renewals = self.renewals()
@@ -428,6 +430,24 @@ class LastPointTests(StatisticsTestCase):
         Membership.objects.active().filter(created_at__lt=utc("2026-03-01")).earliest("created_at").delete()
         with self.assertLogs("core.membership_history", level="WARNING"):
             self.assert_changes_add_up(days="all", without_row=1)
+
+    def test_a_membership_granted_by_hand_is_joined_but_in_no_request_figure(self) -> None:
+        self.grant("gina", "individual", "2026-04-06")
+        self.grant(self.organization("Acme"), "gold", "2026-05-04")
+
+        with self.assertNoLogs("core.membership_history", level="WARNING"):
+            self.assert_last_point_is_today()
+        self.assert_changes_add_up(days="all")
+
+        payload = self.period()
+        self.assertEqual(sum(bucket["joined"] for bucket in payload["buckets"]), 2)
+        self.assertEqual(payload["imported"]["count"], 0)
+        for key in ("received", "decided"):
+            self.assertEqual(sum(bucket[key] for bucket in payload["buckets"]), 0, key)
+        self.assertEqual(sum(payload["requests"]["outcomes"].values()), 0)
+        decision_time = payload["requests"]["decision_time"]
+        self.assertEqual((decision_time["count"], decision_time["on_hold_count"]), (0, 0))
+        self.assertEqual(self.renewals()["received_last_year"], {"requests": 0, "days": 0})
 
     def test_a_row_the_log_does_not_know_starts_no_earlier_than_the_last_term_ended(self) -> None:
         self.join("back", "individual", "2026-02-03")

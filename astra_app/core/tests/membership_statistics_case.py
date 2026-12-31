@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from tablib import Dataset
 
@@ -263,22 +263,28 @@ class StatisticsTestCase(TestCase):
             ).import_data(dataset, dry_run=False, raise_errors=True)
         self.assertEqual(result.totals["new"] + result.totals["update"], len(rows), result.totals)
 
-    def grant(self, target: str | Organization, code: str, start: str) -> None:
-        """What a grant in the Django admin does, made on the day the membership starts."""
-        kwargs: dict[str, Any] = (
-            {"target_organization": target}
+    def grant(self, target: str | Organization, code: str, day: str) -> None:
+        """Grant a year's membership on the Django admin's add page, on the day it starts."""
+        kwargs = (
+            {"target_kind": "organization", "target_organization": str(target.pk)}
             if isinstance(target, Organization)
-            else {"target_username": self.account(target)}
+            else {"target_kind": "user", "target_username": self.account(target)}
         )
-        with self.on(start), self.freeipa():
-            grant_direct_membership(
-                actor_username=COMMITTEE,
-                membership_type=MembershipType.objects.get(code=code),
-                starts_at=utc(start),
-                expires_at=None,
-                verify_representative=False,
-                **kwargs,
+        starts_on = utc(day).date()
+        admin_client = Client()
+        self.account("boss", groups=[settings.FREEIPA_ADMIN_GROUP])
+        login_as_freeipa(admin_client, "boss")
+        with self.on(day), self.freeipa():
+            response = admin_client.post(
+                reverse("admin:core_membership_add"),
+                {
+                    **kwargs,
+                    "membership_type": code,
+                    "starts_on": starts_on.isoformat(),
+                    "expires_on": (starts_on + datetime.timedelta(days=365)).isoformat(),
+                },
             )
+        self.assertEqual(response.status_code, 302, response.content)
 
     def import_sponsorship(self, organization: Organization, code: str, start: str, day: str) -> None:
         """What the organization CSV import does for a row."""

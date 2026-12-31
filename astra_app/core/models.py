@@ -420,16 +420,27 @@ class MembershipRequestQuerySet(models.QuerySet["MembershipRequest"]):
     def open(self) -> MembershipRequestQuerySet:
         return self.filter(status__in=MembershipRequest.OPEN_STATUSES)
 
-    def made_by_applicants(self) -> MembershipRequestQuerySet:
-        """Leave out the requests a CSV import made; annotate ``received_at``, when each was sent.
+    @staticmethod
+    def _logs(action: str) -> models.QuerySet[MembershipLog]:
+        """A request's logs of *action*, for use in its subqueries."""
+        return MembershipLog.objects.filter(membership_request=models.OuterRef("pk"), action=action)
 
-        The importers tag the `requested` log of the requests they make. An import can also approve
-        somebody's own request: it then backdates ``requested_at`` to the start date in the file.
+    def imported(self) -> MembershipRequestQuerySet:
+        """The requests a CSV import made: the importers tag their `requested` log."""
+        requested = self._logs(MembershipLog.Action.requested)
+        return self.filter(models.Exists(requested.filter(import_batch_id__isnull=False)))
+
+    def made_by_applicants(self) -> MembershipRequestQuerySet:
+        """The requests somebody sent; annotate ``received_at``, when each was sent.
+
+        Sending one writes a `requested` log, which a grant by hand does not. An import can also
+        approve somebody's own request: it then backdates ``requested_at`` to the start date in
+        the file.
         """
-        logs = MembershipLog.objects.filter(membership_request=models.OuterRef("pk"))
-        requested = logs.filter(action=MembershipLog.Action.requested)
-        imported_approval = logs.filter(action=MembershipLog.Action.approved, import_batch_id__isnull=False)
-        return self.exclude(models.Exists(requested.filter(import_batch_id__isnull=False))).annotate(
+        requested = self._logs(MembershipLog.Action.requested)
+        imported_approval = self._logs(MembershipLog.Action.approved).filter(import_batch_id__isnull=False)
+        sent = self.filter(models.Exists(requested.filter(import_batch_id__isnull=True)))
+        return sent.exclude(pk__in=self.model.objects.imported()).annotate(
             received_at=models.Case(
                 models.When(
                     models.Exists(imported_approval),
