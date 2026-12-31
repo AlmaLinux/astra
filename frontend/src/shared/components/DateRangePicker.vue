@@ -493,6 +493,12 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
+/* The blue alone is too faint against the dark theme's tinted days. Thinner than the focus ring,
+   inside the day and another colour, so the two stay apart. */
+[data-bs-theme="dark"] .day.end-point {
+  box-shadow: inset 0 0 0 1px var(--bs-primary-text-emphasis);
+}
+
 .day:disabled {
   opacity: 0.4;
 }
