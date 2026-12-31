@@ -451,13 +451,10 @@ def _period_payload(snapshot: _Snapshot, *, preset: str, start: datetime.date | 
     outcomes = Counter(_DECIDED_STATUSES[request.status] for request in decided_requests)
 
     buckets: list[dict[str, object]] = []
-    today = _today_utc(history.now)
-    for index, bucket in enumerate(starts):
-        # Members as the bucket ends: at the next one's first midnight, or now.
-        if index + 1 < len(starts):
-            at = _midnight(starts[index + 1])
-        else:
-            at = history.now if end == today else _midnight(end + datetime.timedelta(days=1))
+    for bucket, following in zip(starts, [*starts[1:], end + datetime.timedelta(days=1)], strict=True):
+        # Members at the bucket's last moment (now, if it is not over), so that what happens at the
+        # next one's first midnight is counted there, as `joined` and `left` count it.
+        at = min(history.now, _midnight(following) - datetime.timedelta.resolution)
         categories, types = _member_counts(history, at=at)
         buckets.append(
             {

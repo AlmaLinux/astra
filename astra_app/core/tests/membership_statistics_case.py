@@ -47,9 +47,10 @@ NOW = datetime.datetime(2026, 6, 15, 12, tzinfo=datetime.UTC)
 COMMITTEE = "committee"
 
 
-def utc(day: str) -> datetime.datetime:
-    """Noon UTC of *day* (YYYY-MM-DD)."""
-    return datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time(12), tzinfo=datetime.UTC)
+def utc(when: str) -> datetime.datetime:
+    """*when* in UTC: YYYY-MM-DD is noon of that day, YYYY-MM-DDTHH:MM that time."""
+    moment = datetime.datetime.fromisoformat(when).replace(tzinfo=datetime.UTC)
+    return moment.replace(hour=12) if len(when) == len("YYYY-MM-DD") else moment
 
 
 def user(
@@ -261,6 +262,23 @@ class StatisticsTestCase(TestCase):
                 skip_existing_active_membership=False,
             ).import_data(dataset, dry_run=False, raise_errors=True)
         self.assertEqual(result.totals["new"] + result.totals["update"], len(rows), result.totals)
+
+    def grant(self, target: str | Organization, code: str, start: str) -> None:
+        """What a grant in the Django admin does, made on the day the membership starts."""
+        kwargs: dict[str, Any] = (
+            {"target_organization": target}
+            if isinstance(target, Organization)
+            else {"target_username": self.account(target)}
+        )
+        with self.on(start), self.freeipa():
+            grant_direct_membership(
+                actor_username=COMMITTEE,
+                membership_type=MembershipType.objects.get(code=code),
+                starts_at=utc(start),
+                expires_at=None,
+                verify_representative=False,
+                **kwargs,
+            )
 
     def import_sponsorship(self, organization: Organization, code: str, start: str, day: str) -> None:
         """What the organization CSV import does for a row."""
