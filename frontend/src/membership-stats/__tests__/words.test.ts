@@ -33,6 +33,7 @@ describe("tile lines", () => {
     [{ count: 3, over_14_days: 0, oldest_days: 9 }, "The oldest for 9 days"],
     [{ count: 1, over_14_days: 0, oldest_days: 1 }, "The oldest for 1 day"],
     [{ count: 0, over_14_days: 0, oldest_days: null }, "Nobody is waiting"],
+    [{ count: 1, over_14_days: 0, oldest_days: 0 }, "The oldest since today"],
   ] satisfies [TodayPayload["waiting_for_committee"], string][])("says how long requests wait: %j", (waiting, line) => {
     expect(committeeLine(waiting)).toBe(line);
   });
@@ -47,7 +48,8 @@ describe("tile lines", () => {
     [[0, 0], "Asked today"],
     [[5, 5, 5], "Asked 5 days ago"],
     [[5, 9, 41], "Asked 5 to 41 days ago"],
-    [[0, 9, 41], "Asked 0 to 41 days ago"],
+    [[0, 9, 41], "Asked today to 41 days ago"],
+    [[0, 0, 1], "Asked today to 1 day ago"],
   ])("says when the applicants were asked: %j", (days, line) => {
     expect(applicantLine(days)).toBe(line);
   });
@@ -82,12 +84,12 @@ describe("the sentence above the renewals", () => {
       rest: ["The committee usually decides about 13 requests a month."],
     });
     // Three months qualify; the two largest are named, the earlier one first.
-    expect(renewalsSentence(renewals([30, 40, 90], 13)).lead).toBe("40 memberships end in February and 90 in March.");
+    expect(renewalsSentence(renewals([30, 40, 90], 13))?.lead).toBe("40 memberships end in February and 90 in March.");
   });
 
   it("names one peak, or the busiest month when there is none", () => {
-    expect(renewalsSentence(renewals([0, 0, 26], 13)).lead).toBe("26 memberships end in March.");
-    expect(renewalsSentence(renewals([0, 0, 25, 0, 0, 0, 1], 13)).lead).toBe(
+    expect(renewalsSentence(renewals([0, 0, 26], 13))?.lead).toBe("26 memberships end in March.");
+    expect(renewalsSentence(renewals([0, 0, 25, 0, 0, 0, 1], 13))?.lead).toBe(
       "The most memberships end in March: 25.",
     );
     expect(renewalsSentence(renewals([1], 1))).toEqual({
@@ -102,7 +104,22 @@ describe("the sentence above the renewals", () => {
       lead: "6 memberships end in January.",
       rest: [],
     });
-    expect(renewalsSentence(renewals([1, 0, 1], null)).lead).toBe("1 membership ends in January and 1 in March.");
+    expect(renewalsSentence(renewals([1, 0, 1], null))?.lead).toBe("1 membership ends in January and 1 in March.");
+  });
+
+  it("says nothing about a usual number of none, and takes the average month for a peak", () => {
+    // 36 over 12 months: a peak needs 6, so the months of 5 are none.
+    expect(renewalsSentence(renewals([6, 5, 5, 5, 5, 5, 5], 0))).toEqual({
+      lead: "6 memberships end in January.",
+      rest: [],
+    });
+  });
+
+  it("has no sentence when nothing is coming and no term has run out renewed or ended", () => {
+    const waiting = { ...renewalsInJune2027, ran_out: { renewed: 0, ended: 0, asked: 2, asked_months: ["2027-05"] } };
+    const months = waiting.months.map((month) => ({ ...month, asked: month.month === "2027-05" ? 2 : 0, not_yet: 0, renewed: 0, ended: 0 }));
+
+    expect(renewalsSentence({ ...waiting, months })).toBeNull();
   });
 
   it("tells the renewal rate once terms have run out", () => {
@@ -118,7 +135,7 @@ describe("the sentence above the renewals", () => {
     [{ renewed: 3, ended: 0, asked: 9, asked_months: ["2027-03", "2027-05"] }, "9 renewals still wait for the committee."],
     [{ renewed: 3, ended: 2, asked: 9, asked_months: ["2027-03", "2027-05"] }, "2 members left, and 9 renewals still wait for the committee."],
   ])("says who left and what waits: %j", (ran_out, part) => {
-    expect(renewalsSentence({ ...renewalsInJune2027, ran_out }).rest).toEqual([part]);
+    expect(renewalsSentence({ ...renewalsInJune2027, ran_out })?.rest).toEqual([part]);
   });
 
   it("leaves that part out when nobody left or waits, and adds a coming peak", () => {

@@ -49,7 +49,8 @@ export function committeeLine({ count, over_14_days, oldest_days }: TodayPayload
   if (count === 0 || oldest_days === null) {
     return "Nobody is waiting";
   }
-  const oldest = `for ${counted(oldest_days, "day")}`;
+  // Over two weeks and since today exclude each other: then the oldest is older than 14 days.
+  const oldest = oldest_days === 0 ? "since today" : `for ${counted(oldest_days, "day")}`;
   return over_14_days === 0
     ? `The oldest ${oldest}`
     : `${formatNumber(over_14_days)} for more than 2 weeks, the oldest ${oldest}`;
@@ -64,10 +65,8 @@ export function applicantLine(days: number[]): string {
   if (first === last) {
     return first === 0 ? "Asked today" : `Asked ${counted(first, "day")} ago`;
   }
-  if (days.length === 2) {
-    return `Asked ${first === 0 ? "today" : formatNumber(first)} and ${counted(last, "day")} ago`;
-  }
-  return `Asked ${formatNumber(first)} to ${counted(last, "day")} ago`;
+  const from = first === 0 ? "today" : formatNumber(first);
+  return `Asked ${from} ${days.length === 2 ? "and" : "to"} ${counted(last, "day")} ago`;
 }
 
 /** Null when nothing ends, so there is nothing to say. */
@@ -119,11 +118,12 @@ function leftAndWaiting({ ended, asked, asked_months }: RenewalsPayload["ran_out
   return parts.length === 0 ? null : `${parts.join(", and ")}.`;
 }
 
-/** The sentence above the renewals: the part in bold, and what follows it. */
-export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest: string[] } {
+/** The sentence above the renewals: the part in bold, and what follows it; null without either. */
+export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest: string[] } | null {
   const months = payload.months.map((month) => ({ month: month.month, total: monthTotal(month) }));
   const coming = months.filter(({ month }) => month >= payload.today.slice(0, 7));
-  const usual = payload.usual_decisions_per_month;
+  // A usual number that rounds to none says nothing and sets no measure for a peak.
+  const usual = payload.usual_decisions_per_month || null;
   // A peak has twice the decisions of a usual month; without that figure, of the average month.
   const threshold = 2 * (usual ?? months.reduce((sum, { total }) => sum + total, 0) / months.length);
   const peaks = coming
@@ -142,6 +142,9 @@ export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest
   }
 
   const busiest = coming.reduce((most, month) => (month.total > most.total ? month : most), coming[0]);
+  if (busiest.total === 0) {
+    return null;
+  }
   return {
     lead: peaks.length
       ? endingIn(peaks)
