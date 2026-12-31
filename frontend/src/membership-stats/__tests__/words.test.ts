@@ -115,11 +115,14 @@ describe("the sentence above the renewals", () => {
     });
   });
 
-  it("has no sentence when nothing is coming and no term has run out renewed or ended", () => {
+  it("names only the renewals that still wait when nothing is coming and no term has run out renewed or ended", () => {
     const waiting = { ...renewalsInJune2027, ran_out: { renewed: 0, ended: 0, asked: 2, asked_months: ["2027-05"] } };
     const months = waiting.months.map((month) => ({ ...month, asked: month.month === "2027-05" ? 2 : 0, not_yet: 0, renewed: 0, ended: 0 }));
 
-    expect(renewalsSentence({ ...waiting, months })).toBeNull();
+    expect(renewalsSentence({ ...waiting, months })).toEqual({
+      lead: "2 May renewals still wait for the committee.",
+      rest: [],
+    });
   });
 
   it.each([

@@ -125,7 +125,7 @@ function leftAndWaiting({ ended, asked, asked_months }: RenewalsPayload["ran_out
   return parts.length === 0 ? null : `${parts.join(", and ")}.`;
 }
 
-/** The sentence above the renewals: the part in bold, and what follows it; null without either. */
+/** The sentence above the renewals: the part in bold, and what follows it; null when there is nothing to say. */
 export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest: string[] } | null {
   const months = payload.months.map((month) => ({ month: month.month, total: monthTotal(month) }));
   const coming = months.filter(({ month }) => month >= payload.today.slice(0, 7));
@@ -140,8 +140,8 @@ export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest
     .sort((a, b) => a.month.localeCompare(b.month));
 
   const { renewed, ended } = payload.ran_out;
+  const rest = leftAndWaiting(payload.ran_out);
   if (renewed + ended > 0) {
-    const rest = leftAndWaiting(payload.ran_out);
     return {
       lead: `${percent(renewed, renewed + ended)} of the memberships that ended since ${monthName(months[0].month)} were renewed.`,
       rest: [...(rest === null ? [] : [rest]), ...(peaks.length ? [endingIn(peaks, payload.today)] : [])],
@@ -150,7 +150,7 @@ export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest
 
   const busiest = coming.reduce((most, month) => (month.total > most.total ? month : most), coming[0]);
   if (busiest.total === 0) {
-    return null;
+    return rest === null ? null : { lead: rest, rest: [] };
   }
   return {
     lead: peaks.length
