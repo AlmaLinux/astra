@@ -146,6 +146,8 @@ describe("other words", () => {
     [504, "3 weeks"],
     [672, "4 weeks"],
     [144, "6 days"],
+    // The hours are whole ones, so none means under one.
+    [0, "1 hour"],
   ])("writes %i hours as %s", (hours, words) => {
     expect(duration(hours)).toBe(words);
   });

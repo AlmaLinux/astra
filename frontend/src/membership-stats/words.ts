@@ -31,7 +31,8 @@ export function percent(part: number, total: number): string {
 /** In hours below two days, in days below three weeks, else in weeks. */
 export function duration(hours: number): string {
   if (hours < 48) {
-    return counted(hours, "hour");
+    // Whole hours from the API: "within 1 hour" also covers none.
+    return counted(Math.max(hours, 1), "hour");
   }
   return hours < 21 * 24 ? counted(Math.round(hours / 24), "day") : counted(Math.round(hours / 168), "week");
 }
