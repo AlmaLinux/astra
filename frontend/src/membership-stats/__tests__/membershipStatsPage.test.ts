@@ -577,6 +577,18 @@ describe("who and where", () => {
     expect(text(sponsorships)).toContain("1 sponsor pays less than the full price, $15,000 less a year in total.");
   });
 
+  it("says nothing about reduced dues when every sponsor pays in full", async () => {
+    answers.today = {
+      ...todayPayload,
+      sponsorships: { ...todayPayload.sponsorships, reduced_count: 0, reduced_by_usd: 0 },
+    } satisfies TodayPayload;
+
+    const sponsorships = card(await open(), "Sponsorships");
+
+    expect(cells(sponsorships)).toHaveLength(6);
+    expect(text(sponsorships)).not.toContain("full price");
+  });
+
   it("says when there are no sponsors", async () => {
     answers.today = {
       ...todayPayload,
