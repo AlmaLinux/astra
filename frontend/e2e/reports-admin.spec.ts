@@ -119,6 +119,13 @@ test("reports-admin-stats-tips", async ({ page }) => {
   await renewals.nth(5).hover();
   await expect(tip).toContainText(/\d{4}\s*[\d,]+ memberships? ends?/);
 
+  // Along the columns to the window's edge, and back: no tip is cut off.
+  const columns = await renewals.count();
+  for (const index of [...Array(columns).keys(), ...[...Array(columns).keys()].reverse()]) {
+    await renewals.nth(index).hover();
+    await expect(tip).toBeInViewport({ ratio: 1 });
+  }
+
   await cardByHeading(page, "Country of residence").locator(".stats-country").first().hover();
   await expect(tip).toHaveCount(1);
   await expect(tip).toContainText(/[\d,]+ of [\d,]+ members?, \d+%/);

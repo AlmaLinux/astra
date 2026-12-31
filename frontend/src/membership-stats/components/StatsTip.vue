@@ -1,30 +1,33 @@
 <script setup lang="ts">
-// The tip itself, below the point (x, y) of its positioned parent with an arrow to it, moved
-// sideways where it would be cut off by the window's edge.
-import { nextTick, ref, useTemplateRef, watch } from "vue";
+// The tip itself, below the point (x, y) of its positioned parent with an arrow to it. Where the
+// window's edge would cut it off, it moves sideways or goes above the point.
+import { onMounted, ref, useTemplateRef, watch } from "vue";
 
 const props = defineProps<{ x: number; y: number; title: string; lines: string[] }>();
 
-// Where the arrow sits from the tip's left edge, and the room kept to the window's edges.
+// Where the arrow sits from the tip's left edge, the room kept to the window's edges, and how far
+// above the point a flipped tip ends, clear of the mark it names.
 const ARROW = 18;
 const MARGIN = 8;
+const RISE = 16;
 
 const tip = useTemplateRef<HTMLElement>("tip");
 const shift = ref(0);
+const above = ref(false);
 
-watch(
-  () => [props.x, props.title, props.lines],
-  async () => {
-    shift.value = 0;
-    await nextTick();
-    const box = tip.value?.getBoundingClientRect();
-    if (box) {
-      const overflow = box.right - (document.documentElement.clientWidth - MARGIN);
-      shift.value = overflow > 0 ? -Math.min(overflow, box.left - MARGIN) : Math.max(0, MARGIN - box.left);
-    }
-  },
-  { immediate: true, flush: "post" },
-);
+function place(): void {
+  const element = tip.value!;
+  const parent = element.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  // Where the tip would be unmoved; its own box may still show the move for the previous point.
+  const left = parent.left + props.x - ARROW;
+  const top = parent.top + props.y;
+  const overflow = left + element.offsetWidth - (document.documentElement.clientWidth - MARGIN);
+  shift.value = overflow > 0 ? -Math.min(overflow, left - MARGIN) : Math.max(0, MARGIN - left);
+  above.value = top + element.offsetHeight > window.innerHeight - MARGIN && top - RISE - element.offsetHeight >= MARGIN;
+}
+
+onMounted(place);
+watch(() => [props.x, props.y, props.title, props.lines], place, { flush: "post" });
 </script>
 
 <template>
@@ -32,7 +35,12 @@ watch(
     ref="tip"
     class="stats-tip"
     aria-hidden="true"
-    :style="{ left: `${x - ARROW + shift}px`, top: `${y}px`, '--stats-tip-arrow': `${ARROW - shift - 6}px` }"
+    :class="{ 'stats-tip-above': above }"
+    :style="{
+      left: `${x - ARROW + shift}px`,
+      top: `${above ? y - RISE : y}px`,
+      '--stats-tip-arrow': `${ARROW - shift - 6}px`,
+    }"
   >
     <span class="fw-bold">{{ title }}</span>
     <span v-for="line in lines" :key="line">{{ line }}</span>
@@ -67,5 +75,16 @@ watch(
   border: solid transparent;
   border-width: 0 6px 6px;
   border-bottom-color: var(--bs-emphasis-color);
+}
+
+.stats-tip-above {
+  transform: translateY(-100%);
+}
+
+.stats-tip-above::before {
+  top: 100%;
+  border-width: 6px 6px 0;
+  border-bottom-color: transparent;
+  border-top-color: var(--bs-emphasis-color);
 }
 </style>
