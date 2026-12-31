@@ -23,9 +23,20 @@ const STEPS = [
 
 const table = ref(false);
 const accounts = computed(() => props.load.data?.steps.accounts ?? 0);
-const steps = computed(() =>
-  STEPS.map(({ key, label }) => ({ label, count: props.load.data?.steps[key] ?? 0 })),
-);
+const steps = computed(() => {
+  const counts = STEPS.map(({ key }) => props.load.data?.steps[key] ?? 0);
+  return STEPS.map(({ label }, index) => {
+    const count = counts[index];
+    const lines = [`${formatNumber(count)} of ${counted(accounts.value, "account")}, ${percent(count, accounts.value)}`];
+    // Above the second bar are the accounts again. Not "of those who ...": a step may count people
+    // the one before it doesn't, as a country can be given without signing.
+    const above = index > 1 ? counts[index - 1] : 0;
+    if (above) {
+      lines.push(`${percent(count, above)} of the bar above (${formatNumber(above)})`);
+    }
+    return { label, count, lines };
+  });
+});
 const share = (count: number): string => (accounts.value ? `${(count / accounts.value) * 100}%` : "0");
 </script>
 
@@ -46,7 +57,7 @@ const share = (count: number): string => (accounts.value ? `${(count / accounts.
         v-for="step in steps"
         :key="step.label"
         :title="step.label"
-        :line="`${formatNumber(step.count)} of ${counted(accounts, 'account')}, ${percent(step.count, accounts)}`"
+        :lines="step.lines"
       >
         <div class="stats-step d-flex justify-content-between gap-3">
           <span>{{ step.label }}</span>

@@ -728,13 +728,31 @@ describe("tips", () => {
     expect(openTip(page)).toBe("United Kingdom / 18 of 4,357 accounts, less than 1%");
   });
 
+  it("compares each step with all accounts and with the step before it", async () => {
+    // More gave a country than signed, and nobody did both: over 100%, and nothing to compare with.
+    answers.accounts = {
+      ...accountsPayload,
+      steps: { accounts: 4357, signed_coc: 800, gave_country: 1000, both: 0, individual_members: 3 },
+    } satisfies AccountsPayload;
+    const page = await open();
+    const names = card(page, "From account to member").findAll(".stats-tip-focus").map((step) => step.attributes("aria-label"));
+
+    expect(names).toEqual([
+      "Accounts: 4,357 of 4,357 accounts, 100%",
+      "Signed the Code of Conduct: 800 of 4,357 accounts, 18%",
+      "Gave their country: 1,000 of 4,357 accounts, 23%, 125% of the bar above (800)",
+      "Did both, so can apply: 0 of 4,357 accounts, 0%, 0% of the bar above (1,000)",
+      "Individual members: 3 of 4,357 accounts, less than 1%",
+    ]);
+  });
+
   it("opens one tip at a time and closes it with Escape or a press elsewhere", async () => {
     const page = await open();
     const steps = card(page, "From account to member").findAll(".stats-tip-target");
     const outcomes = card(page, "Requests").findAll(".stats-tip-target");
 
     await steps[2].trigger("click");
-    expect(openTip(page)).toBe("Gave their country / 860 of 4,357 accounts, 20%");
+    expect(openTip(page)).toBe("Gave their country / 860 of 4,357 accounts, 20% / 69% of the bar above (1,240)");
     await outcomes[0].trigger("click");
     expect(openTip(page)).toBe("Approved / 111 of 130 requests, 85%");
 

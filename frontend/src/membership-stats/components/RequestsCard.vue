@@ -134,7 +134,7 @@ const tableRows = computed(() =>
             class="stats-segment"
             :style="{ flexGrow: outcome.count }"
             :title="outcome.label"
-            :line="`${formatNumber(outcome.count)} of ${counted(decided, 'request')}, ${percent(outcome.count, decided)}`"
+            :lines="[`${formatNumber(outcome.count)} of ${counted(decided, 'request')}, ${percent(outcome.count, decided)}`]"
           >
             <div class="stats-segment-bar" :style="{ background: outcome.color }" data-tip-anchor />
           </TipTarget>

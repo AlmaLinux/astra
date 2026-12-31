@@ -46,7 +46,7 @@ const most = computed(() => Math.max(1, ...countries.value.map(({ count }) => co
           v-for="country in shown"
           :key="country.code"
           :title="countryDisplayName(country.code)"
-          :line="`${formatNumber(country.count)} of ${counted(list.total, noun)}, ${percent(country.count, list.total)}`"
+          :lines="[`${formatNumber(country.count)} of ${counted(list.total, noun)}, ${percent(country.count, list.total)}`]"
         >
           <div class="stats-country py-1">
             <span class="stats-country-name">{{ countryDisplayName(country.code) }}</span>

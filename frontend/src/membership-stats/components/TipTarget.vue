@@ -7,7 +7,7 @@ import { reactive, useTemplateRef } from "vue";
 import { useTip } from "../composables/useTip";
 import StatsTip from "./StatsTip.vue";
 
-defineProps<{ title: string; line: string }>();
+defineProps<{ title: string; lines: string[] }>();
 
 const root = useTemplateRef<HTMLElement>("root");
 const at = reactive({ x: 0, y: 0 });
@@ -28,8 +28,15 @@ function show(): void {
 <template>
   <div ref="root" class="stats-tip-target" @pointerenter="show" @pointerleave="tip.leave" @click="show">
     <slot />
-    <span class="stats-tip-focus" tabindex="0" role="img" :aria-label="`${title}: ${line}`" @focus="show" @blur="tip.hide" />
-    <StatsTip v-if="tip.open.value" :x="at.x" :y="at.y" :title="title" :lines="[line]" />
+    <span
+      class="stats-tip-focus"
+      tabindex="0"
+      role="img"
+      :aria-label="`${title}: ${lines.join(', ')}`"
+      @focus="show"
+      @blur="tip.hide"
+    />
+    <StatsTip v-if="tip.open.value" :x="at.x" :y="at.y" :title="title" :lines="lines" />
   </div>
 </template>
 
