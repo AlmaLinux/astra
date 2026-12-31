@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 from unittest.mock import patch
 
+from dateutil.relativedelta import relativedelta
 from django.db.models import Count
 from import_export.exceptions import ImportError
 
@@ -328,8 +329,9 @@ class LastPointTests(StatisticsTestCase):
         self.assertEqual({code: count for code, count in last["levels"].items() if count}, levels)
         self.assertEqual(self.today()["members"]["total"], sum(expected.values()))
 
-    def test_the_last_point_is_what_is_in_force_for_mixed_histories(self) -> None:
-        """Random lives through the real workflow: the replay alone must agree with `active()`."""
+    def live_random_lives(self) -> None:
+        """Two years of random memberships through the real workflow, imports and admin grants
+        included; many things happen at midnight on the first of a month."""
         chooser = random.Random(257)
         organizations = [self.organization(f"Org{index}") for index in range(6)]
         holders: list[tuple[str | Organization, list[str]]] = [
@@ -341,10 +343,12 @@ class LastPointTests(StatisticsTestCase):
             day = utc("2024-06-01")
             waiting: MembershipRequest | None = None
             while True:
-                day += datetime.timedelta(days=chooser.randint(20, 200))
+                day = (day + datetime.timedelta(days=chooser.randint(20, 200))).replace(hour=12)
+                if chooser.random() < 0.4:
+                    day = (day.replace(day=1) + relativedelta(months=1)).replace(hour=0)
                 if day >= NOW:
                     break
-                today = day.date().isoformat()
+                today = day.strftime("%Y-%m-%dT%H:%M")
                 held = Membership.objects.filter(
                     **(
                         {"target_organization": holder}
@@ -357,7 +361,14 @@ class LastPointTests(StatisticsTestCase):
                     waiting = None
                     continue
                 actions = ["ask", "join"]
+                if held is None:
+                    actions += ["grant"]
+                    if codes == ["individual"]:
+                        actions += ["import"]
                 if held is not None:
+                    if held.expires_at <= day:
+                        # A request sent after the end holds the row: the case where the row wins.
+                        actions.remove("ask")
                     actions += ["expiry"]
                     if held.expires_at > day:
                         actions += ["terminate"]
@@ -368,17 +379,70 @@ class LastPointTests(StatisticsTestCase):
                         waiting = self.submit(holder, chooser.choice(codes), today)
                     case "join":
                         self.join(holder, chooser.choice(codes), today)
+                    case "grant":
+                        self.grant(holder, chooser.choice(codes), today)
+                    case "import":
+                        assert isinstance(holder, str)
+                        self.import_members([(holder, day.date().isoformat())], today)
                     case "expiry":
                         later = day + datetime.timedelta(days=chooser.randint(1, 400))
-                        self.set_expiry(holder, later.date().isoformat(), today)
+                        self.set_expiry(holder, later.strftime("%Y-%m-%dT%H:%M"), today)
                     case "terminate":
                         self.terminate(holder, today)
                     case "clean_up":
                         self.clean_up(holder, today)
         self.assertGreater(Membership.objects.active().count(), 3)
 
+    def test_the_last_point_is_what_is_in_force_for_mixed_histories(self) -> None:
+        """The replay alone must agree with `active()`."""
+        self.live_random_lives()
+
         with self.assertNoLogs("core.membership_history", level="WARNING"):
             self.assert_last_point_is_today()
+
+    def assert_changes_add_up(self, *, days: str, without_row: int = 0) -> None:
+        """From each bucket to the next, all members change by joined - left + imported.
+
+        The last bucket also drops the *without_row* memberships, which are still open in the history
+        with no row: they stop counting now, and they did not leave.
+        """
+        payload = self.period(days=days)
+        buckets = payload["buckets"]
+        starts = [datetime.date.fromisoformat(bucket["start"]) for bucket in buckets]
+        ends = [start - datetime.timedelta(days=1) for start in starts[1:]] + [NOW.date()]
+        for index in range(1, len(buckets)):
+            previous, bucket = buckets[index - 1], buckets[index]
+            imported = self.period(**{"from": bucket["start"], "to": ends[index].isoformat()})["imported"]["count"]
+            expected = bucket["joined"] - bucket["left"] + imported
+            if index == len(buckets) - 1:
+                expected -= without_row
+            with self.subTest(days=days, bucket=bucket["start"]):
+                self.assertEqual(sum(bucket["members"].values()) - sum(previous["members"].values()), expected)
+
+    def test_each_buckets_change_is_joined_minus_left_plus_imported(self) -> None:
+        self.live_random_lives()
+
+        self.assert_changes_add_up(days="all")
+        self.assert_changes_add_up(days="90")
+
+        Membership.objects.active().filter(created_at__lt=utc("2026-03-01")).earliest("created_at").delete()
+        with self.assertLogs("core.membership_history", level="WARNING"):
+            self.assert_changes_add_up(days="all", without_row=1)
+
+    def test_a_row_the_log_does_not_know_starts_no_earlier_than_the_last_term_ended(self) -> None:
+        self.join("back", "individual", "2026-02-03")
+        self.terminate("back", "2026-04-05")
+        Membership.objects.create(
+            target_username="back",
+            membership_type_id="individual",
+            expires_at=utc("2027-01-01"),
+            created_at=utc("2026-02-03"),
+        )
+
+        with self.assertLogs("core.membership_history", level="WARNING"):
+            payload = self.period()
+
+        self.assertEqual({bucket["members"]["individual"] for bucket in payload["buckets"]}, {1})
 
     def test_the_row_wins_where_the_history_disagrees(self) -> None:
         self.join("norow", "individual", "2026-02-01")
@@ -448,6 +512,21 @@ class PeriodTests(StatisticsTestCase):
 
         self.assertEqual(payload["buckets"][0]["members"]["individual"], 1)
         self.assertEqual(payload["buckets"][0]["joined"], 1)
+
+    def test_midnight_belongs_to_the_bucket_that_begins_then(self) -> None:
+        self.join("stays", "individual", "2026-01-10")
+        self.join("goes", "individual", "2026-02-03")
+        self.terminate("goes", "2026-05-01T00:00")
+        self.join("first", "individual", "2026-05-01T00:00")
+        self.join("second", "individual", "2026-05-01T00:00")
+
+        payload = self.period()
+
+        april, may = self.bucket(payload, "2026-04-01"), self.bucket(payload, "2026-05-01")
+        self.assertEqual((april["members"]["individual"], april["joined"], april["left"]), (2, 0, 0))
+        self.assertEqual((may["members"]["individual"], may["joined"], may["left"]), (3, 2, 1))
+        past = self.period(**{"from": "2026-04-30", "to": "2026-04-30"})
+        self.assertEqual(past["buckets"][0]["members"]["individual"], 2)
 
     def test_wrong_parameters_are_refused(self) -> None:
         for params in (

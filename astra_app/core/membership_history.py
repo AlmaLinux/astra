@@ -242,6 +242,9 @@ def build_membership_history(*, now: datetime.datetime) -> MembershipHistory:
                 term.ended_at = None
             else:
                 started_at = min(row.created_at, now)
+                if last is not None and last.ended_at is not None:
+                    # One membership per category at a time.
+                    started_at = max(started_at, last.ended_at)
                 term = Term(
                     started_at=started_at,
                     expires_at=row.expires_at,
