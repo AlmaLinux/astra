@@ -346,6 +346,24 @@ describe("DateRangePicker", () => {
     expect(document.activeElement).toBe(element("#opener"));
   });
 
+  it("closes without an error when a press on Cancel takes the focus from a field", async () => {
+    vi.useFakeTimers();
+    const errors = vi.fn();
+    window.addEventListener("error", errors);
+    await open();
+
+    // The field's check waits for the click, which removes the picker.
+    window.dispatchEvent(new Event("pointerdown"));
+    await leave("From");
+    await click(button("Cancel"));
+    window.dispatchEvent(new Event("pointerup"));
+    vi.runAllTimers();
+
+    window.removeEventListener("error", errors);
+    vi.useRealTimers();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it("keeps Escape to itself", async () => {
     await open();
     const outer = vi.fn();
