@@ -218,6 +218,39 @@ describe("DateRangePicker", () => {
     expect(document.activeElement).toBe(field(label));
   });
 
+  it("announces a message that takes the place of another, on leaving and on Apply, and each once", async () => {
+    await open();
+    // As AdminLTE's live region does: it speaks a message that is added to the page.
+    const spoken: string[] = [];
+    const listener = new MutationObserver((changes) => {
+      for (const node of changes.flatMap((change) => [...change.addedNodes])) {
+        if (node instanceof Element && node.matches(".invalid-feedback")) {
+          spoken.push(node.textContent!);
+        }
+      }
+    });
+    listener.observe(document.body, { childList: true, subtree: true });
+
+    await type("To", "");
+    await leave("To");
+    expect(spoken).toEqual(["Enter a date."]);
+
+    await type("To", "Jan 1, 2027");
+    await leave("To");
+    await leave("To");
+    expect(spoken).toEqual(["Enter a date.", "The end can't be in the future."]);
+    expect(fieldError("To")).toBe("The end can't be in the future.");
+
+    await type("To", "");
+    await click(button("Apply"));
+    expect(spoken).toEqual(["Enter a date.", "The end can't be in the future.", "Enter a date."]);
+    await leave("To");
+    await click(button("Apply"));
+    expect(spoken).toHaveLength(3);
+    expect(fieldError("To")).toBe("Enter a date.");
+    listener.disconnect();
+  });
+
   it("says a wrong date on Apply too, and goes to the first wrong field", async () => {
     const { applied } = await open();
 

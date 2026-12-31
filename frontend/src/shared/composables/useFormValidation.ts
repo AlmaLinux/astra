@@ -53,21 +53,22 @@ export function useFormValidation(beforeValidate?: () => void) {
     goToProblem(form);
   }
 
-  function applyInvalidState(field: FormControl): void {
+  // `announce`: the user is done with the field, so changed words are read out again.
+  function applyInvalidState(field: FormControl, announce = false): void {
     if (field.willValidate && !field.checkValidity()) {
       field.classList.add("is-invalid");
       marked.add(field);
     } else if (marked.delete(field)) {
       field.classList.remove("is-invalid");
     }
-    syncReason(field);
+    syncReason(field, { announce });
   }
 
   function validateForm(form: HTMLFormElement): boolean {
     beforeValidate?.();
     for (const field of form.querySelectorAll<FormControl>("input, select, textarea")) {
       touched.add(field);
-      applyInvalidState(field);
+      applyInvalidState(field, true);
     }
     if (form.checkValidity()) {
       problem.value = null;
@@ -92,7 +93,7 @@ export function useFormValidation(beforeValidate?: () => void) {
     touched.add(field);
     afterClick(() => {
       beforeValidate?.();
-      applyInvalidState(field);
+      applyInvalidState(field, true);
     });
   }
 

@@ -49,8 +49,12 @@ export function dropSpareReason(container: HTMLElement): void {
 
 let messageCount = 0;
 
-/** Show the browser's reason in the field's error place, unless the page already says something there. */
-export function syncReason(control: FormControl): void {
+/**
+ * Show the browser's reason in the field's error place, unless the page already says something there.
+ * With `announce`, for a field the user is done with, words that changed since they were last
+ * announced are announced again.
+ */
+export function syncReason(control: FormControl, { announce = false }: { announce?: boolean } = {}): void {
   const container = fieldContainer(control);
   const inFormField = container.hasAttribute("data-form-field");
   const messages = messagesIn(container);
@@ -83,6 +87,11 @@ export function syncReason(control: FormControl): void {
   const text = reason(refused);
   if (message.textContent !== text) {
     message.textContent = text;
+  }
+  // AdminLTE's live region speaks a message when it is added to the page, not when its words change.
+  if (!own || (announce && message.dataset.spoken !== text)) {
+    message.dataset.spoken = text;
+    own?.replaceWith(own.cloneNode(true));
   }
   // FormField ties its messages to its controls itself.
   if (!inFormField) {
