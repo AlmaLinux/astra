@@ -447,6 +447,39 @@ describe("the period", () => {
     expect(page.find(".date-range-picker").exists()).toBe(true);
   });
 
+  it("closes the picker on Back and shows the address's period, with the focus on Custom", async () => {
+    const page = await open();
+    await press(page, "Last 90 days");
+    await press(page, "Custom");
+    expect(document.activeElement?.closest(".date-range-picker")).not.toBeNull();
+
+    window.history.replaceState(null, "", "/membership/stats/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await flushPromises();
+
+    expect(page.find(".date-range-picker").exists()).toBe(false);
+    expect(button(page, "Last 12 months").attributes("aria-pressed")).toBe("true");
+    expect(button(page, "Custom").attributes("aria-pressed")).toBe("false");
+    expect(document.activeElement).toBe(button(page, "Custom").element);
+  });
+
+  it("takes dates in the picker while the renewals, which carry today, are still loading", async () => {
+    const fetched = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string) => (url === "/api/renewals" ? new Promise(() => {}) : fetched(url)));
+    const page = await open();
+
+    await press(page, "Custom");
+    const inputs = page.findAll<HTMLInputElement>(".date-range-picker input");
+    expect(inputs.map((input) => input.element.value)).toEqual(["Mar 1, 2026", "Dec 31, 2026"]);
+    await inputs[0].setValue("Nov 2, 2026");
+    requested = [];
+    await page.find(".date-range-picker form").trigger("submit");
+    await flushPromises();
+
+    expect(requested).toEqual(["/api/period?from=2026-11-02&to=2026-12-31"]);
+    expect(card(page, "Renewals by month").find("[role=status]").text()).toBe("Loading...");
+  });
+
   it("still opens the picker when the renewals, which carry today, could not be loaded", async () => {
     answers.renewals = 500;
     const page = await open();

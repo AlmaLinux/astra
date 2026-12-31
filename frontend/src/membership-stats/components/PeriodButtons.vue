@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
 
 import DateRangePicker from "../../shared/components/DateRangePicker.vue";
 import type { Period } from "../period";
@@ -28,6 +28,12 @@ const customButton = useTemplateRef<HTMLButtonElement>("customButton");
 
 const custom = computed(() => ("from" in props.period ? props.period : null));
 const customLabel = computed(() => (custom.value ? periodLabel(custom.value.from, custom.value.to) : "Custom"));
+// A period that changes under the open picker, as with Back and Forward, leaves its dates behind.
+// Closing it hands the focus to "Custom".
+watch(
+  () => props.period,
+  () => (picking.value = false),
+);
 // While the picker is open it is the choice being made.
 const chosen = computed(() => (picking.value || "from" in props.period ? "custom" : props.period.days));
 
