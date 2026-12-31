@@ -98,11 +98,18 @@ interface MonthTotal {
   total: number;
 }
 
+/** "March", or "March 2028" for a month so far from `today`'s that its name alone means an earlier one. */
+function comingMonth(month: string, today: string): string {
+  const count = (day: string): number => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7));
+  return count(month) - count(today) >= 12 ? formatUtcMonth(month) : monthName(month);
+}
+
 /** "97 memberships end in March and 87 in May." */
-function endingIn(peaks: MonthTotal[]): string {
+function endingIn(peaks: MonthTotal[], today: string): string {
   const [first, second] = peaks;
-  const head = `${counted(first.total, "membership")} ${plural(first.total, "ends", "end")} in ${monthName(first.month)}`;
-  return second ? `${head} and ${formatNumber(second.total)} in ${monthName(second.month)}.` : `${head}.`;
+  const head =
+    `${counted(first.total, "membership")} ${plural(first.total, "ends", "end")} in ${comingMonth(first.month, today)}`;
+  return second ? `${head} and ${formatNumber(second.total)} in ${comingMonth(second.month, today)}.` : `${head}.`;
 }
 
 /** What still waits of the memberships that have run out, and who left. */
@@ -137,7 +144,7 @@ export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest
     const rest = leftAndWaiting(payload.ran_out);
     return {
       lead: `${percent(renewed, renewed + ended)} of the memberships that ended since ${monthName(months[0].month)} were renewed.`,
-      rest: [...(rest === null ? [] : [rest]), ...(peaks.length ? [endingIn(peaks)] : [])],
+      rest: [...(rest === null ? [] : [rest]), ...(peaks.length ? [endingIn(peaks, payload.today)] : [])],
     };
   }
 
@@ -147,8 +154,8 @@ export function renewalsSentence(payload: RenewalsPayload): { lead: string; rest
   }
   return {
     lead: peaks.length
-      ? endingIn(peaks)
-      : `The most memberships end in ${monthName(busiest.month)}: ${formatNumber(busiest.total)}.`,
+      ? endingIn(peaks, payload.today)
+      : `The most memberships end in ${comingMonth(busiest.month, payload.today)}: ${formatNumber(busiest.total)}.`,
     rest: usual === null ? [] : [`The committee usually decides about ${counted(usual, "request")} a month.`],
   };
 }

@@ -122,6 +122,28 @@ describe("the sentence above the renewals", () => {
     expect(renewalsSentence({ ...waiting, months })).toBeNull();
   });
 
+  it.each([
+    // The twelve months may start in a coming one, and then run past the next of its name.
+    [
+      [["2027-02", 1], ["2027-11", 40], ["2027-12", 30]],
+      "40 memberships end in November and 30 in December 2027.",
+    ],
+    [[["2027-12", 40]], "40 memberships end in December 2027."],
+    [[["2028-01", 40], ["2028-02", 30]], "40 memberships end in January 2028 and 30 in February 2028."],
+  ] satisfies [[string, number][], string][])("names the year of a month a year or more ahead: %j", (ending, lead) => {
+    const months = ending.map(([month, not_yet]) => ({ month, renewed: 0, ended: 0, asked: 0, not_yet }));
+
+    expect(renewalsSentence({ ...renewalsPayload, today: "2026-12-31", usual_decisions_per_month: 10, months })?.lead)
+      .toBe(lead);
+  });
+
+  it("names the year of a busiest month a year or more ahead", () => {
+    const months = [{ month: "2027-12", renewed: 0, ended: 0, asked: 0, not_yet: 2 }];
+
+    expect(renewalsSentence({ ...renewalsPayload, today: "2026-12-31", months })?.lead)
+      .toBe("The most memberships end in December 2027: 2.");
+  });
+
   it("tells the renewal rate once terms have run out", () => {
     expect(renewalsSentence(renewalsInJune2027)).toEqual({
       lead: "82% of the memberships that ended since March were renewed.",
