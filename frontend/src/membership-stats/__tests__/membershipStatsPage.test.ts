@@ -276,6 +276,19 @@ describe("members and requests over time", () => {
     expect(requests.at(-1)).toEqual(["Together", "165", "130"]);
   });
 
+  it("names weeks by their first day in the tables", async () => {
+    answers.period = { ...periodPayload, bucket: "week" } satisfies PeriodPayload;
+    const page = await open();
+
+    await press(card(page, "Members"), "Show as table");
+    await press(card(page, "Requests"), "Show as table");
+
+    for (const title of ["Members", "Requests"]) {
+      const rows = cells(card(page, title));
+      expect([rows[0][0], rows[1][0]]).toEqual(["Week", "Mar 1, 2026"]);
+    }
+  });
+
   it("gives the decision times and what became of the requests", async () => {
     const requests = card(await open(), "Requests");
 
