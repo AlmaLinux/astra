@@ -46,7 +46,9 @@ const config = computed<ChartConfiguration>(() => {
   // Whether nothing is stacked on the segment of series `index` in this column.
   const topmost = (index: number, column: number): boolean =>
     series.value.slice(index + 1).every((above) => above.data[column] === 0);
-  const options = chartOptions(labels.value, props.phone, { stacked: true, bars: true });
+  const starts = months.value.map(({ month }) => month);
+  const axis = { at: (step: number) => monthLabels(starts, step), months: true };
+  const options = chartOptions(axis, props.phone, { stacked: true, bars: true });
   return {
     type: "bar",
     data: {

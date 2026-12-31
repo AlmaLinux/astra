@@ -5,12 +5,12 @@ import { computed, ref } from "vue";
 import { stackSponsorLevels, STATS_COLORS } from "../../shared/chartPalette";
 import { formatUtcDate, formatUtcMonth } from "../../shared/dateFormatting";
 import { minSegments } from "../../shared/minSegments";
-import { chartOptions, type Series } from "../chartConfigs";
+import { bucketAxis, chartOptions, type Series } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
 import { endLabels } from "../endLabels";
 import type { PeriodPayload } from "../payloads";
 import {
-  bucketLabels, bucketTitle, formatNumber, importedLine, levelName, percent, rangeWords, sinceHeading,
+  bucketTitle,formatNumber, importedLine, levelName, percent, rangeWords, sinceHeading,
 } from "../words";
 import SegmentedSwitch from "./SegmentedSwitch.vue";
 import StatCard from "./StatCard.vue";
@@ -63,13 +63,13 @@ const together = computed(() =>
 );
 // No sponsor in any bucket: there is no chart of levels to draw.
 const noSponsors = computed(() => view.value === "levels" && !together.value.some(Boolean));
-const labels = computed(() => (props.load.data ? bucketLabels(props.load.data) : []));
+const labels = computed(() => bucketAxis(props.load.data).at(1));
 const legend = computed(() =>
   series.value.map(({ label, color, data }) => ({ label: `${label} ${formatNumber(data.at(-1) ?? 0)}`, color })),
 );
 
 const areaConfig = computed<ChartConfiguration>(() => {
-  const options = chartOptions(labels.value, props.phone, { stacked: true });
+  const options = chartOptions(bucketAxis(props.load.data), props.phone, { stacked: true });
   // One bucket has no line to draw, so its values show as points.
   const radius = buckets.value.length === 1 ? 3 : 0;
   return {
@@ -96,12 +96,12 @@ const areaConfig = computed<ChartConfiguration>(() => {
 
 // Left hangs below the line; its axis and figures stay positive.
 const movement = computed<ChartConfiguration>(() => {
-  const barLabels = props.load.data ? bucketLabels(props.load.data, { bars: true }) : [];
-  const options = chartOptions(barLabels, props.phone, { stacked: true, bars: true });
+  const axis = bucketAxis(props.load.data, { bars: true });
+  const options = chartOptions(axis, props.phone, { stacked: true, bars: true });
   return {
     type: "bar",
     data: {
-      labels: barLabels,
+      labels: axis.at(1),
       datasets: [
         { label: "Joined", data: buckets.value.map((b) => b.joined), backgroundColor: STATS_COLORS.blue, borderRadius: 3, maxBarThickness: 20 },
         // The axis ends at the most who left, which may be less than the pixels `minSegments` gives a bar.

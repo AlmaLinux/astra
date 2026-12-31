@@ -226,23 +226,49 @@ export function rangeWords(bucket: PeriodPayload["bucket"], from: string, to: st
   return { span: from.slice(0, 7) === to.slice(0, 7) ? last : `${first} to ${last}`, at: `in ${monthName(to)}` };
 }
 
-/** "Mar 26" for the first month and every January, else "Mar". */
-export function monthLabels(months: string[]): string[] {
-  return months.map((month, index) => {
-    const name = monthName(month).slice(0, 3);
-    return index === 0 || month.slice(5, 7) === "01" ? `${name} ${month.slice(2, 4)}` : name;
+/**
+ * The labels under a time axis that shows every `step`th bucket, "" for the others. Where `dated`,
+ * the first one shown of each year names it, whatever is left out.
+ */
+function axisLabels(
+  days: string[],
+  { short, long, step, dated }: {
+    short: (day: string) => string;
+    long: (day: string) => string;
+    step: number;
+    dated: boolean;
+  },
+): string[] {
+  let year = "";
+  return days.map((day, index) => {
+    if (index % step) {
+      return "";
+    }
+    const label = dated && day.slice(0, 4) !== year ? long(day) : short(day);
+    year = day.slice(0, 4);
+    return label;
   });
 }
 
-/** The labels under a chart over time; bars within one year need no year on their months. */
+/** "Mar 26" for the first month shown of a year, else "Mar". */
+export function monthLabels(months: string[], step = 1, dated = true): string[] {
+  const short = (month: string): string => monthName(month).slice(0, 3);
+  return axisLabels(months, { short, long: (month) => `${short(month)} ${month.slice(2, 4)}`, step, dated });
+}
+
+/**
+ * The labels under a chart over time. Bars within one year need no year on their months, and days
+ * and weeks only where the period crosses into another.
+ */
 export function bucketLabels(
   { bucket, buckets }: Pick<PeriodPayload, "bucket" | "buckets">,
-  { bars = false }: { bars?: boolean } = {},
+  { bars = false, step = 1 }: { bars?: boolean; step?: number } = {},
 ): string[] {
   const starts = buckets.map(({ start }) => start);
-  if (bucket !== "month") {
-    return starts.map((start) => formatUtcDate(start).replace(/, \d{4}$/, ""));
-  }
   const oneYear = new Set(starts.map((start) => start.slice(0, 4))).size === 1;
-  return bars && oneYear ? starts.map((start) => monthName(start).slice(0, 3)) : monthLabels(starts);
+  if (bucket !== "month") {
+    const short = (day: string): string => formatUtcDate(day).replace(/, \d{4}$/, "");
+    return axisLabels(starts, { short, long: formatUtcDate, step, dated: !oneYear });
+  }
+  return monthLabels(starts, step, !(bars && oneYear));
 }

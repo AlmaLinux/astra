@@ -5,10 +5,10 @@ import { computed, ref } from "vue";
 import { STATS_COLORS } from "../../shared/chartPalette";
 import { formatUtcDate, formatUtcMonth } from "../../shared/dateFormatting";
 import { minSegments } from "../../shared/minSegments";
-import { chartOptions } from "../chartConfigs";
+import { bucketAxis, chartOptions } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
 import type { PeriodPayload } from "../payloads";
-import { bucketLabels, bucketTitle, counted, duration, formatNumber, percent } from "../words";
+import { bucketTitle,counted, duration, formatNumber, percent } from "../words";
 import StatCard from "./StatCard.vue";
 import StatsChart, { type ChartColumn } from "./StatsChart.vue";
 import StatsLegend from "./StatsLegend.vue";
@@ -40,11 +40,11 @@ const empty = computed(() =>
 const sum = (key: "received" | "decided"): number => buckets.value.reduce((total, b) => total + b[key], 0);
 
 const config = computed<ChartConfiguration>(() => {
-  const labels = props.load.data ? bucketLabels(props.load.data, { bars: true }) : [];
+  const axis = bucketAxis(props.load.data, { bars: true });
   return {
     type: "bar",
     data: {
-      labels,
+      labels: axis.at(1),
       datasets: SERIES.map(({ key, label, color }) => ({
         label,
         data: buckets.value.map((b) => b[key]),
@@ -53,7 +53,7 @@ const config = computed<ChartConfiguration>(() => {
         maxBarThickness: 18,
       })),
     },
-    options: chartOptions(labels, props.phone, { bars: true }),
+    options: chartOptions(axis, props.phone, { bars: true }),
     plugins: [minSegments],
   };
 });
