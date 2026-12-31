@@ -2,12 +2,13 @@
 // A popover that takes a first and a last day. Render it with v-if inside a positioned wrapper
 // around the button that opens it: it hangs below the wrapper, aligned with its right edge (on a
 // phone, as wide as the wrapper). Remove it on `apply` and `cancel`; it then gives the focus back
-// to `opener`. All days are ISO days ("2026-03-06") in UTC.
+// to `opener`, unless it closed on a click on another control. All days are ISO days
+// ("2026-03-06") in UTC.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from "vue";
 
 import { useFormValidation } from "../composables/useFormValidation";
 import { formatUtcDate, formatUtcFullDate, formatUtcMonth, parseTypedDay, shiftIsoDay } from "../dateFormatting";
-import { keepTabInside } from "../focusTrap";
+import { keepTabInside, takesFocus } from "../focusTrap";
 import FormField from "./FormField.vue";
 
 const props = defineProps<{
@@ -262,10 +263,15 @@ function onDocumentPointerDown(event: Event): void {
   pressedInside = isInside(event);
 }
 
+// Set when the click that closes the picker was on a control, which then keeps the focus.
+let focusTaken = false;
+
 function onDocumentClick(event: Event): void {
   const outside = !pressedInside && !isInside(event);
   pressedInside = false;
   if (outside) {
+    // Judged by what was clicked: a click on blank space may focus an ancestor such as <main>.
+    focusTaken = event.composedPath().some(takesFocus);
     emit("cancel");
   }
 }
@@ -282,7 +288,9 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocumentPointerDown, true);
   document.removeEventListener("click", onDocumentClick, true);
   narrowScreen.removeEventListener("change", onWidthChange);
-  props.opener?.focus();
+  if (!focusTaken) {
+    props.opener?.focus();
+  }
 });
 </script>
 

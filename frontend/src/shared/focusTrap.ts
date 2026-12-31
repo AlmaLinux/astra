@@ -4,6 +4,11 @@ export function focusables(container: Element | null): HTMLElement[] {
   return [...(container?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
 }
 
+/** Whether a click or tap on `target` puts the focus somewhere of its own: a control, or its label. */
+export function takesFocus(target: EventTarget): boolean {
+  return target instanceof Element && (target.matches(FOCUSABLE) || (target instanceof HTMLLabelElement && target.control !== null));
+}
+
 /** On a Tab keydown, wraps at either end of `container`, so focus stays in the dialog. */
 export function keepTabInside(event: KeyboardEvent, container: Element | null, fallback: HTMLElement | null): void {
   if (event.key !== "Tab") {

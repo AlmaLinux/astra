@@ -38,8 +38,12 @@ async function open(options: Options = {}) {
     },
     template: `
       <button ref="opener" id="opener" type="button" @click="shown = true">Custom</button>
-      <canvas id="chart"></canvas>
+      <!-- AdminLTE makes the page's main part focusable by script. -->
+      <main tabindex="-1"><canvas id="chart"></canvas></main>
       <input id="elsewhere">
+      <a id="link" href="#there">Requests</a>
+      <button id="period" type="button"><span id="period-text">Last 90 days</span></button>
+      <label><span id="label-text">Search</span><input id="labelled"></label>
       <DateRangePicker v-if="shown" :start="start" :end="end" :today="today" :opener="opener"
         :summary="summary" @apply="apply" @cancel="cancel" />
     `,
@@ -324,8 +328,14 @@ describe("DateRangePicker", () => {
       } else if (way === "Escape") {
         await press("Escape");
       } else {
-        field("From").blur();
-        await click(element(way === "a click on a chart" ? "#chart" : "body"));
+        // Where a browser puts the focus when the mouse goes down there.
+        if (way === "a click on a chart") {
+          element("main").focus();
+          await click(element("#chart"));
+        } else {
+          field("From").blur();
+          await click(element("body"));
+        }
       }
 
       expect(document.querySelector('[role="dialog"]')).toBeNull();
@@ -335,14 +345,27 @@ describe("DateRangePicker", () => {
     },
   );
 
-  it("gives the focus back to the button after a click on another control, and after Apply", async () => {
-    await open();
-    element("#elsewhere").focus();
-    await click(element("#elsewhere"));
-    expect(document.activeElement).toBe(element("#opener"));
+  it.each([
+    ["a field", "#elsewhere", "#elsewhere"],
+    ["a link", "#link", "#link"],
+    ["a button", "#period-text", "#period"],
+    ["a label", "#label-text", "#labelled"],
+  ])("closes on a click on %s and leaves the focus there", async (_, clicked, focused) => {
+    const { cancelled } = await open();
 
-    await click(element("#opener"));
+    element(focused).focus();
+    await click(element(clicked));
+
+    expect(cancelled).toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(element(focused));
+  });
+
+  it("gives the focus back to the button after Apply", async () => {
+    await open();
+
     await click(button("Apply"));
+
     expect(document.activeElement).toBe(element("#opener"));
   });
 
