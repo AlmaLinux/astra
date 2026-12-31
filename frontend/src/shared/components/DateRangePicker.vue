@@ -160,8 +160,9 @@ function endProblem(): string {
 }
 
 const { validateForm, onFieldBlur, onFieldInput } = useFormValidation(() => {
-  fromInput.value!.setCustomValidity(from.value ? "" : "Enter a date.");
-  toInput.value!.setCustomValidity(endProblem());
+  // A field left by pressing Cancel is checked after the click, when the picker may be gone.
+  fromInput.value?.setCustomValidity(from.value ? "" : "Enter a date.");
+  toInput.value?.setCustomValidity(endProblem());
 });
 
 /** Check a field again after something other than typing in it changed what is right. */
@@ -413,6 +414,10 @@ onBeforeUnmount(() => {
   margin-top: 0.5rem;
   text-align: left;
   box-shadow: 0 0.75rem 2.125rem rgba(0, 0, 0, 0.28);
+}
+
+.date-range-picker :deep(.form-label) {
+  font-weight: 700;
 }
 
 .month {
