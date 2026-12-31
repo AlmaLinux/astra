@@ -116,6 +116,35 @@ export function shiftIsoDay(day: string, days: number): string {
   return parsed.toISOString().slice(0, 10);
 }
 
+/** "Friday, March 6, 2026": a day's name where the date is all a screen reader gets. */
+export function formatUtcFullDate(day: string): string {
+  return new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" }).format(new Date(day));
+}
+
+/** "March 2026", for an ISO month ("2026-03") or a day in it. */
+export function formatUtcMonth(value: string): string {
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(value));
+}
+
+const MONTH_NAMES = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+];
+
+/** The ISO day of a date typed as "2026-03-06", "Mar 6, 2026" or "March 6 2026"; "" for anything else. */
+export function parseTypedDay(text: string): string {
+  const typed = text.trim().toLowerCase();
+  const named = /^([a-z]{3,})\.? +(\d{1,2}),? +(\d{4})$/.exec(typed);
+  let day = typed;
+  if (named) {
+    // An unknown name gives month 0, which no day has.
+    const month = MONTH_NAMES.findIndex((name) => name.startsWith(named[1])) + 1;
+    day = `${named[3]}-${String(month).padStart(2, "0")}-${named[2].padStart(2, "0")}`;
+  }
+  // Years below 1000 are typing slips.
+  return day.startsWith("0") ? "" : shiftIsoDay(day, 0);
+}
+
 /** "5 minutes ago", "1 hour ago", "3 days ago": whole units, at least 1. */
 export function formatRelativeAgo(value: string | null, nowMs: number = Date.now()): string {
   const parsed = parseDate(value);

@@ -7,6 +7,7 @@ import {
   formatUtcDateTime,
   localTimeNote,
   localWindowNotes,
+  parseTypedDay,
   shiftIsoDay,
 } from "../dateFormatting";
 
@@ -74,6 +75,23 @@ describe("shiftIsoDay", () => {
     expect(shiftIsoDay("2026-02-30", 0)).toBe("");
     expect(shiftIsoDay("2026-2-3", 0)).toBe("");
     expect(shiftIsoDay("oct", 1)).toBe("");
+  });
+});
+
+describe("parseTypedDay", () => {
+  it("reads the ISO form and the form the UI shows", () => {
+    expect(parseTypedDay("2026-11-02")).toBe("2026-11-02");
+    expect(parseTypedDay("Nov 2, 2026")).toBe("2026-11-02");
+    expect(parseTypedDay("  november 2 2026 ")).toBe("2026-11-02");
+    expect(parseTypedDay("Sept. 30, 2026")).toBe("2026-09-30");
+    expect(parseTypedDay("Feb 29, 2028")).toBe("2028-02-29");
+  });
+
+  it("refuses days that don't exist and anything else", () => {
+    for (const text of ["", "soon", "Feb 29, 2027", "2027-02-29", "Nov 31, 2026", "No 2, 2026", "Novem 2, 26",
+      "Nov 2", "11/02/2026", "2026-11-2", "Movember 2, 2026"]) {
+      expect(parseTypedDay(text), text).toBe("");
+    }
   });
 });
 
