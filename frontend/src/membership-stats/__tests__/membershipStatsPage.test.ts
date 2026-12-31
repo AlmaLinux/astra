@@ -1,5 +1,5 @@
 import { flushPromises, mount, type DOMWrapper, type VueWrapper } from "@vue/test-utils";
-import type { ChartConfiguration } from "chart.js";
+import { type ChartConfiguration, LinearScale } from "chart.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import MembershipStatsPage from "../MembershipStatsPage.vue";
@@ -232,6 +232,24 @@ describe("members and requests over time", () => {
     // No empty band under the line: the axis ends at the most who left, three in June.
     const movement = charts.find((each) => /^Joined and left/.test(each.canvas.getAttribute("aria-label") ?? ""));
     expect(movement?.config.options?.scales?.y?.min).toBe(-3);
+  });
+
+  it("keeps the line at 0 when very few left beside the many who joined", async () => {
+    answers.period = {
+      ...periodPayload,
+      buckets: periodPayload.buckets.map((bucket, index) => ({ ...bucket, joined: index ? 5 : 64, left: index ? 0 : 2 })),
+    } satisfies PeriodPayload;
+    await open();
+    const movement = charts.find((each) => /^Joined and left/.test(each.canvas.getAttribute("aria-label") ?? ""));
+    const y = movement!.config.options!.scales!.y!;
+
+    // The steps Chart.js itself chooses for this axis, about 200px high: room for 12 lines of text.
+    const axis = new LinearScale({ id: "y", type: "linear", ctx: null, chart: null } as never);
+    Object.assign(axis, { options: { bounds: "ticks", ...y }, _range: { min: -2, max: 64 }, computeTickLimit: () => 5, _maxDigits: () => 12 });
+    const steps = axis.buildTicks().map(({ value }) => value);
+
+    expect(steps).toContain(0);
+    expect(steps.filter((value) => value < 0)).toEqual([]);
   });
 
   it("shows the sponsors by level, stacked from Silver, with the totals of the period by dues", async () => {
@@ -594,7 +612,7 @@ describe("who and where", () => {
     const page = await open();
     const countries = card(page, "Country of residence");
 
-    expect(text(countries)).toContain("No people are members yet.");
+    expect(text(countries)).toContain("No people are members.");
     await press(countries, "All accounts");
     expect(text(card(page, "Country of residence"))).toContain("No accounts.");
   });

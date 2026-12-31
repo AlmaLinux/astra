@@ -10,7 +10,7 @@ import type { StatsLoad } from "../composables/useStatsLoad";
 import { endLabels } from "../endLabels";
 import type { PeriodPayload } from "../payloads";
 import {
-  bucketTitle,formatNumber, importedLine, levelName, percent, rangeWords, sinceHeading,
+  bucketTitle, formatNumber, importedLine, levelName, percent, rangeWords, sinceHeading,
 } from "../words";
 import SegmentedSwitch from "./SegmentedSwitch.vue";
 import StatCard from "./StatCard.vue";
@@ -119,7 +119,13 @@ const movement = computed<ChartConfiguration>(() => {
           // Otherwise a whole empty step shows under the line, for a few who left.
           min: -Math.max(0, ...buckets.value.map((b) => b.left)),
           grid: { lineWidth: ({ tick }: { tick?: { value: number } }) => (tick && tick.value < 0 ? 0 : 1) },
-          ticks: { precision: 0, maxTicksLimit: 5, callback: (value: string | number) => (Number(value) < 0 ? "" : formatNumber(Number(value))) },
+          // A step at `min` would push out the one at 0 where the two are close.
+          ticks: {
+            precision: 0,
+            maxTicksLimit: 5,
+            includeBounds: false,
+            callback: (value: string | number) => (Number(value) < 0 ? "" : formatNumber(Number(value))),
+          },
         },
       },
     },

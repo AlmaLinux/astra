@@ -8,7 +8,7 @@ import { minSegments } from "../../shared/minSegments";
 import { bucketAxis, chartOptions } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
 import type { PeriodPayload } from "../payloads";
-import { bucketTitle,counted, duration, formatNumber, percent } from "../words";
+import { bucketTitle, counted, duration, formatNumber, percent } from "../words";
 import StatCard from "./StatCard.vue";
 import StatsChart, { type ChartColumn } from "./StatsChart.vue";
 import StatsLegend from "./StatsLegend.vue";
