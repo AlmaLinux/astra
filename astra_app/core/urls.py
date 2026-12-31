@@ -17,7 +17,7 @@ from core import (
 )
 from core.views_membership.audit_log import membership_audit_log
 from core.views_membership.minutes import membership_minutes
-from core.views_membership.stats import membership_stats
+from core.views_membership.statistics import membership_stats
 from core.views_settings.email_validation import settings_email_validate
 from core.views_settings.shell import settings_root
 

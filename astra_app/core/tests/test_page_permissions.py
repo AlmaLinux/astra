@@ -196,7 +196,7 @@ class ApiPermissionRefusalTests(TestCase):
             post("api-membership-request-ignore", membership, [requests["ignore"]]),
             post("api-membership-requests-bulk", membership, bulk_action="ignore", selected=[requests["bulk"]]),
             get("api-membership-minutes", MEMBERSHIP_PERMISSIONS, query="?start=2020-01-01&end=2020-01-31"),
-            get("api-stats-membership-active-memberships-chart-detail", MEMBERSHIP_PERMISSIONS),
+            get("api-stats-membership-period", MEMBERSHIP_PERMISSIONS),
             _Refusal("post", reverse("api-mail-progress-ack") + "?kind=invitation_resend", membership, {}),
             get("api-email-images-detail", send_mail),
             get("api-send-mail-detail", send_mail),

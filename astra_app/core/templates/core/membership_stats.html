@@ -15,11 +15,10 @@
 {% block content %}
   <div
     data-membership-stats-root
-    data-membership-stats-current-days="{{ current_days }}"
-    data-membership-stats-api-summary-url="{{ api_summary_url }}"
-    data-membership-stats-api-composition-url="{{ api_composition_charts_url }}"
-    data-membership-stats-api-trends-url="{{ api_trends_charts_url }}"
-    data-membership-stats-api-retention-url="{{ api_retention_chart_url }}"
-    data-membership-stats-api-active-memberships-url="{{ api_active_memberships_chart_url }}"
+    data-membership-stats-today-url="{% url 'api-stats-membership-today' %}"
+    data-membership-stats-renewals-url="{% url 'api-stats-membership-renewals' %}"
+    data-membership-stats-period-url="{% url 'api-stats-membership-period' %}"
+    data-membership-stats-accounts-url="{% url 'api-stats-membership-accounts' %}"
+    data-membership-stats-requests-url="{% if membership_can_add %}{% url 'membership-requests' %}{% endif %}"
   ></div>
 {% endblock %}

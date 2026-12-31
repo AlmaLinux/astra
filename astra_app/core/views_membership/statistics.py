@@ -1,4 +1,4 @@
-"""The statistics page's data: today, renewals, a period, and the accounts.
+"""The statistics page, and its data: today, renewals, a period, and the accounts.
 
 All of it in UTC. The counts of members come from `core.membership_history`; the figures on
 requests leave out what CSV imports made (`MembershipRequest.objects.made_by_applicants`).
@@ -17,7 +17,9 @@ from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpRequest, HttpResponse, JsonResponse, QueryDict
+from django.shortcuts import render
 from django.utils import timezone
+from django.views.decorators.http import require_safe
 
 from core.country_codes import country_code_status_from_user_data
 from core.freeipa.agreement import FreeIPAFASAgreement
@@ -32,7 +34,11 @@ from core.membership_constants import MembershipCategoryCode
 from core.membership_history import MembershipHistory, Term, build_membership_history
 from core.membership_request_queue import load_section_users
 from core.models import Membership, MembershipLog, MembershipRequest, MembershipType
-from core.permissions import MEMBERSHIP_PERMISSIONS, json_permission_required_any
+from core.permissions import (
+    MEMBERSHIP_PERMISSIONS,
+    json_permission_required_any,
+    page_permission_required_any,
+)
 from core.views_utils import json_error, json_get_only
 
 logger = logging.getLogger(__name__)
@@ -70,6 +76,12 @@ class _Snapshot:
     requests: list[_Request]
     # Every sponsorship level: (code, name, standard dues), in its sort order.
     levels: list[tuple[str, str, int]]
+
+
+@require_safe
+@page_permission_required_any(MEMBERSHIP_PERMISSIONS)
+def membership_stats(request: HttpRequest) -> HttpResponse:
+    return render(request, "core/membership_stats.html")
 
 
 def _time_on_hold(

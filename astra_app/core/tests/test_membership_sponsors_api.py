@@ -145,6 +145,38 @@ class MembershipSponsorsApiTests(TestCase):
         self.assertFalse(second["is_expiring_soon"])
         self.assertEqual(second["expires_at"], "2099-01-01T00:00:00+00:00")
 
+    def test_the_representatives_are_looked_up_together_not_one_by_one(self) -> None:
+        self._grant_membership_permission()
+        login_as_freeipa(self.client, "reviewer")
+        for name, representative in (("First Sponsor", "repone"), ("Second Sponsor", "reptwo")):
+            organization = Organization.objects.create(name=name, representative=representative)
+            Membership.objects.create(
+                target_organization=organization, membership_type_id="sponsor-standard", expires_at=FAR_FUTURE
+            )
+        representatives = {
+            username: FreeIPAUser(username, {"uid": [username], "displayname": [f"{username} name"]})
+            for username in ("repone", "reptwo")
+        }
+        reviewer = self._committee_reviewer()
+
+        def get_user(username: str) -> FreeIPAUser:
+            self.assertEqual(username, "reviewer", "a representative was looked up on their own")
+            return reviewer
+
+        with (
+            patch("core.freeipa.user.FreeIPAUser.get_many", return_value=representatives) as lookup,
+            patch("core.freeipa.user.FreeIPAUser.get", side_effect=get_user),
+        ):
+            response = self.client.get(
+                reverse("api-membership-sponsors"), data=self._page_query(), HTTP_ACCEPT="application/json"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        lookup.assert_called_once()
+        self.assertEqual(
+            {row["representative"]["full_name"] for row in response.json()["data"]}, {"repone name", "reptwo name"}
+        )
+
     @override_settings(MEMBERSHIP_EXPIRING_SOON_DAYS=90)
     def test_sponsor_days_left_and_expiring_soon_use_whole_utc_days(self) -> None:
         self._grant_membership_permission()

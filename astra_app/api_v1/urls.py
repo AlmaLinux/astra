@@ -69,13 +69,6 @@ from core.views_membership.statistics import (
     stats_membership_renewals_api,
     stats_membership_today_api,
 )
-from core.views_membership.stats import (
-    stats_membership_active_memberships_chart_detail_api,
-    stats_membership_composition_charts_detail_api,
-    stats_membership_retention_chart_detail_api,
-    stats_membership_summary_api,
-    stats_membership_trends_charts_detail_api,
-)
 from core.views_organizations import (
     organization_claim_api,
     organization_create_api,
@@ -621,29 +614,4 @@ urlpatterns = [
     path("stats/membership/renewals", stats_membership_renewals_api, name="api-stats-membership-renewals"),
     path("stats/membership/period", stats_membership_period_api, name="api-stats-membership-period"),
     path("stats/membership/accounts", stats_membership_accounts_api, name="api-stats-membership-accounts"),
-    path(
-        "stats/membership/summary/detail",
-        stats_membership_summary_api,
-        name="api-stats-membership-summary-detail",
-    ),
-    path(
-        "stats/membership/charts/composition/detail",
-        stats_membership_composition_charts_detail_api,
-        name="api-stats-membership-composition-charts-detail",
-    ),
-    path(
-        "stats/membership/charts/trends/detail",
-        stats_membership_trends_charts_detail_api,
-        name="api-stats-membership-trends-charts-detail",
-    ),
-    path(
-        "stats/membership/charts/active-memberships/detail",
-        stats_membership_active_memberships_chart_detail_api,
-        name="api-stats-membership-active-memberships-chart-detail",
-    ),
-    path(
-        "stats/membership/charts/retention/detail",
-        stats_membership_retention_chart_detail_api,
-        name="api-stats-membership-retention-chart-detail",
-    ),
 ]
