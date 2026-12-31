@@ -458,6 +458,21 @@ class PeriodTests(StatisticsTestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertFalse(response.json()["ok"])
 
+    def test_today_is_the_day_the_period_accepts_also_just_after_midnight(self) -> None:
+        def at(moment: str) -> tuple[str, int]:
+            """The day the picker is given, and the answer to a period ending on June 16."""
+            with patch("django.utils.timezone.now", return_value=datetime.datetime.fromisoformat(moment)):
+                today = self.get("api-stats-membership-renewals")["today"]
+                with self.freeipa():
+                    response = self.client.get(
+                        "/api/v1/stats/membership/period", {"from": "2026-06-01", "to": "2026-06-16"}
+                    )
+            return today, response.status_code
+
+        # The second request comes while the first one's figures are still cached.
+        self.assertEqual(at("2026-06-15T23:59:00+00:00"), ("2026-06-15", 400))
+        self.assertEqual(at("2026-06-16T00:01:00+00:00"), ("2026-06-16", 200))
+
     def test_two_periods_get_their_own_answers(self) -> None:
         self.join("first", "individual", "2025-01-01")
 

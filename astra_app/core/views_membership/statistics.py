@@ -304,6 +304,9 @@ def stats_membership_renewals_api(request: HttpRequest) -> HttpResponse:
 
     return JsonResponse(
         {
+            # The server's UTC day, the last one the period API accepts. The snapshot is cached
+            # per day, so this is never behind it.
+            "today": today.isoformat(),
             "months": [
                 {
                     "month": f"{month:%Y-%m}",
