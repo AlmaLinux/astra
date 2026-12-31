@@ -589,6 +589,11 @@ reset_statistics() {
   compose exec -T web python manage.py statistics_reset
 }
 
+# Its organizations' representatives are gone once another reset rebuilds the fake directory.
+clear_statistics() {
+  compose exec -T web python manage.py statistics_reset --clear
+}
+
 normalize_spec_path() {
   local spec_path="$1"
   spec_path="${spec_path#./}"
@@ -892,6 +897,8 @@ run_theme_resets() {
   if [[ "$include_statistics_reset" == "yes" ]]; then
     reset_statistics
     restart_web_after_resets="yes"
+  else
+    clear_statistics
   fi
 
   if [[ "$restart_web_after_resets" == "yes" ]]; then
