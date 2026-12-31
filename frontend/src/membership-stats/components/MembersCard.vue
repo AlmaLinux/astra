@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 
 import { stackSponsorLevels, STATS_COLORS } from "../../shared/chartPalette";
 import { formatUtcDate, formatUtcMonth } from "../../shared/dateFormatting";
+import { minSegments } from "../../shared/minSegments";
 import { chartOptions, type Series } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
 import { endLabels } from "../endLabels";
@@ -103,9 +104,11 @@ const movement = computed<ChartConfiguration>(() => {
       labels: barLabels,
       datasets: [
         { label: "Joined", data: buckets.value.map((b) => b.joined), backgroundColor: STATS_COLORS.blue, borderRadius: 3, maxBarThickness: 20 },
-        { label: "Left", data: buckets.value.map((b) => -b.left), backgroundColor: STATS_COLORS.orange, borderRadius: 3, maxBarThickness: 20 },
+        // The axis ends at the most who left, which may be less than the pixels `minSegments` gives a bar.
+        { label: "Left", data: buckets.value.map((b) => -b.left), backgroundColor: STATS_COLORS.orange, borderRadius: 3, maxBarThickness: 20, clip: 4 },
       ],
     },
+    plugins: [minSegments],
     options: {
       ...options,
       scales: {

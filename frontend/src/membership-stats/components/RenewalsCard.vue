@@ -6,6 +6,7 @@ import { barTotals } from "../../shared/barTotals";
 import { STATS_COLORS } from "../../shared/chartPalette";
 import { readChartThemeColors } from "../../shared/chartTheme";
 import { formatUtcMonth } from "../../shared/dateFormatting";
+import { minSegments } from "../../shared/minSegments";
 import { plural } from "../../shared/plural";
 import { chartOptions, type Series } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
@@ -64,7 +65,7 @@ const config = computed<ChartConfiguration>(() => {
     },
     // Room above the tallest bar for its total.
     options: { ...options, layout: { padding: { top: 18 } } },
-    plugins: [barTotals],
+    plugins: [minSegments, barTotals],
   };
 });
 

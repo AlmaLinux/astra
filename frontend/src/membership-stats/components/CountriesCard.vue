@@ -87,6 +87,8 @@ const most = computed(() => Math.max(1, ...countries.value.map(({ count }) => co
 
 .stats-country-fill {
   display: block;
+  /* A country with one person beside one with hundreds still shows. */
+  min-width: 3px;
   height: 0.85rem;
   border-radius: 0 4px 4px 0;
 }

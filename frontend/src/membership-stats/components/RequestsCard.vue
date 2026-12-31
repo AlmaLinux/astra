@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 
 import { STATS_COLORS } from "../../shared/chartPalette";
 import { formatUtcDate, formatUtcMonth } from "../../shared/dateFormatting";
+import { minSegments } from "../../shared/minSegments";
 import { chartOptions } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
 import type { PeriodPayload } from "../payloads";
@@ -53,6 +54,7 @@ const config = computed<ChartConfiguration>(() => {
       })),
     },
     options: chartOptions(labels, props.phone, { bars: true }),
+    plugins: [minSegments],
   };
 });
 const summary = computed(

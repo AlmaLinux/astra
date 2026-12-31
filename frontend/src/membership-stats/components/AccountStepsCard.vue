@@ -53,7 +53,12 @@ const share = (count: number): string => (accounts.value ? `${(count / accounts.
           <strong>{{ formatNumber(step.count) }}</strong>
         </div>
         <div class="stats-track">
-          <div class="stats-fill" :style="{ width: share(step.count), background: STATS_COLORS.blue }" data-tip-anchor />
+          <!-- A step that anyone took shows, however few of the accounts they are. -->
+          <div
+            class="stats-fill"
+            :style="{ width: share(step.count), minWidth: step.count ? '3px' : '0', background: STATS_COLORS.blue }"
+            data-tip-anchor
+          />
         </div>
       </TipTarget>
     </div>
