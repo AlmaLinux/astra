@@ -31,5 +31,9 @@ Chart.register(
   Tooltip,
 );
 installChartTheme(Chart);
+// A chart copies the axes' defaults when it is created, so a new theme would not reach them.
+// Functions are asked again at every update.
+Chart.defaults.scale.ticks.color = () => Chart.defaults.color as string;
+Chart.defaults.scale.grid.color = () => Chart.defaults.borderColor as string;
 
 export { Chart };
