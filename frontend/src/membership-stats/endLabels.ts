@@ -1,5 +1,5 @@
 // Names the bands of a stacked area chart at their right ends: "Mirror 74". The chart needs
-// `layout.padding.right` for the room.
+// `layout.padding.right` for the room; a name too long for it is shortened.
 
 import { Chart as ChartJs, type Plugin } from "chart.js";
 
@@ -21,16 +21,25 @@ export function spreadLabels(wanted: number[], gap: number, top: number, bottom:
   return placed;
 }
 
+/** "Platinum… 1" where "Platinum Strategic 1" is wider than `room`; the number is always whole. */
+function fitted(ctx: CanvasRenderingContext2D, name: string, value: string, room: number): string {
+  let text = `${name} ${value}`;
+  for (let length = name.length - 1; length > 0 && ctx.measureText(text).width > room; length--) {
+    text = `${name.slice(0, length).trimEnd()}… ${value}`;
+  }
+  return text;
+}
+
 export const endLabels: Plugin<"line"> = {
   id: "endLabels",
   afterDatasetsDraw(chart) {
     let below = chart.scales.y.getPixelForValue(0);
-    const labels: { text: string; y: number }[] = [];
+    const labels: { name: string; value: string; y: number }[] = [];
     chart.data.datasets.forEach((dataset, datasetIndex) => {
       const last = chart.getDatasetMeta(datasetIndex).data.at(-1);
       const value = (dataset.data as number[]).at(-1);
       if (last && value) {
-        labels.push({ text: `${dataset.label} ${value.toLocaleString("en-US")}`, y: (last.y + below) / 2 });
+        labels.push({ name: dataset.label ?? "", value: value.toLocaleString("en-US"), y: (last.y + below) / 2 });
       }
       below = last?.y ?? below;
     });
@@ -41,7 +50,10 @@ export const endLabels: Plugin<"line"> = {
     ctx.font = `bold ${ChartJs.defaults.font.size}px ${ChartJs.defaults.font.family}`;
     ctx.fillStyle = chart.options.color as string;
     ctx.textBaseline = "middle";
-    labels.forEach(({ text }, index) => ctx.fillText(text, chartArea.right + 10, places[index]));
+    const left = chartArea.right + 10;
+    labels.forEach(({ name, value }, index) =>
+      ctx.fillText(fitted(ctx, name, value, chart.width - left), left, places[index]),
+    );
     ctx.restore();
   },
 };

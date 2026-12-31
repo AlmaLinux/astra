@@ -89,7 +89,8 @@ const areaConfig = computed<ChartConfiguration>(() => {
         pointBackgroundColor: color,
       })),
     },
-    options: { ...options, layout: { padding: { right: props.phone ? 4 : 96, top: 8 } } },
+    // On the right, room for the names: "Individual 1,200" is the widest to expect.
+    options: { ...options, layout: { padding: { right: props.phone ? 4 : 104, top: 8 } } },
     plugins: props.phone ? [] : [endLabels],
   } as ChartConfiguration;
 });
