@@ -15,7 +15,7 @@ beforeEach(() => {
     offsetHeight: { configurable: true, get: () => HEIGHT },
     offsetParent: {
       configurable: true,
-      get: () => ({ getBoundingClientRect: () => ({ left: 100, top: parentTop }) }),
+      get: () => ({ getBoundingClientRect: () => ({ left: 100, top: parentTop, bottom: parentTop + 240 }) }),
     },
   });
   vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1024);
@@ -58,11 +58,31 @@ describe("a tip", () => {
   });
 
   it("stays wholly in the window, without an arrow, when its point is above it", async () => {
-    expect(await tip(-300, 100)).toEqual({ top: 8, bottom: 78, arrow: "none" });
+    // The chart is cut by the upper edge: its foot still shows.
+    expect(await tip(-150, 100)).toEqual({ top: 8, bottom: 78, arrow: "none" });
+  });
+
+  it("is placed again as the page scrolls, and leaves with a chart that is scrolled away", async () => {
+    // As when focusing a chart scrolls it into view after the tip has appeared.
+    parentTop = 500;
+    const wrapper = mount(StatsTip, { props: { x: 50, y: 200, title: "March 2027", lines: ["97"] } });
+    await flushPromises();
+    const top = () => parentTop + Number.parseFloat((wrapper.element as HTMLElement).style.top);
+    const scroll = async (to: number) => {
+      parentTop = to;
+      document.dispatchEvent(new Event("scroll"));
+      await flushPromises();
+    };
+
+    await scroll(100);
+    expect(top()).toBe(300);
+    expect(wrapper.classes()).not.toContain("stats-tip-bare");
+    await scroll(-700);
+    expect(top()).toBe(-500);
   });
 
   it("follows a new point back into sight", async () => {
-    parentTop = -300;
+    parentTop = -150;
     const wrapper = mount(StatsTip, { props: { x: 50, y: 100, title: "March 2027", lines: ["97"] } });
     await flushPromises();
     await wrapper.setProps({ y: 400 });

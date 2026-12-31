@@ -2,7 +2,7 @@
 // The tip itself, below the point (x, y) of its positioned parent with an arrow to it. Where the
 // window's edge would cut it off, it moves sideways or goes above the point. A point outside the
 // window leaves the tip at that edge, without an arrow.
-import { onMounted, ref, useTemplateRef, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 const props = defineProps<{ x: number; y: number; title: string; lines: string[] }>();
 
@@ -20,7 +20,7 @@ const bare = ref(false);
 
 function place(): void {
   const element = tip.value!;
-  const parent = element.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const parent = element.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0, bottom: 0 };
   // Where the tip would be unmoved; its own box may still show the move for the previous point.
   const left = parent.left + props.x - ARROW;
   const point = parent.top + props.y;
@@ -30,12 +30,19 @@ function place(): void {
   const height = element.offsetHeight;
   above.value = point + height > window.innerHeight - MARGIN && point - RISE - height >= MARGIN;
   const wanted = above.value ? point - RISE - height : point;
-  const kept = Math.max(MARGIN, Math.min(wanted, window.innerHeight - MARGIN - height));
+  // A chart or row scrolled out of sight takes its tip with it.
+  const inSight = parent.bottom > 0 && parent.top < window.innerHeight;
+  const kept = inSight ? Math.max(MARGIN, Math.min(wanted, window.innerHeight - MARGIN - height)) : wanted;
   bare.value = kept !== wanted;
   top.value = kept - parent.top;
 }
 
-onMounted(place);
+// The page may still be scrolling when the tip appears, as when a focused chart comes into view.
+onMounted(() => {
+  place();
+  window.addEventListener("scroll", place, { capture: true, passive: true });
+});
+onBeforeUnmount(() => window.removeEventListener("scroll", place, { capture: true }));
 watch(() => [props.x, props.y, props.title, props.lines], place, { flush: "post" });
 </script>
 
