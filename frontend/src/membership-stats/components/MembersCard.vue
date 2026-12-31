@@ -115,7 +115,7 @@ const movement = computed<ChartConfiguration>(() => {
           // Otherwise a whole empty step shows under the line, for a few who left.
           min: -Math.max(0, ...buckets.value.map((b) => b.left)),
           grid: { lineWidth: ({ tick }: { tick?: { value: number } }) => (tick && tick.value < 0 ? 0 : 1) },
-          ticks:{ precision: 0, maxTicksLimit: 5, callback: (value: string | number) => (Number(value) < 0 ? "" : formatNumber(Number(value))) },
+          ticks: { precision: 0, maxTicksLimit: 5, callback: (value: string | number) => (Number(value) < 0 ? "" : formatNumber(Number(value))) },
         },
       },
     },

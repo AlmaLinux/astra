@@ -43,7 +43,7 @@ export function stackSponsorLevels<T extends { code: string; annual_dues_usd: nu
     .map((level) => ({ ...level, color: SPONSOR_LEVEL_COLORS[level.code] ?? spare[unnamed++ % spare.length] }));
 }
 
-/** The colour of the series at `index`,wrapping around; `alpha` (0-1) makes a translucent fill. */
+/** The colour of the series at `index`, wrapping around; `alpha` (0-1) makes a translucent fill. */
 export function seriesColor(index: number, alpha = 1): string {
   const color = CHART_SERIES_COLORS[index % CHART_SERIES_COLORS.length];
   return alpha >= 1 ? color : `${color}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
