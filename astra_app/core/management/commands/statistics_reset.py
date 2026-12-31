@@ -146,6 +146,19 @@ class _History:
         )
         return expires_at
 
+    def granted(self, target: Target, code: str, at: datetime.datetime) -> None:
+        """Granted by hand in the admin: a request approved as it is made, with no `requested` log."""
+        request = MembershipRequest.objects.create(
+            requested_username=target if isinstance(target, str) else "",
+            requested_organization=None if isinstance(target, str) else target,
+            membership_type_id=code,
+            status=MembershipRequest.Status.approved,
+            decided_at=at,
+        )
+        MembershipRequest.objects.filter(pk=request.pk).update(requested_at=at)
+        self.log(target, code, MembershipLog.Action.approved, at, request=request, expires_at=at + _YEAR)
+        self.member(target, code, since=at, expires_at=at + _YEAR)
+
     def imported(self, target: Target, code: str, *, start: datetime.datetime, on: datetime.datetime) -> None:
         self.request(
             target,
@@ -283,6 +296,8 @@ def _seed_individuals(history: _History) -> None:
             status=MembershipRequest.Status.on_hold,
             holds=((history.ago(asked), None),),
         )
+
+    history.granted(history.person(), "individual", history.month(5, 18))
 
     # Two import batches.
     for months_ago, size in ((7, 6), (2, 4)):
