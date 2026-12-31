@@ -11,6 +11,8 @@ const openDialogs: symbol[] = [];
 // `staticBackdrop` keeps only the close button, for dialogs whose state a stray click would lose.
 import { onBeforeUnmount, onMounted, ref, useId } from "vue";
 
+import { focusables, keepTabInside } from "../focusTrap";
+
 const props = withDefaults(
   defineProps<{
     id?: string;
@@ -60,8 +62,6 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
 const modalEl = ref<HTMLElement | null>(null);
 // Where focus returns when the modal goes away.
 let opener: Element | null = null;
@@ -70,23 +70,9 @@ function content(): Element | null {
   return modalEl.value?.querySelector(".modal-content") ?? null;
 }
 
-function focusables(): HTMLElement[] {
-  return [...(content()?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-}
-
 // aria-modal promises that the page behind is inert, so Tab must not leave the dialog.
 function trapTab(event: KeyboardEvent): void {
-  if (event.key !== "Tab") {
-    return;
-  }
-  const items = focusables();
-  const edge = event.shiftKey ? items[0] : items.at(-1);
-  const wrapTo = event.shiftKey ? items.at(-1) : items[0];
-  const outside = !content()?.contains(document.activeElement);
-  if (items.length === 0 || outside || document.activeElement === edge) {
-    event.preventDefault();
-    (wrapTo ?? modalEl.value)?.focus();
-  }
+  keepTabInside(event, content(), modalEl.value);
 }
 
 onMounted(() => {
@@ -95,7 +81,7 @@ onMounted(() => {
   opener = document.activeElement;
   // A caller may already have focused one of its fields (children mount first).
   if (!modalEl.value?.contains(document.activeElement)) {
-    (focusables()[0] ?? modalEl.value)?.focus();
+    (focusables(content())[0] ?? modalEl.value)?.focus();
   }
 });
 onBeforeUnmount(() => {
