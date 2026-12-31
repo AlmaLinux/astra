@@ -121,20 +121,23 @@ def _build_lookup_usernames(
     return lookup_usernames
 
 
-def _load_section_users(
+def load_section_users(
     requests: Sequence[MembershipRequest],
     *,
     status: str,
     include_rows: bool,
-) -> dict[str, FreeIPAUser]:
-    """The accounts a queue names, in one batch; also tells the menu badge which requests' accounts are gone."""
+) -> dict[str, FreeIPAUser] | None:
+    """The accounts a queue names, in one batch; also tells the menu badge which requests' accounts are gone.
+
+    None when FreeIPA could not be asked.
+    """
     usernames = _build_lookup_usernames(requests, include_requested_by=include_rows)
     try:
         users_by_username = FreeIPAUser.get_many(usernames)
     except Exception:
         # Nothing is known about any account, so the badge keeps what it knew.
         logger.exception("FreeIPA batch user lookup failed", extra=current_exception_log_fields())
-        return {}
+        return None
     record_requests_with_gone_accounts(
         status,
         {
@@ -287,8 +290,9 @@ def build_pending_membership_request_queue(
         status=MembershipRequest.Status.pending,
         ordering=("requested_at",),
     )
-    users_by_username = _load_section_users(
-        pending_requests_all, status=MembershipRequest.Status.pending, include_rows=include_rows
+    users_by_username = (
+        load_section_users(pending_requests_all, status=MembershipRequest.Status.pending, include_rows=include_rows)
+        or {}
     )
     pending_visible, pending_rows_all = _build_membership_request_rows(
         requests=pending_requests_all,
@@ -367,8 +371,9 @@ def build_on_hold_membership_request_queue(
         status=MembershipRequest.Status.on_hold,
         ordering=("on_hold_at", "requested_at"),
     )
-    users_by_username = _load_section_users(
-        on_hold_requests_all, status=MembershipRequest.Status.on_hold, include_rows=include_rows
+    users_by_username = (
+        load_section_users(on_hold_requests_all, status=MembershipRequest.Status.on_hold, include_rows=include_rows)
+        or {}
     )
     on_hold_visible, on_hold_rows = _build_membership_request_rows(
         requests=on_hold_requests_all,

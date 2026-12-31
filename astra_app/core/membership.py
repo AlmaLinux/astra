@@ -645,6 +645,24 @@ def record_requests_with_gone_accounts(status: str, request_ids: set[int]) -> No
     invalidate_membership_review_badge_cache()
 
 
+def requests_not_known_gone() -> QuerySet[MembershipRequest]:
+    """The page's rule (visible_committee_membership_requests), but DB-only.
+
+    For the badge, which is on every page, so cold, expired and cache-failure recomputes must not
+    fan out to FreeIPA, and for when FreeIPA cannot be asked.
+    A deleted organization shows in the row. A deleted account doesn't, so the queue records
+    the requests whose account it found gone. With that record cold they are counted again,
+    until anyone opens the queue, which is where the difference would show.
+    """
+    try:
+        gone_requests = cache.get_many(_GONE_ACCOUNT_REQUESTS_CACHE_KEYS.values())
+    except Exception:  # noqa: BLE001  as for a cold record
+        gone_requests = {}
+    return MembershipRequest.objects.exclude(requested_username="", requested_organization__isnull=True).exclude(
+        pk__in=set().union(*gone_requests.values())
+    )
+
+
 def get_membership_review_badge_counts() -> dict[str, int]:
     try:
         cached_counts = cache.get(_MEMBERSHIP_REVIEW_BADGE_COUNTS_CACHE_KEY)
@@ -660,18 +678,7 @@ def get_membership_review_badge_counts() -> dict[str, int]:
                 "on_hold_count": on_hold_count,
             }
 
-    # The page's rule (visible_committee_membership_requests), but DB-only: the badge is on every
-    # page, so cold, expired and cache-failure recomputes must not fan out to FreeIPA.
-    # A deleted organization shows in the row. A deleted account doesn't, so the queue records
-    # the requests whose account it found gone. With that record cold they are counted again,
-    # until anyone opens the queue, which is where the difference would show.
-    try:
-        gone_requests = cache.get_many(_GONE_ACCOUNT_REQUESTS_CACHE_KEYS.values())
-    except Exception:  # noqa: BLE001  as for a cold record
-        gone_requests = {}
-    listed = MembershipRequest.objects.exclude(requested_username="", requested_organization__isnull=True).exclude(
-        pk__in=set().union(*gone_requests.values())
-    )
+    listed = requests_not_known_gone()
     counts = {
         "pending_count": listed.filter(status=MembershipRequest.Status.pending).count(),
         "on_hold_count": listed.filter(status=MembershipRequest.Status.on_hold).count(),

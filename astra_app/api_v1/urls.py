@@ -63,6 +63,12 @@ from core.views_mail_images import email_images_delete_api, email_images_detail_
 from core.views_mail_progress import mail_progress_ack_api, mail_progress_api
 from core.views_membership.audit_log import membership_audit_log_detail_api
 from core.views_membership.minutes import membership_minutes_api
+from core.views_membership.statistics import (
+    stats_membership_accounts_api,
+    stats_membership_period_api,
+    stats_membership_renewals_api,
+    stats_membership_today_api,
+)
 from core.views_membership.stats import (
     stats_membership_active_memberships_chart_detail_api,
     stats_membership_composition_charts_detail_api,
@@ -611,6 +617,10 @@ urlpatterns = [
         name="api-account-invitations-send",
     ),
     # Stats API endpoints
+    path("stats/membership/today", stats_membership_today_api, name="api-stats-membership-today"),
+    path("stats/membership/renewals", stats_membership_renewals_api, name="api-stats-membership-renewals"),
+    path("stats/membership/period", stats_membership_period_api, name="api-stats-membership-period"),
+    path("stats/membership/accounts", stats_membership_accounts_api, name="api-stats-membership-accounts"),
     path(
         "stats/membership/summary/detail",
         stats_membership_summary_api,
