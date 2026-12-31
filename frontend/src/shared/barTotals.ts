@@ -1,7 +1,7 @@
 // Writes each bar's total above it (stacked series count as one bar), so no bar has to be read
 // off the axis. The chart's value axis needs `grace` to leave room for the tallest bar's number.
 
-import type { Plugin } from "chart.js";
+import { Chart as ChartJs, type Plugin } from "chart.js";
 
 export const barTotals: Plugin<"bar"> = {
   id: "barTotals",
@@ -22,12 +22,13 @@ export const barTotals: Plugin<"bar"> = {
 
     const { ctx } = chart;
     ctx.save();
+    ctx.font = `bold ${ChartJs.defaults.font.size}px ${ChartJs.defaults.font.family}`;
     ctx.fillStyle = chart.options.color as string;
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
     for (const { x, top, total } of columns) {
       if (total > 0) {
-        ctx.fillText(String(total), x, top - 2);
+        ctx.fillText(total.toLocaleString("en-US"), x, top - 2);
       }
     }
     ctx.restore();

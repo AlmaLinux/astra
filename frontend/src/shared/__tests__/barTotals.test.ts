@@ -32,6 +32,10 @@ describe("barTotals", () => {
     expect(written[0][2]).toBeLessThan(18);
   });
 
+  it("writes large totals with commas", () => {
+    expect(drawnChart([{ values: [1234], tops: [20] }]).map(([text]) => text)).toEqual(["1,234"]);
+  });
+
   it("leaves out the series switched off in the legend", () => {
     const written = drawnChart([
       { values: [263], tops: [20] },
