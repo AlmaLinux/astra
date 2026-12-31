@@ -28,6 +28,11 @@ export function percent(part: number, total: number): string {
   return share < 1 ? "less than 1%" : `${Math.round(share)}%`;
 }
 
+/** "22 of 109, 20%", a column's part of the whole period; "0" where the period has none. */
+export function partOf(part: number, total: number): string {
+  return total === 0 ? "0" : `${formatNumber(part)} of ${formatNumber(total)}, ${percent(part, total)}`;
+}
+
 /** In hours below two days, in days below three weeks, else in weeks. */
 export function duration(hours: number): string {
   if (hours < 48) {

@@ -10,7 +10,7 @@ import type { StatsLoad } from "../composables/useStatsLoad";
 import { endLabels } from "../endLabels";
 import type { PeriodPayload } from "../payloads";
 import {
-  bucketTitle, formatNumber, importedLine, levelName, percent, rangeWords, sinceHeading,
+  bucketTitle, formatNumber, importedLine, levelName, partOf, percent, rangeWords, sinceHeading,
 } from "../words";
 import SegmentedSwitch from "./SegmentedSwitch.vue";
 import StatCard from "./StatCard.vue";
@@ -166,7 +166,7 @@ const areaColumns = computed<ChartColumn[]>(() =>
 const movementColumns = computed<ChartColumn[]>(() =>
   buckets.value.map(({ start, joined, left }) => ({
     title: bucketTitle(per.value, start),
-    lines: [`Joined: ${formatNumber(joined)}`, `Left: ${formatNumber(left)}`],
+    lines: [`Joined: ${partOf(joined, joinedTotal.value)}`, `Left: ${partOf(left, leftTotal.value)}`],
     top: joined,
   })),
 );

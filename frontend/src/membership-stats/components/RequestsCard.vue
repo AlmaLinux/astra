@@ -8,7 +8,7 @@ import { minSegments } from "../../shared/minSegments";
 import { bucketAxis, chartOptions } from "../chartConfigs";
 import type { StatsLoad } from "../composables/useStatsLoad";
 import type { PeriodPayload } from "../payloads";
-import { bucketTitle, counted, duration, formatNumber, percent } from "../words";
+import { bucketTitle, counted, duration, formatNumber, partOf, percent } from "../words";
 import StatCard from "./StatCard.vue";
 import StatsChart, { type ChartColumn } from "./StatsChart.vue";
 import StatsLegend from "./StatsLegend.vue";
@@ -65,7 +65,7 @@ const summary = computed(
 const columns = computed<ChartColumn[]>(() =>
   buckets.value.map((bucket) => ({
     title: bucketTitle(per.value, bucket.start),
-    lines: SERIES.map(({ key, label }) => `${label}: ${formatNumber(bucket[key])}`),
+    lines: SERIES.map(({ key, label }) => `${label}: ${partOf(bucket[key], sum(key))}`),
     top: Math.max(bucket.received, bucket.decided),
   })),
 );

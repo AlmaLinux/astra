@@ -720,14 +720,26 @@ describe("tips", () => {
   it.each([
     ["Renewals by month", 0, 2, "March 2027 / 97 memberships end / Has asked to renew: 11, 11% / Hasn't yet: 86, 89%"],
     ["Members", 0, 5, "End of August 2026 / Individual: 196, 69% / Mirror: 71, 25% / Sponsors: 17, 6% / Together: 284"],
-    ["Members", 1, 4, "July 2026 / Joined: 22 / Left: 2"],
-    ["Requests", 0, 1, "April 2026 / Received: 41 / Decided: 27"],
+    ["Members", 1, 4, "July 2026 / Joined: 22 of 109, 20% / Left: 2 of 15, 13%"],
+    ["Requests", 0, 1, "April 2026 / Received: 41 of 165, 25% / Decided: 27 of 130, 21%"],
   ])("shows the column of %s under the pointer (chart %i)", async (title, chart, column, tip) => {
     const page = await open();
 
     await point(card(page, title).findAll(".stats-chart")[chart].findAll(".stats-hit")[column]);
 
     expect(openTip(page)).toBe(tip);
+  });
+
+  it("gives no share of nobody", async () => {
+    answers.period = {
+      ...periodPayload,
+      buckets: periodPayload.buckets.map((bucket) => ({ ...bucket, left: 0 })),
+    } satisfies PeriodPayload;
+    const page = await open();
+
+    await point(card(page, "Members").findAll(".stats-chart")[1].findAll(".stats-hit")[4]);
+
+    expect(openTip(page)).toBe("July 2026 / Joined: 22 of 109, 20% / Left: 0");
   });
 
   it("gives each level's share of the sponsors", async () => {
@@ -746,16 +758,16 @@ describe("tips", () => {
     const keys = card(page, "Requests").find(".stats-chart-keys");
 
     await keys.trigger("focus");
-    expect(openTip(page)).toBe("March 2026 / Received: 20 / Decided: 12");
+    expect(openTip(page)).toBe("March 2026 / Received: 20 of 165, 12% / Decided: 12 of 130, 9%");
     await keys.trigger("keydown", { key: "ArrowRight" });
-    expect(openTip(page)).toBe("April 2026 / Received: 41 / Decided: 27");
-    expect(keys.attributes("aria-valuetext")).toBe("April 2026: Received: 41, Decided: 27");
+    expect(openTip(page)).toBe("April 2026 / Received: 41 of 165, 25% / Decided: 27 of 130, 21%");
+    expect(keys.attributes("aria-valuetext")).toBe("April 2026: Received: 41 of 165, 25%, Decided: 27 of 130, 21%");
     await keys.trigger("keydown", { key: "End" });
-    expect(openTip(page)).toBe("December 2026 / Received: 17 / Decided: 7");
+    expect(openTip(page)).toBe("December 2026 / Received: 17 of 165, 10% / Decided: 7 of 130, 5%");
     await keys.trigger("keydown", { key: "ArrowRight" });
-    expect(openTip(page)).toBe("December 2026 / Received: 17 / Decided: 7");
+    expect(openTip(page)).toBe("December 2026 / Received: 17 of 165, 10% / Decided: 7 of 130, 5%");
     await keys.trigger("keydown", { key: "Home" });
-    expect(openTip(page)).toBe("March 2026 / Received: 20 / Decided: 12");
+    expect(openTip(page)).toBe("March 2026 / Received: 20 of 165, 12% / Decided: 12 of 130, 9%");
     await keys.trigger("blur");
     expect(openTip(page)).toBe("");
   });
