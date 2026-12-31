@@ -551,6 +551,21 @@ describe("who and where", () => {
     expect(text(countries())).toContain("3,497 accounts haven't given one.");
   });
 
+  it("says that no people are members when the list of them is empty", async () => {
+    // Organizations may be members all the same: the list is of people and their countries.
+    const none = { total: 0, without_country: 0, countries: [] };
+    answers.accounts = {
+      ...accountsPayload,
+      countries: { members: none, accounts: none },
+    } satisfies AccountsPayload;
+    const page = await open();
+    const countries = card(page, "Country of residence");
+
+    expect(text(countries)).toContain("No people are members yet.");
+    await press(countries, "All accounts");
+    expect(text(card(page, "Country of residence"))).toContain("No accounts.");
+  });
+
   it("says one more country in the singular", async () => {
     const { members } = accountsPayload.countries;
     answers.accounts = {

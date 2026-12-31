@@ -36,7 +36,10 @@ const most = computed(() => Math.max(1, ...countries.value.map(({ count }) => co
       <SegmentedSwitch v-model="which" label="Whose countries" :options="[...LISTS]" />
     </template>
 
-    <p v-if="!list?.total" class="text-body-secondary mb-0">No {{ noun }}s.</p>
+    <p v-if="!list?.total" class="text-body-secondary mb-0">
+      <!-- Organizations can be members too; this list is of people. -->
+      {{ which === "members" ? "No people are members yet." : "No accounts." }}
+    </p>
     <template v-else>
       <div class="d-flex flex-column">
         <TipTarget
