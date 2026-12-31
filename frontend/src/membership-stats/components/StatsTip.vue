@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The tip itself, below the point (x, y) of its positioned parent with an arrow to it. Where the
-// window's edge would cut it off, it moves sideways or goes above the point.
+// window's edge would cut it off, it moves sideways or goes above the point. A point outside the
+// window leaves the tip at that edge, without an arrow.
 import { onMounted, ref, useTemplateRef, watch } from "vue";
 
 const props = defineProps<{ x: number; y: number; title: string; lines: string[] }>();
@@ -13,17 +14,25 @@ const RISE = 16;
 
 const tip = useTemplateRef<HTMLElement>("tip");
 const shift = ref(0);
+const top = ref(props.y);
 const above = ref(false);
+const bare = ref(false);
 
 function place(): void {
   const element = tip.value!;
   const parent = element.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
   // Where the tip would be unmoved; its own box may still show the move for the previous point.
   const left = parent.left + props.x - ARROW;
-  const top = parent.top + props.y;
+  const point = parent.top + props.y;
   const overflow = left + element.offsetWidth - (document.documentElement.clientWidth - MARGIN);
   shift.value = overflow > 0 ? -Math.min(overflow, left - MARGIN) : Math.max(0, MARGIN - left);
-  above.value = top + element.offsetHeight > window.innerHeight - MARGIN && top - RISE - element.offsetHeight >= MARGIN;
+
+  const height = element.offsetHeight;
+  above.value = point + height > window.innerHeight - MARGIN && point - RISE - height >= MARGIN;
+  const wanted = above.value ? point - RISE - height : point;
+  const kept = Math.max(MARGIN, Math.min(wanted, window.innerHeight - MARGIN - height));
+  bare.value = kept !== wanted;
+  top.value = kept - parent.top;
 }
 
 onMounted(place);
@@ -35,10 +44,10 @@ watch(() => [props.x, props.y, props.title, props.lines], place, { flush: "post"
     ref="tip"
     class="stats-tip"
     aria-hidden="true"
-    :class="{ 'stats-tip-above': above }"
+    :class="{ 'stats-tip-above': above, 'stats-tip-bare': bare }"
     :style="{
       left: `${x - ARROW + shift}px`,
-      top: `${above ? y - RISE : y}px`,
+      top: `${top}px`,
       '--stats-tip-arrow': `${ARROW - shift - 6}px`,
     }"
   >
@@ -77,14 +86,14 @@ watch(() => [props.x, props.y, props.title, props.lines], place, { flush: "post"
   border-bottom-color: var(--bs-emphasis-color);
 }
 
-.stats-tip-above {
-  transform: translateY(-100%);
-}
-
 .stats-tip-above::before {
   top: 100%;
   border-width: 6px 6px 0;
   border-bottom-color: transparent;
   border-top-color: var(--bs-emphasis-color);
+}
+
+.stats-tip-bare::before {
+  content: none;
 }
 </style>
