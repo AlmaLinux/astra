@@ -215,6 +215,15 @@ describe("other words", () => {
   });
 
   it.each([
+    [5, ["2026-03", "2026-05"], "Without the 5 sponsors imported in March and May."],
+    [1, ["2026-03"], "Without the 1 sponsor imported in March."],
+    [2, ["2025-11"], "Without the 2 sponsors imported in November 2025."],
+    [0, [], null],
+  ])("says the same of imported sponsors: %i", (count, months, line) => {
+    expect(importedLine({ count, months }, "2026-12-31", "sponsor")).toBe(line);
+  });
+
+  it.each([
     ["month", "365", "2026-03-01", "2026-12-31", "Joined and left since March"],
     ["month", "365", "2025-07-01", "2026-12-31", "Joined and left since July 2025"],
     ["week", "90", "2026-11-02", "2026-12-31", "Joined and left since Nov 2"],

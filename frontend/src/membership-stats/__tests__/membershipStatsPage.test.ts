@@ -270,12 +270,54 @@ describe("members and requests over time", () => {
       ["Silver", "6", "1"],
       ["Together", "8", "1"],
     ]);
-    expect(text(members)).toContain("A sponsor who moves up a level counts once, at the new level.");
+    // Below the table: who was imported, then what a change of level does to the figures.
+    expect(text(members)).toContain(
+      "Together 8 1 Without the 5 sponsors imported in March and May. "
+        + "A sponsor who joins and then changes level counts once, at the new level. "
+        + "Changes of level by earlier sponsors aren't counted here.",
+    );
+    expect(text(members)).not.toContain("members imported");
 
     await press(members, "Show as table");
     const rows = cells(card(page, "Members"));
     expect(rows[0]).toEqual(["Month", "Silver", "Gold", "Ruby", "Platinum", "Together"]);
     expect(rows[1]).toEqual(["March 2026", "7", "4", "0", "1", "12"]);
+  });
+
+  it("says nothing of imported sponsors when the period has none", async () => {
+    answers.period = {
+      ...periodPayload,
+      imported: { ...periodPayload.imported, sponsors: { count: 0, months: [] } },
+    } satisfies PeriodPayload;
+    const page = await open();
+
+    await press(card(page, "Members"), "Sponsors by level");
+
+    expect(text(card(page, "Members"))).not.toContain("imported");
+  });
+
+  it.each([
+    ["month", 1, "No sponsorships at the end of any month."],
+    ["week", 1, "No sponsorships at the end of any week."],
+    ["day", 1, "No sponsorships at the end of any day."],
+    ["month", 0, "No sponsorships."],
+  ] as const)("says why there is no chart of levels: per %s, %i joined and left", async (bucket, count, words) => {
+    answers.period = {
+      ...periodPayload,
+      bucket,
+      buckets: periodPayload.buckets.map((each) => ({ ...each, levels: {} })),
+      sponsor_levels: periodPayload.sponsor_levels.map((level) => (
+        { ...level, joined: level.code === "silver" ? count : 0, left: level.code === "silver" ? count : 0 }
+      )),
+    } satisfies PeriodPayload;
+    const page = await open();
+    const members = () => card(page, "Members");
+
+    await press(members(), "Sponsors by level");
+    expect(members().find(".col-lg-7 p").text()).toBe(words);
+
+    await press(members(), "Show as table");
+    expect(text(members())).toContain(words);
   });
 
   it("has a table of members and one of requests with the chart's figures", async () => {

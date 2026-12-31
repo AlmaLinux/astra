@@ -61,8 +61,15 @@ const series = computed<Series[]>(() =>
 const together = computed(() =>
   buckets.value.map((_, index) => series.value.reduce((sum, { data }) => sum + data[index], 0)),
 );
-// No sponsor in any bucket: there is no chart of levels to draw.
-const noSponsors = computed(() => view.value === "levels" && !together.value.some(Boolean));
+// No sponsor at the end of any bucket: there is no chart of levels to draw, though one may have
+// joined and left within a bucket.
+const noSponsors = computed(() => {
+  if (view.value !== "levels" || together.value.some(Boolean)) {
+    return null;
+  }
+  const listed = props.load.data?.sponsor_levels.some(({ joined, left }) => joined || left);
+  return listed ? `No sponsorships at the end of any ${per.value}.` : "No sponsorships.";
+});
 const labels = computed(() => bucketAxis(props.load.data).at(1));
 const legend = computed(() =>
   series.value.map(({ label, color, data }) => ({ label: `${label} ${formatNumber(data.at(-1) ?? 0)}`, color })),
@@ -201,6 +208,9 @@ const tableRows = computed(() =>
 );
 
 const imported = computed(() => props.load.data && importedLine(props.load.data.imported, props.today));
+const importedSponsors = computed(
+  () => props.load.data && importedLine(props.load.data.imported.sponsors, props.today, "sponsor"),
+);
 const heading = computed(() => props.load.data && sinceHeading(props.load.data, props.preset, props.today));
 </script>
 
@@ -212,14 +222,14 @@ const heading = computed(() => props.load.data && sinceHeading(props.load.data, 
     </template>
 
     <template v-if="table">
-      <p v-if="noSponsors" class="text-body-secondary mb-0">No sponsorships.</p>
+      <p v-if="noSponsors" class="text-body-secondary mb-0">{{ noSponsors }}</p>
       <StatsTable v-else :columns="tableColumns" :rows="tableRows" />
       <p v-if="view === 'all' && imported" class="small text-body-secondary mt-3 mb-0">{{ imported }}</p>
     </template>
     <div v-else class="row g-4">
       <div class="col-lg-7">
         <h3 class="h6 fw-bold">{{ view === "all" ? "In total" : "Sponsors in total" }}</h3>
-        <p v-if="noSponsors" class="text-body-secondary mb-0">No sponsorships.</p>
+        <p v-if="noSponsors" class="text-body-secondary mb-0">{{ noSponsors }}</p>
         <template v-else>
           <StatsLegend v-if="phone" class="mb-2" :items="legend" />
           <StatsChart :config="areaConfig" :label="areaSummary" :columns="areaColumns" :height="240" line />
@@ -240,7 +250,11 @@ const heading = computed(() => props.load.data && sinceHeading(props.load.data, 
         <template v-else>
           <h3 class="h6 fw-bold">{{ heading }}</h3>
           <StatsTable :columns="['Level', 'Joined', 'Left']" :rows="levelRows" :total="levelTotal" />
-          <p class="small text-body-secondary mt-3 mb-0">A sponsor who moves up a level counts once, at the new level.</p>
+          <p v-if="importedSponsors" class="small text-body-secondary mt-3 mb-0">{{ importedSponsors }}</p>
+          <p class="small text-body-secondary mt-3 mb-0">
+            A sponsor who joins and then changes level counts once, at the new level. Changes of level by earlier
+            sponsors aren't counted here.
+          </p>
         </template>
       </div>
     </div>

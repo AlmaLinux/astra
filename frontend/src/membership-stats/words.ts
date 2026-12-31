@@ -3,7 +3,7 @@
 
 import { formatUtcDate, formatUtcMonth } from "../shared/dateFormatting";
 import { plural } from "../shared/plural";
-import type { PeriodPayload, RenewalsPayload, TodayPayload } from "./payloads";
+import type { Imported, PeriodPayload, RenewalsPayload, TodayPayload } from "./payloads";
 import { periodLabel } from "./period";
 
 export function formatNumber(value: number): string {
@@ -170,7 +170,11 @@ function joinWords(words: string[]): string {
 }
 
 /** A year is named where it is not the current one, once if it is the same for every month. */
-export function importedLine({ count, months }: PeriodPayload["imported"], today: string): string | null {
+export function importedLine(
+  { count, months }: Imported,
+  today: string,
+  noun: "member" | "sponsor" = "member",
+): string | null {
   if (count === 0) {
     return null;
   }
@@ -180,7 +184,7 @@ export function importedLine({ count, months }: PeriodPayload["imported"], today
   const names = months.map((month) =>
     otherYear || month.startsWith(thisYear) ? monthName(month) : formatUtcMonth(month),
   );
-  return `Without the ${counted(count, "member")} imported in ${joinWords(names)}${otherYear}.`;
+  return `Without the ${counted(count, noun)} imported in ${joinWords(names)}${otherYear}.`;
 }
 
 /** "Nov 2", with the year where it is not `currentYear`. */

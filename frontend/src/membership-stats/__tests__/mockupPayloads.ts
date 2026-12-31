@@ -103,7 +103,7 @@ export const periodPayload: PeriodPayload = {
     { code: "silver", name: "Silver Sponsor", annual_dues_usd: 2500, joined: 6, left: 1 },
     { code: "ruby", name: "Ruby Sponsor", annual_dues_usd: 5000, joined: 1, left: 0 },
   ],
-  imported: { count: 200, months: ["2026-03", "2026-05"] },
+  imported: { count: 200, months: ["2026-03", "2026-05"], sponsors: { count: 5, months: ["2026-03", "2026-05"] } },
   requests: {
     outcomes: { approved: 111, rejected: 9, ignored: 6, withdrawn: 4 },
     decision_time: { count: 126, median_hours: 216, p90_hours: 672, on_hold_count: 21, on_hold_average_hours: 144 },

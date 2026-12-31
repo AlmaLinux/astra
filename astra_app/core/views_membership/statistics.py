@@ -424,6 +424,11 @@ def _decision_time(requests: Iterable[_Request]) -> dict[str, int | None]:
     }
 
 
+def _imported(terms: Collection[Term]) -> dict[str, object]:
+    """How many of the terms an import started, and in which months."""
+    return {"count": len(terms), "months": sorted({f"{_today_utc(term.started_at):%Y-%m}" for term in terms})}
+
+
 def _period_payload(snapshot: _Snapshot, *, preset: str, start: datetime.date | None, end: datetime.date) -> dict[str, object]:
     history = snapshot.history
     firsts = [term.started_at for term in history.terms] + [request.received_at for request in snapshot.requests]
@@ -501,8 +506,10 @@ def _period_payload(snapshot: _Snapshot, *, preset: str, start: datetime.date | 
             for code, name, dues in snapshot.levels
         ],
         "imported": {
-            "count": len(imported_terms),
-            "months": sorted({f"{_today_utc(term.started_at):%Y-%m}" for term in imported_terms}),
+            **_imported(imported_terms),
+            "sponsors": _imported(
+                [term for term in imported_terms if term.category_id == MembershipCategoryCode.sponsorship]
+            ),
         },
         "requests": {
             "outcomes": {outcome: outcomes[outcome] for outcome in _DECIDED_STATUSES.values()},

@@ -30,6 +30,12 @@ export interface RenewalsPayload {
 
 export type MemberCategory = "individual" | "mirror" | "sponsorship";
 
+/** Memberships an import started, and the months it ran in. */
+export interface Imported {
+  count: number;
+  months: string[];
+}
+
 export interface PeriodPayload {
   from: string;
   to: string;
@@ -44,7 +50,7 @@ export interface PeriodPayload {
     decided: number;
   }[];
   sponsor_levels: { code: string; name: string; annual_dues_usd: number; joined: number; left: number }[];
-  imported: { count: number; months: string[] };
+  imported: Imported & { sponsors: Imported };
   requests: {
     outcomes: { approved: number; rejected: number; ignored: number; withdrawn: number };
     decision_time: {

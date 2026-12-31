@@ -131,7 +131,7 @@ class ImportedMembershipTests(StatisticsTestCase):
         self.assertEqual(payload["from"], "2026-03-12")
         self.assertEqual(payload["buckets"][0]["members"], {"individual": 2, "mirror": 0, "sponsorship": 0})
         self.assertEqual(payload["buckets"][-1]["members"], {"individual": 2, "mirror": 0, "sponsorship": 1})
-        self.assertEqual(payload["imported"], {"count": 3, "months": ["2026-03", "2026-05"]})
+        self.assertEqual((payload["imported"]["count"], payload["imported"]["months"]), (3, ["2026-03", "2026-05"]))
         for key in ("joined", "left", "received", "decided"):
             self.assertEqual(sum(bucket[key] for bucket in payload["buckets"]), 0, key)
         self.assertEqual(sum(payload["requests"]["outcomes"].values()), 0)
@@ -139,6 +139,23 @@ class ImportedMembershipTests(StatisticsTestCase):
         renewals = self.renewals()
         self.assertIsNone(renewals["usual_decisions_per_month"])
         self.assertEqual(renewals["received_last_year"], {"requests": 0, "days": 0})
+
+    def test_imported_sponsors_are_also_counted_apart_from_imported_people(self) -> None:
+        self.import_members([("ines", "2024-03-01")], "2026-01-12")
+        self.import_sponsorship(self.organization("Acme"), "gold", "2024-05-01", "2026-03-20")
+        self.import_sponsorship(self.organization("Globex"), "silver", "2024-05-01", "2026-05-20")
+
+        for bounds, everyone, sponsors in (
+            (("2026-01-01", "2026-06-15"), (3, ["2026-01", "2026-03", "2026-05"]), (2, ["2026-03", "2026-05"])),
+            # Imported people, but no imported sponsor.
+            (("2026-01-01", "2026-02-28"), (1, ["2026-01"]), (0, [])),
+            (("2026-04-01", "2026-04-30"), (0, []), (0, [])),
+        ):
+            with self.subTest(bounds=bounds):
+                imported = self.period(**{"from": bounds[0], "to": bounds[1]})["imported"]
+
+                self.assertEqual((imported["count"], imported["months"]), everyone)
+                self.assertEqual(imported["sponsors"], dict(zip(("count", "months"), sponsors, strict=True)))
 
     def test_an_own_request_approved_by_an_import_counts_with_the_time_it_really_waited(self) -> None:
         self.submit("olga", "individual", "2026-05-01")
