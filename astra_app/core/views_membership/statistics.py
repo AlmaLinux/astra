@@ -481,8 +481,9 @@ def _period_payload(snapshot: _Snapshot, *, preset: str, start: datetime.date | 
             }
         )
 
-    # A sponsor counts at the level it started at, and leaves at the one it had last.
-    joined_levels = Counter(term.levels[0][1] for _bucket, term in joined_terms)
+    # A sponsor joins at the level held at the end of the period (the last one, if it left before),
+    # and leaves at the one it had last. `at` is that end after the loop.
+    joined_levels = Counter(term.level_at(at) for _bucket, term in joined_terms)
     left_levels = Counter(term.levels[-1][1] for _bucket, term in left_terms)
     return {
         "from": start.isoformat(),
