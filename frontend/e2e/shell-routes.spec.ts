@@ -224,7 +224,7 @@ const signedInPages: { name: string; path: () => string; follow?: string; ready:
     ready: "[data-membership-request-detail-root] .card",
   },
   { name: "membership log", path: () => "/membership/log/", ready: ".app-content tbody tr" },
-  { name: "membership statistics", path: () => "/membership/stats/", ready: ".app-content canvas" },
+  { name: "membership statistics", path: () => "/membership/stats/", ready: ".app-content .stats-step" },
   { name: "sponsors", path: () => "/membership/sponsors/", ready: ".app-content tbody tr" },
   { name: "account invitations", path: () => "/membership/account-invitations/", ready: ".app-content table" },
   { name: "send mail", path: () => "/email-tools/send-mail/", ready: ".app-content .cm-editor" },

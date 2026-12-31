@@ -23,10 +23,12 @@ class StatisticsPageTests(StatisticsTestCase):
                 f'data-membership-stats-{name}-url="{reverse(f"api-stats-membership-{name}")}"', page
             )
 
-    def test_the_requests_page_is_named_only_to_who_may_open_it(self) -> None:
+    def test_the_requests_page_is_named_to_who_may_open_it(self) -> None:
         link = f'data-membership-stats-requests-url="{reverse("membership-requests")}"'
+
         self.assertIn(link, self._attributes())
 
+    def test_a_viewer_is_given_no_requests_page(self) -> None:
         FreeIPAPermissionGrant.objects.filter(
             permission=ASTRA_ADD_MEMBERSHIP, principal_name=settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP
         ).delete()

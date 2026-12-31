@@ -4,7 +4,15 @@ import { type Page } from "@playwright/test";
 import { expect, test } from "./support/test";
 
 import { loginViaForm, logoutViaForm } from "./support/auth";
-import { ensureMembershipManagementOpen, expectNoSidewaysScroll } from "./support/ui";
+import { expectAccessible } from "./support/axe";
+import { cardByHeading, ensureMembershipManagementOpen, expectNoSidewaysScroll } from "./support/ui";
+
+/** Every part of the statistics page has its figures. */
+async function expectStatisticsLoaded(page: Page): Promise<void> {
+  await expect(page.locator("[data-membership-stats-root] canvas")).toHaveCount(4);
+  await expect(page.getByText("Loading...", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".stats-step").first()).toBeVisible();
+}
 
 async function uploadAndPreviewIfNeeded(page: Page): Promise<void> {
   const button = page.getByRole("button", { name: "Upload and Preview", exact: true });
@@ -51,17 +59,100 @@ test("reports-admin-audit-sponsors-stats", async ({ page }) => {
   await page.getByRole("link", { name: /Statistics/ }).click();
 
   await expect(page).toHaveURL(/\/membership\/stats\/?$/);
-  await expect(page.locator("[data-membership-stats-root]")).toBeVisible();
-  await expect(page.getByRole("button", { name: "30 days", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "90 days", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "180 days", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "365 days", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "All time", exact: true })).toBeVisible();
-  await expect(page.getByText("Accounts", { exact: true })).toBeVisible();
-  await expect(page.getByText("Pending requests", { exact: true })).toBeVisible();
-  await expect(page.locator('[data-chart-loading="membership-types"]')).toHaveCount(0);
-  await page.getByRole("button", { name: "30 days", exact: true }).click();
-  await expect(page.getByRole("button", { name: "30 days", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expectStatisticsLoaded(page);
+  await expect(page.getByRole("link", { name: "Open the requests", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Last 90 days", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Last 90 days", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/\?days=90$/);
+  await expect(page.getByRole("img", { name: /^Members per week/ })).toBeVisible();
+});
+
+// As a committee member, I can choose the dates the statistics cover, and send or reload that page.
+test("reports-admin-stats-custom-period", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+  await page.goto("/membership/stats/");
+  await expectStatisticsLoaded(page);
+  const day = (ago: number): string => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+  const custom = page.getByRole("button", { name: "Custom", exact: true });
+  const picker = page.getByRole("dialog");
+
+  // A click on a chart or a row beside the picker closes it and leaves the focus on its button.
+  for (const beside of [page.locator(".stats-chart .stats-hit").last(), page.locator(".stats-country").first()]) {
+    await custom.click();
+    await expect(picker).toBeVisible();
+    await beside.click();
+    await expect(picker).toHaveCount(0);
+    await expect(custom).toBeFocused();
+  }
+
+  await custom.click();
+  await picker.getByLabel("From").fill(day(20));
+  await picker.getByLabel("To").fill(day(1));
+  const monthly = await page.getByRole("img", { name: /^Members per month/ }).getAttribute("aria-label");
+  await picker.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(page).toHaveURL(new RegExp(`\\?from=${day(20)}&to=${day(1)}$`));
+  const members = page.getByRole("img", { name: /^Members per day/ });
+  await expect(members).not.toHaveAttribute("aria-label", monthly!);
+  const chosen = page.getByRole("button", { name: / to \w{3} \d+, \d{4}$/ });
+  await expect(chosen).toHaveAttribute("aria-pressed", "true");
+  const label = await chosen.innerText();
+
+  await page.reload();
+  await expect(members).toBeVisible();
+  await expect(chosen).toHaveText(label);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/membership\/stats\/$/);
+  await expect(page.getByRole("button", { name: "Last 12 months", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+// As a committee member, I can point at a column or a country and read its figures.
+test("reports-admin-stats-tips", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+  await page.goto("/membership/stats/");
+  await expectStatisticsLoaded(page);
+  const tip = page.locator(".stats-tip");
+
+  const renewals = cardByHeading(page, "Renewals by month").locator(".stats-hit");
+  await renewals.nth(5).hover();
+  await expect(tip).toContainText(/\d{4}\s*[\d,]+ memberships? ends?/);
+
+  await cardByHeading(page, "Country of residence").locator(".stats-country").first().hover();
+  await expect(tip).toHaveCount(1);
+  await expect(tip).toContainText(/[\d,]+ of [\d,]+ members?, \d+%/);
+
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+});
+
+// As a committee member, I can use the statistics on any screen and with any way of reading them.
+test("reports-admin-stats-widths-and-accessibility", async ({ page }) => {
+  await loginViaForm(page, "regular01", "password");
+  await page.goto("/membership/stats/");
+  await expectStatisticsLoaded(page);
+  await expectAccessible(page);
+
+  await page.getByRole("button", { name: "Custom", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expectAccessible(page);
+  await page.keyboard.press("Escape");
+
+  for (const view of ["charts", "tables"] as const) {
+    if (view === "tables") {
+      const toTable = page.getByRole("button", { name: "Show as table", exact: true });
+      await expect(toTable).toHaveCount(4);
+      while (await toTable.count()) {
+        await toTable.first().click();
+      }
+      await expectAccessible(page);
+    }
+    for (const width of [390, 768, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      // Charts redraw to their new room a frame later.
+      await expect(async () => expectNoSidewaysScroll(page)).toPass({ timeout: 5_000 });
+    }
+  }
 });
 
 // As a committee member on a phone, I can read the audit log and the sponsors without scrolling sideways.
@@ -122,12 +213,12 @@ test("reports-admin-sponsors-long-names need no sideways scrolling beside the me
 test("reports-admin-stats-tiles are even and break no word", async ({ page }) => {
   await loginViaForm(page, "regular01", "password");
   await page.goto("/membership/stats/");
-  await expect(page.locator('[data-stat-key="retention_lapsed_not_renewed_count"]')).toHaveText(/\d/);
+  await expectStatisticsLoaded(page);
 
-  for (const width of [390, 768, 1280]) {
+  for (const width of [390, 768, 1024, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    const rows = await page.locator(".membership-stats-tiles").evaluateAll((tileRows) => tileRows.map((tileRow) => {
-      const boxes = Array.from(tileRow.querySelectorAll(".info-box"), (box) => box.getBoundingClientRect());
+    const rows = await page.locator(".stats-tiles").evaluateAll((tileRows) => tileRows.map((tileRow) => {
+      const boxes = Array.from(tileRow.querySelectorAll(".stats-tile"), (box) => box.getBoundingClientRect());
       // Tiles that stand beside each other, keyed by their top edge.
       const lines = new Map<number, Set<number>>();
       for (const box of boxes) {
@@ -138,7 +229,7 @@ test("reports-admin-stats-tiles are even and break no word", async ({ page }) =>
     }));
     expect(rows.flat().every((differentHeights) => differentHeights === 1), `even tiles at ${width}px`).toBe(true);
 
-    const broken = await page.locator(".membership-stats-tiles .info-box-content").evaluateAll((contents) => {
+    const broken = await page.locator(".stats-tile").evaluateAll((contents) => {
       const words: string[] = [];
       for (const content of contents) {
         const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
