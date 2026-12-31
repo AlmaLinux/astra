@@ -1,4 +1,4 @@
-// Chart.js's defaults (tick, legend and title colour, grid lines, slice borders) are light-only.
+// Chart.js's defaults (tick, legend and title colour, grid lines) are light-only.
 // The page's `<html data-bs-theme>` always holds the resolved mode, also for the OS-driven "auto"
 // choice, so watching that attribute is the one signal that covers every way the theme changes.
 
@@ -29,11 +29,9 @@ export function readChartThemeColors(): ChartThemeColors {
 
 function applyDefaults(chart: typeof Chart): void {
   const { defaults } = chart;
-  const { text, grid, surface } = readChartThemeColors();
+  const { text, grid } = readChartThemeColors();
   defaults.color = text;
   defaults.borderColor = grid;
-  // Doughnut slices are separated by a white border by default, a bright ring on the dark card.
-  defaults.elements.arc.borderColor = surface;
 }
 
 /**

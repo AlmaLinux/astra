@@ -1,863 +1,138 @@
 <script setup lang="ts">
-import type { ChartConfiguration } from "chart.js";
-import { DateTime } from "luxon";
-import { nextTick, onMounted, ref, watch } from "vue";
+// The membership statistics: four APIs, each loaded and failing on its own. The period of the
+// Members and Requests cards is kept in the page's address.
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
-import { barTotals } from "../shared/barTotals";
-import { Chart } from "../shared/chart";
-import { seriesColor } from "../shared/chartPalette";
-import "../shared/chartTime";
-import { formatUtcDate } from "../shared/dateFormatting";
-import StatPlaceholder from "./components/StatPlaceholder.vue";
-import { useMembershipStats } from "./composables/useMembershipStats";
-import type { DaysPreset } from "./types";
-import { DAYS_PRESETS } from "./types";
-import type { MembershipStatsBootstrap } from "./types";
+import { shiftIsoDay } from "../shared/dateFormatting";
+import { HttpError } from "../shared/http";
+import { buildRouteUrl, syncHistory } from "../shared/routeQuery";
+import type { MembershipStatsBootstrap } from "./bootstrap";
+import AccountStepsCard from "./components/AccountStepsCard.vue";
+import CountriesCard from "./components/CountriesCard.vue";
+import MembersCard from "./components/MembersCard.vue";
+import PeriodButtons from "./components/PeriodButtons.vue";
+import RenewalsCard from "./components/RenewalsCard.vue";
+import RequestsCard from "./components/RequestsCard.vue";
+import SponsorshipsCard from "./components/SponsorshipsCard.vue";
+import StatTiles from "./components/StatTiles.vue";
+import { usePhone } from "./composables/usePhone";
+import { useStatsLoad } from "./composables/useStatsLoad";
+import type { AccountsPayload, PeriodPayload, RenewalsPayload, TodayPayload } from "./payloads";
+import { DEFAULT_PERIOD, parsePeriod, periodQuery, type Period } from "./period";
 
-const props = defineProps<{
-  bootstrap: MembershipStatsBootstrap;
-}>();
+const props = defineProps<{ bootstrap: MembershipStatsBootstrap }>();
 
-const stats = useMembershipStats(props.bootstrap);
+const phone = usePhone();
+const period = ref<Period>(parsePeriod(window.location.search));
 
-// Canvas refs for all charts
-const canvasMembershipTypes = ref<HTMLCanvasElement | null>(null);
-const canvasNationalityAll = ref<HTMLCanvasElement | null>(null);
-const canvasNationalityMembers = ref<HTMLCanvasElement | null>(null);
-const canvasRequestsTrend = ref<HTMLCanvasElement | null>(null);
-const canvasDecisionsTrend = ref<HTMLCanvasElement | null>(null);
-const canvasExpirations = ref<HTMLCanvasElement | null>(null);
-const canvasRetention = ref<HTMLCanvasElement | null>(null);
-const canvasActiveMemberships = ref<HTMLCanvasElement | null>(null);
+/** Writes the period into the address, as a new history entry for a choice the user made. */
+function writeAddress(push: boolean): void {
+  const query = new URLSearchParams(periodQuery(period.value));
+  syncHistory(
+    buildRouteUrl(window.location.pathname, {
+      days: query.get("days") ?? "",
+      from: query.get("from") ?? "",
+      to: query.get("to") ?? "",
+    }, { currentUrl: window.location.href }),
+    push,
+  );
+}
 
-type ChartKey =
-  | "membershipTypes"
-  | "requestsTrend"
-  | "activeMemberships"
-  | "decisionsTrend"
-  | "expirations"
-  | "nationalityAll"
-  | "nationalityMembers"
-  | "retention";
-
-type ChartRef = { instance: Chart | null };
-const charts: Record<ChartKey, ChartRef> = {
-  membershipTypes: { instance: null },
-  requestsTrend: { instance: null },
-  activeMemberships: { instance: null },
-  decisionsTrend: { instance: null },
-  expirations: { instance: null },
-  nationalityAll: { instance: null },
-  nationalityMembers: { instance: null },
-  retention: { instance: null },
-};
-
-const chartLoading = ref<Record<ChartKey, boolean>>({
-  membershipTypes: true,
-  requestsTrend: true,
-  activeMemberships: true,
-  decisionsTrend: true,
-  expirations: true,
-  nationalityAll: true,
-  nationalityMembers: true,
-  retention: true,
+const today = useStatsLoad<TodayPayload>((get) => get(props.bootstrap.todayUrl));
+const renewals = useStatsLoad<RenewalsPayload>((get) => get(props.bootstrap.renewalsUrl));
+const accounts = useStatsLoad<AccountsPayload>((get) => get(props.bootstrap.accountsUrl));
+const periodData = useStatsLoad<PeriodPayload>(async (get) => {
+  const asked = period.value;
+  try {
+    return await get(`${props.bootstrap.periodUrl}${periodQuery(asked)}`);
+  } catch (error) {
+    // Dates the server refuses, such as ones in the future, give way to the default period.
+    if (!(error instanceof HttpError && error.status === 400 && "from" in asked && asked === period.value)) {
+      throw error;
+    }
+    period.value = DEFAULT_PERIOD;
+    writeAddress(false);
+    return get(props.bootstrap.periodUrl);
+  }
 });
 
-const SHARED_PERIOD_TOOLTIP_OPTIONS = { mode: "index", intersect: false } as const;
-
-type PeriodBucket = "day" | "week" | "month";
-type TimePoint = { x: number; y: number };
-type TimeChartDataset = {
-  label: string;
-  data: TimePoint[];
-};
-
-/** Brand colours per series; `fillAlpha` lightens the area under a line so stacked areas stay legible. */
-function colorSeries(datasets: TimeChartDataset[], fillAlpha = 1) {
-  return datasets.map((dataset, index) => ({
-    ...dataset,
-    borderColor: seriesColor(index),
-    backgroundColor: seriesColor(index, fillAlpha),
-  }));
-}
-
-function destroyChart(key: ChartKey): void {
-  charts[key].instance?.destroy();
-  charts[key].instance = null;
-}
-
-function destroyAllCharts(): void {
-  destroyChart("membershipTypes");
-  destroyChart("requestsTrend");
-  destroyChart("activeMemberships");
-  destroyChart("decisionsTrend");
-  destroyChart("expirations");
-  destroyChart("nationalityAll");
-  destroyChart("nationalityMembers");
-  destroyChart("retention");
-}
-
-function resetChartLoading(): void {
-  chartLoading.value = {
-    membershipTypes: true,
-    requestsTrend: true,
-    activeMemberships: true,
-    decisionsTrend: true,
-    expirations: true,
-    nationalityAll: true,
-    nationalityMembers: true,
-    retention: true,
-  };
-}
-
-function hideChartLoading(key: ChartKey): void {
-  chartLoading.value[key] = false;
-}
-
-function hideAllChartLoading(): void {
-  hideChartLoading("membershipTypes");
-  hideChartLoading("requestsTrend");
-  hideChartLoading("activeMemberships");
-  hideChartLoading("decisionsTrend");
-  hideChartLoading("expirations");
-  hideChartLoading("nationalityAll");
-  hideChartLoading("nationalityMembers");
-  hideChartLoading("retention");
-}
-
-function getCanvas(key: ChartKey): HTMLCanvasElement | null {
-  const map: Record<ChartKey, HTMLCanvasElement | null> = {
-    membershipTypes: canvasMembershipTypes.value,
-    requestsTrend: canvasRequestsTrend.value,
-    activeMemberships: canvasActiveMemberships.value,
-    decisionsTrend: canvasDecisionsTrend.value,
-    expirations: canvasExpirations.value,
-    nationalityAll: canvasNationalityAll.value,
-    nationalityMembers: canvasNationalityMembers.value,
-    retention: canvasRetention.value,
-  };
-  return map[key] ?? null;
-}
-
-function buildChart(key: ChartKey, config: ChartConfiguration): void {
-  destroyChart(key);
-  const canvas = getCanvas(key);
-  if (!canvas) return;
-  charts[key].instance = new Chart(canvas, config);
-}
-
-function renderChartSafely(key: ChartKey, renderFn: () => void): void {
-  try {
-    renderFn();
-  } catch (error) {
-    console.warn("[membership-stats] chart render failed:", key, error);
-  } finally {
-    hideChartLoading(key);
-  }
-}
-
-function formatDoughnutTooltipLabel(context: {
-  label?: string;
-  parsed?: unknown;
-  dataIndex: number;
-  chart: {
-    data?: {
-      datasets?: Array<{
-        data?: unknown[];
-      }>;
-    };
-    getDataVisibility?: (index: number) => boolean;
-  };
-}): string {
-  const label = context.label ?? "";
-  const value = typeof context.parsed === "number" ? context.parsed : Number(context.parsed ?? 0);
-  const dataset = context.chart.data?.datasets?.[0]?.data ?? [];
-  let visibleTotal = 0;
-  for (const [index, entry] of dataset.entries()) {
-    if (context.chart.getDataVisibility && !context.chart.getDataVisibility(index)) {
-      continue;
-    }
-    const numericEntry = typeof entry === "number" ? entry : Number(entry ?? 0);
-    if (Number.isFinite(numericEntry)) {
-      visibleTotal += numericEntry;
-    }
-  }
-  const percentage = visibleTotal > 0 ? (value / visibleTotal) * 100 : 0;
-
-  return `${label}: ${value} (${percentage.toFixed(1)}%)`;
-}
-
-// The point's day or month in the browser's timezone, where the time axis places it.
-function formatTimestampForBucket(timestamp: number, bucket: PeriodBucket): string {
-  const moment = DateTime.fromMillis(timestamp);
-  return bucket === "month" ? moment.toFormat("LLL yyyy", { locale: "en-US" }) : formatUtcDate(moment.toISODate());
-}
-
-function tooltipTitleForBucket(bucket: PeriodBucket) {
-  return (items: Array<{ raw?: unknown; parsed?: { x?: number } }>): string => {
-    const firstItem = items[0];
-    const raw = firstItem?.raw;
-    const rawX =
-      raw && typeof raw === "object" && "x" in raw && typeof (raw as { x?: unknown }).x === "number"
-        ? (raw as { x: number }).x
-        : firstItem?.parsed?.x;
-
-    return typeof rawX === "number" ? formatTimestampForBucket(rawX, bucket) : "";
-  };
-}
-
-function renderDoughnut(key: ChartKey, labels: string[], data: number[], title: string): void {
-  renderChartSafely(key, () => {
-    buildChart(key, {
-      type: "doughnut",
-      data: {
-        labels,
-        datasets: [
-          {
-            label: title,
-            data,
-            backgroundColor: labels.map((_, index) => seriesColor(index)),
-          },
-        ],
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          tooltip: {
-            callbacks: {
-              label: formatDoughnutTooltipLabel,
-            },
-          },
-        },
-      },
-    });
-  });
-}
-
-function renderTimestampLineDatasets(
-  key: ChartKey,
-  periodBucket: PeriodBucket,
-  datasets: TimeChartDataset[],
-  options: {
-    stacked?: boolean;
-    fill?: boolean;
-  } = {},
-): void {
-  const { stacked = false, fill = false } = options;
-  renderChartSafely(key, () => {
-    buildChart(key, {
-      type: "line",
-      data: {
-        datasets: colorSeries(datasets, fill ? 0.35 : 1).map((dataset) => ({
-          ...dataset,
-          fill,
-          tension: 0.2,
-          pointRadius: 0,
-        })),
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: SHARED_PERIOD_TOOLTIP_OPTIONS,
-        plugins: {
-          tooltip: {
-            ...SHARED_PERIOD_TOOLTIP_OPTIONS,
-            callbacks: {
-              title: tooltipTitleForBucket(periodBucket),
-            },
-          },
-        },
-        scales: {
-          x: {
-            type: "timestack",
-            stacked,
-          },
-          y: {
-            stacked,
-            beginAtZero: true,
-            ticks: { precision: 0 },
-          },
-        },
-      },
-    });
-  });
-}
-
-function renderTimeLine(key: ChartKey, periodBucket: PeriodBucket, datasets: TimeChartDataset[]): void {
-  renderTimestampLineDatasets(key, periodBucket, datasets, { fill: true });
-}
-
-function renderTimestampStackedBar(
-  key: ChartKey,
-  periodBucket: PeriodBucket,
-  datasets: TimeChartDataset[],
-): void {
-  renderChartSafely(key, () => {
-    buildChart(key, {
-      type: "bar",
-      data: {
-        datasets: colorSeries(datasets),
-      },
-      plugins: [barTotals],
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: SHARED_PERIOD_TOOLTIP_OPTIONS,
-        plugins: {
-          tooltip: {
-            ...SHARED_PERIOD_TOOLTIP_OPTIONS,
-            callbacks: {
-              title: tooltipTitleForBucket(periodBucket),
-            },
-          },
-        },
-        scales: {
-          x: {
-            type: "time",
-            stacked: true,
-            time: {
-              unit: periodBucket,
-            },
-          },
-          // `grace` leaves room above the tallest bar for its number.
-          y: { stacked: true, beginAtZero: true, grace: "8%", ticks: { precision: 0 } },
-        },
-      },
-    });
-  });
-}
-
-function renderTimestampBar(key: ChartKey, periodBucket: PeriodBucket, datasets: TimeChartDataset[]): void {
-  renderChartSafely(key, () => {
-    buildChart(key, {
-      type: "bar",
-      data: {
-        datasets: colorSeries(datasets),
-      },
-      plugins: [barTotals],
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: SHARED_PERIOD_TOOLTIP_OPTIONS,
-        plugins: {
-          tooltip: {
-            ...SHARED_PERIOD_TOOLTIP_OPTIONS,
-            callbacks: {
-              title: tooltipTitleForBucket(periodBucket),
-            },
-          },
-        },
-        scales: {
-          x: {
-            type: "time",
-            time: {
-              unit: periodBucket,
-            },
-          },
-          y: { beginAtZero: true, grace: "8%", ticks: { precision: 0 } },
-        },
-      },
-    });
-  });
-}
-
-function renderCharts(): void {
-  const { compositionCharts, trendsCharts, retentionCharts, activeMembershipsCharts } = stats;
-  if (!compositionCharts.value || !trendsCharts.value || !retentionCharts.value || !activeMembershipsCharts.value) {
+function changePeriod(chosen: Period): void {
+  if (periodQuery(chosen) === periodQuery(period.value)) {
     return;
   }
-
-  const types = compositionCharts.value.membership_types;
-  renderDoughnut("membershipTypes", types.labels, types.counts, "Membership types");
-
-  const requests = trendsCharts.value.requests_trend;
-  renderTimeLine("requestsTrend", requests.periodBucket, requests.datasets);
-
-  const activeMemberships = activeMembershipsCharts.value.active_memberships_over_time;
-  renderTimestampLineDatasets("activeMemberships", activeMemberships.periodBucket, activeMemberships.datasets, {
-    stacked: true,
-    fill: true,
-  });
-
-  const decisions = trendsCharts.value.decisions_trend;
-  renderTimestampStackedBar(
-    "decisionsTrend",
-    decisions.periodBucket,
-    decisions.datasets,
-  );
-
-  const expirations = trendsCharts.value.expirations_upcoming;
-  renderTimestampBar("expirations", expirations.periodBucket, expirations.datasets);
-
-  const nationalityAll = compositionCharts.value.nationality_all_users;
-  renderDoughnut(
-    "nationalityAll",
-    nationalityAll.labels,
-    nationalityAll.counts,
-    "Country of residence (all active FreeIPA users)",
-  );
-
-  const nationalityMembers = compositionCharts.value.nationality_active_members;
-  renderDoughnut(
-    "nationalityMembers",
-    nationalityMembers.labels,
-    nationalityMembers.counts,
-    "Country of residence (active individual members)",
-  );
-
-  const retention = retentionCharts.value.retention_cohorts_12m;
-  if (retention.datasets[0].data.length === 0) {
-    destroyChart("retention");
-    hideChartLoading("retention");
-    return;
-  }
-
-  renderTimestampStackedBar("retention", retention.periodBucket, retention.datasets);
+  period.value = chosen;
+  writeAddress(true);
+  void periodData.load();
 }
 
-watch(
-  [stats.compositionCharts, stats.trendsCharts, stats.retentionCharts, stats.activeMembershipsCharts],
-  async () => {
-    await nextTick();
-    renderCharts();
-  },
-  { flush: "post" },
+function onPopState(): void {
+  period.value = parsePeriod(window.location.search);
+  void periodData.load();
+}
+
+onMounted(() => {
+  writeAddress(false);
+  window.addEventListener("popstate", onPopState);
+  for (const load of [today, renewals, periodData, accounts]) {
+    void load.load();
+  }
+});
+onBeforeUnmount(() => window.removeEventListener("popstate", onPopState));
+
+const preset = computed(() => ("from" in period.value ? "custom" : period.value.days));
+// The server's day, which dates the figures; without it, the last day of a period that ends
+// today, and failing that this browser's UTC day.
+const serverToday = computed(
+  () =>
+    renewals.data?.today
+    ?? (preset.value !== "custom" && periodData.data ? periodData.data.to : new Date().toISOString().slice(0, 10)),
 );
 
-watch(canvasRetention, async (canvas) => {
-  if (!canvas || !stats.retentionCharts.value) {
-    return;
+/** The first and last day of the period, as loaded or as its choice means. */
+const shownDays = computed(() => {
+  const chosen = period.value;
+  if ("from" in chosen) {
+    return { start: chosen.from, end: chosen.to };
   }
-
-  await nextTick();
-  renderCharts();
-});
-
-watch(stats.isLoading, (isLoading) => {
-  if (isLoading) {
-    resetChartLoading();
-    destroyAllCharts();
+  if (periodData.data) {
+    return { start: periodData.data.from, end: periodData.data.to };
   }
+  const end = serverToday.value;
+  const month = new Date(end);
+  month.setUTCMonth(month.getUTCMonth() - 11, 1);
+  return { start: chosen.days === "90" ? shiftIsoDay(end, -89) : month.toISOString().slice(0, 10), end };
 });
 
-watch(stats.error, (error) => {
-  if (error) {
-    hideAllChartLoading();
-  }
+const requestsPerDay = computed(() => {
+  const year = renewals.data?.received_last_year;
+  return year?.days ? year.requests / year.days : null;
 });
-
-async function selectDays(days: DaysPreset): Promise<void> {
-  await stats.load(days);
-}
-
-onMounted(async () => {
-  await stats.load(stats.currentDays.value);
-});
-
-const DAYS_LABELS: Record<DaysPreset, string> = {
-  "30": "30 days",
-  "90": "90 days",
-  "180": "180 days",
-  "365": "365 days",
-  all: "All time",
-};
-
-function formatHoursDuration(hours: number | null): string {
-  if (hours === null) return "N/A";
-  // The API sends whole hours.
-  if (hours < 24) return `${hours}h 0m`;
-  if (hours < 168) return `${(hours / 24).toFixed(1)} days`;
-  return `${(hours / 168).toFixed(1)} weeks`;
-}
-
-function retentionTotal(values: TimePoint[]): number {
-  return values.reduce((acc, value) => acc + value.y, 0);
-}
-
-// False while nothing is known: only an answer without cohorts means there are none.
-function hasNoRetentionCohorts(): boolean {
-  return stats.retentionCharts.value?.retention_cohorts_12m.datasets[0].data.length === 0;
-}
 </script>
 
 <template>
-  <div id="membership-stats-root" data-membership-stats-vue-root>
-    <div class="row mb-3">
-      <div class="col-12">
-        <div class="d-flex align-items-baseline flex-wrap gap-2">
-          <div class="btn-group" role="group" aria-label="Membership stats date range presets">
-            <button
-              v-for="preset in DAYS_PRESETS"
-              :key="preset"
-              type="button"
-              class="btn"
-              :class="stats.currentDays.value === preset ? 'btn-primary' : 'btn-outline-secondary'"
-              :aria-pressed="stats.currentDays.value === preset"
-              @click="selectDays(preset)"
-            >
-              {{ DAYS_LABELS[preset] }}
-            </button>
-          </div>
-          <small class="text-muted ms-3">
-            Affects approval time cards, Requests trend, Decision outcomes, and Active memberships over time.
-          </small>
-        </div>
-      </div>
+  <div class="d-flex flex-column gap-3 pb-3">
+    <StatTiles :load="today" :requests-url="bootstrap.requestsUrl" />
+    <RenewalsCard :load="renewals" :phone="phone" />
+
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <h2 class="h5 mb-0">Over time</h2>
+      <PeriodButtons
+        :period="period"
+        :start="shownDays.start"
+        :end="shownDays.end"
+        :today="serverToday"
+        :requests-per-day="requestsPerDay"
+        @change="changePeriod"
+      />
     </div>
+    <MembersCard :load="periodData" :preset="preset" :today="serverToday" :phone="phone" />
+    <RequestsCard :load="periodData" :phone="phone" />
 
-    <div v-if="stats.error.value" class="alert alert-danger" role="alert">
-      {{ stats.error.value }}
+    <h2 class="h5 mb-0 mt-2">Who and where, today</h2>
+    <div class="row g-3 align-items-start">
+      <div class="col-lg-6"><AccountStepsCard :load="accounts" /></div>
+      <div class="col-lg-6"><CountriesCard :load="accounts" /></div>
     </div>
-
-    <div class="row membership-stats-summary membership-stats-tiles">
-      <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-primary"><i class="fas fa-users"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Accounts</span>
-            <span class="info-box-number" data-stat-key="total_freeipa_users">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ stats.summary.value.total_freeipa_users }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-info"><i class="fas fa-id-card"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Active individual members</span>
-            <span class="info-box-number" data-stat-key="active_individual_memberships">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ stats.summary.value.active_individual_memberships }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-warning"><i class="fas fa-hourglass-half"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Pending requests</span>
-            <span class="info-box-number" data-stat-key="pending_requests">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ stats.summary.value.pending_requests }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-secondary"><i class="fas fa-pause-circle"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">On hold requests</span>
-            <span class="info-box-number" data-stat-key="on_hold_requests">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ stats.summary.value.on_hold_requests }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-md-4 membership-stats-summary-col">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-danger"><i class="fas fa-calendar-times"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Expiring<template v-if="stats.summary.value"> (≤ {{ stats.summary.value.expiring_soon_days }} days)</template></span>
-            <span class="info-box-number" data-stat-key="expiring_soon">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ stats.summary.value.expiring_soon }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row membership-stats-tiles">
-      <div class="col-12 col-md-4">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-success"><i class="fas fa-stopwatch"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">
-              Approval Time (Mean)<br />
-              <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
-            </span>
-            <span class="info-box-number" data-stat-key="approval_time_mean_hours">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ formatHoursDuration(stats.summary.value.approval_time.mean_hours) }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-md-4">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-success"><i class="fas fa-ruler-combined"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">
-              Approval Time (Median)<br />
-              <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
-            </span>
-            <span class="info-box-number" data-stat-key="approval_time_median_hours">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ formatHoursDuration(stats.summary.value.approval_time.median_hours) }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-md-4">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-success"><i class="fas fa-chart-line"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">
-              9 in 10 decided within<br />
-              <small class="text-muted fw-normal">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</small>
-            </span>
-            <span class="info-box-number" data-stat-key="approval_time_p90_hours">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ formatHoursDuration(stats.summary.value.approval_time.p90_hours) }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row membership-stats-tiles">
-      <div class="col-12 col-sm-6 col-lg-3">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-primary"><i class="fas fa-layer-group"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Months followed</span>
-            <span class="info-box-number" data-stat-key="retention_cohorts_count">
-              <StatPlaceholder v-if="!stats.summary.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ stats.summary.value.retention_cohort_12m.cohorts }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-lg-3">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-success"><i class="fas fa-user-check"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Retained</span>
-            <span class="info-box-number" data-stat-key="retention_retained_count">
-              <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[0].data) }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-lg-3">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-warning"><i class="fas fa-user-clock"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Lapsed then renewed</span>
-            <span class="info-box-number" data-stat-key="retention_lapsed_then_renewed_count">
-              <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[1].data) }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div class="col-12 col-sm-6 col-lg-3">
-        <div class="info-box">
-          <span class="info-box-icon text-bg-danger"><i class="fas fa-user-times"></i></span>
-          <div class="info-box-content">
-            <span class="info-box-text">Lapsed (not renewed)</span>
-            <span class="info-box-number" data-stat-key="retention_lapsed_not_renewed_count">
-              <StatPlaceholder v-if="!stats.retentionCharts.value" :failed="Boolean(stats.error.value)" />
-              <template v-else>{{ retentionTotal(stats.retentionCharts.value.retention_cohorts_12m.datasets[2].data) }}</template>
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-lg-6">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Membership types (active)</h3></div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.membershipTypes" class="d-flex align-items-center justify-content-center" data-chart-loading="membership-types" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasMembershipTypes" id="membership-types-chart" height="260" />
-          </div>
-        </div>
-      </div>
-
-      <div class="col-lg-6">
-        <div class="card">
-          <div class="card-header">
-            <h3 class="card-title">Requests trend</h3>
-            <div class="card-tools">
-              <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
-            </div>
-          </div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.requestsTrend" class="d-flex align-items-center justify-content-center" data-chart-loading="requests-trend" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasRequestsTrend" id="requests-trend-chart" height="260" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-12">
-        <div class="card">
-          <div class="card-header">
-            <h3 class="card-title">Active memberships over time (by membership type)</h3>
-            <div class="card-tools">
-              <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
-            </div>
-          </div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.activeMemberships" class="d-flex align-items-center justify-content-center" data-chart-loading="active-memberships" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasActiveMemberships" id="active-memberships-over-time-chart" height="260" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-lg-6">
-        <div class="card">
-          <div class="card-header">
-            <h3 class="card-title">Decision outcomes</h3>
-            <div class="card-tools">
-              <span class="badge text-bg-secondary">{{ stats.currentDays.value === 'all' ? 'All time' : `Last ${stats.currentDays.value} days` }}</span>
-            </div>
-          </div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.decisionsTrend" class="d-flex align-items-center justify-content-center" data-chart-loading="decisions-trend" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasDecisionsTrend" id="decisions-trend-chart" height="260" />
-          </div>
-        </div>
-      </div>
-
-      <div class="col-lg-6">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Upcoming expirations</h3></div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.expirations" class="d-flex align-items-center justify-content-center" data-chart-loading="expirations-upcoming" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasExpirations" id="expirations-upcoming-chart" height="260" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-lg-6">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Country of residence distribution (all active FreeIPA users)</h3></div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.nationalityAll" class="d-flex align-items-center justify-content-center" data-chart-loading="nationality-all-users" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasNationalityAll" id="nationality-all-users-chart" height="260" />
-          </div>
-        </div>
-      </div>
-
-      <div class="col-lg-6">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Country of residence distribution (active individual members)</h3></div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.nationalityMembers" class="d-flex align-items-center justify-content-center" data-chart-loading="nationality-active-members" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <canvas ref="canvasNationalityMembers" id="nationality-active-members-chart" height="260" />
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="row">
-      <div class="col-12">
-        <div class="card">
-          <div class="card-header"><h3 class="card-title">Member renewal by join month (12-month cohorts)</h3></div>
-          <div class="card-body" style="position: relative; min-height: 320px">
-            <div v-if="chartLoading.retention" class="d-flex align-items-center justify-content-center" data-chart-loading="retention-cohorts" style="position: absolute; inset: 0">
-              <div class="text-center">
-                <div class="spinner-border" role="status" aria-hidden="true" />
-                <div class="mt-2 text-muted">Loading…</div>
-              </div>
-            </div>
-            <div v-else-if="hasNoRetentionCohorts()" class="d-flex align-items-center justify-content-center h-100 text-center text-muted px-3">
-              No join-month cohorts have reached the 12-month renewal window yet.
-            </div>
-            <canvas v-else ref="canvasRetention" id="retention-cohorts-chart" height="260" />
-          </div>
-        </div>
-      </div>
-    </div>
+    <SponsorshipsCard :load="today" />
   </div>
 </template>
-
-<style>
-/* Bootstrap grid has no 5-across column size; keep legacy 20% desktop summary columns. */
-@media (min-width: 1200px) {
-  .membership-stats-summary .membership-stats-summary-col {
-    flex: 0 0 20%;
-    max-width: 20%;
-  }
-}
-
-/* The tiles of a row are equally tall. */
-#membership-stats-root .membership-stats-tiles > * {
-  display: flex;
-}
-
-#membership-stats-root .membership-stats-tiles .info-box {
-  flex: 1;
-}
-
-#membership-stats-root .info-box-content {
-  min-width: 0;
-}
-
-/* Long labels wrap between words, never inside one. */
-#membership-stats-root .info-box-text {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: initial;
-  line-height: 1.25;
-}
-</style>

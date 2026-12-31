@@ -1,14 +1,12 @@
 // The one place that imports Chart.js, so every chart page gets the same themed constructor.
-// Only what the pages draw is registered; the time scales (chartTime.ts) and the sankey
-// controller (sankeyChart.ts) are opt-in because they pull in luxon and the sankey plugin.
+// Only what the pages draw is registered; the sankey controller (sankeyChart.ts) is opt-in
+// because it pulls in the sankey plugin.
 
 import {
-  ArcElement,
   BarController,
   BarElement,
   CategoryScale,
   Chart,
-  DoughnutController,
   Filler,
   Legend,
   LinearScale,
@@ -21,11 +19,9 @@ import {
 import { installChartTheme } from "./chartTheme";
 
 Chart.register(
-  ArcElement,
   BarController,
   BarElement,
   CategoryScale,
-  DoughnutController,
   Filler,
   Legend,
   LinearScale,

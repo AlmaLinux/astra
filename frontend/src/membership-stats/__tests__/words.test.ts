@@ -8,8 +8,10 @@ import {
   duration,
   endingLine,
   importedLine,
+  levelName,
   membersLine,
   percent,
+  rangeWords,
   renewalsSentence,
   sinceHeading,
 } from "../words";
@@ -187,5 +189,20 @@ describe("other words", () => {
   ] as const)("titles a %s bucket", (bucket, start, during, end) => {
     expect(bucketTitle(bucket, start)).toBe(during);
     expect(bucketTitle(bucket, start, { end: true })).toBe(end);
+  });
+});
+
+describe("chart summaries", () => {
+  it.each([
+    ["month", "2026-03-01", "2026-12-31", "March to December 2026", "in December"],
+    ["month", "2025-11-01", "2026-02-28", "November 2025 to February 2026", "in February"],
+    ["month", "2026-12-01", "2026-12-31", "December 2026", "in December"],
+    ["week", "2026-10-03", "2026-12-31", "Oct 3 to Dec 31, 2026", "on Dec 31"],
+  ] as const)("name the range of %s buckets from %s to %s", (bucket, from, to, span, at) => {
+    expect(rangeWords(bucket, from, to)).toEqual({ span, at });
+  });
+
+  it("call a sponsor level by its name alone", () => {
+    expect(["Platinum Sponsor", "Friends of Alma"].map(levelName)).toEqual(["Platinum", "Friends of Alma"]);
   });
 });

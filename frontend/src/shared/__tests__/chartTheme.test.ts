@@ -16,7 +16,7 @@ function setTheme(mode: "light" | "dark", variables: Record<string, string>): vo
 function makeChart(instanceCount = 2) {
   const updates = Array.from({ length: instanceCount }, () => vi.fn());
   const chart = Object.assign(vi.fn(), {
-    defaults: { color: "#666", borderColor: "rgba(0,0,0,0.1)", elements: { arc: { borderColor: "#fff" } } },
+    defaults: { color: "#666", borderColor: "rgba(0,0,0,0.1)" },
     instances: Object.fromEntries(updates.map((update, index) => [String(index), { update }])),
   });
   return { chart: chart as unknown as typeof Chart, defaults: chart.defaults, updates };
@@ -39,7 +39,6 @@ describe("chart theme", () => {
     installChartTheme(chart);
 
     expect(defaults).toMatchObject({ color: "#212529", borderColor: "#dee2e6" });
-    expect(defaults.elements.arc.borderColor).toBe("#ffffff");
   });
 
   it("updates the defaults and every live chart when data-bs-theme changes", async () => {
@@ -50,7 +49,6 @@ describe("chart theme", () => {
     await vi.waitFor(() => expect(defaults.color).toBe("#dee2e6"));
 
     expect(defaults.borderColor).toBe("#2b4a63");
-    expect(defaults.elements.arc.borderColor).toBe("#082336");
     for (const update of updates) {
       expect(update).toHaveBeenCalledOnce();
     }

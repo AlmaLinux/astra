@@ -12,7 +12,7 @@ const chartFactory = vi.hoisted(() =>
     vi.fn(function (_context: unknown, _config: unknown) {
       return { destroy: vi.fn(), update: vi.fn() };
     }),
-    { register: vi.fn(), defaults: { elements: { arc: {} } }, instances: {} },
+    { register: vi.fn(), defaults: {},instances: {} },
   ),
 );
 vi.mock("../chart", () => ({ Chart: chartFactory }));

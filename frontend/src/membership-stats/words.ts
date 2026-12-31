@@ -4,6 +4,7 @@
 import { formatUtcDate, formatUtcMonth } from "../shared/dateFormatting";
 import { plural } from "../shared/plural";
 import type { PeriodPayload, RenewalsPayload, TodayPayload } from "./payloads";
+import { periodLabel } from "./period";
 
 export function formatNumber(value: number): string {
   return value.toLocaleString("en-US");
@@ -196,6 +197,22 @@ export function bucketTitle(bucket: PeriodPayload["bucket"], start: string, opti
     return bucket === "week" ? `End of the week of ${name}` : `End of ${name}`;
   }
   return bucket === "week" ? `Week of ${name}` : name;
+}
+
+/** A sponsor level's name without the " Sponsor" its membership type ends in. */
+export function levelName(typeName: string): string {
+  return typeName.replace(/ Sponsor$/, "");
+}
+
+/** The range of a chart over time, and where its last figures stand, for its summary. */
+export function rangeWords(bucket: PeriodPayload["bucket"], from: string, to: string): { span: string; at: string } {
+  if (bucket !== "month") {
+    return { span: periodLabel(from, to), at: `on ${formatUtcDate(to).replace(/, \d{4}$/, "")}` };
+  }
+  const last = formatUtcMonth(to);
+  const sameYear = from.slice(0, 4) === to.slice(0, 4);
+  const first = sameYear ? monthName(from) : formatUtcMonth(from);
+  return { span: from.slice(0, 7) === to.slice(0, 7) ? last : `${first} to ${last}`, at: `in ${monthName(to)}` };
 }
 
 /** "Mar 26" for the first month and every January, else "Mar". */
