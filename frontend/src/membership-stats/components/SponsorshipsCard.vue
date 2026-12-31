@@ -35,7 +35,7 @@ const rows = computed(() =>
 const total = computed(() => {
   const sum = (key: "count" | "dues_usd" | "ending_soon_count" | "ending_soon_dues_usd"): number =>
     levels.value.reduce((all, level) => all + level[key], 0);
-  return row("Together", sum("count"), sum("dues_usd"), sum("ending_soon_count"), sum("ending_soon_dues_usd"));
+  return row("Total", sum("count"), sum("dues_usd"), sum("ending_soon_count"), sum("ending_soon_dues_usd"));
 });
 </script>
 

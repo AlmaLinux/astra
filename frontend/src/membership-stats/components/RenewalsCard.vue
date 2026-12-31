@@ -99,7 +99,7 @@ const tableRows = computed(() =>
 );
 const tableTotal = computed(() => {
   const sum = (values: number[]): string => formatNumber(values.reduce((total, value) => total + value, 0));
-  return ["Together", sum(totals.value), ...STATES.map(({ key }) => sum(months.value.map((month) => month[key])))];
+  return ["Total", sum(totals.value), ...STATES.map(({ key }) => sum(months.value.map((month) => month[key])))];
 });
 </script>
 

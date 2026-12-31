@@ -98,7 +98,7 @@ const tableRows = computed(() =>
       class="mb-3"
       :columns="tableColumns"
       :rows="tableRows"
-      :total="['Together', formatNumber(sum('received')), formatNumber(sum('decided'))]"
+      :total="['Total', formatNumber(sum('received')), formatNumber(sum('decided'))]"
     />
     <div class="row g-4">
       <div v-if="!table" class="col-lg-8">

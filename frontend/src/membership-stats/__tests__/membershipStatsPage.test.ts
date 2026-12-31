@@ -200,7 +200,7 @@ describe("renewals by month", () => {
     const rows = cells(card(page, "Renewals by month"));
     expect(rows[0]).toEqual(["Month", "Memberships that end", "Renewed", "Ended", "Has asked to renew", "Hasn't yet"]);
     expect(rows[3]).toEqual(["March 2027", "97", "0", "0", "11", "86"]);
-    expect(rows.at(-1)).toEqual(["Together", "274", "0", "0", "14", "260"]);
+    expect(rows.at(-1)).toEqual(["Total", "274", "0", "0", "14", "260"]);
     expect(series.map(([label, data]) => [label, data[2]])).toEqual([["Has asked to renew", 11], ["Hasn't yet", 86]]);
     expect(card(page, "Renewals by month").find("canvas").exists()).toBe(false);
 
@@ -268,11 +268,11 @@ describe("members and requests over time", () => {
       ["Gold", "1", "0"],
       ["Ruby", "1", "0"],
       ["Silver", "6", "1"],
-      ["Together", "8", "1"],
+      ["Total", "8", "1"],
     ]);
     // Below the table: who was imported, then what a change of level does to the figures.
     expect(text(members)).toContain(
-      "Together 8 1 Without the 5 sponsors imported in March and May. "
+      "Total 8 1 Without the 5 sponsors imported in March and May. "
         + "A sponsor who joins and then changes level counts once, at the new level. "
         + "Changes of level by earlier sponsors aren't counted here.",
     );
@@ -280,7 +280,7 @@ describe("members and requests over time", () => {
 
     await press(members, "Show as table");
     const rows = cells(card(page, "Members"));
-    expect(rows[0]).toEqual(["Month", "Silver", "Gold", "Ruby", "Platinum", "Together"]);
+    expect(rows[0]).toEqual(["Month", "Silver", "Gold", "Ruby", "Platinum", "Total"]);
     expect(rows[1]).toEqual(["March 2026", "7", "4", "0", "1", "12"]);
   });
 
@@ -327,13 +327,13 @@ describe("members and requests over time", () => {
     await press(card(page, "Requests"), "Show as table");
 
     const members = cells(card(page, "Members"));
-    expect(members[0]).toEqual(["Month", "Individual", "Mirror", "Sponsors", "Together", "Joined", "Left"]);
+    expect(members[0]).toEqual(["Month", "Individual", "Mirror", "Sponsors", "Total", "Joined", "Left"]);
     expect(members[2]).toEqual(["April 2026", "150", "60", "13", "223", "14", "1"]);
     expect(members).toHaveLength(11);
     const requests = cells(card(page, "Requests"));
     expect(requests[0]).toEqual(["Month", "Received", "Decided"]);
     expect(requests[2]).toEqual(["April 2026", "41", "27"]);
-    expect(requests.at(-1)).toEqual(["Together", "165", "130"]);
+    expect(requests.at(-1)).toEqual(["Total", "165", "130"]);
   });
 
   it("names weeks by their first day in the tables", async () => {
@@ -680,7 +680,7 @@ describe("who and where", () => {
       ["Gold", "5", "$85,000", "1, $5,000"],
       ["Ruby", "1", "$5,000", "-"],
       ["Silver", "12", "$30,000", "2, $5,000"],
-      ["Together", "19", "$220,000", "3, $10,000"],
+      ["Total", "19", "$220,000", "3, $10,000"],
     ]);
     expect(text(sponsorships)).toContain("1 sponsor pays less than the full price, $15,000 less a year in total.");
   });
@@ -761,7 +761,7 @@ describe("tips", () => {
 
   it.each([
     ["Renewals by month", 0, 2, "March 2027 / 97 memberships end / Has asked to renew: 11, 11% / Hasn't yet: 86, 89%"],
-    ["Members", 0, 5, "End of August 2026 / Individual: 196, 69% / Mirror: 71, 25% / Sponsors: 17, 6% / Together: 284"],
+    ["Members", 0, 5, "End of August 2026 / Individual: 196, 69% / Mirror: 71, 25% / Sponsors: 17, 6% / Total: 284"],
     ["Members", 1, 4, "July 2026 / Joined: 22 of 109, 20% / Left: 2 of 15, 13%"],
     ["Requests", 0, 1, "April 2026 / Received: 41 of 165, 25% / Decided: 27 of 130, 21%"],
   ])("shows the column of %s under the pointer (chart %i)", async (title, chart, column, tip) => {
@@ -791,7 +791,7 @@ describe("tips", () => {
     await point(card(page, "Members").findAll(".stats-hit")[9]);
 
     expect(openTip(page)).toBe(
-      "End of December 2026 / Silver: 12, 63% / Gold: 5, 26% / Ruby: 1, 5% / Platinum: 1, 5% / Together: 19",
+      "End of December 2026 / Silver: 12, 63% / Gold: 5, 26% / Ruby: 1, 5% / Platinum: 1, 5% / Total: 19",
     );
   });
 

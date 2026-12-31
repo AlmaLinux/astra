@@ -58,13 +58,13 @@ const series = computed<Series[]>(() =>
         data: buckets.value.map((b) => b.levels[code] ?? 0),
       })),
 );
-const together = computed(() =>
+const totals = computed(() =>
   buckets.value.map((_, index) => series.value.reduce((sum, { data }) => sum + data[index], 0)),
 );
 // No sponsor at the end of any bucket: there is no chart of levels to draw, though one may have
 // joined and left within a bucket.
 const noSponsors = computed(() => {
-  if (view.value !== "levels" || together.value.some(Boolean)) {
+  if (view.value !== "levels" || totals.value.some(Boolean)) {
     return null;
   }
   const listed = props.load.data?.sponsor_levels.some(({ joined, left }) => joined || left);
@@ -159,12 +159,12 @@ const movementSummary = computed(
 
 const areaColumns = computed<ChartColumn[]>(() =>
   buckets.value.map(({ start }, index) => {
-    const total = together.value[index];
+    const total = totals.value[index];
     return {
       title: bucketTitle(per.value, start, { end: true }),
       lines: [
         ...series.value.map(({ label, data }) => `${label}: ${formatNumber(data[index])}, ${percent(data[index], total)}`),
-        `Together: ${formatNumber(total)}`,
+        `Total: ${formatNumber(total)}`,
       ],
       top: total,
     };
@@ -187,7 +187,7 @@ const levelRows = computed(() =>
 const levelTotal = computed(() => {
   const levels = props.load.data?.sponsor_levels ?? [];
   return [
-    "Together",
+    "Total",
     formatNumber(levels.reduce((sum, level) => sum + level.joined, 0)),
     formatNumber(levels.reduce((sum, level) => sum + level.left, 0)),
   ];
@@ -195,14 +195,14 @@ const levelTotal = computed(() => {
 
 const tableColumns = computed(() => {
   const first = { day: "Day", week: "Week", month: "Month" }[per.value];
-  const rest = view.value === "all" ? ["Together", "Joined", "Left"] : ["Together"];
+  const rest = view.value === "all" ? ["Total", "Joined", "Left"] : ["Total"];
   return [first, ...series.value.map(({ label }) => label), ...rest];
 });
 const tableRows = computed(() =>
   buckets.value.map((bucket, index) => [
     per.value === "month" ? formatUtcMonth(bucket.start) : formatUtcDate(bucket.start),
     ...series.value.map(({ data }) => formatNumber(data[index])),
-    formatNumber(together.value[index]),
+    formatNumber(totals.value[index]),
     ...(view.value === "all" ? [formatNumber(bucket.joined), formatNumber(bucket.left)] : []),
   ]),
 );
