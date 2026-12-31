@@ -223,8 +223,15 @@ export function monthLabels(months: string[]): string[] {
   });
 }
 
-/** The labels under a chart over time. */
-export function bucketLabels({ bucket, buckets }: Pick<PeriodPayload, "bucket" | "buckets">): string[] {
+/** The labels under a chart over time; bars within one year need no year on their months. */
+export function bucketLabels(
+  { bucket, buckets }: Pick<PeriodPayload, "bucket" | "buckets">,
+  { bars = false }: { bars?: boolean } = {},
+): string[] {
   const starts = buckets.map(({ start }) => start);
-  return bucket === "month" ? monthLabels(starts) : starts.map((start) => formatUtcDate(start).replace(/, \d{4}$/, ""));
+  if (bucket !== "month") {
+    return starts.map((start) => formatUtcDate(start).replace(/, \d{4}$/, ""));
+  }
+  const oneYear = new Set(starts.map((start) => start.slice(0, 4))).size === 1;
+  return bars && oneYear ? starts.map((start) => monthName(start).slice(0, 3)) : monthLabels(starts);
 }

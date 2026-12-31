@@ -14,7 +14,7 @@ export interface Series {
  */
 function xTicks(labels: string[], phone: boolean) {
   if (!phone) {
-    return { maxRotation: 0, autoSkip: true, autoSkipPadding: 8 };
+    return { maxRotation: 0, autoSkip: true, autoSkipPadding: 2 };
   }
   const step = Math.max(3, Math.ceil(labels.length / 4));
   return {

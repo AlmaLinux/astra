@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RenewalsPayload, TodayPayload } from "../payloads";
 import {
   applicantLine,
+  bucketLabels,
   bucketTitle,
   committeeLine,
   duration,
@@ -189,6 +190,16 @@ describe("other words", () => {
   ] as const)("titles a %s bucket", (bucket, start, during, end) => {
     expect(bucketTitle(bucket, start)).toBe(during);
     expect(bucketTitle(bucket, start, { end: true })).toBe(end);
+  });
+});
+
+describe("month labels under bars", () => {
+  const months = (...starts: string[]) => ({ bucket: "month" as const, buckets: starts.map((start) => ({ start }) as never) });
+
+  it("carry no year within one year, and one where a year begins otherwise", () => {
+    expect(bucketLabels(months("2026-03-01", "2026-04-01"), { bars: true })).toEqual(["Mar", "Apr"]);
+    expect(bucketLabels(months("2025-12-01", "2026-01-01"), { bars: true })).toEqual(["Dec 25", "Jan 26"]);
+    expect(bucketLabels(months("2026-03-01", "2026-04-01"))).toEqual(["Mar 26", "Apr"]);
   });
 });
 

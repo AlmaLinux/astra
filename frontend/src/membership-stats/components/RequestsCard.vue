@@ -39,7 +39,7 @@ const empty = computed(() =>
 const sum = (key: "received" | "decided"): number => buckets.value.reduce((total, b) => total + b[key], 0);
 
 const config = computed<ChartConfiguration>(() => {
-  const labels = props.load.data ? bucketLabels(props.load.data) : [];
+  const labels = props.load.data ? bucketLabels(props.load.data, { bars: true }) : [];
   return {
     type: "bar",
     data: {

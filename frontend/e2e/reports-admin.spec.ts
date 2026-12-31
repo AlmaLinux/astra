@@ -9,9 +9,10 @@ import { cardByHeading, ensureMembershipManagementOpen, expectNoSidewaysScroll }
 
 /** Every part of the statistics page has its figures. */
 async function expectStatisticsLoaded(page: Page): Promise<void> {
+  // The accounts are read from the directory, which takes a while right after a restart.
+  await expect(page.locator(".stats-step").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-membership-stats-root] canvas")).toHaveCount(4);
   await expect(page.getByText("Loading...", { exact: true })).toHaveCount(0);
-  await expect(page.locator(".stats-step").first()).toBeVisible();
 }
 
 async function uploadAndPreviewIfNeeded(page: Page): Promise<void> {

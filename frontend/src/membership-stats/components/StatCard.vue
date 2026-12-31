@@ -13,7 +13,7 @@ defineProps<{
 
 <template>
   <div class="card stats-card mb-0">
-    <div class="card-header d-flex flex-wrap align-items-center column-gap-3 row-gap-2">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-end column-gap-3 row-gap-2">
       <h2 class="card-title h5 mb-0 me-auto">{{ title }}</h2>
       <slot v-if="load.data && !load.failed && !empty" name="tools" />
     </div>

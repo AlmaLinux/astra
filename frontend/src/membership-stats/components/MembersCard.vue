@@ -95,11 +95,12 @@ const areaConfig = computed<ChartConfiguration>(() => {
 
 // Left hangs below the line; its axis and figures stay positive.
 const movement = computed<ChartConfiguration>(() => {
-  const options = chartOptions(labels.value, props.phone, { stacked: true, bars: true });
+  const barLabels = props.load.data ? bucketLabels(props.load.data, { bars: true }) : [];
+  const options = chartOptions(barLabels, props.phone, { stacked: true, bars: true });
   return {
     type: "bar",
     data: {
-      labels: labels.value,
+      labels: barLabels,
       datasets: [
         { label: "Joined", data: buckets.value.map((b) => b.joined), backgroundColor: STATS_COLORS.blue, borderRadius: 3, maxBarThickness: 20 },
         { label: "Left", data: buckets.value.map((b) => -b.left), backgroundColor: STATS_COLORS.orange, borderRadius: 3, maxBarThickness: 20 },
@@ -111,7 +112,10 @@ const movement = computed<ChartConfiguration>(() => {
         ...options.scales,
         y: {
           ...options.scales!.y,
-          ticks: { precision: 0, maxTicksLimit: 5, callback: (value: string | number) => (Number(value) < 0 ? "" : formatNumber(Number(value))) },
+          // Otherwise a whole empty step shows under the line, for a few who left.
+          min: -Math.max(0, ...buckets.value.map((b) => b.left)),
+          grid: { lineWidth: ({ tick }: { tick?: { value: number } }) => (tick && tick.value < 0 ? 0 : 1) },
+          ticks:{ precision: 0, maxTicksLimit: 5, callback: (value: string | number) => (Number(value) < 0 ? "" : formatNumber(Number(value))) },
         },
       },
     },
@@ -239,6 +243,10 @@ const heading = computed(() => props.load.data && sinceHeading(props.load.data, 
   .stats-views {
     order: 1;
     width: 100%;
+  }
+
+  .stats-views :deep(.btn) {
+    flex-grow: 0;
   }
 }
 </style>

@@ -229,6 +229,9 @@ describe("members and requests over time", () => {
     expect(chartSeries(page, /^Joined and left per month: 109 joined and 15 left\.$/)
       .map(([label, data]) => [label, data[1]])).toEqual([["Joined", 14], ["Left", -1]]);
     expect(text(card(page, "Members"))).toContain("Without the 200 members imported in March and May.");
+    // No empty band under the line: the axis ends at the most who left, three in June.
+    const movement = charts.find((each) => /^Joined and left/.test(each.canvas.getAttribute("aria-label") ?? ""));
+    expect(movement?.config.options?.scales?.y?.min).toBe(-3);
   });
 
   it("shows the sponsors by level, stacked from Silver, with the totals of the period by dues", async () => {

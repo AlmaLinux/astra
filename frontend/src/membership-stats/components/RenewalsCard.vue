@@ -62,10 +62,8 @@ const config = computed<ChartConfiguration>(() => {
           topmost(index, dataIndex) ? { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 } : 0,
       })),
     },
-    options: {
-      ...options,
-      scales: { ...options.scales, y: { ...options.scales!.y, grace: "8%" } },
-    },
+    // Room above the tallest bar for its total.
+    options: { ...options, layout: { padding: { top: 18 } } },
     plugins: [barTotals],
   };
 });
