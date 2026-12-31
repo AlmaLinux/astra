@@ -35,6 +35,16 @@ class MembershipHistoryTests(StatisticsTestCase):
         levels = {level["code"]: (level["joined"], level["left"]) for level in payload["sponsor_levels"]}
         self.assertEqual(levels, {"platinum": (0, 0), "gold": (0, 0), "silver": (1, 0), "ruby": (0, 0)})
 
+    def test_a_sponsor_who_changed_level_leaves_at_the_one_they_had_last(self) -> None:
+        sponsor = self.organization("Acme")
+        self.join(sponsor, "silver", "2026-02-03")
+        self.join(sponsor, "gold", "2026-04-07")
+        self.terminate(sponsor, "2026-05-05")
+
+        levels = {level["code"]: (level["joined"], level["left"]) for level in self.period()["sponsor_levels"]}
+
+        self.assertEqual((levels["silver"], levels["gold"]), ((1, 0), (0, 1)))
+
     def test_one_person_with_an_individual_and_a_mirror_membership_is_in_both_groups(self) -> None:
         self.join("ada", "individual", "2026-05-02")
         self.join("ada", "mirror", "2026-05-02")
