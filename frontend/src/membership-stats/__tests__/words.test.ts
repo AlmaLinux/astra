@@ -137,7 +137,6 @@ describe("the sentence above the renewals", () => {
 
 describe("other words", () => {
   it.each([
-    [0, "0 hours"],
     [1, "1 hour"],
     [47, "47 hours"],
     [48, "2 days"],

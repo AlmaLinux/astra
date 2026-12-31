@@ -289,6 +289,10 @@ describe("members and requests over time", () => {
       "Approved 111", "Rejected 9", "Ignored 6", "Withdrawn 4",
     ]);
     expect(text(requests)).not.toContain("imported");
+    // What a screen reader is told about the chart.
+    expect(requests.find("canvas").attributes("aria-label")).toBe(
+      "Requests received and decided per month: 165 received, 130 decided.",
+    );
   });
 
   it("gives no 9-in-10 figure from fewer than ten decisions, and no line about answers nobody gave", async () => {
@@ -532,6 +536,18 @@ describe("who and where", () => {
     await press(countries(), "All accounts");
     expect(text(countries().findAll(".stats-country")[0])).toBe("United States 729");
     expect(text(countries())).toContain("3,497 accounts haven't given one.");
+  });
+
+  it("says one more country in the singular", async () => {
+    const { members } = accountsPayload.countries;
+    answers.accounts = {
+      ...accountsPayload,
+      countries: { ...accountsPayload.countries, members: { ...members, countries: members.countries.slice(0, 9) } },
+    } satisfies AccountsPayload;
+
+    const countries = card(await open(), "Country of residence");
+
+    expect(button(countries, "Show 1 more country").exists()).toBe(true);
   });
 
   it("lists the sponsorships by dues with the total and the reduced ones", async () => {
