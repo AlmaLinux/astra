@@ -14,7 +14,7 @@ from django.utils import timezone
 from python_freeipa import exceptions
 
 from core.freeipa.utils import _user_cache_key
-from core.models import AccountInvitation
+from core.models import AccountInvitation, RateLimitCounter
 from core.tests.utils_test_data import login_as_freeipa, make_freeipa_user, patch_freeipa_users
 from core.tokens import make_password_reset_token, read_password_reset_token
 from core.views_auth import PENDING_ACCOUNT_INVITATION_TOKEN_SESSION_KEY
@@ -1187,6 +1187,47 @@ class PasswordResetLinkLifetimeTests(TestCase):
 
         self.assertEqual(first.status_code, 400)
         self.assertEqual(second.status_code, 200)
+
+
+    def _mails_link(self, api: str, mailer: str) -> bool:
+        with patch(mailer, autospec=True) as send:
+            response = self.client.post(reverse(api), data={"username_or_email": "alice"})
+        self.assertEqual(response.json(), {"ok": True})
+        return send.called
+
+    def test_an_attempt_that_replaced_the_password_lets_new_links_be_mailed_at_once(self) -> None:
+        # It voided every link in the inbox, so the mail cooldown would leave the owner without a live one.
+        links = {
+            "api-password-reset-request": "core.views_auth.send_password_reset_email",
+            "api-browser-approval-request": "core.views_auth.send_browser_approval_email",
+        }
+        outcomes = {
+            "completed": ([True], None, 200, True),
+            "wrong OTP": (exceptions.PWChangeInvalidPassword, None, 400, True),
+            "password untouched": ([True], exceptions.FreeIPAError(), 400, False),
+        }
+        for outcome, (change_password, user_mod, status, mailed_again) in outcomes.items():
+            with self.subTest(outcome):
+                RateLimitCounter.objects.all().delete()
+                backend = _ResetBackend("alice")
+                backend.change_password.side_effect = change_password
+                if user_mod is not None:
+                    backend.user_mod.side_effect = user_mod
+                find_patch, svc_patch, pw_patch = backend.patches()
+                with (
+                    find_patch,
+                    svc_patch,
+                    pw_patch,
+                    patch("core.views_auth.send_account_security_notice"),
+                    patch("core.views_auth.send_password_reset_success_email"),
+                ):
+                    for api, mailer in links.items():
+                        self.assertEqual([self._mails_link(api, mailer) for _ in range(3)], [True, True, False])
+
+                    self.assertEqual(_post_confirm(Client(), backend.token("alice")).status_code, status)
+
+                    for api, mailer in links.items():
+                        self.assertEqual(self._mails_link(api, mailer), mailed_again, api)
 
 
 @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)

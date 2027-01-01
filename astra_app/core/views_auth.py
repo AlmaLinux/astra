@@ -56,6 +56,7 @@ from core.rate_limit import (
     _rate_limit_cache_key,
     allow_request,
     claim_once,
+    clear_rate_limit,
     count_request,
     count_untrusted_mail,
     is_claimed,
@@ -219,12 +220,17 @@ def _password_reset_budget_spent(
     return True
 
 
+_RESET_MAIL_COOLDOWN_SCOPE = "auth.password_reset_target"
+_BROWSER_APPROVAL_MAIL_COOLDOWN_SCOPE = "auth.browser_approval_target"
+
+
 def _account_mail_cooldown_spent(request: HttpRequest, *, username: str, scope: str, endpoint: str) -> bool:
     """Charge one mailed link to `username`; True (and a denial log) when this one must not be sent.
 
     Links do not invalidate each other, so a recent mail still serves the owner. A window allows
     two mails the first time (a quick retry), then one per window until a day has passed since a
     window's second mail. Whenever a request is refused, the newest mail is under one window old.
+    A reset that replaces the password voids them all, so it calls `_clear_account_mail_cooldowns`.
     """
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS
     repeat_marker = _rate_limit_cache_key(f"{scope}.repeat", [username])
@@ -242,6 +248,16 @@ def _account_mail_cooldown_spent(request: HttpRequest, *, username: str, scope: 
     if count == 2:
         claim_once(repeat_marker, ttl_seconds=24 * 60 * 60)
     return False
+
+
+def _clear_account_mail_cooldowns(username: str) -> None:
+    """Let new links be mailed at once, after a reset attempt replaced the password and voided the old ones.
+
+    Only whoever holds a link from the mailbox gets this far, so strangers cannot use it to flood the inbox.
+    """
+    for scope in (_RESET_MAIL_COOLDOWN_SCOPE, _BROWSER_APPROVAL_MAIL_COOLDOWN_SCOPE):
+        clear_rate_limit(scope=scope, key_parts=[username])
+        clear_rate_limit(scope=f"{scope}.repeat", key_parts=[username])
 
 
 def _link_budget_spent(
@@ -330,6 +346,7 @@ def _reissue_password_reset_token(
     if refreshed_lpc == normalize_last_password_change(token.get("lpc")):
         release_claim(token_claim_key)
     else:
+        _clear_account_mail_cooldowns(username)
         send_account_security_notice(
             username=username,
             change=(
@@ -547,7 +564,7 @@ def password_reset_request_api(request: HttpRequest) -> HttpResponse:
         request,
         endpoint="password-reset",
         request_scope="auth.password_reset_request",
-        cooldown_scope="auth.password_reset_target",
+        cooldown_scope=_RESET_MAIL_COOLDOWN_SCOPE,
         throttled_message=_PASSWORD_RESET_THROTTLED_MESSAGE,
         success_message=(
             "If an account exists for that username/email, a password reset email has been sent. "
@@ -566,7 +583,7 @@ def browser_approval_request_api(request: HttpRequest) -> HttpResponse:
         request,
         endpoint="browser-approval",
         request_scope="auth.browser_approval_request",
-        cooldown_scope="auth.browser_approval_target",
+        cooldown_scope=_BROWSER_APPROVAL_MAIL_COOLDOWN_SCOPE,
         throttled_message="Too many browser approval requests. Please try again later.",
         success_message=(
             "If an account exists for that username/email, an email with a link to approve this browser has been "
@@ -777,6 +794,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             # if the block is renewed. Only this branch runs it: the link's account, a reset that worked.
             clear_account_block(username, reason="reset", client_ip=request_client_ip(request))
             clear_client_attempts(request, username)
+            _clear_account_mail_cooldowns(username)
             response = JsonResponse({"ok": True})
             try:
                 refreshed = find_user_for_password_reset(username)

@@ -62,7 +62,9 @@ before touching the password, is not possible with FreeIPA.
   window allows two mails, and every window after it one, until a day has passed since a window's second mail.
   Links do not invalidate each other, so a refused request always has a mail under one window old, with most
   of its hour left, already in the owner's inbox, whoever requested it. A refused request is answered like any
-  other, with no mail sent. Every per-client limit also counts per IPv6 /48, at
+  other, with no mail sent. An attempt that replaces the password voids every link in the inbox, so it also clears
+  this cooldown and the browser approval one; only someone holding a link from the mailbox can do that. Every
+  per-client limit also counts per IPv6 /48, at
   `AUTH_RATE_LIMIT_NETWORK_MULTIPLIER` (5) times the per-/64 limit, so rotating addresses inside one prefix
   does not buy fresh budgets.
 - When the account has OTP, each confirm POST also draws on the shared password-guess budget
