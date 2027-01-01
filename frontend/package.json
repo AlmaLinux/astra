@@ -41,7 +41,7 @@
     "@lezer/highlight": "1.2.5",
     "@sentry/browser": "^11.28.0",
     "chart.js": "4.6.3",
-    "chartjs-chart-sankey": "0.25.2",
+    "chartjs-chart-sankey": "0.26.2",
     "htmlhint": "1.9.2",
     "vue": "3.5.48"
   },
