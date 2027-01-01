@@ -119,7 +119,7 @@ class SyncTokenForm(StyledForm):
     """
 
     username = forms.CharField(label="Username", required=True)
-    password = forms.CharField(label="Password", widget=forms.PasswordInput, required=True)
+    password = make_password_field(label="Password")
     first_code = forms.CharField(label="First OTP", required=True)
     second_code = forms.CharField(label="Second OTP", required=True)
     token = forms.CharField(label="Token ID", required=False)

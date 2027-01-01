@@ -50,6 +50,16 @@ class OTPSyncViewTests(TestCase):
         self.assertTrue(any("successfully" in m.lower() for m in msgs))
 
     @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
+    def test_the_password_is_sent_exactly_as_typed(self) -> None:
+        # Otherwise a sync accepts a password that the login form, which keeps the spaces, then fails with.
+        with patch("core.views_auth.requests.Session", autospec=True) as session_cls:
+            session_cls.return_value.post.return_value = SimpleNamespace(ok=True, text="All good!")
+
+            self.client.post(reverse("api-otp-sync"), data={**_SYNC_DATA, "password": " pw "})
+
+        self.assertEqual(session_cls.return_value.post.call_args.kwargs["data"]["password"], " pw ")
+
+    @override_settings(FREEIPA_HOST="ipa.test", FREEIPA_VERIFY_SSL=False)
     def test_post_rejected_shows_form_error(self):
         response = SimpleNamespace(ok=True, text="Token sync rejected")
 

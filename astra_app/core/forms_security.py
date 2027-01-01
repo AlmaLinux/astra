@@ -44,6 +44,8 @@ def make_password_field(
         min_length=min_length,
         max_length=max_length,
         help_text=help_text,
+        # As Django's login form does: a password stored without its outer spaces could not log in.
+        strip=False,
     )
 
 

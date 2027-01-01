@@ -200,6 +200,7 @@ class IPAUserAddForm(IPAUserBaseForm):
     password = forms.CharField(
         required=False,
         widget=forms.PasswordInput(render_value=False),
+        strip=False,
         help_text="Set only when creating a user.",
     )
 

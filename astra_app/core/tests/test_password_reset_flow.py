@@ -1229,6 +1229,17 @@ class PasswordResetLinkLifetimeTests(TestCase):
                     for api, mailer in links.items():
                         self.assertEqual(self._mails_link(api, mailer), mailed_again, api)
 
+    def test_the_new_password_is_set_exactly_as_typed(self) -> None:
+        # The login form sends spaces as typed, so a password stored without them could not log in.
+        backend = _ResetBackend("alice")
+        backend.change_password.side_effect = [True]
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_password_reset_success_email"):
+            response = _post_confirm(self.client, backend.token("alice"), password=" S3curePassword! ")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(backend.change_password.call_args.args[1], " S3curePassword! ")
+
 
 @override_settings(PASSWORD_RESET_TOKEN_TTL_SECONDS=60 * 60, AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT=50)
 class PasswordResetConfirmRefusalTests(TestCase):
