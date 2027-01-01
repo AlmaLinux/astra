@@ -3,6 +3,8 @@
 The journal prints only the message, so both have to be in its text.
 """
 
+from collections.abc import Callable
+from types import SimpleNamespace
 from typing import override
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ from django.core.management import call_command
 from django.http import HttpResponse
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from python_freeipa import exceptions
 
 from core.freeipa.user import FreeIPAUser
 from core.tests.test_password_guess_budgets import _wrong_password
@@ -103,6 +106,79 @@ class AuthThrottleLogTests(TestCase):
                 "198.51.100.4 username=unknown:nobody@example.org",
             ],
         )
+
+    def _wrong_password_messages(self, post: Callable[[], HttpResponse]) -> list[str]:
+        with self.assertLogs("core.auth_throttle", "INFO") as logs:
+            response = post()
+        self.assertEqual(response.status_code, 400)
+        return [record.getMessage() for record in logs.records]
+
+    def _wrong_password_line(self, endpoint: str) -> str:
+        return (
+            f"Wrong password counted event=astra.security.auth.wrong_password endpoint={endpoint} ip={_IP} username=alice"
+        )
+
+    def test_a_wrong_password_on_the_expired_password_page_is_logged(self) -> None:
+        with (
+            patch("core.views_auth.build_freeipa_client", autospec=True) as build_client,
+            patch("core.forms_security.password_min_length", autospec=True, return_value=None),
+        ):
+            build_client.return_value.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad", 400)
+            messages = self._wrong_password_messages(
+                lambda: Client().post(
+                    reverse("api-password-expired"),
+                    data={
+                        "username": "Alice",
+                        "current_password": "guess",
+                        "new_password": _NEW_PASSWORD,
+                        "confirm_new_password": _NEW_PASSWORD,
+                    },
+                    REMOTE_ADDR=_IP,
+                )
+            )
+
+        self.assertEqual(messages, [self._wrong_password_line("api-password-expired")])
+
+    @override_settings(FREEIPA_HOST="ipa.test")
+    def test_a_wrong_password_on_the_otp_sync_page_is_logged(self) -> None:
+        with patch("core.views_auth.requests.Session", autospec=True) as session_class:
+            session_class.return_value.post.return_value = SimpleNamespace(ok=True, text="Token sync rejected")
+            messages = self._wrong_password_messages(
+                lambda: Client().post(
+                    reverse("api-otp-sync"),
+                    data={"username": "Alice", "password": "guess", "first_code": "123456", "second_code": "654321"},
+                    REMOTE_ADDR=_IP,
+                )
+            )
+
+        self.assertEqual(messages, [self._wrong_password_line("api-otp-sync")])
+
+    def test_a_wrong_otp_in_a_password_reset_is_logged(self) -> None:
+        backend = _ResetBackend("alice", has_otp=True)
+        find_patch, svc_patch, pw_patch = backend.patches()
+        with find_patch, svc_patch, pw_patch, patch("core.views_auth.send_account_security_notice"):
+            messages = self._wrong_password_messages(
+                lambda: _post_confirm(Client(), backend.token("alice"), otp="123456", ip=_IP)
+            )
+
+        self.assertEqual(messages, [self._wrong_password_line("api-password-reset-confirm")])
+
+    def test_a_wrong_password_in_settings_is_logged(self) -> None:
+        with (
+            patch_freeipa_users(FreeIPAUser("alice", {"uid": ["alice"], "fasstatusnote": ["US"]})),
+            patch("core.views_settings._helpers.get_freeipa_client", autospec=True) as sign_in,
+        ):
+            login_as_freeipa(self.client, "alice")
+            sign_in.side_effect = exceptions.InvalidSessionPassword("bad", 401)
+            messages = self._wrong_password_messages(
+                lambda: self.client.post(
+                    reverse("api-settings-otp-add"),
+                    data={"add-description": "Phone", "add-password": "guess"},
+                    REMOTE_ADDR=_IP,
+                )
+            )
+
+        self.assertEqual(messages, [self._wrong_password_line("api-settings-otp-add")])
 
     def test_every_refused_freeipa_lookup_names_the_account_it_was_for(self) -> None:
         sign_in = {"username": "Alice", "password": "guess"}

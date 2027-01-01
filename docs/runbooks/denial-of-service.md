@@ -39,12 +39,19 @@ The password-guess and rate-limit messages end with `ip=` and `username=` (`clie
 who sent the request, and the account it was for. A name that belongs to no account is logged as it was typed
 (`unknown:...` when it was charged as a guess); `-` means there was none. In `Password-guess budget exhausted`,
 `blocked=` is what is refused from now on (an account, an address, or an IPv6 /64 or /48), and `ip=` and
-`username=` are only those of the last wrong password: others may have contributed. Each failed sign-in has its
-own `Login failed reason=... ip=... username=...`, so this lists what an address tried, and with which result
-(search `username=` instead for the addresses that tried an account):
+`username=` are only those of the last wrong password: others may have contributed. Every wrong password that
+spent a budget, on whichever page, has its own `Wrong password counted ... endpoint=... ip=... username=...`.
+Failed sign-ins also have `Login failed reason=... ip=... username=...`.
+
+Every other message logged while serving a request ends with `[ip=... user=...]`: the sender's address, and the
+user when signed in. Messages about elections don't, so that they don't name the voter. In the app's access log
+the address comes first on the line.
 
 ```
-sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'Login failed' | grep -F ' ip=203.0.113.5 '
+# All the app said about an address.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -wF 'ip=203.0.113.5'
+# The wrong passwords for an account, and where they came from.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'Wrong password counted' | grep -wF 'username=alice'
 ```
 
 The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has

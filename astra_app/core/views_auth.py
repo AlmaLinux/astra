@@ -30,6 +30,7 @@ from core.auth_throttle import (
     clear_account_block,
     clear_client_attempts,
     emit_rate_limit_denial_log,
+    endpoint_name,
     freeipa_cost_budget_error,
     password_guess_rate_limit_error,
     record_completed_login,
@@ -120,7 +121,7 @@ def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] |
         return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
     if token.get("n", 0) >= settings.PASSWORD_RESET_MAX_ATTEMPTS:
-        logger.warning("Password reset confirm rejected: attempt limit reached")
+        logger.warning("Password reset confirm rejected: attempt limit reached username=%s", token.get("u"))
         return json_error("Too many failed attempts with this link. Please request a new one.", status=400)
 
     username = normalize_str(token.get("u"))
@@ -210,7 +211,7 @@ def _password_reset_budget_spent(
 
     emit_rate_limit_denial_log(
         request,
-        endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
+        endpoint=endpoint_name(request),
         limit=limit,
         window_seconds=window_seconds,
         subject=subject,

@@ -1641,6 +1641,7 @@ LOGGING = {
     },
     'formatters': {
         'console': {
+            '()': 'config.logging_formatters.RequestConsoleFormatter',
             'format': '[{asctime}] {levelname} {name}: {message}',
             'style': '{',
         },

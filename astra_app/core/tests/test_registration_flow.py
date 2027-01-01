@@ -1006,6 +1006,8 @@ class RegistrationFlowTests(TestCase):
         warning_mock.assert_called_once()
         log_extra = warning_mock.call_args.kwargs["extra"]
         expected_error_fields = exception_log_fields(unauthorized_error)
+        self.assertEqual(warning_mock.call_args.args, ("Registration FreeIPA Unauthorized username=%s", "alice"))
+        self.assertEqual(log_extra["username"], "alice")
         self.assertEqual(log_extra["freeipa_phase"], "service_login")
         self.assertEqual(log_extra["freeipa_exception_class"], "Unauthorized")
         self.assertEqual(log_extra["error_type"], expected_error_fields["error_type"])
@@ -1071,6 +1073,10 @@ class RegistrationFlowTests(TestCase):
         warning_mock.assert_not_called()
         info_mock.assert_called_once()
         log_extra = info_mock.call_args.kwargs["extra"]
+        self.assertEqual(
+            info_mock.call_args.args, ("Registration FreeIPA Unauthorized recovered username=%s", "alice")
+        )
+        self.assertEqual(log_extra["username"], "alice")
         self.assertEqual(log_extra["freeipa_phase"], "stageuser_add")
         self.assertEqual(log_extra["freeipa_exception_class"], "Unauthorized")
         self.assertTrue(log_extra["retry_attempted"])

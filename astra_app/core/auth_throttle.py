@@ -67,6 +67,11 @@ def who_log_fields(*, client_ip: str, username: object) -> dict[str, str]:
     return {"client_ip": _loggable(client_ip), "username": _loggable(username)}
 
 
+def endpoint_name(request: HttpRequest) -> str:
+    """The route's name, for the log."""
+    return request.resolver_match.view_name if request.resolver_match is not None else request.path
+
+
 def canonical_login_uid(identifier: object, *, client_ip: str = "") -> str | None:
     """Return the FreeIPA uid a typed login identifier stands for, or None if it names no account.
 
@@ -470,6 +475,16 @@ def record_password_failure(request: HttpRequest, uid: str) -> None:
     was blocked, or the caller does not pre-check) is charged now.
     """
     client_ip = request_client_ip(request)
+    who = who_log_fields(client_ip=client_ip, username=uid)
+    endpoint = endpoint_name(request)
+    # One line for all that spends the budgets, so that the log can tell who spent them.
+    logger.info(
+        "Wrong password counted event=astra.security.auth.wrong_password endpoint=%s ip=%s username=%s",
+        endpoint,
+        who["client_ip"],
+        who["username"],
+        extra={"event": "astra.security.auth.wrong_password", "component": "auth", "endpoint": endpoint, **who},
+    )
     for budget in _client_budgets(request):
         budget.settle_failure(budget.charge(), client_ip=client_ip, uid=uid)
     reservations = _reservations(request)

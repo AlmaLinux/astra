@@ -104,6 +104,7 @@ _MARKER_SESSION_KEY = "_registration_marker"
 def _registration_freeipa_log_extra(
     request: HttpRequest,
     *,
+    username: str,
     freeipa_phase: str,
     freeipa_exception_class: str,
     retry_attempted: bool,
@@ -112,6 +113,7 @@ def _registration_freeipa_log_extra(
     log_payload: dict[str, str | bool] = {
         "event": "astra.registration.freeipa_unauthorized",
         "component": "registration",
+        "username": username,
         "freeipa_phase": freeipa_phase,
         "freeipa_exception_class": freeipa_exception_class,
         "retry_attempted": retry_attempted,
@@ -534,9 +536,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
             retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
             logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
             logger.warning(
-                "Registration FreeIPA Unauthorized",
+                "Registration FreeIPA Unauthorized username=%s",
+                username,
                 extra=_registration_freeipa_log_extra(
                     request,
+                    username=username,
                     freeipa_phase=logged_freeipa_phase,
                     freeipa_exception_class=e.__class__.__name__,
                     retry_attempted=retry_attempted,
@@ -578,9 +582,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
         if retry_attempted:
             logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
             logger.info(
-                "Registration FreeIPA Unauthorized recovered",
+                "Registration FreeIPA Unauthorized recovered username=%s",
+                username,
                 extra=_registration_freeipa_log_extra(
                     request,
+                    username=username,
                     freeipa_phase=logged_freeipa_phase,
                     freeipa_exception_class="Unauthorized",
                     retry_attempted=True,

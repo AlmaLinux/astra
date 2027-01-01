@@ -9,7 +9,7 @@ from django.urls import reverse
 from python_freeipa import exceptions
 
 from core.account_security import send_account_security_notice
-from core.auth_throttle import password_guess_rate_limit_error, record_password_failure
+from core.auth_throttle import endpoint_name, password_guess_rate_limit_error, record_password_failure
 from core.country_codes import country_code_status_from_user_data
 from core.form_payloads import form_errors_response
 from core.freeipa.circuit_breaker import freeipa_breaker
@@ -153,7 +153,7 @@ def _password_recheck_throttle_error(request: HttpRequest, username: str) -> Jso
     error = password_guess_rate_limit_error(
         request,
         uid=username,
-        endpoint=request.resolver_match.view_name if request.resolver_match is not None else request.path,
+        endpoint=endpoint_name(request),
         message="Too many password attempts. Please try again later.",
         signed_in=True,
     )

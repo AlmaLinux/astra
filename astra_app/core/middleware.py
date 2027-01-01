@@ -380,15 +380,15 @@ class SentryRequestContextMiddleware:
                 sentry_sdk.set_tag(name, value)
                 sentry_sdk.set_attribute(name, value)
 
-        context_token = set_request_log_context(
-            RequestLogContext(
-                client_ip=client_ip,
-                user_id=user_id,
-                request_id=request_id,
-                request_path=redact_url_secrets(request.path),
-                request_method=request.method,
-            )
+        # Also on the request, for what Django logs about it once this middleware is done.
+        request.log_context = RequestLogContext(
+            client_ip=client_ip,
+            user_id=user_id,
+            request_id=request_id,
+            request_path=redact_url_secrets(request.path),
+            request_method=request.method,
         )
+        context_token = set_request_log_context(request.log_context)
         try:
             return self.get_response(request)
         finally:
