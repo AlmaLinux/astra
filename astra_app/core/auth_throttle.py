@@ -1,5 +1,4 @@
 import hashlib
-import hmac
 import logging
 import re
 import time
@@ -54,7 +53,21 @@ def _normalized_identifier(identifier: object) -> str:
     return unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
 
 
-def canonical_login_uid(identifier: object) -> str | None:
+def _loggable(value: object) -> str:
+    """`value` for a log message: "-" when empty, and never able to forge another line or flood the log."""
+    # Nothing valid is longer: 254 is the most an email address can have, and a uid has less than 256.
+    text = _normalized_identifier(value)[:254]
+    if not text:
+        return "-"
+    return text if text.isprintable() else ascii(text)
+
+
+def _who_log_fields(*, client_ip: str, username: object) -> dict[str, str]:
+    """Who a message is about. The journal prints only the message, so put both in its text as well."""
+    return {"client_ip": _loggable(client_ip), "username": _loggable(username)}
+
+
+def canonical_login_uid(identifier: object, *, client_ip: str = "") -> str | None:
     """Return the FreeIPA uid a typed login identifier stands for, or None if it names no account.
 
     FreeIPA accepts several spellings of one account (email addresses are resolved by us, but
@@ -69,7 +82,13 @@ def canonical_login_uid(identifier: object) -> str | None:
             user = FreeIPAUser.find_by_email(value)
         except Exception:
             # Fail closed: an unresolvable identifier is rejected, never sent to FreeIPA as typed.
-            logger.exception("Login identifier email lookup failed", extra=current_exception_log_fields())
+            who = _who_log_fields(client_ip=client_ip, username=value)
+            logger.exception(
+                "Login identifier email lookup failed ip=%s username=%s",
+                who["client_ip"],
+                who["username"],
+                extra={**who, **current_exception_log_fields()},
+            )
             return None
         if user is None:
             return None
@@ -161,17 +180,17 @@ def charge_login_attempt(
     """Resolve a typed identifier and charge the attempt as one password check; returns (uid, error).
 
     Every endpoint that takes a username and a password goes through here. An identifier that names
-    no account (an email of nobody, a malformed name) is charged to a stable subject derived from
-    what was typed, exactly as a real uid is, so the attempt that gets throttled does not tell
-    whether an address is registered. It is never sent to FreeIPA.
+    no account (an email of nobody, a malformed name) is charged to a stable subject made of what
+    was typed, exactly as a real uid is, so the attempt that gets throttled does not tell whether
+    an address is registered. It is never sent to FreeIPA.
 
     `error` is the (status, message) to answer with when a budget is spent. Otherwise a None `uid`
     means no account: the attempt is already counted as a wrong password and held back to the cost
     of a real check, and the caller answers with its ordinary invalid-credentials error.
     """
     started = time.monotonic()
-    uid = canonical_login_uid(identifier)
-    subject = uid or f"unknown:{_hash(_normalized_identifier(identifier))}"
+    uid = canonical_login_uid(identifier, client_ip=request_client_ip(request))
+    subject = uid or f"unknown:{_normalized_identifier(identifier)}"
     error = password_guess_rate_limit_error(request, uid=subject, endpoint=endpoint, message=message)
     if error is not None:
         return None, error
@@ -182,13 +201,14 @@ def charge_login_attempt(
 
 
 def client_budget_error(
-    request: HttpRequest, *, endpoint: str, message: str, uid: str | None = None
+    request: HttpRequest, *, endpoint: str, message: str, uid: str | None = None, typed_name: str = ""
 ) -> tuple[int, str] | None:
     """Refuse a client whose failed-guess budget is spent, unless it is the account owner's browser.
 
     Many people can share one address, so a trusted device for `uid` passes. Without a `uid` this
     is the cheap check to run before any lookup: it lets through every browser holding a signed
     device cookie, so that the account can be resolved and the call repeated with its `uid`.
+    `typed_name` is only logged.
     """
     spent = next((b for b in _client_budgets(request) if is_claimed(_blocked_key(b.scope, b.key))), None)
     if spent is None:
@@ -199,7 +219,11 @@ def client_budget_error(
     elif _is_trusted_device(request, uid):
         return None
     emit_rate_limit_denial_log(
-        request, endpoint=endpoint, limit=spent.limit, window_seconds=spent.window_seconds, subject=""
+        request,
+        endpoint=endpoint,
+        limit=spent.limit,
+        window_seconds=spent.window_seconds,
+        subject=uid or typed_name,
     )
     return 429, message
 
@@ -210,6 +234,7 @@ def freeipa_cost_budget_error(
     endpoint: str,
     message: str,
     username: str = "",
+    typed_name: str = "",
     own_client_budget: bool = False,
     site_wide_ceiling: bool = False,
 ) -> tuple[int, str] | None:
@@ -221,6 +246,7 @@ def freeipa_cost_budget_error(
     Signing in and account recovery share one budget per client. Other routes must not be able to
     spend it, since that would shut everyone behind the address out: pages anyone can request take
     `own_client_budget` (one per `endpoint`), and routes for signed-in users pass `username`.
+    Anonymous routes pass the account the request names as `typed_name`, which is only logged.
 
     `site_wide_ceiling` adds a ceiling over all clients, only for routes cheap to deny (agreement
     pages, registration resend); login must not use it, since spending it would lock everyone out.
@@ -254,7 +280,11 @@ def freeipa_cost_budget_error(
     for scope, key_parts, limit, window_seconds in budgets:
         if not allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
             emit_rate_limit_denial_log(
-                request, endpoint=endpoint, limit=limit, window_seconds=window_seconds, subject=""
+                request,
+                endpoint=endpoint,
+                limit=limit,
+                window_seconds=window_seconds,
+                subject=username or typed_name,
             )
             return 429, message
     return None
@@ -285,8 +315,11 @@ class _FailureBudget:
     def refund(self) -> None:
         refund_request(scope=self.scope, key_parts=[self.key])
 
-    def settle_failure(self, count: int) -> None:
+    def settle_failure(self, count: int, *, client_ip: str, uid: str) -> None:
         """Record that the `count`-th charge was a wrong password; at the limit, block for one more window.
+
+        `client_ip` and `uid` are those of this guess, for the log: a client's budget is spent on
+        many accounts and an account's by many clients.
 
         The block starts at the tripping failure, not at the window's start. FreeIPA keeps counting
         until a quiet interval passes, so a block that ended with the window would let guesses paced
@@ -308,12 +341,17 @@ class _FailureBudget:
         else:
             newly_blocked = claim_once(marker, ttl_seconds=self.window_seconds)
         if newly_blocked:
+            who = _who_log_fields(client_ip=client_ip, username=uid)
+            blocked = _loggable(self.key)
             logger.log(
                 self.alert_level,
                 # The journal prints only the message: the event tells the budgets apart there.
-                "Password-guess budget exhausted event=%s",
+                "Password-guess budget exhausted event=%s blocked=%s ip=%s username=%s",
                 self.alert_event,
-                extra={"event": self.alert_event, "component": "auth", "subject_hash": _hash(self.key)},
+                blocked,
+                who["client_ip"],
+                who["username"],
+                extra={"event": self.alert_event, "component": "auth", "blocked": blocked, **who},
             )
 
 
@@ -324,7 +362,14 @@ def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
         "window_seconds": settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS,
         "alert_event": "astra.security.auth.client_budget_exhausted",
     }
-    budgets = [_FailureBudget(_CLIENT_SCOPE, client_ip, limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT, **common)]
+    budgets = [
+        _FailureBudget(
+            _CLIENT_SCOPE,
+            ipv6_network(client_ip, 64) or client_ip,
+            limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT,
+            **common,
+        )
+    ]
     site = ipv6_network(client_ip, 48)
     if site is not None:
         budgets.append(
@@ -365,12 +410,6 @@ def _account_budgets(uid: str) -> list[_FailureBudget]:
             alert_level=logging.ERROR,
         ),
     ]
-
-
-def record_client_failure(request: HttpRequest) -> None:
-    """Charge the client's budget for a guess that never reached a password check (unknown identifier)."""
-    for budget in _client_budgets(request):
-        budget.settle_failure(budget.charge())
 
 
 @dataclass(frozen=True)
@@ -430,19 +469,21 @@ def record_password_failure(request: HttpRequest, uid: str) -> None:
     Settles the charges taken before the check; an account budget that was not charged then (it
     was blocked, or the caller does not pre-check) is charged now.
     """
-    record_client_failure(request)
+    client_ip = request_client_ip(request)
+    for budget in _client_budgets(request):
+        budget.settle_failure(budget.charge(), client_ip=client_ip, uid=uid)
     reservations = _reservations(request)
     for budget in _account_budgets(uid):
         reservation = next((r for r in reservations if r.budget == budget), None)
         if reservation is None:
-            budget.settle_failure(budget.charge())
+            budget.settle_failure(budget.charge(), client_ip=client_ip, uid=uid)
         else:
             reservations.remove(reservation)
-            budget.settle_failure(reservation.count)
+            budget.settle_failure(reservation.count, client_ip=client_ip, uid=uid)
     # What is left is a trusted device's charge on a blocked account.
     while reservations:
         reservation = reservations.pop()
-        reservation.budget.settle_failure(reservation.count)
+        reservation.budget.settle_failure(reservation.count, client_ip=client_ip, uid=uid)
 
 
 def device_cookie_name(uid: str) -> str:
@@ -518,31 +559,27 @@ def record_completed_login(request: HttpRequest, uid: str) -> None:
     _clear_budget(_ACCOUNT_DAILY_SCOPE, uid)
 
 
-def clear_account_block(uid: str, *, reason: str) -> None:
+def clear_account_block(uid: str, *, reason: str, client_ip: str = "") -> None:
     """Forget `uid`'s failure counts and their blocks.
 
-    For when the owner is known to be at the keyboard (a completed password reset) or an admin
-    says so.
+    For when the owner is known to be at the keyboard (a completed password reset, from
+    `client_ip`) or an admin says so.
     """
     for scope in _ACCOUNT_SCOPES:
         _clear_budget(scope, uid)
+    who = _who_log_fields(client_ip=client_ip, username=uid)
     logger.warning(
-        "Account login block cleared event=astra.security.auth.account_block_cleared",
+        "Account login block cleared event=astra.security.auth.account_block_cleared reason=%s ip=%s username=%s",
+        reason,
+        who["client_ip"],
+        who["username"],
         extra={
             "event": "astra.security.auth.account_block_cleared",
             "component": "auth",
-            "subject_hash": _hash(uid),
             "reason": reason,
+            **who,
         },
     )
-
-
-def _hash(value: str) -> str:
-    return hmac.new(
-        key=str(settings.SECRET_KEY).encode("utf-8"),
-        msg=value.encode("utf-8"),
-        digestmod=hashlib.sha256,
-    ).hexdigest()
 
 
 def emit_rate_limit_denial_log(
@@ -553,9 +590,15 @@ def emit_rate_limit_denial_log(
     window_seconds: int,
     subject: str,
 ) -> None:
-    client_ip = request_client_ip(request)
+    """Log one refused request.
 
-    log_payload: dict[str, str | int | bool] = {
+    `subject` is the account it was for, or what was typed to name one. It is logged as it is, so
+    never pass a secret such as a link's token.
+    """
+    who = _who_log_fields(client_ip=request_client_ip(request), username=subject)
+
+    log_payload: dict[str, str | int | None] = {
+        **who,
         "event": "astra.security.rate_limit.denied",
         "component": "auth",
         "outcome": "denied",
@@ -571,12 +614,10 @@ def emit_rate_limit_denial_log(
     if request_id:
         log_payload["request_id"] = request_id
 
-    if client_ip:
-        log_payload["ip_hash"] = _hash(client_ip.lower())
-    else:
-        log_payload["ip_present"] = False
-
-    if subject:
-        log_payload["subject_hash"] = _hash(subject)
-
-    logger.warning("Rate limit denied event=astra.security.rate_limit.denied endpoint=%s", endpoint, extra=log_payload)
+    logger.warning(
+        "Rate limit denied event=astra.security.rate_limit.denied endpoint=%s ip=%s username=%s",
+        endpoint,
+        who["client_ip"],
+        who["username"],
+        extra=log_payload,
+    )

@@ -224,7 +224,7 @@ def _marked_address(request: HttpRequest, username: str) -> str | None:
     """The address to show the browser that registered `username`, or None for the ordinary page."""
     created = _marked_creation_time(request, username)
     if created is None or freeipa_cost_budget_error(
-        request, endpoint="register-confirm-status", message="", own_client_budget=True
+        request, endpoint="register-confirm-status", message="", typed_name=username, own_client_budget=True
     ):
         return None
     try:
@@ -297,7 +297,7 @@ def _charge_registration_mail(request: HttpRequest, *, email: str, invited: bool
         # No mail will be sent, so retrying while the cap is spent must not use up the inbox.
         refund_validation_mail_to(email)
         emit_rate_limit_denial_log(
-            request, endpoint=endpoint, limit=global_limit, window_seconds=global_window_seconds, subject=""
+            request, endpoint=endpoint, limit=global_limit, window_seconds=global_window_seconds, subject=subject
         )
         # Once per window, so an attack does not flood the alert channel.
         if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
@@ -412,18 +412,17 @@ def register_api(request: HttpRequest) -> HttpResponse:
         return json_error("Registration is closed at the moment.", status=403)
 
     data = request_data(request)
+    typed_name = normalize_str(data.get("username")).lower() or normalize_str(data.get("email")).lower()
 
     # A throttled client gets only the message. Putting it on the form would validate the form,
     # and so answer whether the posted username is available.
-    if not _registration_client_allowed(
-        request,
-        endpoint="register",
-        subject=normalize_str(data.get("username")).lower() or normalize_str(data.get("email")).lower(),
-    ):
+    if not _registration_client_allowed(request, endpoint="register", subject=typed_name):
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
 
     # Before the form and every FreeIPA call it makes, like the other anonymous FreeIPA routes.
-    cost_error = freeipa_cost_budget_error(request, endpoint="register", message=REGISTRATION_THROTTLED_MESSAGE)
+    cost_error = freeipa_cost_budget_error(
+        request, endpoint="register", message=REGISTRATION_THROTTLED_MESSAGE, typed_name=typed_name
+    )
     if cost_error is not None:
         return json_error(cost_error[1], status=cost_error[0])
 
@@ -642,7 +641,11 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
 
         # Before the username budgets: it bounds how many throttle rows one client can create.
         cost_error = freeipa_cost_budget_error(
-            request, endpoint="register-confirm", message=RESEND_THROTTLED_MESSAGE, site_wide_ceiling=True
+            request,
+            endpoint="register-confirm",
+            message=RESEND_THROTTLED_MESSAGE,
+            typed_name=username,
+            site_wide_ceiling=True,
         )
         if cost_error is not None:
             return json_error(cost_error[1], status=cost_error[0])
@@ -726,7 +729,9 @@ def address_api(request: HttpRequest) -> HttpResponse:
 
     if not _registration_client_allowed(request, endpoint="register-address", subject=username):
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
-    cost_error = freeipa_cost_budget_error(request, endpoint="register-address", message=REGISTRATION_THROTTLED_MESSAGE)
+    cost_error = freeipa_cost_budget_error(
+        request, endpoint="register-address", message=REGISTRATION_THROTTLED_MESSAGE, typed_name=username
+    )
     if cost_error is not None:
         return json_error(cost_error[1], status=cost_error[0])
 
@@ -861,7 +866,10 @@ def activate_api(request: HttpRequest) -> HttpResponse:
 
     # One valid link can be replayed endlessly, each time costing a stage-user lookup.
     cost_error = freeipa_cost_budget_error(
-        request, endpoint="register-activate", message="Too many requests. Please try again later."
+        request,
+        endpoint="register-activate",
+        message="Too many requests. Please try again later.",
+        typed_name=username,
     )
     if cost_error is not None:
         return json_error(cost_error[1], status=cost_error[0])

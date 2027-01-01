@@ -51,12 +51,16 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
             return super().clean()
 
         # Before canonicalising: an email identifier costs a FreeIPA lookup.
-        rate_limit_error = client_budget_error(self.request, endpoint="login", message=_RATE_LIMITED_MESSAGE)
+        rate_limit_error = client_budget_error(
+            self.request, endpoint="login", message=_RATE_LIMITED_MESSAGE, typed_name=typed_username
+        )
         if rate_limit_error is not None:
             raise forms.ValidationError(rate_limit_error[1], code=RATE_LIMITED_ERROR_CODE)
 
         # Also before canonicalising, and whatever the username: a fresh one is a fresh login bucket.
-        rate_limit_error = freeipa_cost_budget_error(self.request, endpoint="login", message=_RATE_LIMITED_MESSAGE)
+        rate_limit_error = freeipa_cost_budget_error(
+            self.request, endpoint="login", message=_RATE_LIMITED_MESSAGE, typed_name=typed_username
+        )
         if rate_limit_error is not None:
             raise forms.ValidationError(rate_limit_error[1], code=RATE_LIMITED_ERROR_CODE)
 

@@ -35,6 +35,12 @@ Each message in the app's journal below carries its event name; Sentry also has 
 errors, Logs for everything else: search `event:<name>`). The site-wide events are errors, once per window or
 state change, so they open a Sentry issue.
 
+The password-guess and rate-limit messages end with `ip=` and `username=` (`client_ip` and `username` in Sentry):
+who sent the request, and the account it was for. A name that belongs to no account is logged as it was typed
+(`unknown:...` when it was charged as a guess); `-` means there was none. In `Password-guess budget exhausted`,
+`blocked=` is what is refused from now on (an account, an address, or an IPv6 /64 or /48), and `ip=` and
+`username=` are only those of the last wrong password: others may have contributed.
+
 The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has
 those for a FreeIPA outage or a full anonymous cap (when a page had already made do without FreeIPA's answer, it
 shows the page's own status), but not dropped stale requests. Any other 5xx logs as an error from

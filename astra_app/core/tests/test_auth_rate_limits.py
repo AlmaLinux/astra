@@ -332,10 +332,7 @@ class AuthRateLimitEndpointTests(TestCase):
         self.assertEqual(log_extra["component"], "auth")
         self.assertEqual(log_extra["outcome"], "denied")
         self.assertEqual(log_extra["http_method"], "POST")
-        self.assertIn("ip_hash", log_extra)
-        self.assertIn("subject_hash", log_extra)
-        self.assertNotIn("198.51.100.20", str(log_extra))
-        self.assertNotIn("alice", str(log_extra).lower())
+        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.20", "alice"))
 
     def test_password_reset_denial_returns_error_and_does_not_send_email(self) -> None:
         client = Client()
@@ -366,10 +363,7 @@ class AuthRateLimitEndpointTests(TestCase):
         self.assertEqual(log_extra["component"], "auth")
         self.assertEqual(log_extra["outcome"], "denied")
         self.assertEqual(log_extra["http_method"], "POST")
-        self.assertIn("ip_hash", log_extra)
-        self.assertIn("subject_hash", log_extra)
-        self.assertNotIn("198.51.100.21", str(log_extra))
-        self.assertNotIn("alice@example.com", str(log_extra).lower())
+        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.21", "alice@example.com"))
 
     def test_registration_denial_returns_error_and_does_not_stage_user(self) -> None:
         client = Client()
@@ -411,10 +405,7 @@ class AuthRateLimitEndpointTests(TestCase):
         self.assertEqual(log_extra["component"], "auth")
         self.assertEqual(log_extra["outcome"], "denied")
         self.assertEqual(log_extra["http_method"], "POST")
-        self.assertIn("ip_hash", log_extra)
-        self.assertIn("subject_hash", log_extra)
-        self.assertNotIn("198.51.100.22", str(log_extra))
-        self.assertNotIn("alice@example.com", str(log_extra).lower())
+        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.22", "alice"))
 
     @override_settings(
         REGISTRATION_OPEN=True,

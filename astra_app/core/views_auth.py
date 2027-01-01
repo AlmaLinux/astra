@@ -197,9 +197,12 @@ def _password_reset_budget_spent(
     scope: str,
     key_parts: list[str],
     limit: int,
-    subject: str = "",
+    subject: str,
 ) -> bool:
-    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent."""
+    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent.
+
+    `subject` is the account to name in that log.
+    """
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
     if allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
         return False
@@ -255,7 +258,7 @@ def _link_budget_spent(
     if not normalized_token:
         return False
     try:
-        read_token(normalized_token)
+        payload = read_token(normalized_token)
     except signing.BadSignature:
         # Not a link we issued (or expired): it is refused without any lookup, and a throttle row
         # keyed on a string the client made up would only let it grow the table.
@@ -266,7 +269,8 @@ def _link_budget_spent(
         scope=f"{scope}_{'post' if request.method == 'POST' else 'get'}",
         key_parts=[request_client_ip(request), normalized_token],
         limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT,
-        subject=normalized_token,
+        # Never the token: whoever reads it in the log could use the link.
+        subject=normalize_str(payload.get("u")),
     )
 
 
@@ -283,7 +287,11 @@ def _password_reset_confirm_post_error(
     """
     limit = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT
     if _password_reset_budget_spent(
-        request, scope="auth.password_reset_confirm_client", key_parts=[request_client_ip(request)], limit=limit
+        request,
+        scope="auth.password_reset_confirm_client",
+        key_parts=[request_client_ip(request)],
+        limit=limit,
+        subject=username,
     ) or _password_reset_budget_spent(
         request, scope="auth.password_reset_confirm_user", key_parts=[username], limit=limit, subject=username
     ):
@@ -490,6 +498,7 @@ def _account_link_request(
 
     data = request_data(request)
     form = PasswordResetRequestForm(data)
+    typed_name = normalize_str(data.get("username_or_email")).lower()
     # Keyed on the client alone: a per-identifier key would give one client a fresh budget per
     # account it names, each costing FreeIPA lookups and a mail.
     if _password_reset_budget_spent(
@@ -497,8 +506,8 @@ def _account_link_request(
         scope=request_scope,
         key_parts=[request_client_ip(request)],
         limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT,
-        subject=normalize_str(data.get("username_or_email")).lower(),
-    ) or freeipa_cost_budget_error(request, endpoint=endpoint, message=throttled_message):
+        subject=typed_name,
+    ) or freeipa_cost_budget_error(request, endpoint=endpoint, message=throttled_message, typed_name=typed_name):
         # Not through the form: adding an error would validate what a refused client posted.
         return json_error(throttled_message, status=429)
 
@@ -789,7 +798,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             # The link proved the mailbox, so strangers' failures no longer hold the owner out. The
             # reset revoked every device cookie; this browser gets a new one so it still gets in
             # if the block is renewed. Only this branch runs it: the link's account, a reset that worked.
-            clear_account_block(username, reason="reset")
+            clear_account_block(username, reason="reset", client_ip=request_client_ip(request))
             clear_client_attempts(request, username)
             response = JsonResponse({"ok": True})
             try:
@@ -856,7 +865,10 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
         new_password = form.cleaned_data["new_password"]
 
         cost_error = freeipa_cost_budget_error(
-            request, endpoint="password-expired", message="Too many password change attempts. Please try again later."
+            request,
+            endpoint="password-expired",
+            message="Too many password change attempts. Please try again later.",
+            typed_name=username,
         )
         if cost_error is not None:
             form.add_error(None, cost_error[1])
@@ -964,7 +976,10 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
         token = form.cleaned_data["token"] or None
 
         cost_error = freeipa_cost_budget_error(
-            request, endpoint="otp-sync", message="Too many OTP sync attempts. Please try again later."
+            request,
+            endpoint="otp-sync",
+            message="Too many OTP sync attempts. Please try again later.",
+            typed_name=username,
         )
         if cost_error is not None:
             form.add_error(None, cost_error[1])

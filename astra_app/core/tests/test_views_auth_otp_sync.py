@@ -120,7 +120,4 @@ class OTPSyncViewTests(TestCase):
         self.assertEqual(log_extra["component"], "auth")
         self.assertEqual(log_extra["outcome"], "denied")
         self.assertEqual(log_extra["http_method"], "POST")
-        self.assertIn("ip_hash", log_extra)
-        self.assertIn("subject_hash", log_extra)
-        self.assertNotIn("198.51.100.42", str(log_extra))
-        self.assertNotIn("alice", str(log_extra).lower())
+        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.42", "alice"))
