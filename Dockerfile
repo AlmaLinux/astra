@@ -5,7 +5,7 @@
 # step with `node-version` in .github/workflows/deploy.yml.
 FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
 
-FROM python:3.15-slim@sha256:5983850b940f437e4bd323858be75fbdcca783d988d0101e4de0b7f4c56d74f5 AS base
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS base
 
 # Runtime libraries only: tzdata-legacy, plus WeasyPrint (Pango/HarfBuzz plus the fonts used
 # by the sponsorship invoice). psycopg2-binary and Pillow wheels bundle their own libraries.
