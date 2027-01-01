@@ -2,7 +2,7 @@ from html.parser import HTMLParser
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
@@ -56,6 +56,39 @@ class LoginRefusalMessageTests(TestCase):
         page.feed(first_visit)
         self.assertIn("autofocus", inputs["username"])
         self.assertNotIn("autofocus", inputs["password"])
+
+    @override_settings(TRUSTED_PROXY_HOPS=0)
+    def test_every_failed_login_is_logged_with_its_address_and_account(self) -> None:
+        # The journal prints only the message, and searching it for an address must find what it tried.
+        no_account = patch("core.auth_throttle.FreeIPAUser.find_by_email", autospec=True, return_value=None)
+        refused = patch("core.forms_auth.client_budget_error", autospec=True, return_value=(429, "Too many"))
+
+        def freeipa_answers(error: Exception):
+            return patch("core.freeipa.auth_backend.get_freeipa_client", autospec=True, side_effect=error)
+
+        cases = [
+            ("Alice", freeipa_answers(exceptions.InvalidSessionPassword("bad", 401)), "invalid_credentials", "alice"),
+            ("alice", freeipa_answers(exceptions.PasswordExpired("old", 401)), "password_expired", "alice"),
+            ("alice", freeipa_answers(exceptions.UserLocked("locked", 401)), "account_locked", "alice"),
+            ("alice", refused, "rate_limited", "alice"),
+            ("nobody@example.org", no_account, "invalid_credentials", "nobody@example.org"),
+            # Escaped, so that it cannot pass for a line of its own.
+            ("al\nice", no_account, "invalid_credentials", r"'al\nice'"),
+        ]
+        for typed, condition, reason, logged in cases:
+            with (
+                self.subTest(reason=reason, typed=typed),
+                condition,
+                patch("core.auth_throttle.time.sleep"),
+                self.assertLogs("core.views_auth", level="INFO") as logs,
+            ):
+                Client().post(
+                    reverse("login"), data={"username": typed, "password": "guess"}, REMOTE_ADDR="198.51.100.7"
+                )
+
+                (record,) = logs.records
+                self.assertEqual(record.getMessage(), f"Login failed reason={reason} ip=198.51.100.7 username={logged}")
+                self.assertEqual((record.client_ip, record.username), ("198.51.100.7", logged))
 
     def test_locked_account_gets_the_generic_message_and_the_log_says_locked(self) -> None:
         self._assert_generic_message_and_specific_log(exceptions.UserLocked("locked", 401), "account_locked")

@@ -35,6 +35,7 @@ from core.auth_throttle import (
     record_completed_login,
     record_password_failure,
     set_device_cookie,
+    who_log_fields,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors, form_errors_response, form_field_payload, form_payload
 from core.freeipa.auth_backend import INVALID_CREDENTIALS_MESSAGE
@@ -373,21 +374,24 @@ class FreeIPALoginView(auth_views.LoginView):
 
         return super().get_success_url()
 
+    def _log_failure(self, outcome: str, *, level: int = logging.WARNING) -> None:
+        who = who_log_fields(
+            client_ip=request_client_ip(self.request), username=self.request.POST.get("username")
+        )
+        logger.log(
+            level,
+            "Login failed reason=%s ip=%s username=%s",
+            outcome,
+            who["client_ip"],
+            who["username"],
+            extra={**auth_log_extra(event="astra.auth.login.failed", outcome=outcome, endpoint="login"), **who},
+        )
+
     def form_invalid(self, form) -> HttpResponse:
         request: HttpRequest = self.request
-        submitted_username = normalize_str(request.POST.get("username")).lower()
 
         if form.has_error(NON_FIELD_ERRORS, code=RATE_LIMITED_ERROR_CODE):
-            logger.info(
-                "Login failed username=%s reason=rate_limited",
-                submitted_username,
-                extra=auth_log_extra(
-                    event="astra.auth.login.failed",
-                    outcome="rate_limited",
-                    username=submitted_username or None,
-                    endpoint="login",
-                ),
-            )
+            self._log_failure("rate_limited", level=logging.INFO)
             # Skip the invalid-credentials warning below: this guess never reached FreeIPA.
             # Offered for every throttle, so it says nothing about the account.
             return self.render_to_response(
@@ -395,16 +399,7 @@ class FreeIPALoginView(auth_views.LoginView):
             )
 
         if getattr(request, "_freeipa_password_expired", False):
-            logger.info(
-                "Login failed username=%s reason=password_expired",
-                submitted_username,
-                extra=auth_log_extra(
-                    event="astra.auth.login.failed",
-                    outcome="password_expired",
-                    username=submitted_username or None,
-                    endpoint="login",
-                ),
-            )
+            self._log_failure("password_expired", level=logging.INFO)
             return redirect("password-expired")
 
         msg = getattr(request, "_freeipa_auth_error", None)
@@ -413,30 +408,11 @@ class FreeIPALoginView(auth_views.LoginView):
             outcome = getattr(request, "_freeipa_auth_outcome", None) or (
                 "invalid_credentials" if msg == INVALID_CREDENTIALS_MESSAGE else "backend_auth_error"
             )
-            logger.warning(
-                "Login failed username=%s reason=%s",
-                submitted_username,
-                outcome,
-                extra=auth_log_extra(
-                    event="astra.auth.login.failed",
-                    outcome=outcome,
-                    username=submitted_username or None,
-                    endpoint="login",
-                ),
-            )
+            self._log_failure(outcome)
             form.errors.pop(NON_FIELD_ERRORS, None)
             form.add_error(None, msg)
         elif request.method == "POST":
-            logger.warning(
-                "Login failed username=%s reason=invalid_credentials",
-                submitted_username,
-                extra=auth_log_extra(
-                    event="astra.auth.login.failed",
-                    outcome="invalid_credentials",
-                    username=submitted_username or None,
-                    endpoint="login",
-                ),
-            )
+            self._log_failure("invalid_credentials")
 
         return super().form_invalid(form)
 

@@ -62,7 +62,7 @@ def _loggable(value: object) -> str:
     return text if text.isprintable() else ascii(text)
 
 
-def _who_log_fields(*, client_ip: str, username: object) -> dict[str, str]:
+def who_log_fields(*, client_ip: str, username: object) -> dict[str, str]:
     """Who a message is about. The journal prints only the message, so put both in its text as well."""
     return {"client_ip": _loggable(client_ip), "username": _loggable(username)}
 
@@ -82,7 +82,7 @@ def canonical_login_uid(identifier: object, *, client_ip: str = "") -> str | Non
             user = FreeIPAUser.find_by_email(value)
         except Exception:
             # Fail closed: an unresolvable identifier is rejected, never sent to FreeIPA as typed.
-            who = _who_log_fields(client_ip=client_ip, username=value)
+            who = who_log_fields(client_ip=client_ip, username=value)
             logger.exception(
                 "Login identifier email lookup failed ip=%s username=%s",
                 who["client_ip"],
@@ -341,7 +341,7 @@ class _FailureBudget:
         else:
             newly_blocked = claim_once(marker, ttl_seconds=self.window_seconds)
         if newly_blocked:
-            who = _who_log_fields(client_ip=client_ip, username=uid)
+            who = who_log_fields(client_ip=client_ip, username=uid)
             blocked = _loggable(self.key)
             logger.log(
                 self.alert_level,
@@ -567,7 +567,7 @@ def clear_account_block(uid: str, *, reason: str, client_ip: str = "") -> None:
     """
     for scope in _ACCOUNT_SCOPES:
         _clear_budget(scope, uid)
-    who = _who_log_fields(client_ip=client_ip, username=uid)
+    who = who_log_fields(client_ip=client_ip, username=uid)
     logger.warning(
         "Account login block cleared event=astra.security.auth.account_block_cleared reason=%s ip=%s username=%s",
         reason,
@@ -595,7 +595,7 @@ def emit_rate_limit_denial_log(
     `subject` is the account it was for, or what was typed to name one. It is logged as it is, so
     never pass a secret such as a link's token.
     """
-    who = _who_log_fields(client_ip=request_client_ip(request), username=subject)
+    who = who_log_fields(client_ip=request_client_ip(request), username=subject)
 
     log_payload: dict[str, str | int | None] = {
         **who,

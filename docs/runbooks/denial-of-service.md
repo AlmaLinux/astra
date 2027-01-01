@@ -39,7 +39,13 @@ The password-guess and rate-limit messages end with `ip=` and `username=` (`clie
 who sent the request, and the account it was for. A name that belongs to no account is logged as it was typed
 (`unknown:...` when it was charged as a guess); `-` means there was none. In `Password-guess budget exhausted`,
 `blocked=` is what is refused from now on (an account, an address, or an IPv6 /64 or /48), and `ip=` and
-`username=` are only those of the last wrong password: others may have contributed.
+`username=` are only those of the last wrong password: others may have contributed. Each failed sign-in has its
+own `Login failed reason=... ip=... username=...`, so this lists what an address tried, and with which result
+(search `username=` instead for the addresses that tried an account):
+
+```
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'Login failed' | grep -F ' ip=203.0.113.5 '
+```
 
 The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has
 those for a FreeIPA outage or a full anonymous cap (when a page had already made do without FreeIPA's answer, it
