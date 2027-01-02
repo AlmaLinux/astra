@@ -51,17 +51,17 @@ In each of the first three groups, `denied` is one refused request, `block_start
 `block_cleared` its end.
 
 ```
-Login failed event=astra.security.auth.login_failed endpoint=login reason=invalid_credentials client_ip=203.0.113.5 username=alice typed=alice@example.org
+Login failed event=astra.security.auth.login_failed endpoint=login reason=invalid_credentials client_ip=203.0.113.5 user_id=alice typed=alice@example.org
 ```
 
 | Field | Meaning |
 | --- | --- |
 | `client_ip=` | Who sent the request. `-` when a command or a job wrote the line |
-| `username=` | The account it was about: always the account, also when its address was typed. `-` when there was none |
+| `user_id=` | The account it was about: always the account, also when its address was typed. `-` when there was none |
 | `typed=` | What was typed for that account, when it was something else, such as its address |
-| `resolved=no` | `username=` is what was typed, and it names no account: an address of nobody, or a malformed name. A wrong password for a plain name doesn't say this, since Astra doesn't look names up before it checks the password |
-| `user=` | Who was signed in, when that is not the account in `username=`: an administrator |
-| `blocked=` | In `Block started` and `Block cleared`, who is refused: an account, an address, an IPv6 /64 or /48, several of these with commas, or `everyone`. `client_ip=` and `username=` are those of the attempt that caused the block; others may have contributed |
+| `resolved=no` | `user_id=` is what was typed, and it names no account: an address of nobody, or a malformed name. A wrong password for a plain name doesn't say this, since Astra doesn't look names up before it checks the password |
+| `actor=` | Who was signed in, when that is not the account in `user_id=`: an administrator |
+| `blocked=` | In `Block started` and `Block cleared`, who is refused: an account, an address, an IPv6 /64 or /48, several of these with commas, or `everyone`. `client_ip=` and `user_id=` are those of the attempt that caused the block; others may have contributed |
 
 A message that ends a counted attempt says how close it came to each limit, this attempt included, as `name=count/limit`
 (`name_count` and `name_limit` in Sentry). The count goes past the limit when somebody is let through anyway,
@@ -70,8 +70,8 @@ request as `counter=`, with `count=`, `limit=` and its `window=` in seconds; the
 refused it before anything was counted.
 
 ```
-Wrong password counted event=astra.security.auth.wrong_password endpoint=login account=3/4 account_day=12/30 client=7/20 client_ip=203.0.113.5 username=alice typed=alice@example.org
-Rate limit denied event=astra.security.auth.denied endpoint=api-password-reset-request counter=password_reset_request count=31 limit=30 window=300 client_ip=203.0.113.5 username=alice
+Wrong password counted event=astra.security.auth.wrong_password endpoint=login account=3/4 account_day=12/30 client=7/20 client_ip=203.0.113.5 user_id=alice typed=alice@example.org
+Rate limit denied event=astra.security.auth.denied endpoint=api-password-reset-request counter=password_reset_request count=31 limit=30 window=300 client_ip=203.0.113.5 user_id=alice
 ```
 
 | Counter | What it counts |
@@ -92,8 +92,8 @@ checking a receipt and on sending credentials again are never logged: a name and
 reaches the limit, the others with the first refused request.
 
 ```
-Block started event=astra.security.auth.block_started block=account_day blocked=alice count=30 limit=30 until=2027-01-03T10:15:00Z endpoint=login client_ip=203.0.113.5 username=alice
-Block cleared event=astra.security.auth.block_cleared block=account_day blocked=alice reason=expired started=2027-01-02T10:15:00Z ended=2027-01-03T10:15:00Z client_ip=203.0.113.5 username=alice
+Block started event=astra.security.auth.block_started block=account_day blocked=alice count=30 limit=30 until=2027-01-03T10:15:00Z endpoint=login client_ip=203.0.113.5 user_id=alice
+Block cleared event=astra.security.auth.block_cleared block=account_day blocked=alice reason=expired started=2027-01-02T10:15:00Z ended=2027-01-03T10:15:00Z client_ip=203.0.113.5 user_id=alice
 ```
 
 | `reason=` | The block ended because |
@@ -115,9 +115,10 @@ Names and addresses are logged as they were typed, in lower case. Inside a value
 sign `\x3d` and a line break `\n`, so that nobody can type a field or a line of their own. Somebody who types
 their password into the username field does get it logged: keep the logs private.
 
-In Sentry these are fields of the same names, so `client_ip:203.0.113.5` or `username:alice` finds the messages.
+In Sentry these are fields of the same names, so `client_ip:203.0.113.5` or `user_id:alice` finds the messages.
+All other messages have both fields too, there for who was signed in. `user.id` is the same as `user_id`.
 
-Every other message logged while serving a request ends with `[client_ip=... user=...]`: the sender's address, and the
+Every other message logged while serving a request ends with `[client_ip=... user_id=...]`: the sender's address, and the
 user when signed in. Messages about elections don't, so that they don't name the voter. In the app's access log
 the address comes first on the line.
 
@@ -125,15 +126,15 @@ the address comes first on the line.
 # Everything one address did.
 sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -E '(^|[ [])client_ip=203\.0\.113\.5([] ]|$)'
 # Everything that happened to one account.
-sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' username=alice( |$)'
+sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' user_id=alice( |$)'
 # The blocks that somebody lifted by hand.
 sudo journalctl -t astra-clear_login_block --since "1 day ago"
 # The blocks that are on, started and not cleared, with who caused them.
-sudo /usr/local/bin/astra-manage.sh shell -v 0 -c 'for b in ThrottleBlock.objects.filter(ends_at__gt=timezone.now()).order_by("started_at"): print(f"{b.started_at:%F %T} until {b.ends_at:%F %T} UTC block={b.block} blocked={b.blocked} client_ip={b.client_ip} username={b.username}")'
+sudo /usr/local/bin/astra-manage.sh shell -v 0 -c 'for b in ThrottleBlock.objects.filter(ends_at__gt=timezone.now()).order_by("started_at"): print(f"{b.started_at:%F %T} until {b.ends_at:%F %T} UTC block={b.block} blocked={b.blocked} client_ip={b.client_ip} user_id={b.username}")'
 # Logins that succeeded after at least 10 wrong passwords for the account within a day: maybe a guess that worked.
 sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 day ago" -o cat | grep -F 'event=astra.security.auth.login_succeeded' | grep -E ' account_day=[0-9]{2,}/'
 # The accounts one address tried, and how often its password was wrong.
-sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 day ago" -o cat | grep -F 'event=astra.security.auth.wrong_password' | grep -F ' client_ip=203.0.113.5 ' | grep -o ' username=[^ ]*' | sort | uniq -c | sort -rn
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 day ago" -o cat | grep -F 'event=astra.security.auth.wrong_password' | grep -F ' client_ip=203.0.113.5 ' | grep -o ' user_id=[^ ]*' | sort | uniq -c | sort -rn
 ```
 
 The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has

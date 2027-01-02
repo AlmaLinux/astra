@@ -67,7 +67,7 @@ class AccountBlockEndTests(BlockLinesMixin, AccountLogTestCase):
     ) -> str:
         return (
             f"{level} Block cleared auth.block_cleared block={block} blocked={blocked} reason={reason} "
-            f"started={started} ended={ended} client_ip={ip} username=alice"
+            f"started={started} ended={ended} client_ip={ip} user_id=alice"
         )
 
     def test_a_block_that_runs_out_is_logged_once_by_the_hourly_job(self) -> None:
@@ -77,7 +77,7 @@ class AccountBlockEndTests(BlockLinesMixin, AccountLogTestCase):
             self.block_lines(),
             [
                 "WARNING Block started auth.block_started block=account blocked=alice count=4 limit=4 "
-                f"until={ended} endpoint=login client_ip={_STRANGER} username=alice"
+                f"until={ended} endpoint=login client_ip={_STRANGER} user_id=alice"
             ],
         )
 
@@ -99,7 +99,7 @@ class AccountBlockEndTests(BlockLinesMixin, AccountLogTestCase):
             self.purge(),
             [
                 "INFO Block cleared auth.block_cleared block=account blocked=nobody@example.org reason=expired "
-                f"started={started} ended={ended} resolved=no client_ip={_IP} username=nobody@example.org"
+                f"started={started} ended={ended} resolved=no client_ip={_IP} user_id=nobody@example.org"
             ],
         )
 
@@ -296,7 +296,7 @@ class RegistrationBlockEndTests(BlockLinesMixin, _RegistrationTestCase):
             self.block_lines(),
             [
                 "INFO Block cleared registration.block_cleared block=registration_resend_long blocked=maxi-hohenstein "
-                f"reason=new_registration started={started} ended={self.until(0)} client_ip={_IP} username=maxi-hohenstein"
+                f"reason=new_registration started={started} ended={self.until(0)} client_ip={_IP} user_id=maxi-hohenstein"
             ],
         )
 

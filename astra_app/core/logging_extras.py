@@ -128,11 +128,12 @@ def log_security_event(
 ) -> None:
     """Write one security message; nothing else builds these lines.
 
-        Wrong password counted event=astra.security.auth.wrong_password endpoint=login client_ip=203.0.113.5 username=alice typed=alice@example.org
+        Wrong password counted event=astra.security.auth.wrong_password endpoint=login client_ip=203.0.113.5 user_id=alice typed=alice@example.org
 
     The journal prints only the message, so everything is in its text, and again as fields for Sentry.
-    `event` starts with `astra.security.`. `username` is the account, or what was typed to name one;
-    once a request has resolved a typed identifier (`remember_typed_identifier`) every message gives the
+    `event` starts with `astra.security.`. `username` is the account, or what was typed to name one,
+    and is logged as `user_id`, the name that every other message has for it; `actor` is who was signed in, if
+    somebody else. Once a request has resolved a typed identifier (`remember_typed_identifier`) every message gives the
     account and adds `typed=`, or `resolved=no` if it names none. The address comes from the request.
     A field that is None is left out, and a `Count` reads `account=3/4`. What the request was charged so far
     follows the fields, except without `counts`: for a message about one counter, or about none of them.
@@ -149,10 +150,10 @@ def log_security_event(
         fields["error"] = error
     if unresolved:
         fields["resolved"] = "no"
-    user_id = None if context is None else context["user_id"]
-    if user_id is not None and user_id != name:
+    signed_in = None if context is None else context["user_id"]
+    if signed_in is not None and signed_in != name:
         # Somebody else's account: an administrator at work.
-        fields["user"] = user_id
+        fields["actor"] = signed_in
 
     extra: dict[str, object] = {"event": event, "component": event.split(".")[2]}
     parts = []
@@ -168,11 +169,13 @@ def log_security_event(
         parts.append(f'{field}="{text}"' if sentence else f"{field}={text}")
         extra[field] = value if isinstance(value, int) else text
 
-    who = {"client_ip": loggable((context and context["client_ip"]) or ""), "username": loggable(name)}
+    who = {"client_ip": loggable((context and context["client_ip"]) or ""), "user_id": loggable(name)}
     parts += [f"{field}={text}" for field, text in who.items()]
     if typed_name != name:
         who["typed"] = loggable(typed_name)
         parts.append(f"typed={who['typed']}")
+    # Sentry's own name for it, which the SDK would set to who is signed in.
+    who["user.id"] = who["user_id"]
 
     logger.log(
         level,

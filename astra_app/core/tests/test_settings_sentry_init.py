@@ -760,7 +760,7 @@ class TestSettingsSentryInit(unittest.TestCase):
         )
 
     def test_a_security_message_leaves_with_what_was_typed_as_fields(self) -> None:
-        # Sentry masks the addresses in the text, so the fields are where a typed one can be searched.
+        # The SDK and the log filter would both name the signed-in user, who here isn't the one it is about.
         result = _run_with_sentry_settings(
             """
             import json
@@ -779,9 +779,10 @@ class TestSettingsSentryInit(unittest.TestCase):
             )
             set_request_log_context(
                 RequestLogContext(
-                    client_ip="198.51.100.7", user_id=None, request_id=None, request_path="/", request_method="POST"
+                    client_ip="198.51.100.7", user_id="root", request_id=None, request_path="/", request_method="POST"
                 )
             )
+            sentry_sdk.set_user({"id": "root", "username": "root"})
             remember_typed_identifier("Alice@example.org", username="alice")
             logger = logging.getLogger("core.auth_throttle")
             logger.setLevel(logging.INFO)
@@ -807,11 +808,13 @@ class TestSettingsSentryInit(unittest.TestCase):
             "endpoint": "login",
             "reason": "invalid_credentials",
             "client_ip": "198.51.100.7",
-            "username": "alice",
+            "user_id": "alice",
+            "user.id": "alice",
+            "actor": "root",
             "typed": "alice@example.org",
         }
         self.assertEqual({name: sent["attributes"][name]["value"] for name in expected}, expected)
-        self.assertTrue(sent["body"].endswith("username=alice typed=alice@example.org"), sent["body"])
+        self.assertTrue(sent["body"].endswith("user_id=alice typed=alice@example.org"), sent["body"])
 
     def test_client_error_responses_are_not_sentry_logs_but_server_errors_are(self) -> None:
         # Django logs every 404, 403 and 429 as a django.request warning; scanners would fill Sentry Logs.

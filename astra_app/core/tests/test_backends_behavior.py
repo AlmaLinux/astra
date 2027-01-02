@@ -130,7 +130,7 @@ class FreeIPABackendBehaviorTests(TestCase):
         combined = "\n".join(captured.output)
         self.assertIn("Login failed", combined)
         self.assertIn("reason=invalid_credentials", combined)
-        self.assertIn("username=alice", combined)
+        self.assertIn("user_id=alice", combined)
 
     def test_login_rate_limited_emits_rate_limited_reason_not_invalid_credentials(self) -> None:
         client = Client()

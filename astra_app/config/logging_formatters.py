@@ -18,7 +18,7 @@ def _request_context(record: logging.LogRecord) -> RequestLogContext | None:
 
 
 class RequestConsoleFormatter(logging.Formatter):
-    """Ends each message logged while serving a request with who sent it: `[client_ip=... user=...]`.
+    """Ends each message logged while serving a request with who sent it: `[client_ip=... user_id=...]`.
 
     The journal prints only the message; Sentry has both as fields of their own.
     """
@@ -37,5 +37,5 @@ class RequestConsoleFormatter(logging.Formatter):
                 return line
             who.append(f"client_ip={ip}")
         if context["user_id"] is not None:
-            who.append(f"user={context['user_id']}")
+            who.append(f"user_id={context['user_id']}")
         return f"{line} [{' '.join(who)}]" if who else line

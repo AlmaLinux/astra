@@ -42,6 +42,6 @@ class AuthThrottleLogTests(AccountLogTestCase):
                     [line for line in self.security_lines() if ": Rate limit denied " in line],
                     [
                         f"WARNING core.rate_limit: Rate limit denied event=astra.security.{group}.denied "
-                        f"endpoint={endpoint} counter=freeipa_client count=2 limit=1 window=300 client_ip={_IP} username=alice"
+                        f"endpoint={endpoint} counter=freeipa_client count=2 limit=1 window=300 client_ip={_IP} user_id=alice"
                     ],
                 )

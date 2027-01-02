@@ -61,7 +61,7 @@ class WrongPasswordCountTests(FrozenClockMixin, AccountLogTestCase):
     def _wrong(self, counts: str, *, username: str = "alice", ip: str = _IP) -> str:
         return (
             "INFO core.auth_throttle: Wrong password counted event=astra.security.auth.wrong_password endpoint=login "
-            f"{counts} client_ip={ip} username={username}"
+            f"{counts} client_ip={ip} user_id={username}"
         )
 
     def _started(
@@ -69,13 +69,13 @@ class WrongPasswordCountTests(FrozenClockMixin, AccountLogTestCase):
     ) -> str:
         return (
             f"{level} core.rate_limit: Block started event=astra.security.auth.block_started block={block} "
-            f"blocked={blocked} {count} until={self.until(seconds)} endpoint=login client_ip={ip} username={username}"
+            f"blocked={blocked} {count} until={self.until(seconds)} endpoint=login client_ip={ip} user_id={username}"
         )
 
     def _denied(self, fields: str, *, username: str = "alice", ip: str = _IP) -> str:
         return (
             "WARNING core.rate_limit: Rate limit denied event=astra.security.auth.denied endpoint=login "
-            f"{fields} client_ip={ip} username={username}"
+            f"{fields} client_ip={ip} user_id={username}"
         )
 
     def _guess(self, username: str = "alice", **kwargs: Any) -> list[str]:
@@ -103,7 +103,7 @@ class WrongPasswordCountTests(FrozenClockMixin, AccountLogTestCase):
             [
                 self._denied("counter=account limit=4 window=75"),
                 "INFO core.views_auth: Login failed event=astra.security.auth.login_failed endpoint=login "
-                f"reason=rate_limited freeipa_client=5/300 client_ip={_IP} username=alice",
+                f"reason=rate_limited freeipa_client=5/300 client_ip={_IP} user_id=alice",
             ],
         )
 
@@ -183,7 +183,7 @@ class WrongPasswordCountTests(FrozenClockMixin, AccountLogTestCase):
             self._guess("Nobody@example.org")
         lines = self._guess("Nobody@example.org") + self._guess("Nobody@example.org", status=429)
 
-        who = f"resolved=no client_ip={_IP} username=nobody@example.org"
+        who = f"resolved=no client_ip={_IP} user_id=nobody@example.org"
         self.assertEqual(
             lines,
             [
@@ -216,7 +216,7 @@ class WrongPasswordCountTests(FrozenClockMixin, AccountLogTestCase):
             [
                 "WARNING core.rate_limit: Block started event=astra.security.auth.block_started block=login "
                 f"blocked={_IP},alice count=2 limit=1 until={self.until(300)} endpoint=password-reset-confirm "
-                f"client_ip={_IP} username=alice"
+                f"client_ip={_IP} user_id=alice"
             ],
         )
         self.assertEqual(self._guess(status=429), [self._denied("counter=login count=3 limit=1 window=300")])
@@ -251,7 +251,7 @@ class _CounterTestMixin(FrozenClockMixin):
             for _window in range(2):
                 self.assertEqual(self._throttle_lines(counter, status=None), [])
                 limit = counter.hits_allowed
-                who = f"client_ip={_IP} username={counter.username}"
+                who = f"client_ip={_IP} user_id={counter.username}"
                 started = (
                     f"{counter.level} core.rate_limit: Block started event=astra.security.{counter.group}.block_started "
                     f"block={counter.name} blocked={counter.blocked} count={limit + 1} limit={limit} "
@@ -367,13 +367,13 @@ class AccountCounterTests(_CounterTestMixin, AccountLogTestCase):
             [
                 "WARNING core.rate_limit: Block started event=astra.security.auth.block_started "
                 f"block=password_reset_confirm_user blocked=alice count=2 limit=1 until={self.until(300)} "
-                "endpoint=api-password-reset-confirm client_ip=203.0.113.1 username=alice",
+                "endpoint=api-password-reset-confirm client_ip=203.0.113.1 user_id=alice",
                 "WARNING core.rate_limit: Rate limit denied event=astra.security.auth.denied "
                 "endpoint=api-password-reset-confirm counter=password_reset_confirm_user count=2 limit=1 window=300 "
-                "client_ip=203.0.113.1 username=alice",
+                "client_ip=203.0.113.1 user_id=alice",
                 "WARNING core.rate_limit: Rate limit denied event=astra.security.auth.denied "
                 "endpoint=api-password-reset-confirm counter=password_reset_confirm_user count=3 limit=1 window=300 "
-                "client_ip=203.0.113.2 username=alice",
+                "client_ip=203.0.113.2 user_id=alice",
             ],
         )
 
@@ -383,7 +383,7 @@ class AccountCounterTests(_CounterTestMixin, AccountLogTestCase):
             ("api-browser-approval-request", "browser_approval", "browser-approval", "Browser approval"),
         ):
             with self.subTest(route):
-                who = f"client_ip={_IP} username=alice typed=alice@example.org"
+                who = f"client_ip={_IP} user_id=alice typed=alice@example.org"
                 # Two mails in the first window, and then one in each for a day.
                 for window, limit in enumerate((2, 1, 1)):
                     requested = (
@@ -428,13 +428,13 @@ class AccountCounterTests(_CounterTestMixin, AccountLogTestCase):
             [
                 "WARNING core.rate_limit: Block started event=astra.security.auth.block_started block=password_reset_request "
                 f"blocked=2001:db8:1:1::/64 count=2 limit=1 until={self.until(300)} endpoint=api-password-reset-request "
-                "client_ip=2001:db8:1:1::1 username=bob",
-                f"WARNING core.rate_limit: Rate limit denied {refused} count=2 limit=1 window=300 client_ip=2001:db8:1:1::1 username=bob",
+                "client_ip=2001:db8:1:1::1 user_id=bob",
+                f"WARNING core.rate_limit: Rate limit denied {refused} count=2 limit=1 window=300 client_ip=2001:db8:1:1::1 user_id=bob",
                 "WARNING core.rate_limit: Block started event=astra.security.auth.block_started "
                 f"block=password_reset_request_network blocked=2001:db8:1::/48 count=3 limit=2 until={self.until(300)} "
-                "endpoint=api-password-reset-request client_ip=2001:db8:1:3::1 username=bob",
-                f"WARNING core.rate_limit: Rate limit denied {refused}_network count=3 limit=2 window=300 client_ip=2001:db8:1:3::1 username=bob",
-                f"WARNING core.rate_limit: Rate limit denied {refused}_network count=4 limit=2 window=300 client_ip=2001:db8:1:4::1 username=bob",
+                "endpoint=api-password-reset-request client_ip=2001:db8:1:3::1 user_id=bob",
+                f"WARNING core.rate_limit: Rate limit denied {refused}_network count=3 limit=2 window=300 client_ip=2001:db8:1:3::1 user_id=bob",
+                f"WARNING core.rate_limit: Rate limit denied {refused}_network count=4 limit=2 window=300 client_ip=2001:db8:1:4::1 user_id=bob",
             ],
         )
 
@@ -697,7 +697,7 @@ class RegistrationCounterTests(_CounterTestMixin, SecurityJournalMixin, _Registr
 class CountsOnTheLastLineTests(FrozenClockMixin, AccountLogTestCase):
     """The message that ends an attempt says what the attempt was charged."""
 
-    _WHO = f"client_ip={_IP} username=alice"
+    _WHO = f"client_ip={_IP} user_id=alice"
 
     def _reset_link(self, **changes: object) -> str:
         return make_password_reset_token({"u": "alice", "e": "alice@example.org", "lpc": "1", **changes})
@@ -840,7 +840,7 @@ class RegistrationCountsTests(FrozenClockMixin, SecurityJournalMixin, _Registrat
     def _line(self, message: str, event: str, fields: str) -> str:
         return (
             f"INFO core.views_registration: {message} event=astra.security.registration.{event} {fields} "
-            f"client_ip={_IP} username=maxi-hohenstein"
+            f"client_ip={_IP} user_id=maxi-hohenstein"
         )
 
     def test_a_signup(self) -> None:
