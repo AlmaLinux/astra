@@ -180,6 +180,7 @@ def _group_or_404(request: HttpRequest, name: str) -> FreeIPAGroup:
             request,
             endpoint="group",
             message="Too many requests. Please try again later.",
+            group="rate_limit",
             username=get_username(request),
         )
         if cost_error is not None:

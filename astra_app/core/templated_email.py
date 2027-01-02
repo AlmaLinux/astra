@@ -35,7 +35,7 @@ from post_office.utils import create_attachments
 
 from core.email_context import system_email_context
 from core.logging_extras import current_exception_log_fields
-from core.rate_limit import allow_request
+from core.rate_limit import charge_counter
 from core.restricted_template_engine import TemplatePlaceholder, loop_cost_error
 from core.text import normalize_str
 from core.views_utils import json_error
@@ -1331,11 +1331,14 @@ def render_templated_email_preview_response(
     What `check` finds in the posted sources goes out with the preview or the refusal.
     """
 
-    if not allow_request(
+    username = request.user.get_username()
+    if not charge_counter(
+        group="rate_limit",
         scope="email.preview",
-        key_parts=[request.user.get_username()],
+        key_parts=[username],
         limit=settings.EMAIL_PREVIEW_RATE_LIMIT_LIMIT,
         window_seconds=settings.EMAIL_PREVIEW_RATE_LIMIT_WINDOW_SECONDS,
+        username=username,
     ):
         return json_error("Too many previews. Please wait a moment and try again.", status=429)
 

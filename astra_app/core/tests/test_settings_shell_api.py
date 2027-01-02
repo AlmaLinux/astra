@@ -99,7 +99,7 @@ class SettingsShellApiTests(TestCase):
         with (
             patch_freeipa_users(self._fake_user(), bob),
             patch("core.views_settings.shell.has_enabled_agreements", autospec=True, return_value=False),
-            self.assertLogs("core.auth_throttle", "WARNING") as denials,
+            self.assertLogs("core.rate_limit", "WARNING") as denials,
         ):
             login_as_freeipa(self.client, "alice")
             statuses = [self.client.get(url).status_code for _ in range(3)]
@@ -112,8 +112,8 @@ class SettingsShellApiTests(TestCase):
         self.assertEqual(other_user_status, 200)
         # Alerts are built on this event.
         self.assertEqual(
-            [(record.event, record.endpoint) for record in denials.records],
-            [("astra.security.rate_limit.denied", "settings-detail")],
+            [(record.event, record.endpoint) for record in denials.records if record.event.endswith(".denied")],
+            [("astra.security.rate_limit.denied", "api-settings-detail")],
         )
 
     def test_settings_fields_have_one_id_each(self) -> None:

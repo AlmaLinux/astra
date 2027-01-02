@@ -2,6 +2,7 @@ import hashlib
 import logging
 import secrets
 from collections.abc import Callable
+from datetime import timedelta
 from functools import partial
 from typing import Protocol, cast, override
 
@@ -30,7 +31,6 @@ from core.auth_throttle import (
     clear_account_block,
     clear_client_attempts,
     daily_failures,
-    emit_rate_limit_denial_log,
     endpoint_name,
     freeipa_cost_budget_error,
     password_guess_rate_limit_error,
@@ -54,12 +54,13 @@ from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cach
 from core.logging_extras import log_security_event, recovery_refusal
 from core.rate_limit import (
     _rate_limit_cache_key,
-    allow_request,
+    charge_counter,
     claim_once,
+    claimed_until,
     clear_rate_limit,
     count_request,
     count_untrusted_mail,
-    is_claimed,
+    judge_hit,
     release_claim,
     request_client_ip,
 )
@@ -208,32 +209,30 @@ def _password_reset_budget_spent(
     scope: str,
     key_parts: list[str],
     limit: int,
-    subject: str,
+    username: str,
+    blocked: list[str] | None = None,
 ) -> bool:
-    """Charge one hit to a password-reset scope; True (and a denial log) once its budget is spent.
-
-    `subject` is the account to name in that log.
-    """
-    window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS
-    if allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
-        return False
-
-    emit_rate_limit_denial_log(
-        request,
-        endpoint=endpoint_name(request),
+    """Charge one hit to a password-reset scope; True once its budget is spent."""
+    return not charge_counter(
+        group="auth",
+        scope=scope,
+        key_parts=key_parts,
         limit=limit,
-        window_seconds=window_seconds,
-        subject=subject,
+        window_seconds=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_WINDOW_SECONDS,
+        username=username,
+        endpoint=endpoint_name(request),
+        blocked=blocked,
     )
-    return True
 
 
 _RESET_MAIL_COOLDOWN_SCOPE = "auth.password_reset_target"
 _BROWSER_APPROVAL_MAIL_COOLDOWN_SCOPE = "auth.browser_approval_target"
+# How long after a window's second mail each window allows only one.
+_MAIL_REPEAT_PERIOD = timedelta(days=1)
 
 
-def _account_mail_cooldown_spent(request: HttpRequest, *, username: str, scope: str, endpoint: str) -> bool:
-    """Charge one mailed link to `username`; True (and a denial log) when this one must not be sent.
+def _account_mail_cooldown_spent(*, username: str, scope: str, endpoint: str) -> bool:
+    """Charge one mailed link to `username`; True when this one must not be sent.
 
     Links do not invalidate each other, so a recent mail still serves the owner. A window allows
     two mails the first time (a quick retry), then one per window until a day has passed since a
@@ -242,19 +241,25 @@ def _account_mail_cooldown_spent(request: HttpRequest, *, username: str, scope: 
     """
     window_seconds = settings.AUTH_RATE_LIMIT_PASSWORD_RESET_TARGET_WINDOW_SECONDS
     repeat_marker = _rate_limit_cache_key(f"{scope}.repeat", [username])
-    limit = 1 if is_claimed(repeat_marker) else 2
-    count = count_request(scope=scope, key_parts=[username], window_seconds=window_seconds)
-    if count > limit:
-        emit_rate_limit_denial_log(
-            request,
-            endpoint=endpoint,
-            limit=limit,
-            window_seconds=window_seconds,
-            subject=username,
-        )
+    repeat_until = claimed_until(repeat_marker)
+    hit = count_request(scope=scope, key_parts=[username], window_seconds=window_seconds)
+    # The window whose second mail set the marker is the one that allows two.
+    window_started = hit.window_ends - timedelta(seconds=window_seconds)
+    is_repeat = repeat_until is not None and repeat_until - _MAIL_REPEAT_PERIOD < window_started
+    limit = 1 if is_repeat else 2
+    if not judge_hit(
+        hit,
+        group="auth",
+        counter=scope.removeprefix("auth."),
+        blocked=username,
+        limit=limit,
+        window_seconds=window_seconds,
+        username=username,
+        endpoint=endpoint,
+    ):
         return True
-    if count == 2:
-        claim_once(repeat_marker, ttl_seconds=24 * 60 * 60)
+    if hit.count == 2:
+        claim_once(repeat_marker, ttl_seconds=int(_MAIL_REPEAT_PERIOD.total_seconds()))
     return False
 
 
@@ -290,13 +295,15 @@ def _link_budget_spent(
         # keyed on a string the client made up would only let it grow the table.
         return False
 
+    username = normalize_str(payload.get("u"))
     return _password_reset_budget_spent(
         request,
         scope=f"{scope}_{'post' if request.method == 'POST' else 'get'}",
         key_parts=[request_client_ip(request), normalized_token],
         limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_LIMIT,
+        username=username,
         # Never the token: whoever reads it in the log could use the link.
-        subject=normalize_str(payload.get("u")),
+        blocked=[request_client_ip(request), username],
     )
 
 
@@ -317,9 +324,9 @@ def _password_reset_confirm_post_error(
         scope="auth.password_reset_confirm_client",
         key_parts=[request_client_ip(request)],
         limit=limit,
-        subject=username,
+        username=username,
     ) or _password_reset_budget_spent(
-        request, scope="auth.password_reset_confirm_user", key_parts=[username], limit=limit, subject=username
+        request, scope="auth.password_reset_confirm_user", key_parts=[username], limit=limit, username=username
     ):
         return 429, _PASSWORD_RESET_THROTTLED_MESSAGE
     if has_otp:
@@ -524,7 +531,7 @@ def _account_link_request(
         scope=request_scope,
         key_parts=[request_client_ip(request)],
         limit=settings.AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT,
-        subject=typed_name,
+        username=typed_name,
     ) or freeipa_cost_budget_error(request, endpoint=endpoint, message=throttled_message, typed_name=typed_name):
         # Not through the form: adding an error would validate what a refused client posted.
         return json_error(throttled_message, status=429)
@@ -541,7 +548,7 @@ def _account_link_request(
             outcome = "ineligible"
         # Per account, whatever name or address reached it. When spent, skip the mail but
         # answer as usual: a 429 here would tell the sender the account exists.
-        elif _account_mail_cooldown_spent(request, username=username, scope=cooldown_scope, endpoint=endpoint):
+        elif _account_mail_cooldown_spent(username=username, scope=cooldown_scope, endpoint=endpoint):
             outcome = "cooldown"
         else:
             outcome = "mailed"

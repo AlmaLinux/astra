@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import override
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -22,7 +23,7 @@ from django.utils.functional import SimpleLazyObject
 from django.views.decorators.csrf import requires_csrf_token
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
-from core.auth_throttle import release_password_guess_reservations
+from core.auth_throttle import endpoint_name, release_password_guess_reservations
 from core.email_context import support_email_address
 from core.freeipa.auth_backend import (
     SESSION_CHECKED_AT_KEY,
@@ -393,6 +394,12 @@ class SentryRequestContextMiddleware:
             return self.get_response(request)
         finally:
             reset_request_log_context(context_token)
+
+    def process_view(
+        self, request: HttpRequest, view_func: Callable[..., HttpResponse], view_args: tuple, view_kwargs: dict
+    ) -> None:
+        # Only now is the URL resolved.
+        request.log_context["endpoint"] = endpoint_name(request)
 
 
 class StructuredAccessLogMiddleware:

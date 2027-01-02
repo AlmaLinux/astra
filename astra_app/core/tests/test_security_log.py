@@ -73,6 +73,10 @@ class SecurityJournalMixin:
         """The security messages printed since the last call."""
         return [line for line in self._new_lines() if "event=astra.security." in line]
 
+    def uncounted_lines(self) -> list[str]:
+        """`security_lines` without the `name=3/30` fields, which `test_security_log_counts` compares for each route."""
+        return [re.sub(r" \w+=\d+/\d+(?= )", "", line) for line in self.security_lines()]
+
     def post(
         self,
         route: str,
@@ -178,7 +182,7 @@ class AccountLogTestCase(SecurityJournalMixin, TestCase):
         """Before another case of the same test: no counts left, and no lines."""
         RateLimitCounter.objects.all().delete()
         cache.clear()
-        self.security_lines()
+        self.uncounted_lines()
 
     def log_in(self, username: str, password: str = "guess-Passw0rd",*, status: int = 200, **kwargs: Any) -> HttpResponse:
         return self.post("login", {"username": username, "password": password}, status=status, **kwargs)
@@ -193,7 +197,7 @@ class LoginLogTests(AccountLogTestCase):
     def test_a_login_says_how_many_wrong_passwords_came_before_it(self) -> None:
         for _ in range(2):
             self.log_in("alice", ip="203.0.113.9")
-        self.security_lines()
+        self.uncounted_lines()
 
         self.log_in("Alice@example.org", self.PASSWORD, status=302)
         self.log_in("alice", self.PASSWORD, status=302)
@@ -202,9 +206,10 @@ class LoginLogTests(AccountLogTestCase):
             self.security_lines(),
             [
                 "INFO core.views_auth: Login succeeded event=astra.security.auth.login_succeeded endpoint=login "
-                f"account_day=2/30 ip={_IP} username=alice typed=alice@example.org",
+                f"account_day=2/30 freeipa_client=1/300 login=1/5 ip={_IP} username=alice typed=alice@example.org",
+                # The first one cleared the daily count and this client's attempts.
                 "INFO core.views_auth: Login succeeded event=astra.security.auth.login_succeeded endpoint=login "
-                f"account_day=0/30 ip={_IP} username=alice",
+                f"account_day=0/30 freeipa_client=2/300 login=1/5 ip={_IP} username=alice",
             ],
         )
 
@@ -265,14 +270,14 @@ class LoginLogTests(AccountLogTestCase):
                 self.start_over()
                 self.sign_in_error = error
                 self.log_in(typed, status=status)
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
     def test_a_failed_lookup_is_logged_with_what_was_typed(self) -> None:
         with patch("core.freeipa.user.FreeIPAUser.find_by_email", side_effect=RuntimeError("down")):
             self.log_in("Alice@example.org")
 
         self.assertEqual(
-            self.security_lines()[0],
+            self.uncounted_lines()[0],
             "ERROR core.auth_throttle: Login identifier email lookup failed "
             f"event=astra.security.auth.identifier_lookup_failed ip={_IP} username=alice@example.org",
         )
@@ -281,7 +286,7 @@ class LoginLogTests(AccountLogTestCase):
             self.post("login", {"username": "alice@example.org", "password": self.PASSWORD, "otp": _OTP})
 
         self.assertEqual(
-            self.security_lines()[0],
+            self.uncounted_lines()[0],
             "WARNING core.forms_auth: Login: OTP token lookup failed event=astra.security.auth.otp_lookup_failed "
             f"ip={_IP} username=alice typed=alice@example.org",
         )
@@ -298,7 +303,7 @@ class LoginLogTests(AccountLogTestCase):
                     self.log_in(typed)
                 self.log_in(typed, status=429)
 
-                lines = self.security_lines()
+                lines = self.uncounted_lines()
                 for message in ("Login failed", "Wrong password counted", "Rate limit denied", "Block started"):
                     self.assertTrue([line for line in lines if f": {message} " in line], message)
                 self.assertEqual({line.partition(f" ip={_IP} ")[2] for line in lines}, {who})
@@ -327,7 +332,7 @@ class LoginLogTests(AccountLogTestCase):
     def test_a_very_long_name_does_not_flood_the_journal(self) -> None:
         self.log_in("x" * 5000)
 
-        self.assertLess(max(map(len, self.security_lines())), 500)
+        self.assertLess(max(map(len, self.uncounted_lines())), 500)
 
     def test_python_freeipa_reports_no_accepted_password(self) -> None:
         # The library's own line, for which it needs a real client and only the network faked.
@@ -347,27 +352,22 @@ class AccountLinkLogTests(AccountLogTestCase):
     )
 
     def _request_lines(self, route: str, typed: str) -> list[str]:
-        self.security_lines()
+        self.uncounted_lines()
         response = self.post(route, {"username_or_email": typed})
         # The visitor learns nothing of the outcome.
         self.assertEqual(response.json(), {"ok": True})
-        return self.security_lines()
+        return self.uncounted_lines()
 
     def test_a_request_says_for_whom_and_what_came_of_it(self) -> None:
         for route, message, group, endpoint in self.ENDPOINTS:
             requested = (
                 f"INFO core.views_auth: {message} event=astra.security.auth.{group}.requested endpoint={endpoint} outcome="
             )
-            denied = (
-                f"WARNING core.auth_throttle: Rate limit denied event=astra.security.rate_limit.denied endpoint={endpoint} "
-                # One, as the second mail just went out.
-                f"limit=1 window=1200 ip={_IP} username=alice typed=alice@example.org"
-            )
             alice = f"ip={_IP} username=alice typed=alice@example.org"
             cases = [
                 ("Alice@example.org", [f"{requested}mailed {alice}"]),
                 ("Alice@example.org", [f"{requested}mailed {alice}"]),
-                ("Alice@example.org", [denied, f"{requested}cooldown {alice}"]),
+                ("Alice@example.org", [f"{requested}cooldown {alice}"]),
                 ("nobody@example.org", [f"{requested}no_account resolved=no ip={_IP} username=nobody@example.org"]),
                 ("nobody", [f"{requested}no_account resolved=no ip={_IP} username=nobody"]),
                 ("Root@example.org", [f"{requested}ineligible ip={_IP} username=root typed=root@example.org"]),
@@ -375,7 +375,8 @@ class AccountLinkLogTests(AccountLogTestCase):
             ]
             for typed, expected in cases:
                 with self.subTest(route=route, typed=typed, expected=expected):
-                    self.assertEqual(self._request_lines(route, typed), expected)
+                    # The throttle's own lines are `test_security_log_counts`' to check.
+                    self.assertEqual(self._request_lines(route, typed)[-1:], expected)
 
     def test_a_mail_that_cannot_be_queued_is_an_outcome(self) -> None:
         for route, message, group, endpoint in self.ENDPOINTS:
@@ -455,11 +456,11 @@ class AccountLinkLogTests(AccountLogTestCase):
             with self.subTest(expected=expected):
                 self.start_over()
                 self.post("api-browser-approval-confirm", {}, query={"token": token}, status=status)
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
         # Mail scanners open links; that approves nothing.
         self.post("api-browser-approval-confirm", query={"token": make_browser_approval_token(link)})
-        self.assertEqual(self.security_lines(), [])
+        self.assertEqual(self.uncounted_lines(), [])
 
     def _link(self, **changes: object) -> str:
         return make_password_reset_token({"u": "alice", "e": "alice@example.org", "lpc": "1", **changes})
@@ -501,12 +502,12 @@ class AccountLinkLogTests(AccountLogTestCase):
             with self.subTest(expected=expected):
                 self.start_over()
                 self.post("api-password-reset-confirm", query={"token": token} if token else None, status=400)
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
     def _reset(self, token: str, *, otp: str = "", status: int = 200) -> list[str]:
         data = {"password": _NEW_PASSWORD, "password_confirm": _NEW_PASSWORD, "otp": otp}
         self.post("api-password-reset-confirm", data, query={"token": token}, status=status)
-        return self.security_lines()
+        return self.uncounted_lines()
 
     _ACCEPTED = (
         "INFO core.views_auth: Password reset link accepted event=astra.security.auth.password_reset.accepted "
@@ -524,7 +525,7 @@ class AccountLinkLogTests(AccountLogTestCase):
     def test_a_reset_is_logged_from_the_link_to_the_new_password(self) -> None:
         token = self._link()
         self.post("api-password-reset-confirm", query={"token": token})
-        self.assertEqual(self.security_lines(), [self._ACCEPTED.replace("method=POST", "method=GET")])
+        self.assertEqual(self.uncounted_lines(), [self._ACCEPTED.replace("method=POST", "method=GET")])
 
         lines = self._reset(token)
 
@@ -542,7 +543,7 @@ class AccountLinkLogTests(AccountLogTestCase):
 
         def use_it_again(*_args: object, **_kwargs: object) -> None:
             self.change_password.side_effect = None
-            self.security_lines()
+            self.uncounted_lines()
             self.second = self._reset(token, status=400)
 
         # Before the new password date voids the link.
@@ -654,12 +655,12 @@ class SignedOutFormLogTests(AccountLogTestCase):
                 self.start_over()
                 self.change_password.side_effect = error
                 self._change_expired_password("Alice@example.org", status=status)
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
         self.start_over()
         self._change_expired_password("nobody@example.org", status=400)
         self.assertEqual(
-            self.security_lines()[-1],
+            self.uncounted_lines()[-1],
             f"INFO {plain}invalid_credentials resolved=no ip={_IP} username=nobody@example.org",
         )
 
@@ -719,7 +720,7 @@ class SignedOutFormLogTests(AccountLogTestCase):
                     },
                     status=status,
                 )
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
 
 class SettingsLogTests(AccountLogTestCase):
@@ -761,7 +762,7 @@ class SettingsLogTests(AccountLogTestCase):
                     client=self.signed_in(),
                     status=status,
                 )
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
     def test_changing_the_password(self) -> None:
         who = f"ip={_IP} username=alice"
@@ -808,7 +809,7 @@ class SettingsLogTests(AccountLogTestCase):
                     client=self.signed_in(),
                     status=status,
                 )
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
     def test_a_new_address_is_logged_when_asked_for_and_when_validated(self) -> None:
         who = f"ip={_IP} username=alice"
@@ -824,7 +825,7 @@ class SettingsLogTests(AccountLogTestCase):
             "event=astra.security.auth.email_validation.requested attr="
         )
         self.assertEqual(
-            self.security_lines(),
+            self.uncounted_lines(),
             [f"{requested}mail new=new@example.org {who}", f"{requested}fasRHBZEmail new=new-bugs@example.org {who}"],
         )
 
@@ -846,11 +847,11 @@ class SettingsLogTests(AccountLogTestCase):
                 link = {"token": make_settings_email_validation_token({"u": "alice", "a": attr, "v": new})}
                 # Opening the page applies nothing.
                 self.post("api-settings-email-validate-detail", query=link, client=self.signed_in())
-                self.assertEqual(self.security_lines(), [])
+                self.assertEqual(self.uncounted_lines(), [])
 
                 self.post("api-settings-email-validate", link, client=self.signed_in())
                 self.assertEqual(
-                    self.security_lines(),
+                    self.uncounted_lines(),
                     [
                         "INFO core.views_settings.email_validation: Email address validated "
                         f"event=astra.security.auth.email_validation.validated attr={attr} old={old} new={new} {who}",
@@ -861,7 +862,7 @@ class SettingsLogTests(AccountLogTestCase):
 
                 self.post("api-settings-email-validate", link, client=self.signed_in(), status=400)
                 self.assertEqual(
-                    self.security_lines(),
+                    self.uncounted_lines(),
                     [
                         "WARNING core.views_settings.email_validation: Email validation rejected "
                         f"event=astra.security.auth.email_validation.rejected reason=already_used attr={attr} new={new} {who}"
@@ -870,7 +871,7 @@ class SettingsLogTests(AccountLogTestCase):
 
     def _validate(self, token: str, *, status: int) -> list[str]:
         self.post("api-settings-email-validate", {"token": token}, client=self.signed_in(), status=status)
-        return self.security_lines()
+        return self.uncounted_lines()
 
     def test_a_validation_that_changes_nothing_is_never_called_validated(self) -> None:
         who = f"ip={_IP} username=alice"
@@ -951,7 +952,7 @@ class SettingsLogTests(AccountLogTestCase):
                 client=self.signed_in(),
             )
 
-        self.assertEqual(len([line for line in self.security_lines() if "account_changed" in line]), 2)
+        self.assertEqual(len([line for line in self.uncounted_lines() if "account_changed" in line]), 2)
         self.assertEqual(len(self.mails), 1)
 
 
@@ -984,7 +985,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
         token = self._last_token()
         self._open(token)
         self.assertEqual(
-            self.security_lines(),
+            self.uncounted_lines(),
             [
                 self._line("INFO", "Registration started", "started", f"email={_ADDRESS}"),
                 self._line("INFO", "Registration link resent", "link_resent", f"email={_ADDRESS}"),
@@ -997,7 +998,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
         self._open(token, post=True)
 
         self.assertEqual(
-            self.security_lines(),
+            self.uncounted_lines(),
             [
                 self._line("INFO", "Account activated", "activated", f"email={_NEW_ADDRESS}"),
                 self._line("INFO", "Email address validated", "email_validated", f"attr=mail new={_NEW_ADDRESS}"),
@@ -1006,7 +1007,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
 
         self._open(token)
         self.assertEqual(
-            self.security_lines(),
+            self.uncounted_lines(),
             [
                 self._line(
                     "WARNING", "Registration link rejected", "link_rejected", f"reason=no_registration email={_NEW_ADDRESS}"
@@ -1018,7 +1019,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
         self._register(self.client)
         first_link = self._last_token()
         self._change(self.client)
-        self.security_lines()
+        self.uncounted_lines()
         cases = [
             ("", "WARNING", "reason=missing_token", "-"),
             ("no-such-link", "WARNING", "reason=bad_link", "-"),
@@ -1033,7 +1034,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
                 else:
                     self.client.get(reverse("api-register-activate"))
                 self.assertEqual(
-                    self.security_lines(),
+                    self.uncounted_lines(),
                     [self._line(level, "Registration link rejected", "link_rejected", fields, username=username)],
                 )
 
@@ -1099,10 +1100,10 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
                 self.ipa.active.clear()
                 self.ipa.user_mod_errors = {}
                 self._register(self.client)
-                self.security_lines()
+                self.uncounted_lines()
                 self.ipa.user_mod_errors = user_mod_errors
                 self.assertEqual(self._open(self._last_token(), post=True).status_code, 200)
-                self.assertEqual(self.security_lines(), expected)
+                self.assertEqual(self.uncounted_lines(), expected)
 
     def test_an_activation_freeipa_refuses_validates_nothing(self) -> None:
         for error, line in (
@@ -1120,13 +1121,13 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
             with self.subTest(error=error), patch.object(self.ipa, "stageuser_activate", side_effect=error):
                 self.ipa.stage.clear()
                 self._register(self.client)
-                self.security_lines()
+                self.uncounted_lines()
                 self.assertEqual(self._open(self._last_token(), post=True).status_code, 400)
-                self.assertEqual(self.security_lines(), [line])
+                self.assertEqual(self.uncounted_lines(), [line])
 
     def test_a_refused_address_change_names_both_addresses(self) -> None:
         self._register(self.client)
-        self.security_lines()
+        self.uncounted_lines()
         both = f"old={_ADDRESS} new={_NEW_ADDRESS}"
         refused = exceptions.BadRequest(f"cannot write {_NEW_ADDRESS}", 3000)
         cases: list[tuple[Callable[[], AbstractContextManager[object]], int, str]] = [
@@ -1161,12 +1162,12 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
         for condition, status, expected in cases:
             with self.subTest(expected), condition():
                 self.assertEqual(self._change(self.client).status_code, status)
-                self.assertEqual(self.security_lines(), [expected])
+                self.assertEqual(self.uncounted_lines(), [expected])
 
         self.mail.side_effect = RuntimeError("full")
         self.assertEqual(self._change(self.client).status_code, 502)
         self.assertEqual(
-            self.security_lines()[-1],
+            self.uncounted_lines()[-1],
             self._line(
                 "WARNING",
                 "Registration address change email failed",
@@ -1197,7 +1198,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
                 # The unexpected one prints its traceback instead.
                 text = "" if level == "ERROR" else f' error="{error}"'
                 self.assertEqual(
-                    self.security_lines(), [self._line(level, message, event, f"email={_ADDRESS}{text}")]
+                    self.uncounted_lines(), [self._line(level, message, event, f"email={_ADDRESS}{text}")]
                 )
 
 
@@ -1215,7 +1216,7 @@ class AdministratorLogTests(AccountLogTestCase):
             )
 
         self.assertEqual(
-            self.security_lines(),
+            self.uncounted_lines(),
             [
                 "INFO core.account_security: Account security change event=astra.security.auth.account_changed "
                 'change="The primary email address of your account was changed from alice@example.org to new@example.org." '
@@ -1230,5 +1231,6 @@ class DeviceCookieLogTests(AccountLogTestCase):
         self.log_in("alice", self.PASSWORD, status=302, client=client)
         # The base class compares every record with it.
         self.assertIn(client.cookies[device_cookie_name("alice")].value, self.secrets)
-        client.logout()
+        # Signed out, but still known: `logout` would drop every cookie.
+        del client.cookies[settings.SESSION_COOKIE_NAME]
         self.log_in("alice", client=client)

@@ -67,7 +67,7 @@ from core.permissions import (
     json_permission_required_any,
     membership_review_permissions,
 )
-from core.rate_limit import allow_request
+from core.rate_limit import charge_counter
 from core.signals import send_on_commit
 from core.sponsorship_invoices import (
     InvoiceTerm,
@@ -360,14 +360,15 @@ def _organization_change_rate_limited(username: str) -> JsonResponse | None:
     Without it a free account can loop create and delete: each cycle decodes and re-encodes a logo,
     stores an object and raises an `organization_created` event. Sized like the membership-request budget.
     """
-    if allow_request(
+    if charge_counter(
+        group="rate_limit",
         scope="organization.change",
         key_parts=[username],
         limit=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT,
         window_seconds=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS,
+        username=username,
     ):
         return None
-    logger.warning("Rate limit denied scope=organization.change username=%s", username)
     return json_error(_ORGANIZATION_CHANGE_RATE_LIMITED_MESSAGE, status=429)
 
 
@@ -952,11 +953,13 @@ def organization_sponsorship_invoice_regenerate_api(
         raise Http404
 
     # Rendering is CPU-heavy, so cap how often one user can trigger it.
-    if not allow_request(
+    if not charge_counter(
+        group="rate_limit",
         scope="sponsorship_invoice_regenerate",
         key_parts=[str(organization.pk), get_username(request)],
         limit=settings.SPONSORSHIP_INVOICE_REGENERATE_LIMIT,
         window_seconds=settings.SPONSORSHIP_INVOICE_REGENERATE_WINDOW_SECONDS,
+        username=get_username(request),
     ):
         return json_error("Too many invoice regenerations. Please try again later.", status=429)
 

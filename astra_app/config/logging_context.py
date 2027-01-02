@@ -1,5 +1,12 @@
 from contextvars import ContextVar, Token
-from typing import NotRequired, TypedDict
+from typing import NamedTuple, NotRequired, TypedDict
+
+
+class Count(NamedTuple):
+    """How much of a limit is used; logged as `name=count/limit`."""
+
+    count: int
+    limit: int
 
 
 class RequestLogContext(TypedDict):
@@ -14,6 +21,10 @@ class RequestLogContext(TypedDict):
     typed_account: NotRequired[str | None]
     # Why an account that was looked up gets no recovery link.
     recovery_refusal: NotRequired[str]
+    # The route's name, once the URL is resolved.
+    endpoint: NotRequired[str]
+    # What the request was charged, by counter.
+    charged: NotRequired[dict[str, Count]]
 
 
 _REQUEST_LOG_CONTEXT: ContextVar[RequestLogContext | None] = ContextVar(

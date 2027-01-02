@@ -20,7 +20,7 @@ from core.account_invitation_reconcile import (
     load_account_invitation_from_token,
     reconcile_account_invitation_for_username,
 )
-from core.auth_throttle import emit_rate_limit_denial_log, freeipa_cost_budget_error
+from core.auth_throttle import freeipa_cost_budget_error
 from core.email_context import token_email_context
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors_response, form_field_payload, form_payload
 from core.freeipa.circuit_breaker import is_freeipa_availability_error
@@ -32,9 +32,8 @@ from core.logging_extras import log_security_event
 from core.middleware import without_django_error_log
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import (
-    allow_request,
     allow_validation_mail_to,
-    claim_once,
+    charge_counter,
     clear_rate_limit,
     count_untrusted_mail,
     refund_request,
@@ -207,7 +206,12 @@ def _marked_address(request: HttpRequest, username: str) -> str | None:
     """The address to show the browser that registered `username`, or None for the ordinary page."""
     created = _marked_creation_time(request, username)
     if created is None or freeipa_cost_budget_error(
-        request, endpoint="register-confirm-status", message="", typed_name=username, own_client_budget=True
+        request,
+        endpoint="register-confirm-status",
+        message="",
+        group="registration",
+        typed_name=username,
+        own_client_budget=True,
     ):
         return None
     try:
@@ -239,24 +243,20 @@ def _is_invited_address(invitation_token: str | None, email: str) -> bool:
 
 def _registration_client_allowed(request: HttpRequest, *, endpoint: str, subject: str) -> bool:
     """Charge one registration attempt to the client."""
-    limit = settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS
-    # Keyed on the client alone: the username and email are the attacker's choice, so keying
-    # on them would give every made-up account its own budget.
-    if allow_request(
+    return charge_counter(
+        group="registration",
         scope="auth.registration_initiation",
+        # Keyed on the client alone: the username and email are the attacker's choice, so keying
+        # on them would give every made-up account its own budget.
         key_parts=[request_client_ip(request)],
-        limit=limit,
-        window_seconds=window_seconds,
-    ):
-        return True
-    emit_rate_limit_denial_log(
-        request, endpoint=endpoint, limit=limit, window_seconds=window_seconds, subject=subject
+        limit=settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
+        username=subject,
+        endpoint=endpoint,
     )
-    return False
 
 
-def _charge_registration_mail(request: HttpRequest, *, email: str, invited: bool, endpoint: str, subject: str) -> bool:
+def _charge_registration_mail(*, email: str, invited: bool, endpoint: str, username: str) -> bool:
     """Spend the per-inbox and site-wide budgets; False once either is spent.
 
     Called only for an attempt that will write a stage user and send mail, so a taken name, a
@@ -264,37 +264,22 @@ def _charge_registration_mail(request: HttpRequest, *, email: str, invited: bool
     strangers. Bounds the mail (SES bounce rate) and FreeIPA writes that rotating addresses
     could buy. Refused before the write, so a denial reserves nothing.
     """
-    if not allow_validation_mail_to(email):
-        emit_rate_limit_denial_log(
-            request,
-            endpoint=endpoint,
-            limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
-            window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
-            subject=subject,
-        )
+    if not allow_validation_mail_to(email, group="registration", username=username, endpoint=endpoint):
         return False
 
-    global_limit = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT
-    global_window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS
-    if not invited and not allow_request(
-        scope=_GLOBAL_SCOPE, key_parts=[], limit=global_limit, window_seconds=global_window_seconds
+    if not invited and not charge_counter(
+        group="registration",
+        scope=_GLOBAL_SCOPE,
+        key_parts=[],
+        limit=settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS,
+        username=username,
+        endpoint=endpoint,
+        # Nobody can sign up, and somebody has to look into it.
+        block_level=logging.ERROR,
     ):
         # No mail will be sent, so retrying while the cap is spent must not use up the inbox.
         refund_validation_mail_to(email)
-        emit_rate_limit_denial_log(
-            request, endpoint=endpoint, limit=global_limit, window_seconds=global_window_seconds, subject=subject
-        )
-        # Once per window, so an attack does not flood the alert channel.
-        if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
-            _log_registration(
-                logging.ERROR,
-                "Block started",
-                "block_started",
-                block="registration_global",
-                blocked="everyone",
-                endpoint=endpoint,
-                username=subject,
-            )
         return False
     return True
 
@@ -306,29 +291,34 @@ def _refund_registration_mail(*, email: str, invited: bool) -> None:
         refund_request(scope=_GLOBAL_SCOPE, key_parts=[])
 
 
-def _resend_budget_spent(request: HttpRequest, *, username: str, endpoint: str) -> bool:
+def _resend_budget_spent(*, username: str, endpoint: str) -> bool:
     """Charge one mail to the pending registration of `username`; True once a budget is spent."""
     # Keyed on the username alone: each resend mails the registrant, so rotating client IPs
     # must not buy more emails to the same inbox.
     # Short windows renew all day, so a second, long window caps the total per stage user.
-    for scope, limit, window_seconds in (
-        (
-            _RESEND_SCOPE,
-            settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
-            settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
-        ),
-        (
-            _RESEND_LONG_SCOPE,
-            settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT,
-            settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS,
-        ),
-    ):
-        if not allow_request(scope=scope, key_parts=[username], limit=limit, window_seconds=window_seconds):
-            emit_rate_limit_denial_log(
-                request, endpoint=endpoint, limit=limit, window_seconds=window_seconds, subject=username
-            )
-            return True
-    return False
+    return not all(
+        charge_counter(
+            group="registration",
+            scope=scope,
+            key_parts=[username],
+            limit=limit,
+            window_seconds=window_seconds,
+            username=username,
+            endpoint=endpoint,
+        )
+        for scope, limit, window_seconds in (
+            (
+                _RESEND_SCOPE,
+                settings.AUTH_RATE_LIMIT_REGISTRATION_LIMIT,
+                settings.AUTH_RATE_LIMIT_REGISTRATION_WINDOW_SECONDS,
+            ),
+            (
+                _RESEND_LONG_SCOPE,
+                settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_LIMIT,
+                settings.AUTH_RATE_LIMIT_REGISTRATION_RESEND_WINDOW_SECONDS,
+            ),
+        )
+    )
 
 
 def _send_registration_email(
@@ -408,7 +398,11 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
     # Before the form and every FreeIPA call it makes, like the other anonymous FreeIPA routes.
     cost_error = freeipa_cost_budget_error(
-        request, endpoint="register", message=REGISTRATION_THROTTLED_MESSAGE, typed_name=typed_name
+        request,
+        endpoint="register",
+        message=REGISTRATION_THROTTLED_MESSAGE,
+        group="registration",
+        typed_name=typed_name,
     )
     if cost_error is not None:
         return json_error(cost_error[1], status=cost_error[0])
@@ -469,7 +463,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 # Memoized: the retry after an expired service session must not charge twice.
                 if budget_ok is None:
                     budget_ok = _charge_registration_mail(
-                        request, email=email, invited=invited, endpoint="register", subject=username
+                        email=email, invited=invited, endpoint="register", username=username
                     )
                 if not budget_ok:
                     return duplicate_stageuser_result
@@ -501,6 +495,9 @@ def register_api(request: HttpRequest) -> HttpResponse:
             if budget_ok is False:
                 return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
             if result is duplicate_stageuser_result and username_taken:
+                _log_registration(
+                    logging.INFO, "Registration username taken", "username_taken", email=email, username=username
+                )
                 form.add_error("username", f"The username '{username}' is already taken.")
                 return form_errors_response(form)
             if result is duplicate_stageuser_result:
@@ -662,13 +659,14 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
             request,
             endpoint="register-confirm",
             message=RESEND_THROTTLED_MESSAGE,
+            group="registration",
             typed_name=username,
             site_wide_ceiling=True,
         )
         if cost_error is not None:
             return json_error(cost_error[1], status=cost_error[0])
 
-        if _resend_budget_spent(request, username=username, endpoint="register-confirm"):
+        if _resend_budget_spent(username=username, endpoint="register-confirm"):
             return json_error(RESEND_THROTTLED_MESSAGE, status=429)
 
         # The stage user is only looked up to resend: anyone can open this page for any username,
@@ -693,6 +691,12 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
         # No stage user (e.g. a stale page after activation): nothing to send to, but answering
         # differently would tell anyone posting here whether a registration is pending.
         if not isinstance(stage_data, dict):
+            _log_registration(
+                logging.INFO,
+                "Registration resend skipped (no pending registration)",
+                "resend_skipped",
+                username=username,
+            )
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
             return JsonResponse({"ok": True})
 
@@ -701,7 +705,13 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
 
         # Other stage users may target the same inbox. Answering differently would reveal that
         # a registration is pending, so the send is skipped silently.
-        if ttl_seconds <= 0 or not email or not allow_validation_mail_to(email):
+        if (
+            ttl_seconds <= 0
+            or not email
+            or not allow_validation_mail_to(
+                email, group="registration", username=username, endpoint="register-confirm"
+            )
+        ):
             _log_registration(
                 logging.WARNING,
                 "Registration resend skipped (expired registration or per-address mail limit)",
@@ -754,7 +764,11 @@ def address_api(request: HttpRequest) -> HttpResponse:
     if not _registration_client_allowed(request, endpoint="register-address", subject=username):
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
     cost_error = freeipa_cost_budget_error(
-        request, endpoint="register-address", message=REGISTRATION_THROTTLED_MESSAGE, typed_name=username
+        request,
+        endpoint="register-address",
+        message=REGISTRATION_THROTTLED_MESSAGE,
+        group="registration",
+        typed_name=username,
     )
     if cost_error is not None:
         return json_error(cost_error[1], status=cost_error[0])
@@ -795,18 +809,20 @@ def _change_marked_address(
 
     # The registration's own budget, so that a stranger's resends cannot stop its owner correcting it.
     change_budget = {"scope": _ADDRESS_SCOPE, "key_parts": [username, created]}
-    limit = settings.AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_WINDOW_SECONDS
-    if not allow_request(**change_budget, limit=limit, window_seconds=window_seconds):
-        emit_rate_limit_denial_log(
-            request, endpoint="register-address", limit=limit, window_seconds=window_seconds, subject=username
-        )
+    if not charge_counter(
+        group="registration",
+        **change_budget,
+        limit=settings.AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_REGISTRATION_ADDRESS_WINDOW_SECONDS,
+        username=username,
+        endpoint="register-address",
+    ):
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
 
     invitation_token = _pending_invitation_token(request)
     invited = _is_invited_address(invitation_token, email)
     if not _charge_registration_mail(
-        request, email=email, invited=invited, endpoint="register-address", subject=username
+        email=email, invited=invited, endpoint="register-address", username=username
     ):
         refund_request(**change_budget)
         return json_error(REGISTRATION_THROTTLED_MESSAGE, status=429)
@@ -940,6 +956,7 @@ def activate_api(request: HttpRequest) -> HttpResponse:
         request,
         endpoint="register-activate",
         message="Too many requests. Please try again later.",
+        group="registration",
         typed_name=username,
     )
     if cost_error is not None:

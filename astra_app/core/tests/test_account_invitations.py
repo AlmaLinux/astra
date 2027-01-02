@@ -671,7 +671,7 @@ class AccountInvitationViewsTests(TestCase):
             patch("core.freeipa.user.FreeIPAUser.get", return_value=self._committee_user()),
             patch("core.freeipa.user.FreeIPAUser.all", return_value=[]),
             patch("core.freeipa.user.FreeIPAUser.find_usernames_by_email", return_value=[]),
-            patch("core.views_invitations_api.allow_request", return_value=False),
+            patch("core.views_invitations_api.charge_counter", return_value=False),
             patch("core.account_invitations.queue_templated_email") as queue_mock,
         ):
             self._upload(b"email\nalice@example.com\n")

@@ -36,7 +36,7 @@ from core.permissions import (
     json_permission_required,
     membership_review_permissions,
 )
-from core.rate_limit import allow_request, refund_request, request_client_ip
+from core.rate_limit import charge_counter, refund_request, request_client_ip
 from core.text import normalize_str
 from core.user_helpers import user_list_items
 from core.views_groups import viewer_may_see_unsigned_agreements
@@ -443,12 +443,14 @@ def _profile_lookup_key(request: HttpRequest, username: str) -> list[str] | None
     return [viewer_username or request_client_ip(request)]
 
 
-def _within_profile_lookup_limit(key_parts: list[str] | None) -> bool:
-    return key_parts is None or allow_request(
+def _within_profile_lookup_limit(request: HttpRequest, key_parts: list[str] | None) -> bool:
+    return key_parts is None or charge_counter(
+        group="rate_limit",
         scope=_PROFILE_LOOKUP_SCOPE,
         key_parts=key_parts,
         limit=settings.USER_PROFILE_RATE_LIMIT_LIMIT,
         window_seconds=settings.USER_PROFILE_RATE_LIMIT_WINDOW_SECONDS,
+        username=get_username(request),
     )
 
 
@@ -584,7 +586,7 @@ def user_profile(request: HttpRequest, username: str) -> HttpResponse:
     # So someone who doesn't exist is the 404 page. An unknown name stays charged, so pages answer no
     # more probes than the data does; over the limit every page is the same and its data says to wait.
     lookup_key = _profile_lookup_key(request, username)
-    if _within_profile_lookup_limit(lookup_key):
+    if _within_profile_lookup_limit(request, lookup_key):
         _visible_profile_user(username, viewer_username=viewer_username)
         if lookup_key is not None:
             # The data request that follows pays for a profile that exists.
@@ -612,7 +614,7 @@ def user_profile(request: HttpRequest, username: str) -> HttpResponse:
 @json_get_only
 def user_profile_detail_api(request: HttpRequest, username: str) -> JsonResponse:
     # Checked before the lookup so probing unknown usernames counts too.
-    if not _within_profile_lookup_limit(_profile_lookup_key(request, normalize_freeipa_name(username))):
+    if not _within_profile_lookup_limit(request, _profile_lookup_key(request, normalize_freeipa_name(username))):
         return json_error("Too many profile requests. Please wait a moment and try again.", status=429)
 
     context = _profile_context_for_request(request, username)

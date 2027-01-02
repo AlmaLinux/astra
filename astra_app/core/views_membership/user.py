@@ -52,7 +52,7 @@ from core.models import (
     Organization,
 )
 from core.permissions import ASTRA_ADD_MEMBERSHIP, has_any_membership_permission, membership_review_permissions
-from core.rate_limit import allow_request
+from core.rate_limit import charge_counter
 from core.text import normalize_str
 from core.user_helpers import try_get_user
 from core.views_membership.committee import membership_request_detail_committee_payload
@@ -335,11 +335,13 @@ def membership_request(request: HttpRequest, organization_id: int | None = None)
 
 def _submit_rate_limited(username: str) -> bool:
     """Count a submit or rescind against the user's shared budget; True once it is spent."""
-    return not allow_request(
+    return not charge_counter(
+        group="rate_limit",
         scope="membership_request.submit",
         key_parts=[username],
         limit=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_LIMIT,
         window_seconds=settings.MEMBERSHIP_REQUEST_SUBMIT_RATE_LIMIT_WINDOW_SECONDS,
+        username=username,
     )
 
 

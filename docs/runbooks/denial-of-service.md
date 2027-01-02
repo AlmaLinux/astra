@@ -44,8 +44,10 @@ starts with `astra.security.`:
 | --- | --- |
 | `astra.security.auth.*` | Logins, wrong passwords, reset and approval links, password, address and OTP token changes |
 | `astra.security.registration.*` | Signups, their links and activations |
-| `astra.security.rate_limit.*` | Requests refused because a limit was reached |
+| `astra.security.rate_limit.*` | The limits on everything else: settings, profile and agreement pages, organizations, invitations, Send Mail |
 | `astra.security.mail.*` | Mail caused by strangers |
+
+In each of the first three groups, `denied` is one refused request and `block_started` the first of a series.
 
 ```
 Login failed event=astra.security.auth.login_failed endpoint=login reason=invalid_credentials ip=203.0.113.5 username=alice typed=alice@example.org
@@ -59,6 +61,31 @@ Login failed event=astra.security.auth.login_failed endpoint=login reason=invali
 | `resolved=no` | `username=` is what was typed, and it names no account: an address of nobody, or a malformed name. A wrong password for a plain name doesn't say this, since Astra doesn't look names up before it checks the password |
 | `user=` | Who was signed in, when that is not the account in `username=`: an administrator |
 | `blocked=` | In `Block started` and `Block cleared`, who is refused: an account, an address, or an IPv6 /64 or /48. `ip=` and `username=` are those of the last attempt; others may have contributed |
+
+A message that ends a counted attempt says how close it came to each limit, this attempt included, as `name=count/limit`
+(`name_count` and `name_limit` in Sentry). The count goes past the limit when somebody is let through anyway,
+such as the owner in a known browser during a short block. `Rate limit denied` names the limit that refused the
+request as `counter=`, with `count=`, `limit=` and its `window=` in seconds; there is no count when a block
+refused it before anything was counted.
+
+```
+Wrong password counted event=astra.security.auth.wrong_password endpoint=login account=3/4 account_day=12/30 client=7/20 ip=203.0.113.5 username=alice typed=alice@example.org
+Rate limit denied event=astra.security.auth.denied endpoint=api-password-reset-request counter=password_reset_request count=31 limit=30 window=300 ip=203.0.113.5 username=alice
+```
+
+| Counter | What it counts |
+| --- | --- |
+| `account`, `account_day` | Wrong passwords for one account, from everywhere: the short and the daily limit |
+| `client`, `client_network` | Wrong passwords from one address (IPv6: its /64), and from its IPv6 /48 |
+| `device` | Wrong passwords from an account's known browsers while its short block is on |
+| `login` | Password checks for one account from one address, right or wrong |
+| `freeipa_client`, `freeipa_user` | Requests that cost FreeIPA work, by address or by signed-in user |
+| `freeipa_global_*` | The same for everybody together, on one page |
+| `*_network` | The limit of the same name for the whole IPv6 /48 |
+
+The others are named after what they limit, such as `password_reset_request`, `registration_initiation` (signups
+from one address) and `mail_validation_to` (address validation mails to one inbox). The limits on voting, on
+checking a receipt and on sending credentials again are never logged: a name and a time would tell who voted when.
 
 Names and addresses are logged as they were typed, in lower case. Inside a value, a space reads `\x20`, an equals
 sign `\x3d` and a line break `\n`, so that nobody can type a field or a line of their own. Somebody who types
@@ -75,6 +102,10 @@ the address comes first on the line.
 sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -E '(^|[ [])ip=203\.0\.113\.5([] ]|$)'
 # Everything that happened to one account.
 sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' username=alice( |$)'
+# Logins that succeeded after at least 10 wrong passwords for the account within a day: maybe a guess that worked.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 day ago" -o cat | grep -F 'event=astra.security.auth.login_succeeded' | grep -E ' account_day=[0-9]{2,}/'
+# The accounts one address tried, and how often its password was wrong.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 day ago" -o cat | grep -F 'event=astra.security.auth.wrong_password' | grep -F ' ip=203.0.113.5 ' | grep -o ' username=[^ ]*' | sort | uniq -c | sort -rn
 ```
 
 The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has
@@ -90,7 +121,7 @@ shows the page's own status), but not dropped stale requests. Any other 5xx logs
 | Mail caused by strangers | `High volume of mail caused by untrusted users event=astra.security.mail.untrusted_volume_high` (ERROR) | Nothing |
 | FreeIPA down | `astra.freeipa.circuit_breaker.transition ... from_state=closed to_state=open` (ERROR), `FreeIPA unavailable during request ... event=astra.freeipa.unavailable` | 503 "temporarily unavailable" |
 | FreeIPA slow, or a flood of anonymous logins, signups or resets | `astra.freeipa.anonymous_cap_exhausted` (ERROR once an hour, then WARNING) | Anonymous requests get 503; signed-in users are served |
-| Flood | 503 in Caddy's access log with no `FreeIPA unavailable` in the app's log, 502 or 504; `Rate limit denied event=astra.security.rate_limit.denied` | Slow pages, "The site is busy" messages |
+| Flood | 503 in Caddy's access log with no `FreeIPA unavailable` in the app's log, 502 or 504; many `Rate limit denied` | Slow pages, "The site is busy" messages |
 
 Who is sending, and what is refused, over the last ten minutes:
 

@@ -11,7 +11,7 @@ from django.utils.module_loading import import_string
 from core.avatar_storage import avatar_path_handler, delete_avatar, invalidate_avatar_cache
 from core.images import InvalidImageError, normalized_png
 from core.logging_extras import current_exception_log_fields
-from core.rate_limit import allow_request
+from core.rate_limit import charge_counter
 from core.views_utils import get_username, json_error, json_post_only
 
 logger = logging.getLogger(__name__)
@@ -68,11 +68,14 @@ def settings_avatar_upload_api(request: HttpRequest) -> JsonResponse:
         return json_error("No avatar file provided.", status=400)
 
     # Decoding is the expensive part, so throttle every attempt, not only the successful ones.
-    if not allow_request(
+    username = get_username(request)
+    if not charge_counter(
+        group="rate_limit",
         scope="settings.avatar_upload",
-        key_parts=[get_username(request)],
+        key_parts=[username],
         limit=settings.AVATAR_UPLOAD_RATE_LIMIT_LIMIT,
         window_seconds=settings.AVATAR_UPLOAD_RATE_LIMIT_WINDOW_SECONDS,
+        username=username,
     ):
         return json_error("Too many avatar uploads. Please try again later.", status=429)
 

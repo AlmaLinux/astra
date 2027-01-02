@@ -1,7 +1,8 @@
 import hashlib
 import ipaddress
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Literal, NamedTuple
 
 from django.conf import settings
 from django.db import connection
@@ -9,12 +10,24 @@ from django.db.models import F
 from django.http import HttpRequest
 from django.utils import timezone
 
-from core.logging_extras import log_security_event
+from config.logging_context import Count
+from core.logging_extras import current_endpoint, log_security_event, remember_charge
 from core.models import RateLimitCounter
 from core.text import normalize_str
 
 _TABLE = connection.ops.quote_name(RateLimitCounter._meta.db_table)
 logger = logging.getLogger(__name__)
+
+# The part of a throttle message's event that says what the limit guards: signing in and account
+# recovery, signing up, or anything else.
+type ThrottleGroup = Literal["auth", "registration", "rate_limit"]
+
+
+class Hit(NamedTuple):
+    """A counter after one more hit: the window's hits including it, and when the window ends."""
+
+    count: int
+    window_ends: datetime
 
 
 def request_client_ip(request: HttpRequest) -> str:
@@ -86,18 +99,21 @@ def _validation_mail_key_parts(address: str) -> list[str]:
     return [f"{local.partition('+')[0]}{at}{domain}"]
 
 
-def allow_validation_mail_to(address: str) -> bool:
+def allow_validation_mail_to(address: str, *, group: ThrottleGroup, username: str, endpoint: str = "") -> bool:
     """Count one address-validation mail to `address` against its shared budget.
 
     Registration, resends and profile email changes all draw on the same budget, so
     neither many stage users nor many accounts can aim mail at one inbox.
     The address mailed stays as typed.
     """
-    return allow_request(
+    return charge_counter(
+        group=group,
         scope=_VALIDATION_MAIL_SCOPE,
         key_parts=_validation_mail_key_parts(address),
         limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
         window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+        username=username,
+        endpoint=endpoint,
     )
 
 
@@ -115,7 +131,7 @@ def count_untrusted_mail() -> None:
     """
     threshold = settings.MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD
     # The upsert hands each count to one caller, so exactly one of them sees the threshold.
-    if count_request(scope="mail.untrusted_volume", key_parts=[], window_seconds=60 * 60) == threshold:
+    if count_request(scope="mail.untrusted_volume", key_parts=[], window_seconds=60 * 60).count == threshold:
         log_security_event(
             logger,
             logging.ERROR,
@@ -124,7 +140,20 @@ def count_untrusted_mail() -> None:
             mails_in_window=threshold,
             # Many people's doing; the address is only that of the last one.
             username="",
+            counts=False,
         )
+
+
+def _budgets(scope: str, key_parts: list[str], limit: int) -> list[tuple[str, list[str], int]]:
+    """What one request is charged to: its own counter and, for an IPv6 address, its /48's.
+
+    Only a client within its own budget may draw on its network's, or a refused one could spend it.
+    """
+    budgets = [(scope, key_parts, limit)]
+    network_parts = _ipv6_network_parts(key_parts)
+    if network_parts is not None:
+        budgets.append((f"{scope}.network", network_parts, limit * settings.AUTH_RATE_LIMIT_NETWORK_MULTIPLIER))
+    return budgets
 
 
 def allow_request(
@@ -142,20 +171,161 @@ def allow_request(
 
     - `scope` identifies the endpoint/operation.
     - `key_parts` should include stable identity elements (e.g. election id, username, IP).
+
+    It says nothing in the log, which suits only what refuses nobody, and the limits on voting: a
+    line with a name and a time would tell who voted when. Everything else uses `charge_counter`.
     """
 
     if limit <= 0 or window_seconds <= 0:
         return True
 
-    if count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds) > limit:
-        return False
+    return all(
+        count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds).count <= limit
+        for scope, key_parts, limit in _budgets(scope, key_parts, limit)
+    )
 
-    # Only a client within its own budget draws on its network's, so a refused one cannot spend it.
-    network_parts = _ipv6_network_parts(key_parts)
-    if network_parts is None:
+
+def charge_counter(
+    *,
+    group: ThrottleGroup,
+    scope: str,
+    key_parts: list[str],
+    limit: int,
+    window_seconds: int,
+    username: str,
+    endpoint: str = "",
+    counter: str = "",
+    blocked: list[str] | None = None,
+    block_level: int = logging.WARNING,
+    waived: bool = False,
+) -> bool:
+    """`allow_request`, which also logs who is refused and keeps the count for the request's messages.
+
+    `username` is the account the request is for, or what was typed to name one. The messages call the
+    counter `counter`, by default after its `scope`, and the route `endpoint`, by default its name.
+    `blocked` replaces `key_parts` in them, when those hold a secret such as a link's token.
+    `waived` is for a caller that lets the request through whatever the answer: it is no refusal.
+    """
+    if limit <= 0 or window_seconds <= 0:
         return True
-    network_limit = limit * settings.AUTH_RATE_LIMIT_NETWORK_MULTIPLIER
-    return count_request(scope=f"{scope}.network", key_parts=network_parts, window_seconds=window_seconds) <= network_limit
+
+    counter = counter or scope.removeprefix("auth.").replace(".", "_")
+    return all(
+        judge_hit(
+            count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds),
+            group=group,
+            counter=name.replace(".", "_"),
+            blocked=",".join(_normalized_key_parts(name, shown_parts)[1:]) or "everyone",
+            limit=limit,
+            window_seconds=window_seconds,
+            username=username,
+            endpoint=endpoint or current_endpoint(),
+            block_level=block_level,
+            waived=waived,
+        )
+        for (scope, key_parts, limit), (name, shown_parts, _limit) in zip(
+            _budgets(scope, key_parts, limit),
+            _budgets(counter, key_parts if blocked is None else blocked, limit),
+            strict=True,
+        )
+    )
+
+
+def judge_hit(
+    hit: Hit,
+    *,
+    group: ThrottleGroup,
+    counter: str,
+    blocked: str,
+    limit: int,
+    window_seconds: int,
+    username: str,
+    endpoint: str,
+    block_level: int = logging.WARNING,
+    waived: bool = False,
+) -> bool:
+    """Whether `hit` is within the limit, logging the refusal when it isn't and the block when it starts."""
+    remember_charge(counter, Count(hit.count, limit))
+    if hit.count <= limit:
+        return True
+    # The upsert hands each count to one caller, so exactly one of them starts the block.
+    if hit.count == limit + 1:
+        log_block_started(
+            group=group,
+            block=counter,
+            blocked=blocked,
+            count=hit.count,
+            limit=limit,
+            until=hit.window_ends,
+            username=username,
+            endpoint=endpoint,
+            level=block_level,
+        )
+    if not waived:
+        log_denied(
+            group=group,
+            counter=counter,
+            count=hit.count,
+            limit=limit,
+            window_seconds=window_seconds,
+            username=username,
+            endpoint=endpoint,
+        )
+    return False
+
+
+def log_denied(
+    *,
+    group: ThrottleGroup,
+    counter: str,
+    count: int | None,
+    limit: int,
+    window_seconds: int,
+    username: str,
+    endpoint: str,
+) -> None:
+    """Log one refused request; `count` is None when a block refused it before anything was charged."""
+    log_security_event(
+        logger,
+        logging.WARNING,
+        "Rate limit denied",
+        event=f"astra.security.{group}.denied",
+        endpoint=endpoint,
+        counter=counter,
+        count=count,
+        limit=limit,
+        window=window_seconds,
+        username=username,
+        counts=False,
+    )
+
+
+def log_block_started(
+    *,
+    group: ThrottleGroup,
+    block: str,
+    blocked: str,
+    count: int,
+    limit: int,
+    until: datetime,
+    username: str,
+    endpoint: str,
+    level: int,
+) -> None:
+    log_security_event(
+        logger,
+        level,
+        "Block started",
+        event=f"astra.security.{group}.block_started",
+        block=block,
+        blocked=blocked,
+        count=count,
+        limit=limit,
+        until=until,
+        endpoint=endpoint,
+        username=username,
+        counts=False,
+    )
 
 
 def refund_request(*, scope: str, key_parts: list[str]) -> None:
@@ -165,8 +335,8 @@ def refund_request(*, scope: str, key_parts: list[str]) -> None:
     ).update(count=F("count") - 1)
 
 
-def count_request(*, scope: str, key_parts: list[str], window_seconds: int, sliding: bool = False) -> int:
-    """Add one hit to the window and return the window's hit count including this one.
+def count_request(*, scope: str, key_parts: list[str], window_seconds: int, sliding: bool = False) -> Hit:
+    """Add one hit to the window.
 
     The window is fixed by default. A `sliding` window restarts at every hit, so it only closes
     after `window_seconds` without one; use it to mirror a counter that behaves that way upstream.
@@ -180,12 +350,11 @@ def count_request(*, scope: str, key_parts: list[str], window_seconds: int, slid
                 count = CASE WHEN {_TABLE}.window_ends <= %s THEN 1 ELSE {_TABLE}.count + 1 END,
                 window_ends = CASE WHEN {_TABLE}.window_ends <= %s OR %s THEN EXCLUDED.window_ends
                                    ELSE {_TABLE}.window_ends END
-            RETURNING count
+            RETURNING count, window_ends
             """,  # noqa: S608 - table name is not user input
             [_rate_limit_cache_key(scope, key_parts), now + timedelta(seconds=window_seconds), now, now, sliding],
         )
-        (count,) = cursor.fetchone()
-    return count
+        return Hit(*cursor.fetchone())
 
 
 def live_count(*, scope: str, key_parts: list[str]) -> int:
@@ -196,9 +365,13 @@ def live_count(*, scope: str, key_parts: list[str]) -> int:
     return 0 if counter is None else counter.count
 
 
-def is_claimed(key: str) -> bool:
-    """True while a marker set by `claim_once` is still live."""
-    return RateLimitCounter.objects.filter(key=key, window_ends__gt=timezone.now()).exists()
+def claimed_until(key: str) -> datetime | None:
+    """When a marker set by `claim_once` ends; None if it is not live."""
+    return (
+        RateLimitCounter.objects.filter(key=key, window_ends__gt=timezone.now())
+        .values_list("window_ends", flat=True)
+        .first()
+    )
 
 
 def release_claim(key: str) -> None:
@@ -206,8 +379,8 @@ def release_claim(key: str) -> None:
     RateLimitCounter.objects.filter(key=key).delete()
 
 
-def claim_once(key: str, *, ttl_seconds: int) -> bool:
-    """Atomically claim a single-use marker; False if it is already claimed and still live."""
+def claim_once(key: str, *, ttl_seconds: int) -> datetime | None:
+    """Atomically claim a single-use marker and return when the claim ends; None if it is already claimed and still live."""
     now = timezone.now()
     with connection.cursor() as cursor:
         cursor.execute(
@@ -215,8 +388,9 @@ def claim_once(key: str, *, ttl_seconds: int) -> bool:
             INSERT INTO {_TABLE} (key, count, window_ends) VALUES (%s, 1, %s)
             ON CONFLICT (key) DO UPDATE SET count = 1, window_ends = EXCLUDED.window_ends
             WHERE {_TABLE}.window_ends <= %s
-            RETURNING 1
+            RETURNING window_ends
             """,  # noqa: S608 - table name is not user input
             [key, now + timedelta(seconds=ttl_seconds), now],
         )
-        return cursor.fetchone() is not None
+        row = cursor.fetchone()
+        return None if row is None else row[0]

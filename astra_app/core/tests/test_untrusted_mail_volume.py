@@ -92,7 +92,7 @@ class UntrustedMailVolumeTests(TestCase):
 
     @override_settings(MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD=2, AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT=1)
     def test_mail_that_is_not_queued_is_not_counted(self) -> None:
-        with self.assertNoLogs("core.rate_limit", level="WARNING"):
+        with self.assertNoLogs("core.rate_limit", level="ERROR"):
             self.assertEqual(self._register("signup-one", "one@example.com"), 200)
             # The inbox has had its mail: a signup is refused and a resend is skipped.
             self.assertEqual(self._register("signup-two", "one@example.com"), 429)

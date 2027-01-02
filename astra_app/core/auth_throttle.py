@@ -9,18 +9,22 @@ from django.conf import settings
 from django.core import signing
 from django.http import HttpRequest, HttpResponse
 
+from config.logging_context import Count
 from core.freeipa.user import FreeIPAUser
-from core.logging_extras import Count, log_security_event, remember_typed_identifier
+from core.logging_extras import log_security_event, remember_typed_identifier
 from core.password_reset import normalize_last_password_change
 from core.rate_limit import (
+    ThrottleGroup,
     _rate_limit_cache_key,
-    allow_request,
+    charge_counter,
     claim_once,
+    claimed_until,
     clear_rate_limit,
     count_request,
     ipv6_network,
-    is_claimed,
     live_count,
+    log_block_started,
+    log_denied,
     refund_request,
     release_claim,
     request_client_ip,
@@ -128,36 +132,26 @@ def password_guess_rate_limit_error(
         if client_error is not None:
             return client_error
 
-    if not _reserve_guesses(request, uid, mailbox_proven=mailbox_proven):
-        emit_rate_limit_denial_log(
-            request,
-            endpoint=endpoint,
-            limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT,
-            window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
-            subject=uid,
-        )
+    refusal = _reserve_guesses(request, uid, mailbox_proven=mailbox_proven)
+    if refusal is not None:
+        refusal.budget.log_denied(refusal.count, endpoint=endpoint, username=_logged_name(uid))
         return 429, message
 
-    client_ip = request_client_ip(request)
-    limit = settings.AUTH_RATE_LIMIT_LOGIN_LIMIT
-    window_seconds = settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS
-    allowed = allow_request(
+    allowed = charge_counter(
+        group="auth",
         scope=_LOGIN_SCOPE,
-        key_parts=[client_ip, uid],
-        limit=limit,
-        window_seconds=window_seconds,
+        key_parts=[request_client_ip(request), uid],
+        limit=settings.AUTH_RATE_LIMIT_LOGIN_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_LOGIN_WINDOW_SECONDS,
+        username=_logged_name(uid),
+        endpoint=endpoint,
+        blocked=[request_client_ip(request), _logged_name(uid)],
+        waived=mailbox_proven,
     )
     if allowed or mailbox_proven:
         return None
 
     release_password_guess_reservations(request)
-    emit_rate_limit_denial_log(
-        request,
-        endpoint=endpoint,
-        limit=limit,
-        window_seconds=window_seconds,
-        subject=uid,
-    )
     return 429, message
 
 
@@ -201,7 +195,7 @@ def client_budget_error(
     device cookie, so that the account can be resolved and the call repeated with its `uid`.
     `typed_name` is only logged.
     """
-    spent = next((b for b in _client_budgets(request) if is_claimed(_blocked_key(b.scope, b.key))), None)
+    spent = next((b for b in _client_budgets(request) if claimed_until(_blocked_key(b.scope, b.key))), None)
     if spent is None:
         return None
     if uid is None:
@@ -209,13 +203,7 @@ def client_budget_error(
             return None
     elif _is_trusted_device(request, uid):
         return None
-    emit_rate_limit_denial_log(
-        request,
-        endpoint=endpoint,
-        limit=spent.limit,
-        window_seconds=spent.window_seconds,
-        subject=uid or typed_name,
-    )
+    spent.log_denied(None, endpoint=endpoint, username=typed_name if uid is None else _logged_name(uid))
     return 429, message
 
 
@@ -224,6 +212,7 @@ def freeipa_cost_budget_error(
     *,
     endpoint: str,
     message: str,
+    group: ThrottleGroup = "auth",
     username: str = "",
     typed_name: str = "",
     own_client_budget: bool = False,
@@ -237,7 +226,8 @@ def freeipa_cost_budget_error(
     Signing in and account recovery share one budget per client. Other routes must not be able to
     spend it, since that would shut everyone behind the address out: pages anyone can request take
     `own_client_budget` (one per `endpoint`), and routes for signed-in users pass `username`.
-    Anonymous routes pass the account the request names as `typed_name`, which is only logged.
+    Anonymous routes pass the account the request names as `typed_name`, which is only logged; `group`
+    is the one its messages belong to.
 
     `site_wide_ceiling` adds a ceiling over all clients, only for routes cheap to deny (agreement
     pages, registration resend); login must not use it, since spending it would lock everyone out.
@@ -245,14 +235,16 @@ def freeipa_cost_budget_error(
     The client's own budget is charged first, so a client already refused cannot eat the ceiling.
     """
     if username:
-        scope, key = _FREEIPA_USER_SCOPE, username
+        scope, counter, key = _FREEIPA_USER_SCOPE, "freeipa_user", username
     else:
-        scope, key = _FREEIPA_CLIENT_SCOPE, request_client_ip(request)
+        scope, counter, key = _FREEIPA_CLIENT_SCOPE, "freeipa_client", request_client_ip(request)
+    route = endpoint.replace("-", "_")
     if own_client_budget:
-        scope = f"{scope}.{endpoint}"
+        scope, counter = f"{scope}.{endpoint}", f"{counter}_{route}"
     budgets = [
         (
             scope,
+            counter,
             [key],
             settings.AUTH_RATE_LIMIT_FREEIPA_CLIENT_LIMIT,
             settings.AUTH_RATE_LIMIT_FREEIPA_CLIENT_WINDOW_SECONDS,
@@ -262,23 +254,32 @@ def freeipa_cost_budget_error(
         budgets.append(
             (
                 f"{_FREEIPA_GLOBAL_SCOPE}.{endpoint}",
+                f"freeipa_global_{route}",
                 [],
                 settings.AUTH_RATE_LIMIT_FREEIPA_GLOBAL_LIMIT,
                 settings.AUTH_RATE_LIMIT_FREEIPA_GLOBAL_WINDOW_SECONDS,
             )
         )
 
-    for scope, key_parts, limit, window_seconds in budgets:
-        if not allow_request(scope=scope, key_parts=key_parts, limit=limit, window_seconds=window_seconds):
-            emit_rate_limit_denial_log(
-                request,
-                endpoint=endpoint,
-                limit=limit,
-                window_seconds=window_seconds,
-                subject=username or typed_name,
-            )
-            return 429, message
-    return None
+    allowed = all(
+        charge_counter(
+            group=group,
+            scope=scope,
+            counter=counter,
+            key_parts=key_parts,
+            limit=limit,
+            window_seconds=window_seconds,
+            username=username or typed_name,
+            endpoint=endpoint,
+        )
+        for scope, counter, key_parts, limit, window_seconds in budgets
+    )
+    return None if allowed else (429, message)
+
+
+def _logged_name(subject: str) -> str:
+    """What the log calls a throttle subject: the account, or what was typed when it names none."""
+    return subject.removeprefix(_UNKNOWN_SUBJECT_PREFIX)
 
 
 def _blocked_key(scope: str, key: str) -> str:
@@ -302,10 +303,22 @@ class _FailureBudget:
     def charge(self) -> int:
         return count_request(
             scope=self.scope, key_parts=[self.key], window_seconds=self.window_seconds, sliding=self.sliding
-        )
+        ).count
 
     def refund(self) -> None:
         refund_request(scope=self.scope, key_parts=[self.key])
+
+    def log_denied(self, count: int | None, *, endpoint: str, username: str) -> None:
+        """Log that this budget refused a guess; `count` is None when it was already blocked."""
+        log_denied(
+            group="auth",
+            counter=self.name,
+            count=count,
+            limit=self.limit,
+            window_seconds=self.window_seconds,
+            username=username,
+            endpoint=endpoint,
+        )
 
     def settle_failure(self, count: int, *, endpoint: str, uid: str) -> None:
         """Record that the `count`-th charge was a wrong password; at the limit, block for one more window.
@@ -319,29 +332,30 @@ class _FailureBudget:
         budget's block starts over at every further failure.
         """
         marker = _blocked_key(self.scope, self.key)
-        if count < self.limit and not (self.sliding and is_claimed(marker)):
+        if count < self.limit and not (self.sliding and claimed_until(marker)):
             return
         if self.sliding:
             # The marker is a counter row: a sliding hit extends it, and counts 1 when it is new.
-            hits = count_request(
+            hit = count_request(
                 scope=f"{self.scope}.blocked",
                 key_parts=[self.key],
                 window_seconds=self.window_seconds,
                 sliding=True,
             )
-            newly_blocked = hits == 1
+            until = hit.window_ends if hit.count == 1 else None
         else:
-            newly_blocked = claim_once(marker, ttl_seconds=self.window_seconds)
-        if newly_blocked:
-            log_security_event(
-                logger,
-                self.block_level,
-                "Block started",
-                event="astra.security.auth.block_started",
+            until = claim_once(marker, ttl_seconds=self.window_seconds)
+        if until is not None:
+            log_block_started(
+                group="auth",
                 block=self.name,
-                blocked=self.key.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
+                blocked=_logged_name(self.key),
+                count=count,
+                limit=self.limit,
+                until=until,
+                username=_logged_name(uid),
                 endpoint=endpoint,
-                username=uid.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
+                level=self.block_level,
             )
 
 
@@ -403,8 +417,17 @@ def _account_budgets(uid: str) -> list[_FailureBudget]:
 
 @dataclass(frozen=True)
 class _Reservation:
+    """A charge, and the count it brought the budget to."""
+
     budget: _FailureBudget
     count: int
+
+
+@dataclass(frozen=True)
+class _Refusal:
+    budget: _FailureBudget
+    # None when the budget was blocked, so nothing was charged.
+    count: int | None = None
 
 
 def _reservations(request: HttpRequest) -> list[_Reservation]:
@@ -412,26 +435,26 @@ def _reservations(request: HttpRequest) -> list[_Reservation]:
     return vars(request).setdefault("_password_guess_reservations", [])
 
 
-def _reserve_guesses(request: HttpRequest, uid: str, *, mailbox_proven: bool) -> bool:
+def _reserve_guesses(request: HttpRequest, uid: str, *, mailbox_proven: bool) -> _Refusal | None:
     """Charge the account's budgets for one password check about to be sent to FreeIPA.
 
-    Returns False, holding nothing, when the check must be refused. A blocked budget is not
+    Returns what refuses it, holding nothing, when the check must not be made. A blocked budget is not
     charged, and only the owner's trusted device gets past its block (a password reset too, past
     the daily one). While the short block is on, all the account's trusted devices share a single
     failure per window: any more could complete FreeIPA's count and lock the account for everyone.
     """
     budgets: list[_FailureBudget] = []
     for budget in _account_budgets(uid):
-        if not is_claimed(_blocked_key(budget.scope, budget.key)):
+        if not claimed_until(_blocked_key(budget.scope, budget.key)):
             budgets.append(budget)
         elif budget.scope == _ACCOUNT_DAILY_SCOPE and mailbox_proven:
             continue
         elif not _is_trusted_device(request, uid):
-            return False
+            return _Refusal(budget)
         elif budget.scope == _ACCOUNT_SCOPE:
             device_budget = _short_budget("device", _BLOCKED_DEVICE_SCOPE, uid, limit=1)
-            if is_claimed(_blocked_key(device_budget.scope, device_budget.key)):
-                return False
+            if claimed_until(_blocked_key(device_budget.scope, device_budget.key)):
+                return _Refusal(device_budget)
             budgets.append(device_budget)
 
     reservations = _reservations(request)
@@ -440,9 +463,9 @@ def _reserve_guesses(request: HttpRequest, uid: str, *, mailbox_proven: bool) ->
         if count > budget.limit:
             budget.refund()
             release_password_guess_reservations(request)
-            return False
+            return _Refusal(budget, count)
         reservations.append(_Reservation(budget, count))
-    return True
+    return None
 
 
 def release_password_guess_reservations(request: HttpRequest) -> None:
@@ -458,30 +481,34 @@ def record_password_failure(request: HttpRequest, uid: str) -> None:
     Settles the charges taken before the check; an account budget that was not charged then (it
     was blocked, or the caller does not pre-check) is charged now.
     """
+    client_charges = [_Reservation(budget, budget.charge()) for budget in _client_budgets(request)]
+    reservations = _reservations(request)
+    account_charges: list[_Reservation] = []
+    for budget in _account_budgets(uid):
+        reservation = next((r for r in reservations if r.budget == budget), None)
+        if reservation is None:
+            reservation = _Reservation(budget, budget.charge())
+        else:
+            reservations.remove(reservation)
+        account_charges.append(reservation)
+    # What is left is a trusted device's charge on a blocked account.
+    account_charges += reservations
+    reservations.clear()
+
     endpoint = endpoint_name(request)
-    # One line for all that spends the budgets, so that the log can tell who spent them.
+    # Between charging and settling: it needs the counts, and comes before the blocks they start.
     log_security_event(
         logger,
         logging.INFO,
         "Wrong password counted",
         event="astra.security.auth.wrong_password",
         endpoint=endpoint,
-        username=uid.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
+        **{c.budget.name: Count(c.count, c.budget.limit) for c in (*account_charges, *client_charges)},
+        username=_logged_name(uid),
+        counts=False,
     )
-    for budget in _client_budgets(request):
-        budget.settle_failure(budget.charge(), endpoint=endpoint, uid=uid)
-    reservations = _reservations(request)
-    for budget in _account_budgets(uid):
-        reservation = next((r for r in reservations if r.budget == budget), None)
-        if reservation is None:
-            budget.settle_failure(budget.charge(), endpoint=endpoint, uid=uid)
-        else:
-            reservations.remove(reservation)
-            budget.settle_failure(reservation.count, endpoint=endpoint, uid=uid)
-    # What is left is a trusted device's charge on a blocked account.
-    while reservations:
-        reservation = reservations.pop()
-        reservation.budget.settle_failure(reservation.count, endpoint=endpoint, uid=uid)
+    for charge in (*client_charges, *account_charges):
+        charge.budget.settle_failure(charge.count, endpoint=endpoint, uid=uid)
 
 
 def device_cookie_name(uid: str) -> str:
@@ -582,29 +609,5 @@ def clear_account_block(uid: str, *, reason: str) -> None:
         blocked=uid,
         reason=reason,
         username=uid,
-    )
-
-
-def emit_rate_limit_denial_log(
-    request: HttpRequest,
-    *,
-    endpoint: str,
-    limit: int,
-    window_seconds: int,
-    subject: str,
-) -> None:
-    """Log one refused request.
-
-    `subject` is the account it was for, or what was typed to name one. It is logged as it is, so
-    never pass a secret such as a link's token.
-    """
-    log_security_event(
-        logger,
-        logging.WARNING,
-        "Rate limit denied",
-        event="astra.security.rate_limit.denied",
-        endpoint=endpoint,
-        limit=limit,
-        window=window_seconds,
-        username=subject.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
+        counts=False,
     )

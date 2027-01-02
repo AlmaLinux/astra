@@ -2,9 +2,8 @@ import datetime
 import logging
 import re
 import sys
-from typing import NamedTuple
 
-from config.logging_context import get_request_log_context
+from config.logging_context import Count, get_request_log_context
 from core.text import normalized_identifier
 
 # Bearer secrets that travel in URLs (reset/activation/email-validation tokens, invitations,
@@ -36,13 +35,6 @@ def exception_log_fields(error: BaseException) -> dict[str, str]:
         "error_repr": repr(error),
         "error_args": repr(error.args),
     }
-
-
-class Count(NamedTuple):
-    """How much of a limit is used; logged as `name=count/limit`."""
-
-    count: int
-    limit: int
 
 
 # Sentences, which the message shows in quotes with their spaces kept.
@@ -87,6 +79,25 @@ def recovery_refusal() -> str:
     return "no_account" if context is None else context.get("recovery_refusal", "no_account")
 
 
+def remember_charge(counter: str, charge: Count) -> None:
+    """Note how much of `counter` is used after this request's hit, for the messages that follow."""
+    context = get_request_log_context()
+    if context is not None:
+        context.setdefault("charged", {})[counter] = charge
+
+
+def charged_counts() -> dict[str, Count]:
+    """What this request was charged so far, by counter."""
+    context = get_request_log_context()
+    return {} if context is None else dict(context.get("charged", {}))
+
+
+def current_endpoint() -> str:
+    """The name of the route being served, or "" outside a request."""
+    context = get_request_log_context()
+    return "" if context is None else context.get("endpoint", "")
+
+
 def _account_fields(username: object, typed: object) -> tuple[str, str, bool]:
     """The account a message names, what was typed for it, and whether that names no account."""
     name = normalized_identifier(username)
@@ -111,6 +122,7 @@ def log_security_event(
     typed: object = "",
     error: BaseException | None = None,
     traceback: bool = False,
+    counts: bool = True,
     stacklevel: int = 1,
     **fields: object,
 ) -> None:
@@ -122,7 +134,9 @@ def log_security_event(
     `event` starts with `astra.security.`. `username` is the account, or what was typed to name one;
     once a request has resolved a typed identifier (`remember_typed_identifier`) every message gives the
     account and adds `typed=`, or `resolved=no` if it names none. The address comes from the request.
-    A field that is None is left out, and a `Count` reads `account=3/4`. `error` adds its text, or its traceback with `traceback`.
+    A field that is None is left out, and a `Count` reads `account=3/4`. What the request was charged so far
+    follows the fields, except without `counts`: for a message about one counter, or about none of them.
+    `error` adds its text, or its traceback with `traceback`.
 
     Never pass a password, OTP code, link token, session key or device cookie. Above all nothing secret
     under the names event, component, endpoint, reason, block, counter and change: Sentry is told not to
@@ -130,6 +144,8 @@ def log_security_event(
     """
     context = get_request_log_context()
     name, typed_name, unresolved = _account_fields(username, typed)
+    if counts:
+        fields |= {counter: charge for counter, charge in charged_counts().items() if counter not in fields}
     if error is not None and not traceback:
         fields["error"] = error
     if unresolved:

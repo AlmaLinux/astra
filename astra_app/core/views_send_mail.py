@@ -45,7 +45,7 @@ from core.permissions import (
     membership_review_permissions,
     page_permission_required_any,
 )
-from core.rate_limit import allow_request
+from core.rate_limit import charge_counter
 from core.templated_email import (
     EmailCheck,
     check_email_template,
@@ -516,11 +516,13 @@ def _send_org_claim_invitation(
     if not actor_username:
         return "Unable to determine the acting username."
 
-    if not allow_request(
+    if not charge_counter(
+        group="rate_limit",
         scope="send_mail_account_invitation_org_claim",
         key_parts=[actor_username, invitation_org_id],
         limit=settings.ACCOUNT_INVITATION_RESEND_LIMIT,
         window_seconds=settings.ACCOUNT_INVITATION_RESEND_WINDOW_SECONDS,
+        username=actor_username,
     ):
         return "Too many invitation send attempts. Try again shortly."
 
@@ -1032,11 +1034,13 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     running = mail_runs.read(scope=actor, kind=MailRunKind.send_mail)
     if running is not None and running.state == "running":
         return json_error("Your previous send is still in progress.", status=409)
-    if not allow_request(
+    if not charge_counter(
+        group="rate_limit",
         scope="send_mail_run",
         key_parts=[actor],
         limit=settings.SEND_MAIL_RUN_LIMIT,
         window_seconds=settings.SEND_MAIL_RUN_WINDOW_SECONDS,
+        username=actor,
     ):
         return json_error("Too many send runs. Try again later.", status=429)
 

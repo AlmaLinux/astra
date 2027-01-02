@@ -18,7 +18,7 @@ from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.ipa_user_attrs import _update_user_attrs
 from core.logging_extras import exception_log_fields, log_security_event
 from core.models import AccountDeletionRequest
-from core.rate_limit import allow_request, request_client_ip
+from core.rate_limit import charge_counter, request_client_ip
 from core.text import normalize_str
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
@@ -77,14 +77,15 @@ def _freeipa_write_budget_error(username: str) -> JsonResponse | None:
     Every write is replicated to all FreeIPA servers, so a signed-in user looping on one
     could otherwise load the directory without limit.
     """
-    if allow_request(
+    if charge_counter(
+        group="rate_limit",
         scope="settings.freeipa_write",
         key_parts=[username],
         limit=settings.AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_LIMIT,
         window_seconds=settings.AUTH_RATE_LIMIT_SETTINGS_FREEIPA_WRITE_WINDOW_SECONDS,
+        username=username,
     ):
         return None
-    logger.warning("Settings write throttled username=%s", username)
     return json_error("Too many changes. Please try again later.", status=429)
 
 
@@ -134,15 +135,14 @@ def _allow_destructive_action(
     limit: int,
     window_seconds: int,
 ) -> bool:
-    allowed = allow_request(
+    return charge_counter(
+        group="rate_limit",
         scope=scope,
         key_parts=[username, request_client_ip(request)],
         limit=limit,
         window_seconds=window_seconds,
+        username=username,
     )
-    if not allowed:
-        logger.warning("Rate limit denied scope=%s username=%s", scope, username)
-    return allowed
 
 
 def _password_recheck_throttle_error(request: HttpRequest, username: str) -> JsonResponse | None:

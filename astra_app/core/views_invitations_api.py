@@ -42,7 +42,7 @@ from core.logging_extras import current_exception_log_fields
 from core.mail_runs import MailRunActive
 from core.models import AccountInvitation, AccountInvitationSend, MailRunKind
 from core.permissions import ASTRA_ADD_MEMBERSHIP, json_permission_required
-from core.rate_limit import allow_request
+from core.rate_limit import charge_counter
 from core.text import normalize_str
 from core.views_utils import (
     MSG_SERVICE_UNAVAILABLE,
@@ -239,11 +239,13 @@ def account_invitations_upload_api(request: HttpRequest) -> JsonResponse:
 def account_invitations_send_api(request: HttpRequest) -> JsonResponse:
     """Queue invitations for the previewed rows, re-classifying them against current data."""
     actor_username = get_username(request)
-    if not allow_request(
+    if not charge_counter(
+        group="rate_limit",
         scope="account_invitation_bulk_send",
         key_parts=[actor_username],
         limit=settings.ACCOUNT_INVITATION_BULK_SEND_LIMIT,
         window_seconds=settings.ACCOUNT_INVITATION_BULK_SEND_WINDOW_SECONDS,
+        username=actor_username,
     ):
         return json_error("Too many send attempts. Try again shortly.", status=429)
 
@@ -342,11 +344,13 @@ def account_invitations_resend_api(request: HttpRequest, pk: int) -> JsonRespons
         if (blocker := invitation_resend_blocker(invitation)) is not None:
             return json_error(blocker, status=400)
 
-        allowed = allow_request(
+        allowed = charge_counter(
+            group="rate_limit",
             scope="account_invitation_resend",
             key_parts=[username, str(invitation.pk)],
             limit=settings.ACCOUNT_INVITATION_RESEND_LIMIT,
             window_seconds=settings.ACCOUNT_INVITATION_RESEND_WINDOW_SECONDS,
+            username=username,
         )
         if not allowed:
             return json_error("Too many resend attempts. Try again shortly.", status=429)
@@ -444,11 +448,13 @@ def account_invitations_bulk_api(request: HttpRequest) -> JsonResponse:
         if bulk_scope != "pending":
             return json_error("Resend only works on pending invitations", status=400)
 
-        if not allow_request(
+        if not charge_counter(
+            group="rate_limit",
             scope="account_invitation_bulk_resend",
             key_parts=[username],
             limit=settings.ACCOUNT_INVITATION_RESEND_LIMIT,
             window_seconds=settings.ACCOUNT_INVITATION_BULK_SEND_WINDOW_SECONDS,
+            username=username,
         ):
             return json_error("Too many resend attempts. Try again shortly.", status=429)
 

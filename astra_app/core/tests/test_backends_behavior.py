@@ -136,7 +136,7 @@ class FreeIPABackendBehaviorTests(TestCase):
         client = Client()
 
         with (
-            patch("core.auth_throttle.allow_request", return_value=False),
+            patch("core.auth_throttle.charge_counter", return_value=False),
             self.assertLogs("core.views_auth", level="INFO") as captured,
         ):
             response = client.post(

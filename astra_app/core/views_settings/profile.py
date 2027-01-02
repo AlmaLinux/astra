@@ -8,6 +8,7 @@ from django.db import transaction
 from django.http import HttpRequest, JsonResponse
 from python_freeipa import exceptions
 
+from config.logging_context import Count
 from core import signals as astra_signals
 from core.account_security import send_email_change_notice
 from core.country_codes import is_valid_country_alpha2, normalize_country_alpha2
@@ -31,9 +32,9 @@ from core.ipa_user_attrs import (
     split_list_field,
 )
 from core.ipa_utils import bool_from_ipa, bool_to_ipa
-from core.logging_extras import log_security_event
+from core.logging_extras import charged_counts, log_security_event
 from core.models import IPAUser
-from core.rate_limit import allow_request, allow_validation_mail_to
+from core.rate_limit import allow_validation_mail_to, charge_counter
 from core.text import normalize_str
 from core.views_settings._helpers import (
     _apply_attr_changes,
@@ -504,18 +505,22 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
 
     # Checked before anything is applied so a refused request changes nothing. Each address
     # costs a mail, so each draws on the user's budget and on the address's own.
-    for _attr, address in pending_validations:
+    charged_for: dict[str, dict[str, Count]] = {}
+    for attr, address in pending_validations:
         if not (
-            allow_request(
+            charge_counter(
+                group="auth",
                 scope="settings.email_validation",
                 key_parts=[username],
                 limit=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_LIMIT,
                 window_seconds=settings.AUTH_RATE_LIMIT_VALIDATION_MAIL_WINDOW_SECONDS,
+                username=username,
             )
-            and allow_validation_mail_to(address)
+            and allow_validation_mail_to(address, group="auth", username=username)
         ):
-            logger.warning("Email validation mail throttled username=%s", username)
             return json_error("Too many validation emails requested. Please try again later.", status=429)
+        # The next address is charged to the same counters.
+        charged_for[attr] = charged_counts()
 
     skipped: list[str] = []
     applied = False
@@ -544,6 +549,7 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
                 event="astra.security.auth.email_validation.requested",
                 attr=attr,
                 new=address,
+                **charged_for[attr],
                 username=username,
             )
             remember_pending_email(request.session, username=username, attr=attr, address=address)

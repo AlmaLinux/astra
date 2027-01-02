@@ -226,7 +226,7 @@ class PasswordGuessBudgetTests(TestCase):
                 autospec=True,
                 return_value=SimpleNamespace(last_password_change=_CURRENT_PASSWORD_CHANGE),
             ),
-            self.assertLogs("core.auth_throttle", level="WARNING") as logs,
+            self.assertLogs("core.rate_limit", level="WARNING") as logs,
         ):
             # Two bursts of 3, two minutes apart: the per-minute budget never holds them for long.
             for burst in range(2):
@@ -251,7 +251,7 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual(owner, 200)
         self.assertEqual(still_blocked, 429)
         self.assertEqual(reopened, 200)
-        daily = [r.levelname for r in logs.records if "block=account_day " in r.getMessage()]
+        daily = [r.levelname for r in logs.records if " block=account_day " in r.getMessage()]
         # Once per window, and an error: the account's owner is being kept out.
         self.assertEqual(daily, ["ERROR"])
 
@@ -271,7 +271,7 @@ class PasswordGuessBudgetTests(TestCase):
         self.assertEqual(cookie["max-age"], 90 * 24 * 60 * 60)
 
     def test_tripping_a_budget_emits_one_structured_alert(self) -> None:
-        with _wrong_password(), self.assertLogs("core.auth_throttle", level="WARNING") as logs:
+        with _wrong_password(), self.assertLogs("core.rate_limit", level="WARNING") as logs:
             for index in range(1, 7):
                 self._login("alice", ip=f"198.51.100.{index}")
             for index in range(10):

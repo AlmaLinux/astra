@@ -456,7 +456,7 @@ class AccountInvitationsApiTests(TestCase):
         with (
             patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=[]),
-            patch("core.views_invitations_api.allow_request", return_value=False),
+            patch("core.views_invitations_api.charge_counter", return_value=False),
         ):
             response = self.client.post(
                 f"/api/v1/membership/invitations/{invitation.pk}/resend",
@@ -481,7 +481,6 @@ class AccountInvitationsApiTests(TestCase):
         with (
             patch_freeipa_users(self._committee_user()),
             patch("core.views_invitations_api.find_account_invitation_matches", return_value=[]),
-            patch("core.views_invitations_api.allow_request", return_value=True),
             patch("core.views_invitations_api._send_account_invitation_email", return_value="failed"),
         ):
             response = self.client.post(

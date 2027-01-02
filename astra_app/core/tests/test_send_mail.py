@@ -1815,7 +1815,7 @@ class SendMailTests(TestCase):
         with (
             patch_freeipa_users(reviewer),
             patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]),
-            patch("core.views_send_mail.allow_request", return_value=False),
+            patch("core.views_send_mail.charge_counter", return_value=False),
             patch("core.mail_runner.queue_composed_email") as queue_composed_mock,
             patch("core.account_invitations.queue_templated_email") as queue_templated_mock,
         ):
