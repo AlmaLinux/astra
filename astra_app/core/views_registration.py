@@ -34,7 +34,7 @@ from core.public_urls import build_public_absolute_url
 from core.rate_limit import (
     allow_validation_mail_to,
     charge_counter,
-    clear_rate_limit,
+    clear_throttle,
     count_untrusted_mail,
     refund_request,
     refund_validation_mail_to,
@@ -572,7 +572,7 @@ def register_api(request: HttpRequest) -> HttpResponse:
         # Anyone can spend a pending registrant's resends, so a new stage user (the old one is
         # gone) must not inherit a budget a stranger used up.
         for scope in (_RESEND_SCOPE, _RESEND_LONG_SCOPE):
-            clear_rate_limit(scope=scope, key_parts=[username])
+            clear_throttle(scope=scope, key_parts=[username], reason="new_registration", username=username)
 
         # A new key, so that a session somebody planted in this browser gets no say over the address.
         request.session.cycle_key()

@@ -14,20 +14,22 @@ from core.freeipa.user import FreeIPAUser
 from core.logging_extras import log_security_event, remember_typed_identifier
 from core.password_reset import normalize_last_password_change
 from core.rate_limit import (
+    ClearReason,
     ThrottleGroup,
     _rate_limit_cache_key,
     charge_counter,
     claim_once,
     claimed_until,
-    clear_rate_limit,
+    clear_throttle,
     count_request,
+    extend_block,
     ipv6_network,
     live_count,
-    log_block_started,
     log_denied,
     refund_request,
     release_claim,
     request_client_ip,
+    start_block,
 )
 from core.text import normalize_str, normalized_identifier
 from core.tokens import make_device_token, read_device_token
@@ -39,7 +41,6 @@ _CLIENT_SCOPE = "auth.client_failures"
 _ACCOUNT_SCOPE = "auth.account_failures"
 _ACCOUNT_DAILY_SCOPE = "auth.account_failures_daily"
 _BLOCKED_DEVICE_SCOPE = "auth.blocked_device_failures"
-_ACCOUNT_SCOPES = (_ACCOUNT_SCOPE, _ACCOUNT_DAILY_SCOPE, _BLOCKED_DEVICE_SCOPE)
 _FREEIPA_CLIENT_SCOPE = "freeipa.anonymous"
 _FREEIPA_USER_SCOPE = "freeipa.user"
 _FREEIPA_GLOBAL_SCOPE = "freeipa.anonymous_global"
@@ -342,11 +343,14 @@ class _FailureBudget:
                 window_seconds=self.window_seconds,
                 sliding=True,
             )
-            until = hit.window_ends if hit.count == 1 else None
+            if hit.count > 1:
+                extend_block(block=self.name, blocked=_logged_name(self.key), until=hit.window_ends)
+                return
+            until = hit.window_ends
         else:
             until = claim_once(marker, ttl_seconds=self.window_seconds)
         if until is not None:
-            log_block_started(
+            start_block(
                 group="auth",
                 block=self.name,
                 blocked=_logged_name(self.key),
@@ -357,6 +361,14 @@ class _FailureBudget:
                 endpoint=endpoint,
                 level=self.block_level,
             )
+
+    def clear(self, *, reason: ClearReason) -> bool:
+        """Forget the wrong passwords for the account this budget belongs to; True if it was blocked."""
+        marker = _blocked_key(self.scope, self.key)
+        was_blocked = claimed_until(marker) is not None
+        release_claim(marker)
+        clear_throttle(scope=self.scope, key_parts=[self.key], counter=self.name, reason=reason, username=self.key)
+        return was_blocked
 
 
 def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
@@ -402,17 +414,26 @@ def _account_budgets(uid: str) -> list[_FailureBudget]:
     """The account's short and daily budgets."""
     return [
         _short_budget("account", _ACCOUNT_SCOPE, uid, limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT),
-        # Fixed window: a sliding one would let occasional typos over a month add up to a block.
-        _FailureBudget(
-            "account_day",
-            _ACCOUNT_DAILY_SCOPE,
-            uid,
-            limit=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT,
-            window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS,
-            # Someone is being kept out for a day, which typos alone do not cause.
-            block_level=logging.ERROR,
-        ),
+        _daily_budget(uid),
     ]
+
+
+def _daily_budget(uid: str) -> _FailureBudget:
+    # Fixed window: a sliding one would let occasional typos over a month add up to a block.
+    return _FailureBudget(
+        "account_day",
+        _ACCOUNT_DAILY_SCOPE,
+        uid,
+        limit=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT,
+        window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS,
+        # Someone is being kept out for a day, which typos alone do not cause.
+        block_level=logging.ERROR,
+    )
+
+
+def _blocked_device_budget(uid: str) -> _FailureBudget:
+    """What the account's trusted devices share while its short block is on."""
+    return _short_budget("device", _BLOCKED_DEVICE_SCOPE, uid, limit=1)
 
 
 @dataclass(frozen=True)
@@ -452,7 +473,7 @@ def _reserve_guesses(request: HttpRequest, uid: str, *, mailbox_proven: bool) ->
         elif not _is_trusted_device(request, uid):
             return _Refusal(budget)
         elif budget.scope == _ACCOUNT_SCOPE:
-            device_budget = _short_budget("device", _BLOCKED_DEVICE_SCOPE, uid, limit=1)
+            device_budget = _blocked_device_budget(uid)
             if claimed_until(_blocked_key(device_budget.scope, device_budget.key)):
                 return _Refusal(device_budget)
             budgets.append(device_budget)
@@ -561,17 +582,12 @@ def _is_trusted_device(request: HttpRequest, uid: str) -> bool:
     return user is not None and normalize_last_password_change(user.last_password_change) == payload["lpc"]
 
 
-def _clear_budget(scope: str, uid: str) -> None:
-    clear_rate_limit(scope=scope, key_parts=[uid])
-    release_claim(_blocked_key(scope, uid))
-
-
-def clear_client_attempts(request: HttpRequest, uid: str) -> None:
+def clear_client_attempts(request: HttpRequest, uid: str, *, reason: ClearReason) -> None:
     """Forget this client's attempts at `uid`, once it has shown it is the owner.
 
     The IPv6 site's count stays: it bounds a client that owns many addresses.
     """
-    clear_rate_limit(scope=_LOGIN_SCOPE, key_parts=[request_client_ip(request), uid])
+    clear_throttle(scope=_LOGIN_SCOPE, key_parts=[request_client_ip(request), uid], reason=reason, username=uid)
 
 
 def daily_failures(request: HttpRequest, uid: str) -> Count:
@@ -589,25 +605,14 @@ def record_completed_login(request: HttpRequest, uid: str) -> None:
     Without the latter, an owner under attack could sign in from a known browser and still be
     refused on a new one. The short budget stays: FreeIPA may still be counting those failures.
     """
-    clear_client_attempts(request, uid)
-    _clear_budget(_ACCOUNT_DAILY_SCOPE, uid)
+    clear_client_attempts(request, uid, reason="login")
+    _daily_budget(uid).clear(reason="login")
 
 
-def clear_account_block(uid: str, *, reason: str) -> None:
-    """Forget `uid`'s failure counts and their blocks.
+def clear_account_block(uid: str, *, reason: ClearReason) -> bool:
+    """Forget `uid`'s failure counts and their blocks; True if it was blocked.
 
     For when the owner is known to be at the keyboard (a completed password reset) or an admin says so.
     """
-    for scope in _ACCOUNT_SCOPES:
-        _clear_budget(scope, uid)
-    log_security_event(
-        logger,
-        logging.WARNING,
-        "Block cleared",
-        event="astra.security.auth.block_cleared",
-        block="account",
-        blocked=uid,
-        reason=reason,
-        username=uid,
-        counts=False,
-    )
+    were_blocked = [budget.clear(reason=reason) for budget in (*_account_budgets(uid), _blocked_device_budget(uid))]
+    return any(were_blocked)

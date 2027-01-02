@@ -25,7 +25,7 @@ from python_freeipa import ClientMeta, exceptions
 from core.auth_throttle import device_cookie_name
 from core.freeipa.auth_backend import credential_fingerprint
 from core.freeipa.user import FreeIPAUser
-from core.models import IPAUser, RateLimitCounter
+from core.models import IPAUser, RateLimitCounter, ThrottleBlock
 from core.tests.test_registration_address_change import _ADDRESS, _NEW_ADDRESS, _RegistrationTestCase
 from core.tests.utils_test_data import capture_journal, login_as_freeipa
 from core.tokens import (
@@ -43,7 +43,7 @@ _SECRET_FIELDS = re.compile(r"password|otp|_code$|^token$")
 
 
 class SecurityJournalMixin:
-    """Collects the security lines, and after each test looks for what was secret in every record."""
+    """Collects the security lines, and after each test looks for what was secret in every record and stored block."""
 
     @override
     def setUp(self) -> None:
@@ -62,12 +62,14 @@ class SecurityJournalMixin:
         self.addCleanup(self._assert_nothing_secret_was_logged)
 
     def _assert_nothing_secret_was_logged(self) -> None:
+        kept = [str(row).lower() for row in ThrottleBlock.objects.values()]
         for record in self.records:
             # Django attaches the request, whose URL the Sentry settings redact.
             fields = {name: value for name, value in vars(record).items() if name != "request"}
-            shipped = f"{record.getMessage()} {fields}".lower()
+            kept.append(f"{record.getMessage()} {fields}".lower())
+        for text in kept:
             for secret in self.secrets:
-                self.assertNotIn(secret.lower(), shipped)
+                self.assertNotIn(secret.lower(), text)
 
     def security_lines(self) -> list[str]:
         """The security messages printed since the last call."""
@@ -179,8 +181,9 @@ class AccountLogTestCase(SecurityJournalMixin, TestCase):
         }
 
     def start_over(self) -> None:
-        """Before another case of the same test: no counts left, and no lines."""
+        """Before another case of the same test: no counts or blocks left, and no lines."""
         RateLimitCounter.objects.all().delete()
+        ThrottleBlock.objects.all().delete()
         cache.clear()
         self.uncounted_lines()
 

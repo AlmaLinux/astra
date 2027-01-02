@@ -77,9 +77,10 @@ before touching the password, is not possible with FreeIPA.
   at logging in (`AUTH_RATE_LIMIT_LOGIN_*`). Strangers, including those sharing an address, must not be able to
   keep the owner out. A wrong OTP still counts towards all three, and the short account block still applies.
 - A completed reset ends the account's blocks: it clears the short (75 s) and daily failure counts and blocks
-  (logged as `astra.security.auth.block_cleared`, `reason=reset`), clears this client's login attempts
-  for the account, and gives the browser that reset a new device cookie bound to the new password, since the
-  reset revoked the old ones. The cookie is issued only on the success path, for the account the link names.
+  and this client's login attempts for the account (each block that was on is logged as
+  `astra.security.auth.block_cleared`, `reason=reset`), and gives the browser that reset a new device cookie
+  bound to the new password, since the reset revoked the old ones. The cookie is issued only on the success path,
+  for the account the link names.
 - A completed login also clears the client's attempts for the account and the daily failure count (not the short
   one). A password change in Settings, or of an expired password, gives the browser a device cookie bound to the
   new password.

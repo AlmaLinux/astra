@@ -17,5 +17,7 @@ class Command(BaseCommand):
         uid = canonical_login_uid(options["username"])
         if uid is None:
             raise CommandError(f"{options['username']!r} does not name an account.")
-        clear_account_block(uid, reason="admin")
-        self.stdout.write(f"Login block cleared for {uid}.")
+        if clear_account_block(uid, reason="admin"):
+            self.stdout.write(f"Login block cleared for {uid}.")
+        else:
+            self.stdout.write(f"{uid} had no login block. The count of wrong passwords starts over.")

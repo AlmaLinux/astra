@@ -47,7 +47,8 @@ starts with `astra.security.`:
 | `astra.security.rate_limit.*` | The limits on everything else: settings, profile and agreement pages, organizations, invitations, Send Mail |
 | `astra.security.mail.*` | Mail caused by strangers |
 
-In each of the first three groups, `denied` is one refused request and `block_started` the first of a series.
+In each of the first three groups, `denied` is one refused request, `block_started` the start of a block and
+`block_cleared` its end.
 
 ```
 Login failed event=astra.security.auth.login_failed endpoint=login reason=invalid_credentials ip=203.0.113.5 username=alice typed=alice@example.org
@@ -60,7 +61,7 @@ Login failed event=astra.security.auth.login_failed endpoint=login reason=invali
 | `typed=` | What was typed for that account, when it was something else, such as its address |
 | `resolved=no` | `username=` is what was typed, and it names no account: an address of nobody, or a malformed name. A wrong password for a plain name doesn't say this, since Astra doesn't look names up before it checks the password |
 | `user=` | Who was signed in, when that is not the account in `username=`: an administrator |
-| `blocked=` | In `Block started` and `Block cleared`, who is refused: an account, an address, or an IPv6 /64 or /48. `ip=` and `username=` are those of the last attempt; others may have contributed |
+| `blocked=` | In `Block started` and `Block cleared`, who is refused: an account, an address, an IPv6 /64 or /48, several of these with commas, or `everyone`. `ip=` and `username=` are those of the attempt that caused the block; others may have contributed |
 
 A message that ends a counted attempt says how close it came to each limit, this attempt included, as `name=count/limit`
 (`name_count` and `name_limit` in Sentry). The count goes past the limit when somebody is let through anyway,
@@ -87,6 +88,29 @@ The others are named after what they limit, such as `password_reset_request`, `r
 from one address) and `mail_validation_to` (address validation mails to one inbox). The limits on voting, on
 checking a receipt and on sending credentials again are never logged: a name and a time would tell who voted when.
 
+`block=` is the name of the counter that refuses. The blocks for wrong passwords start with the attempt that
+reaches the limit, the others with the first refused request.
+
+```
+Block started event=astra.security.auth.block_started block=account_day blocked=alice count=30 limit=30 until=2027-01-03T10:15:00Z endpoint=login ip=203.0.113.5 username=alice
+Block cleared event=astra.security.auth.block_cleared block=account_day blocked=alice reason=expired started=2027-01-02T10:15:00Z ended=2027-01-03T10:15:00Z ip=203.0.113.5 username=alice
+```
+
+| `reason=` | The block ended because |
+| --- | --- |
+| `expired` | Its time was up. The hourly job logs it, so up to an hour late: `ended=` has the real time, which is after `until=` if wrong passwords went on during a short block |
+| `login` | The owner logged in, which ends the account's daily block |
+| `approval` | The owner approved this browser, which ends the limit on logins from its address (`block=login`) |
+| `reset` | The owner reset the password |
+| `password_replaced` | A reset attempt replaced the password, so that the links mailed before no longer work and new ones may be sent |
+| `new_registration` | The username was registered again, which ends the limit on sending its link again |
+| `admin` | Somebody ran `clear_login_block` (WARNING) |
+
+Except with `expired`, `ip=` is the address of whoever ended the block. The `expired` lines are in the journal of
+the hourly job (`astra-manage@operations_hourly`). The `admin` ones are printed to the terminal of whoever runs
+the command, and aren't in the journal. What is on is kept in a table that is only for the log (`ThrottleBlock`):
+emptying it lifts no block.
+
 Names and addresses are logged as they were typed, in lower case. Inside a value, a space reads `\x20`, an equals
 sign `\x3d` and a line break `\n`, so that nobody can type a field or a line of their own. Somebody who types
 their password into the username field does get it logged: keep the logs private.
@@ -99,9 +123,11 @@ the address comes first on the line.
 
 ```
 # Everything one address did.
-sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -E '(^|[ [])ip=203\.0\.113\.5([] ]|$)'
+sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -E '(^|[ [])ip=203\.0\.113\.5([] ]|$)'
 # Everything that happened to one account.
-sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' username=alice( |$)'
+sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' username=alice( |$)'
+# The blocks that are on, started and not cleared, with who caused them.
+sudo /usr/local/bin/astra-manage.sh shell -v 0 -c 'for b in ThrottleBlock.objects.filter(ends_at__gt=timezone.now()).order_by("started_at"): print(f"{b.started_at:%F %T} until {b.ends_at:%F %T} UTC block={b.block} blocked={b.blocked} ip={b.client_ip} username={b.username}")'
 # Logins that succeeded after at least 10 wrong passwords for the account within a day: maybe a guess that worked.
 sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 day ago" -o cat | grep -F 'event=astra.security.auth.login_succeeded' | grep -E ' account_day=[0-9]{2,}/'
 # The accounts one address tried, and how often its password was wrong.
@@ -187,8 +213,9 @@ spending the failure budgets.
 - The owner's way out, in order: "Email me a link to approve this browser", offered on the refused login (keeps
   the password and other browsers; see [password-reset-security.md](../password-reset-security.md)); a password
   reset (ends the account's blocks); or you run `sudo /usr/local/bin/astra-manage.sh clear_login_block <username>`
-  (logged as `astra.security.auth.block_cleared`). Administrators and service accounts get no approval or
-  reset mail, so use the command. No command lifts a client block.
+  (it says when there was no block). Administrators and service accounts get no approval or reset mail, so use the
+  command. No command lifts a client block. The end of each block is logged as
+  `astra.security.auth.block_cleared`, with its `reason=`.
 - A daily block means someone was slowly guessing: tell the account's owner each time.
 - If the guesses keep coming, block the source range.
 
@@ -196,7 +223,8 @@ spending the failure budgets.
 
 100 signups an hour for the whole site (`AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_LIMIT`,
 `AUTH_RATE_LIMIT_REGISTRATION_GLOBAL_WINDOW_SECONDS`). It protects the SES bounce rate and FreeIPA; while it is
-spent nobody can sign up except invitees using their invited address. It opens again when the window ends.
+spent nobody can sign up except invitees using their invited address. It opens again when the window ends, at the
+`until=` of its `Block started` message; the hourly job then logs `astra.security.registration.block_cleared`.
 
 Check the stage users created in that window. Many made-up addresses is an attack: block the source ranges or
 close signup. For a real surge, raise the limit and restart; refused attempts count towards it too, so raise it

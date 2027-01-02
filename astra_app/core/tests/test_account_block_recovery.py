@@ -71,10 +71,8 @@ class AccountBlockRecoveryTests(TestCase):
     def test_a_reset_is_not_refused_by_the_block_for_an_otp_account(self) -> None:
         self._block_alice()
 
-        with self.assertLogs("core.auth_throttle", level="WARNING") as logs:
-            response, backend = self._reset(has_otp=True)
+        response, backend = self._reset(has_otp=True)
 
-        self.assertIn("reason=reset ip=198.51.100.50 username=alice", logs.records[-1].getMessage())
         self.assertEqual(response.status_code, 200)
         backend.change_password.assert_called_once()
         self.assertTrue(self._login_succeeds("198.51.100.8"))
@@ -109,16 +107,6 @@ class AccountBlockRecoveryTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertNotIn(device_cookie_name("alice"), response.cookies)
         self.assertEqual(self._login("203.0.113.70").status_code, 429)
-
-    def test_the_management_command_clears_the_block_and_logs_it(self) -> None:
-        self._block_alice()
-
-        with self.assertLogs("core.auth_throttle", level="WARNING") as logs:
-            call_command("clear_login_block", "Alice")
-
-        self.assertTrue(self._login_succeeds("198.51.100.9"))
-        record = next(r for r in logs.records if r.event == "astra.security.auth.block_cleared")
-        self.assertEqual((record.reason, record.username), ("admin", "alice"))
 
     def test_the_management_command_refuses_what_names_no_account(self) -> None:
         self._block_alice()

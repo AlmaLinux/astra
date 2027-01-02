@@ -58,6 +58,7 @@ from core.rate_limit import (
     claim_once,
     claimed_until,
     clear_rate_limit,
+    clear_throttle,
     count_request,
     count_untrusted_mail,
     judge_hit,
@@ -269,8 +270,8 @@ def _clear_account_mail_cooldowns(username: str) -> None:
     Only whoever holds a link from the mailbox gets this far, so strangers cannot use it to flood the inbox.
     """
     for scope in (_RESET_MAIL_COOLDOWN_SCOPE, _BROWSER_APPROVAL_MAIL_COOLDOWN_SCOPE):
-        clear_rate_limit(scope=scope, key_parts=[username])
         clear_rate_limit(scope=f"{scope}.repeat", key_parts=[username])
+        clear_throttle(scope=scope, key_parts=[username], reason="password_replaced", username=username)
 
 
 def _link_budget_spent(
@@ -694,7 +695,7 @@ def browser_approval_confirm_api(request: HttpRequest) -> HttpResponse:
     response = JsonResponse({"ok": True})
     set_device_cookie(response, user)
     # An owner who mistyped their way to this client's limit could otherwise not use the approval yet.
-    clear_client_attempts(request, user.username)
+    clear_client_attempts(request, user.username, reason="approval")
     send_account_security_notice(username=user.username, change="A browser was approved to sign in to your account.")
     messages.success(request, "This browser is approved. Please log in.")
     return response
@@ -859,7 +860,7 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             # reset revoked every device cookie; this browser gets a new one so it still gets in
             # if the block is renewed. Only this branch runs it: the link's account, a reset that worked.
             clear_account_block(username, reason="reset")
-            clear_client_attempts(request, username)
+            clear_client_attempts(request, username, reason="reset")
             _clear_account_mail_cooldowns(username)
             response = JsonResponse({"ok": True})
             try:

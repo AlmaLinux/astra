@@ -11,6 +11,7 @@ from unittest.mock import DEFAULT, Mock, patch
 
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.http import HttpResponse
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -24,6 +25,7 @@ from core.models import (
     MembershipType,
     Organization,
     RateLimitCounter,
+    ThrottleBlock,
 )
 from core.permissions import ASTRA_ADD_ELECTION, ASTRA_ADD_MEMBERSHIP, ASTRA_ADD_SEND_MAIL
 from core.rate_limit import count_request
@@ -241,9 +243,10 @@ class _Counter:
 
 class _CounterTestMixin(FrozenClockMixin):
     def _check(self, counter: _Counter) -> None:
-        """One hit is let through, every other is refused, the first of them starts a block, and then it starts over."""
+        """One hit is let through, every other is refused, the first of them starts a block; it ends, and all starts over."""
         with self.subTest(counter.name), override_settings(**counter.limits), counter.condition():
             RateLimitCounter.objects.all().delete()
+            ThrottleBlock.objects.all().delete()
             self.security_lines()
             for _window in range(2):
                 self.assertEqual(self._throttle_lines(counter, status=None), [])
@@ -264,7 +267,14 @@ class _CounterTestMixin(FrozenClockMixin):
                     self._throttle_lines(counter, status=counter.refused_status), [started, denied.format(limit + 1)]
                 )
                 self.assertEqual(self._throttle_lines(counter, status=counter.refused_status), [denied.format(limit + 2)])
+                cleared = (
+                    f"INFO core.rate_limit: Block cleared event=astra.security.{counter.group}.block_cleared "
+                    f"block={counter.name} blocked={counter.blocked} reason=expired started={self.until(0)} "
+                    f"ended={self.until(counter.window)} {who}"
+                )
                 self.advance(counter.window)
+                call_command("purge_rate_limit_counters")
+                self.assertEqual(self.security_lines(), [cleared])
 
     def _throttle_lines(self, counter: _Counter, *, status: int | None) -> list[str]:
         response = counter.send()
@@ -933,3 +943,4 @@ class ElectionCountersAreSilentTests(AccountLogTestCase):
                 self.assertEqual(statuses[1:], [429, 429])
                 # A line with a name and a time would tell who voted when.
                 self.assertEqual(self.security_lines(), [])
+                self.assertFalse(ThrottleBlock.objects.exists())

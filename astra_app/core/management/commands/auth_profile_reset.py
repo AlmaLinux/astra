@@ -25,6 +25,7 @@ from core.models import (
     MembershipLog,
     MembershipRequest,
     RateLimitCounter,
+    ThrottleBlock,
 )
 from core.permissions import ASTRA_CHANGE_MEMBERSHIP, ASTRA_DELETE_MEMBERSHIP, ASTRA_VIEW_MEMBERSHIP
 from core.tokens import (
@@ -58,6 +59,7 @@ class Command(E2EResetCommand):
         # fake directory lives in the cache too, so it is rebuilt right after.
         cache.clear()
         RateLimitCounter.objects.all().delete()
+        ThrottleBlock.objects.all().delete()
         for username in E2E_FREEIPA_USERNAMES:
             invalidate_sessions_for_freeipa_username(username)
         reset_e2e_fake_freeipa_state()

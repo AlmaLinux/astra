@@ -2267,6 +2267,33 @@ class RateLimitCounter(models.Model):
     window_ends = models.DateTimeField(db_index=True)
 
 
+class ThrottleBlock(models.Model):
+    """A block that has started and whose end is still to be logged.
+
+    Only for the log: RateLimitCounter alone decides who is refused, but its keys are hashes and its
+    rows are reused, so it can't say who was blocked or that a block is over. The texts are kept as
+    the log writes them.
+    """
+
+    group = models.TextField()
+    block = models.TextField()
+    # Who is refused; the rest is about the attempt that caused the block.
+    blocked = models.TextField()
+    client_ip = models.TextField(blank=True)
+    username = models.TextField(blank=True)
+    # False if `username` is what was typed and names no account.
+    username_resolved = models.BooleanField(default=True)
+    endpoint = models.TextField(blank=True)
+    started_at = models.DateTimeField()
+    ends_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            # A charge that was taken back can bring a counter to its limit twice in one window.
+            models.UniqueConstraint(fields=["block", "blocked", "ends_at"], name="uniq_throttle_block_window"),
+        ]
+
+
 class PaymentDetailsBaseline(models.Model):
     """The one row remembering which sponsorship invoice payment details were last accepted.
 

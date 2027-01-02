@@ -41,7 +41,7 @@ def exception_log_fields(error: BaseException) -> dict[str, str]:
 _SENTENCE_FIELDS = frozenset({"change", "error"})
 
 
-def _loggable(value: object, *, sentence: bool = False) -> str:
+def loggable(value: object, *, sentence: bool = False) -> str:
     """`value` for a log message: "-" when empty, and never able to forge a field or a line or to flood the log."""
     if isinstance(value, datetime.datetime):
         return value.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -98,7 +98,7 @@ def current_endpoint() -> str:
     return "" if context is None else context.get("endpoint", "")
 
 
-def _account_fields(username: object, typed: object) -> tuple[str, str, bool]:
+def account_fields(username: object, typed: object = "") -> tuple[str, str, bool]:
     """The account a message names, what was typed for it, and whether that names no account."""
     name = normalized_identifier(username)
     typed_name = normalized_identifier(typed)
@@ -143,7 +143,7 @@ def log_security_event(
     filter those.
     """
     context = get_request_log_context()
-    name, typed_name, unresolved = _account_fields(username, typed)
+    name, typed_name, unresolved = account_fields(username, typed)
     if counts:
         fields |= {counter: charge for counter, charge in charged_counts().items() if counter not in fields}
     if error is not None and not traceback:
@@ -165,14 +165,14 @@ def log_security_event(
             extra |= {f"{field}_count": value.count, f"{field}_limit": value.limit}
             continue
         sentence = field in _SENTENCE_FIELDS
-        text = _loggable(value, sentence=sentence)
+        text = loggable(value, sentence=sentence)
         parts.append(f'{field}="{text}"' if sentence else f"{field}={text}")
         extra[field] = value if isinstance(value, int) else text
 
-    who = {"client_ip": _loggable((context and context["client_ip"]) or ""), "username": _loggable(name)}
+    who = {"client_ip": loggable((context and context["client_ip"]) or ""), "username": loggable(name)}
     parts += [f"ip={who['client_ip']}", f"username={who['username']}"]
     if typed_name != name:
-        who["typed"] = _loggable(typed_name)
+        who["typed"] = loggable(typed_name)
         parts.append(f"typed={who['typed']}")
 
     logger.log(

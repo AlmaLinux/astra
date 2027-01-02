@@ -1,18 +1,34 @@
 import hashlib
 import ipaddress
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Literal, NamedTuple
 
 from django.conf import settings
-from django.db import connection
-from django.db.models import F
+from django.db import Error, connection, transaction
+from django.db.models import F, QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
 
-from config.logging_context import Count
-from core.logging_extras import current_endpoint, log_security_event, remember_charge
-from core.models import RateLimitCounter
+from config.logging_context import (
+    Count,
+    RequestLogContext,
+    get_request_log_context,
+    reset_request_log_context,
+    set_request_log_context,
+)
+from core.logging_extras import (
+    account_fields,
+    current_endpoint,
+    current_exception_log_fields,
+    log_security_event,
+    loggable,
+    remember_charge,
+    remember_typed_identifier,
+)
+from core.models import RateLimitCounter, ThrottleBlock
 from core.text import normalize_str
 
 _TABLE = connection.ops.quote_name(RateLimitCounter._meta.db_table)
@@ -21,6 +37,9 @@ logger = logging.getLogger(__name__)
 # The part of a throttle message's event that says what the limit guards: signing in and account
 # recovery, signing up, or anything else.
 type ThrottleGroup = Literal["auth", "registration", "rate_limit"]
+
+# Who or what lifted a block before it ran out.
+type ClearReason = Literal["reset", "login", "approval", "admin", "new_registration", "password_replaced"]
 
 
 class Hit(NamedTuple):
@@ -75,18 +94,31 @@ def _ipv6_network_parts(key_parts: list[str]) -> list[str] | None:
     return [network or part for network, part in zip(networks, key_parts, strict=True)]
 
 
-def _normalized_key_parts(scope: str, key_parts: list[str]) -> list[str]:
-    return [scope, *[_throttle_key_part(str(part).strip().lower()) for part in key_parts if str(part).strip()]]
+def _normalized_key_parts(key_parts: list[str]) -> list[str]:
+    return [_throttle_key_part(str(part).strip().lower()) for part in key_parts if str(part).strip()]
 
 
 def _rate_limit_cache_key(scope: str, key_parts: list[str]) -> str:
-    material = "|".join(_normalized_key_parts(scope, key_parts)).encode("utf-8")
+    material = "|".join([scope, *_normalized_key_parts(key_parts)]).encode("utf-8")
     digest = hashlib.sha256(material).hexdigest()
     return f"astra:rl:{scope}:{digest}"
 
 
+def _counter_name(scope: str) -> str:
+    """What the log calls a counter that is given no other name."""
+    return scope.removeprefix("auth.").replace(".", "_")
+
+
+def _blocked_name(key_parts: list[str]) -> str:
+    """Whom a spent counter refuses, for the log."""
+    return ",".join(_normalized_key_parts(key_parts)) or "everyone"
+
+
 def clear_rate_limit(*, scope: str, key_parts: list[str]) -> None:
-    """Reset the `allow_request` counter for exactly these `scope` and `key_parts`."""
+    """Reset the `allow_request` counter for exactly these `scope` and `key_parts`.
+
+    For one that logs its blocks, use `clear_throttle`.
+    """
     RateLimitCounter.objects.filter(key=_rate_limit_cache_key(scope, key_parts)).delete()
 
 
@@ -209,13 +241,13 @@ def charge_counter(
     if limit <= 0 or window_seconds <= 0:
         return True
 
-    counter = counter or scope.removeprefix("auth.").replace(".", "_")
+    counter = counter or _counter_name(scope)
     return all(
         judge_hit(
             count_request(scope=scope, key_parts=key_parts, window_seconds=window_seconds),
             group=group,
             counter=name.replace(".", "_"),
-            blocked=",".join(_normalized_key_parts(name, shown_parts)[1:]) or "everyone",
+            blocked=_blocked_name(shown_parts),
             limit=limit,
             window_seconds=window_seconds,
             username=username,
@@ -250,7 +282,7 @@ def judge_hit(
         return True
     # The upsert hands each count to one caller, so exactly one of them starts the block.
     if hit.count == limit + 1:
-        log_block_started(
+        start_block(
             group=group,
             block=counter,
             blocked=blocked,
@@ -300,7 +332,7 @@ def log_denied(
     )
 
 
-def log_block_started(
+def start_block(
     *,
     group: ThrottleGroup,
     block: str,
@@ -312,6 +344,25 @@ def log_block_started(
     endpoint: str,
     level: int,
 ) -> None:
+    """Log the start of a block that a counter put on `blocked`, and remember it so that its end is logged too."""
+    context = get_request_log_context()
+    name, _typed, unresolved = account_fields(username)
+    with _log_table_failure(), transaction.atomic():
+        _row, is_new = ThrottleBlock.objects.get_or_create(
+            block=block,
+            blocked=loggable(blocked),
+            ends_at=until,
+            defaults={
+                "group": group,
+                "client_ip": (context and context["client_ip"]) or "",
+                "username": loggable(name),
+                "username_resolved": not unresolved,
+                "endpoint": endpoint,
+                "started_at": timezone.now(),
+            },
+        )
+        if not is_new:
+            return
     log_security_event(
         logger,
         level,
@@ -326,6 +377,88 @@ def log_block_started(
         username=username,
         counts=False,
     )
+
+
+def extend_block(*, block: str, blocked: str, until: datetime) -> None:
+    """Move the end of a block that goes on longer than its start said."""
+    with _log_table_failure(), transaction.atomic():
+        # Two failures at once can get here in either order.
+        ThrottleBlock.objects.filter(
+            block=block, blocked=loggable(blocked), ends_at__gt=timezone.now(), ends_at__lt=until
+        ).update(ends_at=until)
+
+
+def clear_throttle(
+    *, scope: str, key_parts: list[str], reason: ClearReason, username: str, counter: str = ""
+) -> None:
+    """Forget a counter that can block somebody, and log the end of the block if it had started one.
+
+    `username` is the account that gets in again, and `counter` what the log calls the counter.
+    """
+    clear_rate_limit(scope=scope, key_parts=key_parts)
+    rows = ThrottleBlock.objects.filter(
+        block=counter or _counter_name(scope), blocked=loggable(_blocked_name(key_parts))
+    ).select_for_update()
+    _end_blocks(rows, reason=reason, username=username)
+
+
+def expire_blocks() -> None:
+    """Log the end of each block that ran out, once even if two jobs run at the same time."""
+    rows = ThrottleBlock.objects.filter(ends_at__lte=timezone.now()).select_for_update(skip_locked=True)
+    _end_blocks(rows, reason="expired")
+
+
+def _end_blocks(rows: QuerySet[ThrottleBlock], *, reason: Literal["expired"] | ClearReason, username: str = "") -> None:
+    """Delete the rows of blocks that are over, and then log them: `expired` if they ran out first, else `reason`."""
+    now = timezone.now()
+    with _log_table_failure():
+        with transaction.atomic():
+            ended = list(rows.order_by("started_at", "pk"))
+            ThrottleBlock.objects.filter(pk__in=[row.pk for row in ended]).delete()
+        for row in ended:
+            if row.ends_at > now:
+                _log_block_cleared(row, reason=reason, ended=now, username=username)
+                continue
+            # Nobody lifted it, so the line is about the request that caused it, not the one that found it.
+            token = set_request_log_context(
+                RequestLogContext(
+                    client_ip=row.client_ip or None, user_id=None, request_id=None, request_path="", request_method=""
+                )
+            )
+            try:
+                if not row.username_resolved:
+                    remember_typed_identifier(row.username, username=None)
+                _log_block_cleared(row, reason="expired", ended=row.ends_at, username=row.username)
+            finally:
+                reset_request_log_context(token)
+
+
+def _log_block_cleared(row: ThrottleBlock, *, reason: str, ended: datetime, username: str) -> None:
+    log_security_event(
+        logger,
+        logging.WARNING if reason == "admin" else logging.INFO,
+        "Block cleared",
+        event=f"astra.security.{row.group}.block_cleared",
+        block=row.block,
+        blocked=row.blocked,
+        reason=reason,
+        started=row.started_at,
+        ended=ended,
+        username=username,
+        counts=False,
+    )
+
+
+@contextmanager
+def _log_table_failure() -> Iterator[None]:
+    """Log a failure of the ThrottleBlock table, which must change no answer.
+
+    Use it around `transaction.atomic()`, or the failed statement would spoil a transaction the caller is in.
+    """
+    try:
+        yield
+    except Error:
+        logger.exception("The table of throttle blocks could not be used", extra=current_exception_log_fields())
 
 
 def refund_request(*, scope: str, key_parts: list[str]) -> None:
