@@ -457,6 +457,52 @@ describe("SendMailPage", () => {
     expect(body!.get("confirm_large_run")).toBe("true");
   });
 
+  it("asks before sending without a subject and tells the server it was confirmed", async () => {
+    const fetchMock = stubApi({
+      [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 2 }),
+      [bootstrap.previewUrl]: () => jsonResponse({ subject: "", html: "", text: "" }),
+    });
+    const wrapper = mount(SendMailForm, { props: { bootstrap, payload: initialPayload }, attachTo: document.body });
+
+    await wrapper.get("#id_subject").setValue("   ");
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    const dialog = wrapper.get("#send-mail-send-confirm-modal");
+    expect(dialog.text()).toContain("Send without a subject?");
+    expect(dialog.get("#send-mail-send-confirm-btn").text()).toBe("Send without a subject");
+    await dialog.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    await wrapper.get("#id_subject").setValue("News");
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+    expect(wrapper.get("#send-mail-send-confirm-modal").text()).not.toContain("subject");
+    await wrapper.get("#send-mail-send-confirm-btn").trigger("click");
+    await flushPromises();
+
+    expect(callsTo(fetchMock, bootstrap.sendUrl).map((body) => body.get("confirm_no_subject"))).toEqual(["true", null]);
+  });
+
+  it("does not ask about the subject of a claim invitation, which has its own", async () => {
+    const wrapper = mount(SendMailForm, {
+      props: {
+        bootstrap,
+        payload: {
+          ...initialPayload,
+          form: {
+            ...initialPayload.form,
+            fields: initialPayload.form.fields.map((field) => (
+              { ...field, value: { invitation_action: "org_claim", subject: "" }[field.name] ?? field.value }
+            )),
+          },
+        },
+      },
+      attachTo: document.body,
+    });
+
+    await wrapper.get("#send-mail-send-btn").trigger("click");
+
+    expect(wrapper.get("#send-mail-send-confirm-btn").text()).toBe("Send");
+  });
+
   it("confirms a queued organization claim invitation", async () => {
     stubApi({ [bootstrap.sendUrl]: () => jsonResponse({ ok: true, sent: 1 }) });
     const orgClaimPayload = {

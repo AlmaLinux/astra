@@ -225,6 +225,7 @@ class SendMailTests(TestCase):
                 "invitation_org_id",
                 "extra_context_json",
                 "confirm_large_run",
+                "confirm_no_subject",
             },
         )
         self.assertEqual(payload["confirm_recipient_threshold"], settings.SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD)
@@ -1323,6 +1324,22 @@ class SendMailTests(TestCase):
         )
         contexts = [email.context for email in Email.objects.filter(subject="Audit me")]
         self.assertEqual(contexts, [{"send_mail_actor": "reviewer"}] * 2)
+
+    def test_a_mail_without_a_subject_needs_confirmation(self) -> None:
+        from post_office.models import Email
+
+        for subject in ("", "  "):
+            with self.subTest(subject=subject):
+                refused = self._post_manual_send(["a@example.com"], subject=subject)
+
+                self.assertEqual(refused.status_code, 400)
+                self.assertIn("without a subject", refused.json()["error"])
+                self.assertFalse(Email.objects.exists())
+
+        confirmed = self._post_manual_send(["a@example.com"], subject="", confirm_no_subject="true")
+
+        self.assertEqual(confirmed.json(), {"ok": True, "sent": 1})
+        self.assertEqual(Email.objects.get().subject, "")
 
     @override_settings(SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD=2)
     def test_runs_above_the_threshold_need_confirmation(self) -> None:

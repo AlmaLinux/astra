@@ -436,6 +436,8 @@ class SendMailForm(StyledForm):
     extra_context_json = forms.CharField(required=False, widget=forms.HiddenInput())
     # Set by the page once the operator has confirmed a run above SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD.
     confirm_large_run = forms.BooleanField(required=False, widget=forms.HiddenInput())
+    # Likewise, for a message without a subject.
+    confirm_no_subject = forms.BooleanField(required=False, widget=forms.HiddenInput())
 
     def __init__(self, *args, group_choices: list[tuple[str, str]] | None = None, **kwargs):
         user_choices: list[tuple[str, str]] | None = kwargs.pop("user_choices", None)
@@ -1024,6 +1026,8 @@ def send_mail_send_api(request: HttpRequest) -> JsonResponse:
     # Checked last, so runs refused above don't use up the sender's budget.
     if len(deliverable) > settings.SEND_MAIL_CONFIRM_RECIPIENT_THRESHOLD and not form_data["confirm_large_run"]:
         return json_error(f"Confirm sending to {len(deliverable)} recipients to continue.", status=400)
+    if not subject and not form_data["confirm_no_subject"]:
+        return json_error("Confirm sending without a subject to continue.", status=400)
     # Also enforced by the database; checked here first so a refused double submit leaves no attachments behind.
     running = mail_runs.read(scope=actor, kind=MailRunKind.send_mail)
     if running is not None and running.state == "running":

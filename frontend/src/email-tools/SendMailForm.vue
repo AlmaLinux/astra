@@ -131,6 +131,9 @@ const sendError = ref("");
 
 const recipientCount = computed(() => payload.value.recipientPreview.recipientCount);
 const isLargeRun = computed(() => recipientCount.value > payload.value.confirmRecipientThreshold);
+const isOrgClaim = computed(() => stringFieldValue("invitation_action") === "org_claim");
+// A claim invitation goes out with its own template's subject, whatever is typed here.
+const hasNoSubject = computed(() => !compose.subject.value.trim() && !isOrgClaim.value);
 const availableVariables = computed(() => payload.value.recipientPreview.variables);
 
 // A page opened from a membership request writes to that request's person only.
@@ -363,12 +366,14 @@ async function confirmSend(): Promise<void> {
     return;
   }
 
-  const isOrgClaim = stringFieldValue("invitation_action") === "org_claim";
   sending.value = true;
   const body = new FormData(formEl.value!);
   if (isLargeRun.value) {
     // The server refuses large runs the operator has not confirmed.
     body.append("confirm_large_run", "true");
+  }
+  if (hasNoSubject.value) {
+    body.append("confirm_no_subject", "true");
   }
   // Cleared first, so a field refused again is marked again (see useFormValidation).
   applyErrors({});
@@ -398,7 +403,7 @@ async function confirmSend(): Promise<void> {
   const current = payload.value;
   // Only for the email a decision was waiting for: the page was opened to write it.
   const told: SendMailMembershipRequest | null | undefined = current.actionStatus ? result.data!.membership_request : null;
-  const queued = isOrgClaim ? 1 : sent;
+  const queued = isOrgClaim.value ? 1 : sent;
   const done = told
     ? {
         lead: `Email sent to ${told.target}.`,
@@ -674,15 +679,18 @@ onBeforeUnmount(cancelScheduledLoad);
     <ConfirmModal
       v-if="sendConfirmOpen"
       id="send-mail-send-confirm-modal"
-      title="Send emails?"
-      confirm-label="Send"
-      confirm-class="btn-primary"
+      :title="hasNoSubject ? 'Send without a subject?' : 'Send emails?'"
+      :confirm-label="hasNoSubject ? 'Send without a subject' : 'Send'"
+      :confirm-class="hasNoSubject ? 'btn-danger' : 'btn-primary'"
       confirm-id="send-mail-send-confirm-btn"
       confirm-title="Send emails now"
       :busy="sending"
       @confirm="confirmSend"
       @close="sendConfirmOpen = false"
     >
+      <p v-if="hasNoSubject" class="text-danger fw-bold">
+        The subject line is empty. Emails without one are easily overlooked or taken for spam.
+      </p>
       <p v-if="isLargeRun" class="text-danger fw-bold" id="send-mail-large-run-warning">
         This is a large run: {{ recipientCount }} recipients. Check the recipients and message carefully, as sent emails cannot be recalled.
       </p>
