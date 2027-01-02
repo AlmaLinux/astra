@@ -235,8 +235,8 @@ def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
             new=value,
             username=username,
         )
+        send_email_change_notice(username=username, attr=attr, old=state["old_email"], new=value)
     else:
         # FreeIPA does not let the attribute be written.
         log_failure("not_allowed")
-    send_email_change_notice(username=username, attr=attr, old=state["old_email"], new=value)
     return JsonResponse({"ok": True})

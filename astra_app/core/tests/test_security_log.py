@@ -918,18 +918,20 @@ class SettingsLogTests(AccountLogTestCase):
             with self.subTest(expected=expected), condition:
                 self.assertEqual(self._validate(token, status=status), [expected])
 
-    def test_an_address_freeipa_does_not_let_us_write_is_not_called_validated(self) -> None:
+    def test_an_address_freeipa_does_not_let_us_write_is_not_called_validated_or_changed(self) -> None:
         link = make_settings_email_validation_token({"u": "alice", "a": "fasRHBZEmail", "v": "new@example.org"})
         with patch("core.views_settings.email_validation._update_user_attrs", return_value=(["fasRHBZEmail"], False)):
             lines = self._validate(link, status=200)
 
         self.assertEqual(
-            lines[0],
-            "WARNING core.views_settings.email_validation: Email validation failed "
-            "event=astra.security.auth.email_validation.failed reason=not_allowed attr=fasRHBZEmail "
-            f"new=new@example.org ip={_IP} username=alice",
+            lines,
+            [
+                "WARNING core.views_settings.email_validation: Email validation failed "
+                "event=astra.security.auth.email_validation.failed reason=not_allowed attr=fasRHBZEmail "
+                f"new=new@example.org ip={_IP} username=alice"
+            ],
         )
-        self.assertNotIn("Email address validated", " ".join(lines))
+        self.assertEqual(self.mails, [])
 
     def test_an_address_that_forges_a_field_is_escaped(self) -> None:
         # A quoted local part may hold spaces.
