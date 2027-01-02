@@ -709,6 +709,47 @@ class SendMailTests(TestCase):
         manual_to_field = next(field for field in payload["form"]["fields"] if field["name"] == "manual_to")
         self.assertEqual(manual_to_field["value"], "jim@example.com")
 
+    def test_a_message_without_a_template_starts_with_a_greeting_in_the_email_layout(self) -> None:
+        from post_office.models import Email, EmailTemplate
+
+        # The seeded layout's logo is not in the test storage.
+        EmailTemplate.objects.filter(name="email-layout").update(
+            html_content="<b>LAYOUT</b>{% block content %}{% endblock %}"
+        )
+        login_as_freeipa(self.client, "reviewer")
+        reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})
+        alice = FreeIPAUser(
+            "alice", {"uid": ["alice"], "givenname": ["Alice"], "sn": ["User"], "mail": ["alice@example.com"]}
+        )
+
+        with patch_freeipa_users(reviewer, alice), patch("core.freeipa.group.FreeIPAGroup.all", return_value=[]):
+            payload = self._send_mail_initial_payload(
+                self.client.get(reverse("api-send-mail-detail") + "?type=users&to=alice")
+            )
+            message = {
+                field["name"]: field["value"]
+                for field in payload["form"]["fields"]
+                if field["name"] in {"subject", "html_content", "text_content"}
+            }
+            # An address nobody has a name for must not be greeted with "Hello ,".
+            sent = self.client.post(
+                reverse("api-send-mail-send"),
+                {"recipient_mode": "manual", "manual_to": "jim@example.com", **message},
+            )
+
+        preview = payload["compose"]["preview"]
+        self.assertEqual(preview["subject"], "Important information")
+        self.assertIn("LAYOUT", preview["html"])
+        self.assertIn("<p>Hello Alice User,</p>", preview["html"])
+        self.assertEqual(preview["text"].strip(), "Hello Alice User,")
+        self.assertEqual(
+            payload["compose"]["check"], {"errors": [], "unknown_variables": [], "empty_variables": []}
+        )
+        self.assertEqual(sent.status_code, 200, sent.content)
+        email = Email.objects.get(to="jim@example.com")
+        self.assertIn("<p>Hello there,</p>", email.html_message)
+        self.assertEqual(email.message.strip(), "Hello there,")
+
     def test_get_with_an_invalid_manual_recipient_loads_no_recipients(self) -> None:
         login_as_freeipa(self.client, "reviewer")
         reviewer = FreeIPAUser("reviewer", {"uid": ["reviewer"], "memberof_group": [settings.FREEIPA_MEMBERSHIP_COMMITTEE_GROUP]})

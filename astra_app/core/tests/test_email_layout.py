@@ -307,7 +307,9 @@ class EmailTemplateSaveValidationTests(TestCase):
             resp = self.client.get(reverse("api-send-mail-detail") + "?type=manual&to=jim@example.com&template=email-layout")
 
         self.assertEqual(resp.json()["load_errors"], [{"code": "template_not_found", "value": "email-layout"}])
-        self.assertNotContains(resp, "LAYOUT-HEADER")
+        self.assertIsNone(resp.json()["compose"]["selected_template_id"])
+        message = next(field for field in resp.json()["form"]["fields"] if field["name"] == "html_content")
+        self.assertNotIn("LAYOUT-HEADER", message["value"])
 
     def test_layout_cannot_be_deleted(self) -> None:
         from core.templated_email import EMAIL_LAYOUT_TEMPLATE_NAME

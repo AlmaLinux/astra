@@ -71,6 +71,15 @@ _VARIABLES_SESSION_KEY = "send_mail_recipient_variables_v1"
 # The variables every user-derived recipient context (users, group, manual) provides.
 _USER_VAR_NAMES = ["username", "first_name", "last_name", "email", "full_name"]
 
+# What a message starts from when no template is selected. Typed addresses and many CSVs have no
+# `full_name`, hence the default.
+_STARTER_SUBJECT = "Important information"
+_STARTER_TEXT = 'Hello {{ full_name|default:"there" }},\n\n'
+_STARTER_HTML = """{% extends "email-layout" %}{% block content %}
+<p>Hello {{ full_name|default:"there" }},</p>
+
+{% endblock %}"""
+
 
 class LeftOut(TypedDict):
     """A recipient the list named that cannot be mailed: by CSV row, or by username."""
@@ -763,6 +772,7 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
 
     template_key = normalize_str(request.GET.get("template"))
     selected_template: EmailTemplate | None = None
+    subject, html_content, text_content = _STARTER_SUBJECT, _STARTER_HTML, _STARTER_TEXT
     if template_key:
         if template_key.isdigit():
             selected_template = sendable_email_templates().filter(pk=int(template_key)).first()
@@ -772,14 +782,11 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
         if selected_template is None:
             load_errors.append({"code": "template_not_found", "value": template_key})
         else:
-            initial.update(
-                {
-                    "email_template_id": selected_template.pk,
-                    "subject": selected_template.subject,
-                    "html_content": selected_template.html_content,
-                    "text_content": selected_template.content,
-                }
-            )
+            initial["email_template_id"] = selected_template.pk
+            subject = selected_template.subject
+            html_content = selected_template.html_content
+            text_content = selected_template.content
+    initial |= {"subject": subject, "html_content": html_content, "text_content": text_content}
 
     prefill_type = normalize_str(request.GET.get("type")).lower()
     to_raw = normalize_str(request.GET.get("to"))
@@ -839,9 +846,6 @@ def send_mail_detail_api(request: HttpRequest) -> JsonResponse:
         except ValueError as error:
             load_errors.append({"code": "recipients", "value": str(error)})
 
-    subject = selected_template.subject if selected_template else ""
-    html_content = selected_template.html_content if selected_template else ""
-    text_content = selected_template.content if selected_template else ""
     rendered_preview = _render_send_mail_preview(
         subject=subject,
         html_content=html_content,
