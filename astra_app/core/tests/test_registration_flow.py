@@ -743,7 +743,7 @@ class RegistrationFlowTests(TestCase):
             record.getMessage(),
             "Registration confirm verification failed event=astra.security.registration.confirm.verification_failed "
             "endpoint=register-confirm freeipa_client=1/300 freeipa_global_register_confirm=1/1000 registration_resend=1/5 "
-            "registration_resend_long=1/3 ip=127.0.0.1 username=alice",
+            "registration_resend_long=1/3 client_ip=127.0.0.1 username=alice",
         )
         self.assertEqual((record.exc_info[1], record.error_message), (lookup_error, "confirm lookup boom"))
 
@@ -992,7 +992,7 @@ class RegistrationFlowTests(TestCase):
             "Registration FreeIPA Unauthorized event=astra.security.registration.freeipa_unauthorized "
             "email=alice@example.com freeipa_phase=service_login freeipa_exception_class=Unauthorized "
             "retry_attempted=True retry_outcome=failed registration_initiation=1/5 freeipa_client=1/300 "
-            'error="Unauthorized: bad credentials." ip=127.0.0.1 username=alice',
+            'error="Unauthorized: bad credentials." client_ip=127.0.0.1 username=alice',
         )
         fields = vars(record)
         for name, value in exception_log_fields(unauthorized_error).items():
@@ -1054,7 +1054,7 @@ class RegistrationFlowTests(TestCase):
             "Registration FreeIPA Unauthorized recovered event=astra.security.registration.freeipa_unauthorized "
             "email=alice@example.com freeipa_phase=stageuser_add freeipa_exception_class=Unauthorized "
             "retry_attempted=True retry_outcome=recovered registration_initiation=1/5 freeipa_client=1/300 "
-            "mail_validation_to=1/1 registration_global=1/1 ip=127.0.0.1 username=alice",
+            "mail_validation_to=1/1 registration_global=1/1 client_ip=127.0.0.1 username=alice",
         )
 
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
@@ -1446,7 +1446,7 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(
             record.getMessage(),
             "Registration activation verification failed event=astra.security.registration.activate.verification_failed "
-            "endpoint=register-activate email=alice@example.com freeipa_client=1/300 ip=127.0.0.1 username=alice",
+            "endpoint=register-activate email=alice@example.com freeipa_client=1/300 client_ip=127.0.0.1 username=alice",
         )
         self.assertEqual((record.exc_info[1], record.error_message), (lookup_error, "activate lookup boom"))
 
@@ -1562,7 +1562,7 @@ class RegistrationFlowTests(TestCase):
             record.getMessage(),
             "Registration activation post-success follow-up failed "
             "event=astra.security.registration.activate.follow_up_failed "
-            "endpoint=register-activate email=alice@example.com freeipa_client=1/300 ip=127.0.0.1 username=alice",
+            "endpoint=register-activate email=alice@example.com freeipa_client=1/300 client_ip=127.0.0.1 username=alice",
         )
         self.assertEqual((record.exc_info[1], record.error_message), (reconcile_error, "reconcile boom"))
         self.assertEqual(login_response.status_code, 302)

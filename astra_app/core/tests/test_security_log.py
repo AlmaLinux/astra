@@ -209,44 +209,44 @@ class LoginLogTests(AccountLogTestCase):
             self.security_lines(),
             [
                 "INFO core.views_auth: Login succeeded event=astra.security.auth.login_succeeded endpoint=login "
-                f"account_day=2/30 freeipa_client=1/300 login=1/5 ip={_IP} username=alice typed=alice@example.org",
+                f"account_day=2/30 freeipa_client=1/300 login=1/5 client_ip={_IP} username=alice typed=alice@example.org",
                 # The first one cleared the daily count and this client's attempts.
                 "INFO core.views_auth: Login succeeded event=astra.security.auth.login_succeeded endpoint=login "
-                f"account_day=0/30 freeipa_client=2/300 login=1/5 ip={_IP} username=alice",
+                f"account_day=0/30 freeipa_client=2/300 login=1/5 client_ip={_IP} username=alice",
             ],
         )
 
     def test_every_refused_login_gives_its_reason(self) -> None:
-        wrong = f"INFO core.auth_throttle: Wrong password counted event=astra.security.auth.wrong_password endpoint=login ip={_IP} username="
+        wrong = f"INFO core.auth_throttle: Wrong password counted event=astra.security.auth.wrong_password endpoint=login client_ip={_IP} username="
         failed = "core.views_auth: Login failed event=astra.security.auth.login_failed endpoint=login reason="
         backend = "core.backends: {} event=astra.security.auth.backend_error"
         cases: list[tuple[str, Exception | None, int, list[str]]] = [
-            ("Alice", None, 200, [f"{wrong}alice", f"WARNING {failed}invalid_credentials ip={_IP} username=alice"]),
+            ("Alice", None, 200, [f"{wrong}alice", f"WARNING {failed}invalid_credentials client_ip={_IP} username=alice"]),
             (
                 "alice",
                 exceptions.UserLocked("locked", 401),
                 200,
-                [f"{wrong}alice", f"WARNING {failed}account_locked ip={_IP} username=alice"],
+                [f"{wrong}alice", f"WARNING {failed}account_locked client_ip={_IP} username=alice"],
             ),
             (
                 "alice",
                 exceptions.Denied("disabled", 401),
                 200,
-                [f"{wrong}alice", f"WARNING {failed}account_disabled ip={_IP} username=alice"],
+                [f"{wrong}alice", f"WARNING {failed}account_disabled client_ip={_IP} username=alice"],
             ),
             (
                 "alice@example.org",
                 exceptions.PasswordExpired("old", 401),
                 302,
-                [f"INFO {failed}password_expired ip={_IP} username=alice typed=alice@example.org"],
+                [f"INFO {failed}password_expired client_ip={_IP} username=alice typed=alice@example.org"],
             ),
             (
                 "alice",
                 requests.exceptions.ConnectionError("no route"),
                 200,
                 [
-                    f"WARNING {backend.format('authenticate: FreeIPA unavailable')} ip={_IP} username=alice",
-                    f"WARNING {failed}backend_auth_error ip={_IP} username=alice",
+                    f"WARNING {backend.format('authenticate: FreeIPA unavailable')} client_ip={_IP} username=alice",
+                    f"WARNING {failed}backend_auth_error client_ip={_IP} username=alice",
                 ],
             ),
             (
@@ -254,8 +254,8 @@ class LoginLogTests(AccountLogTestCase):
                 exceptions.BadRequest("odd name", 400),
                 200,
                 [
-                    f"WARNING {backend.format('authenticate: bad request')} error=\"odd name\" ip={_IP} username=alice",
-                    f"WARNING {failed}backend_auth_error ip={_IP} username=alice",
+                    f"WARNING {backend.format('authenticate: bad request')} error=\"odd name\" client_ip={_IP} username=alice",
+                    f"WARNING {failed}backend_auth_error client_ip={_IP} username=alice",
                 ],
             ),
             (
@@ -263,8 +263,8 @@ class LoginLogTests(AccountLogTestCase):
                 RuntimeError("boom"),
                 200,
                 [
-                    f"ERROR {backend.format('FreeIPA authentication error')} ip={_IP} username=alice",
-                    f"WARNING {failed}backend_auth_error ip={_IP} username=alice",
+                    f"ERROR {backend.format('FreeIPA authentication error')} client_ip={_IP} username=alice",
+                    f"WARNING {failed}backend_auth_error client_ip={_IP} username=alice",
                 ],
             ),
         ]
@@ -282,7 +282,7 @@ class LoginLogTests(AccountLogTestCase):
         self.assertEqual(
             self.uncounted_lines()[0],
             "ERROR core.auth_throttle: Login identifier email lookup failed "
-            f"event=astra.security.auth.identifier_lookup_failed ip={_IP} username=alice@example.org",
+            f"event=astra.security.auth.identifier_lookup_failed client_ip={_IP} username=alice@example.org",
         )
 
         with patch("core.freeipa.user.FreeIPAUser.otp_tokens", side_effect=RuntimeError("down")):
@@ -291,7 +291,7 @@ class LoginLogTests(AccountLogTestCase):
         self.assertEqual(
             self.uncounted_lines()[0],
             "WARNING core.forms_auth: Login: OTP token lookup failed event=astra.security.auth.otp_lookup_failed "
-            f"ip={_IP} username=alice typed=alice@example.org",
+            f"client_ip={_IP} username=alice typed=alice@example.org",
         )
 
 
@@ -309,17 +309,17 @@ class LoginLogTests(AccountLogTestCase):
                 lines = self.uncounted_lines()
                 for message in ("Login failed", "Wrong password counted", "Rate limit denied", "Block started"):
                     self.assertTrue([line for line in lines if f": {message} " in line], message)
-                self.assertEqual({line.partition(f" ip={_IP} ")[2] for line in lines}, {who})
+                self.assertEqual({line.partition(f" client_ip={_IP} ")[2] for line in lines}, {who})
                 # Only known for an address: nobody looks a plain name up before the password check.
                 self.assertEqual({" resolved=no " in line for line in lines}, {typed.startswith("Nobody")})
 
     def test_what_is_typed_cannot_pass_for_another_field_or_line(self) -> None:
         # Searching for an address, as the runbook does, must not find a request it never sent.
-        search = re.compile(r"ip=198\.51\.100\.1 ")
+        search = re.compile(r"client_ip=198\.51\.100\.1 ")
         for typed, logged in (
-            ("x ip=198.51.100.1 username=bob", r"x\x20ip\x3d198.51.100.1\x20username\x3dbob"),
-            ("x\n[2027-01-01] ERROR core: ip=198.51.100.1 y", r"x\n[2027-01-01]\x20error\x20core:\x20ip\x3d198.51.100.1\x20y"),
-            ("x\u2028ip=198.51.100.1\u00a0y", r"x\u2028ip\x3d198.51.100.1\x20y"),
+            ("x client_ip=198.51.100.1 username=bob", r"x\x20client_ip\x3d198.51.100.1\x20username\x3dbob"),
+            ("x\n[2027-01-01] ERROR core: client_ip=198.51.100.1 y", r"x\n[2027-01-01]\x20error\x20core:\x20client_ip\x3d198.51.100.1\x20y"),
+            ("x\u2028client_ip=198.51.100.1\u00a0y", r"x\u2028client_ip\x3d198.51.100.1\x20y"),
         ):
             with self.subTest(typed):
                 self.log_in(typed)
@@ -327,7 +327,7 @@ class LoginLogTests(AccountLogTestCase):
                 lines = self._new_lines()
                 self.assertEqual([line for line in lines if search.search(line)], [])
                 self.assertEqual(
-                    [line.partition(f" ip={_IP} ")[2] for line in lines if "event=" in line], [f"username={logged}"] * 2
+                    [line.partition(f" client_ip={_IP} ")[2] for line in lines if "event=" in line], [f"username={logged}"] * 2
                 )
                 # Nothing else either: no line of its own, in whatever form.
                 self.assertEqual(len(lines), 2)
@@ -366,15 +366,15 @@ class AccountLinkLogTests(AccountLogTestCase):
             requested = (
                 f"INFO core.views_auth: {message} event=astra.security.auth.{group}.requested endpoint={endpoint} outcome="
             )
-            alice = f"ip={_IP} username=alice typed=alice@example.org"
+            alice = f"client_ip={_IP} username=alice typed=alice@example.org"
             cases = [
                 ("Alice@example.org", [f"{requested}mailed {alice}"]),
                 ("Alice@example.org", [f"{requested}mailed {alice}"]),
                 ("Alice@example.org", [f"{requested}cooldown {alice}"]),
-                ("nobody@example.org", [f"{requested}no_account resolved=no ip={_IP} username=nobody@example.org"]),
-                ("nobody", [f"{requested}no_account resolved=no ip={_IP} username=nobody"]),
-                ("Root@example.org", [f"{requested}ineligible ip={_IP} username=root typed=root@example.org"]),
-                ("nomail", [f"{requested}ineligible ip={_IP} username=nomail"]),
+                ("nobody@example.org", [f"{requested}no_account resolved=no client_ip={_IP} username=nobody@example.org"]),
+                ("nobody", [f"{requested}no_account resolved=no client_ip={_IP} username=nobody"]),
+                ("Root@example.org", [f"{requested}ineligible client_ip={_IP} username=root typed=root@example.org"]),
+                ("nomail", [f"{requested}ineligible client_ip={_IP} username=nomail"]),
             ]
             for typed, expected in cases:
                 with self.subTest(route=route, typed=typed, expected=expected):
@@ -388,9 +388,9 @@ class AccountLinkLogTests(AccountLogTestCase):
                     self._request_lines(route, "alice"),
                     [
                         "ERROR core.views_auth: Account link email send failed "
-                        f"event=astra.security.auth.{group}.email_send_failed endpoint={endpoint} ip={_IP} username=alice",
+                        f"event=astra.security.auth.{group}.email_send_failed endpoint={endpoint} client_ip={_IP} username=alice",
                         f"INFO core.views_auth: {message} event=astra.security.auth.{group}.requested "
-                        f"endpoint={endpoint} outcome=mail_failed ip={_IP} username=alice",
+                        f"endpoint={endpoint} outcome=mail_failed client_ip={_IP} username=alice",
                     ],
                 )
 
@@ -400,9 +400,9 @@ class AccountLinkLogTests(AccountLogTestCase):
                 self._request_lines("api-password-reset-request", "Alice@example.org"),
                 [
                     "ERROR core.password_reset: Password reset lookup by email failed "
-                    f"event=astra.security.auth.password_reset.lookup_failed ip={_IP} username=alice@example.org",
+                    f"event=astra.security.auth.password_reset.lookup_failed client_ip={_IP} username=alice@example.org",
                     "INFO core.views_auth: Password reset requested event=astra.security.auth.password_reset.requested "
-                    f"endpoint=password-reset outcome=lookup_failed ip={_IP} username=alice@example.org",
+                    f"endpoint=password-reset outcome=lookup_failed client_ip={_IP} username=alice@example.org",
                 ],
             )
 
@@ -415,7 +415,7 @@ class AccountLinkLogTests(AccountLogTestCase):
             lines[0],
             "WARNING core.password_reset: Password reset lookup canonicalization failed "
             "event=astra.security.auth.password_reset.lookup_failed reason=canonical_user_missing "
-            f"ip={_IP} username=gone typed=gone@example.org",
+            f"client_ip={_IP} username=gone typed=gone@example.org",
         )
 
     def test_a_refused_approval_link_gives_its_reason_and_a_used_one_its_account(self) -> None:
@@ -424,34 +424,34 @@ class AccountLinkLogTests(AccountLogTestCase):
             "WARNING core.views_auth: Browser approval refused event=astra.security.auth.browser_approval.refused reason="
         )
         cases = [
-            ("no-such-link", 400, [f"{refused}bad_link ip={_IP} username=-"]),
+            ("no-such-link", 400, [f"{refused}bad_link client_ip={_IP} username=-"]),
             (
                 make_browser_approval_token({**link, "u": "gone"}),
                 400,
-                [f"{refused}no_account resolved=no ip={_IP} username=gone"],
+                [f"{refused}no_account resolved=no client_ip={_IP} username=gone"],
             ),
             (
                 make_browser_approval_token({**link, "u": "root"}),
                 400,
-                [f"{refused}ineligible ip={_IP} username=root"],
+                [f"{refused}ineligible client_ip={_IP} username=root"],
             ),
             (
                 make_browser_approval_token({**link, "e": "old@example.org"}),
                 400,
-                [f"{refused}email_changed ip={_IP} username=alice"],
+                [f"{refused}email_changed client_ip={_IP} username=alice"],
             ),
             (
                 make_browser_approval_token({**link, "lpc": "0"}),
                 400,
-                [f"{refused}password_changed ip={_IP} username=alice"],
+                [f"{refused}password_changed client_ip={_IP} username=alice"],
             ),
             (
                 make_browser_approval_token(link),
                 200,
                 [
-                    f"INFO core.views_auth: Browser approved event=astra.security.auth.browser_approval.approved ip={_IP} username=alice",
+                    f"INFO core.views_auth: Browser approved event=astra.security.auth.browser_approval.approved client_ip={_IP} username=alice",
                     "INFO core.account_security: Account security change event=astra.security.auth.account_changed "
-                    f'change="A browser was approved to sign in to your account." ip={_IP} username=alice',
+                    f'change="A browser was approved to sign in to your account." client_ip={_IP} username=alice',
                 ],
             ),
         ]
@@ -473,31 +473,31 @@ class AccountLinkLogTests(AccountLogTestCase):
             "WARNING core.views_auth: Password reset confirm rejected event=astra.security.auth.password_reset.rejected reason="
         )
         cases: list[tuple[str, list[str]]] = [
-            ("", [f"{rejected}missing_token ip={_IP} username=-"]),
-            ("no-such-link", [f"{rejected}bad_link ip={_IP} username=-"]),
-            (self._link(iat=1), [f"{rejected}expired ip={_IP} username=-"]),
+            ("", [f"{rejected}missing_token client_ip={_IP} username=-"]),
+            ("no-such-link", [f"{rejected}bad_link client_ip={_IP} username=-"]),
+            (self._link(iat=1), [f"{rejected}expired client_ip={_IP} username=-"]),
             (
                 self._link(n=settings.PASSWORD_RESET_MAX_ATTEMPTS),
-                [f"{rejected}attempt_limit token_email=alice@example.org ip={_IP} username=alice"],
+                [f"{rejected}attempt_limit token_email=alice@example.org client_ip={_IP} username=alice"],
             ),
-            (self._link(u=""), [f"{rejected}missing_username token_email=alice@example.org ip={_IP} username=-"]),
+            (self._link(u=""), [f"{rejected}missing_username token_email=alice@example.org client_ip={_IP} username=-"]),
             (
                 self._link(u="gone"),
-                [f"{rejected}no_account token_email=alice@example.org resolved=no ip={_IP} username=gone"],
+                [f"{rejected}no_account token_email=alice@example.org resolved=no client_ip={_IP} username=gone"],
             ),
-            (self._link(u="root"), [f"{rejected}ineligible token_email=alice@example.org ip={_IP} username=root"]),
+            (self._link(u="root"), [f"{rejected}ineligible token_email=alice@example.org client_ip={_IP} username=root"]),
             (
                 self._link(e="old@example.org"),
                 [
                     f"{rejected}email_changed token_email=old@example.org user_email=alice@example.org "
-                    f"ip={_IP} username=alice"
+                    f"client_ip={_IP} username=alice"
                 ],
             ),
             (
                 self._link(lpc="0"),
                 [
                     f"{rejected}password_changed token_email=alice@example.org user_email=alice@example.org "
-                    f"token_lpc=0 user_lpc=1 ip={_IP} username=alice"
+                    f"token_lpc=0 user_lpc=1 client_ip={_IP} username=alice"
                 ],
             ),
         ]
@@ -514,15 +514,15 @@ class AccountLinkLogTests(AccountLogTestCase):
 
     _ACCEPTED = (
         "INFO core.views_auth: Password reset link accepted event=astra.security.auth.password_reset.accepted "
-        f"method=POST token_email=alice@example.org ip={_IP} username=alice"
+        f"method=POST token_email=alice@example.org client_ip={_IP} username=alice"
     )
     _REPLACED = [
         "WARNING core.views_auth: Password replaced by a failed reset "
-        f"event=astra.security.auth.password_reset.password_replaced ip={_IP} username=alice",
+        f"event=astra.security.auth.password_reset.password_replaced client_ip={_IP} username=alice",
         "INFO core.account_security: Account security change event=astra.security.auth.account_changed "
         'change="A password reset link for your account was used unsuccessfully, and your password was replaced '
         "with a temporary one. If this was not you, request a new password reset link.\" "
-        f"ip={_IP} username=alice",
+        f"client_ip={_IP} username=alice",
     ]
 
     def test_a_reset_is_logged_from_the_link_to_the_new_password(self) -> None:
@@ -537,7 +537,7 @@ class AccountLinkLogTests(AccountLogTestCase):
             [
                 self._ACCEPTED,
                 "INFO core.views_auth: Password reset completed event=astra.security.auth.password_reset.completed "
-                f"email=alice@example.org ip={_IP} username=alice",
+                f"email=alice@example.org client_ip={_IP} username=alice",
             ],
         )
 
@@ -559,19 +559,19 @@ class AccountLinkLogTests(AccountLogTestCase):
                 self._ACCEPTED,
                 "WARNING core.views_auth: Password reset confirm rejected "
                 "event=astra.security.auth.password_reset.rejected reason=already_used "
-                f"token_email=alice@example.org ip={_IP} username=alice",
+                f"token_email=alice@example.org client_ip={_IP} username=alice",
             ],
         )
 
     def test_a_failed_reset_says_why_and_that_it_replaced_the_password(self) -> None:
-        failed = "ERROR core.views_auth: {} endpoint=password-reset-confirm" + f" ip={_IP} username=alice"
+        failed = "ERROR core.views_auth: {} endpoint=password-reset-confirm" + f" client_ip={_IP} username=alice"
         cases: list[tuple[Exception, list[str]]] = [
             (exceptions.PWChangePolicyError("too short", 400), []),
             (
                 exceptions.PWChangeInvalidPassword("bad otp", 400),
                 [
                     "INFO core.auth_throttle: Wrong password counted event=astra.security.auth.wrong_password "
-                    f"endpoint=api-password-reset-confirm ip={_IP} username=alice"
+                    f"endpoint=api-password-reset-confirm client_ip={_IP} username=alice"
                 ],
             ),
             (
@@ -598,7 +598,7 @@ class AccountLinkLogTests(AccountLogTestCase):
                 )
 
     def test_a_reset_that_worked_reports_what_failed_after_it(self) -> None:
-        failed = "ERROR core.views_auth: {} endpoint=password-reset-confirm" + f" ip={_IP} username=alice"
+        failed = "ERROR core.views_auth: {} endpoint=password-reset-confirm" + f" client_ip={_IP} username=alice"
         with patch("core.views_auth.send_password_reset_success_email", side_effect=RuntimeError("full")):
             self.assertIn(
                 failed.format(
@@ -615,11 +615,11 @@ class SignedOutFormLogTests(AccountLogTestCase):
     def _wrong(self, endpoint: str) -> str:
         return (
             "INFO core.auth_throttle: Wrong password counted event=astra.security.auth.wrong_password "
-            f"endpoint={endpoint} ip={_IP} username=alice typed=alice@example.org"
+            f"endpoint={endpoint} client_ip={_IP} username=alice typed=alice@example.org"
         )
 
     def test_changing_an_expired_password(self) -> None:
-        who = f"ip={_IP} username=alice typed=alice@example.org"
+        who = f"client_ip={_IP} username=alice typed=alice@example.org"
         failed = "core.views_auth: Expired password change failed event=astra.security.auth.password_expired.{} endpoint=password-expired reason="
         plain = failed.format("failed")
         cases: list[tuple[Exception | None, int, list[str]]] = [
@@ -664,7 +664,7 @@ class SignedOutFormLogTests(AccountLogTestCase):
         self._change_expired_password("nobody@example.org", status=400)
         self.assertEqual(
             self.uncounted_lines()[-1],
-            f"INFO {plain}invalid_credentials resolved=no ip={_IP} username=nobody@example.org",
+            f"INFO {plain}invalid_credentials resolved=no client_ip={_IP} username=nobody@example.org",
         )
 
     def _change_expired_password(self, username: str, *, status: int) -> None:
@@ -680,7 +680,7 @@ class SignedOutFormLogTests(AccountLogTestCase):
         )
 
     def test_syncing_an_otp_token(self) -> None:
-        who = f"ip={_IP} username=alice typed=alice@example.org"
+        who = f"client_ip={_IP} username=alice typed=alice@example.org"
         failed = "core.views_auth: OTP sync failed event=astra.security.auth.otp_sync.{} endpoint=otp-sync reason="
         plain = failed.format("failed")
         cases: list[tuple[object, int, list[str]]] = [
@@ -729,7 +729,7 @@ class SignedOutFormLogTests(AccountLogTestCase):
 class SettingsLogTests(AccountLogTestCase):
     def test_a_password_check_in_settings(self) -> None:
         check = "core.views_settings._helpers: Reauthentication {} endpoint=api-settings-otp-add"
-        who = f"ip={_IP} username=alice"
+        who = f"client_ip={_IP} username=alice"
         wrong = f"INFO core.auth_throttle: Wrong password counted event=astra.security.auth.wrong_password endpoint=api-settings-otp-add {who}"
         cases: list[tuple[str, Exception | None, int, list[str]]] = [
             (
@@ -768,7 +768,7 @@ class SettingsLogTests(AccountLogTestCase):
                 self.assertEqual(self.uncounted_lines(), expected)
 
     def test_changing_the_password(self) -> None:
-        who = f"ip={_IP} username=alice"
+        who = f"client_ip={_IP} username=alice"
         failed = (
             "core.views_settings.password: Password change failed event=astra.security.auth.password_change.failed reason="
         )
@@ -815,7 +815,7 @@ class SettingsLogTests(AccountLogTestCase):
                 self.assertEqual(self.uncounted_lines(), expected)
 
     def test_a_new_address_is_logged_when_asked_for_and_when_validated(self) -> None:
-        who = f"ip={_IP} username=alice"
+        who = f"client_ip={_IP} username=alice"
         self.attributes["alice"]["fasRHBZEmail"] = ["bugs@example.org"]
         self.post(
             "api-settings-emails",
@@ -877,7 +877,7 @@ class SettingsLogTests(AccountLogTestCase):
         return self.uncounted_lines()
 
     def test_a_validation_that_changes_nothing_is_never_called_validated(self) -> None:
-        who = f"ip={_IP} username=alice"
+        who = f"client_ip={_IP} username=alice"
         link = {"u": "alice", "a": "mail", "v": "new@example.org"}
         message = "core.views_settings.email_validation: Email validation {0} event=astra.security.auth.email_validation.{0} reason="
         rejected = f"WARNING {message.format('rejected')}"
@@ -929,22 +929,22 @@ class SettingsLogTests(AccountLogTestCase):
             [
                 "WARNING core.views_settings.email_validation: Email validation failed "
                 "event=astra.security.auth.email_validation.failed reason=not_allowed attr=fasRHBZEmail "
-                f"new=new@example.org ip={_IP} username=alice"
+                f"new=new@example.org client_ip={_IP} username=alice"
             ],
         )
         self.assertEqual(self.mails, [])
 
     def test_an_address_that_forges_a_field_is_escaped(self) -> None:
         # A quoted local part may hold spaces.
-        forged = '"x ip=198.51.100.1 y"@example.org'
+        forged = '"x client_ip=198.51.100.1 y"@example.org'
         link = make_settings_email_validation_token({"u": "alice", "a": "mail", "v": forged})
 
         lines = self._validate(link, status=200)
 
-        self.assertEqual([line for line in lines if re.search(r"(?<!\S)ip=198\.51\.100\.1\b", line)], [])
-        self.assertIn(r'new="x\x20ip\x3d198.51.100.1\x20y"@example.org ', lines[0])
+        self.assertEqual([line for line in lines if re.search(r"(?<!\S)client_ip=198\.51\.100\.1\b", line)], [])
+        self.assertIn(r'new="x\x20client_ip\x3d198.51.100.1\x20y"@example.org ', lines[0])
         # A sentence keeps its spaces, and ends where its quotes do.
-        self.assertIn(r"\x22x ip\x3d198.51.100.1 y\x22@example.org.", lines[1])
+        self.assertIn(r"\x22x client_ip\x3d198.51.100.1 y\x22@example.org.", lines[1])
 
     def test_a_change_is_logged_again_when_its_notice_is_held_back(self) -> None:
         for _ in range(2):
@@ -976,7 +976,7 @@ class RegistrationLogTests(SecurityJournalMixin, _RegistrationTestCase):
         fields = f"{fields} " if fields else ""
         return (
             f"{level} core.views_registration: {message} event=astra.security.registration.{event} "
-            f"{fields}ip={_IP} username={username}"
+            f"{fields}client_ip={_IP} username={username}"
         )
 
     def _open(self, token: str, *, post: bool = False) -> HttpResponse:
@@ -1226,7 +1226,7 @@ class AdministratorLogTests(AccountLogTestCase):
             [
                 "INFO core.account_security: Account security change event=astra.security.auth.account_changed "
                 'change="The primary email address of your account was changed from alice@example.org to new@example.org." '
-                f"user=root ip={_IP} username=alice"
+                f"user=root client_ip={_IP} username=alice"
             ],
         )
 

@@ -128,7 +128,7 @@ def log_security_event(
 ) -> None:
     """Write one security message; nothing else builds these lines.
 
-        Wrong password counted event=astra.security.auth.wrong_password endpoint=login ip=203.0.113.5 username=alice typed=alice@example.org
+        Wrong password counted event=astra.security.auth.wrong_password endpoint=login client_ip=203.0.113.5 username=alice typed=alice@example.org
 
     The journal prints only the message, so everything is in its text, and again as fields for Sentry.
     `event` starts with `astra.security.`. `username` is the account, or what was typed to name one;
@@ -138,9 +138,8 @@ def log_security_event(
     follows the fields, except without `counts`: for a message about one counter, or about none of them.
     `error` adds its text, or its traceback with `traceback`.
 
-    Never pass a password, OTP code, link token, session key or device cookie. Above all nothing secret
-    under the names event, component, endpoint, reason, block, counter and change: Sentry is told not to
-    filter those.
+    Never pass a password, OTP code, link token, session key or device cookie: the journal filters nothing,
+    and Sentry gets every field whose name is not that of a known secret (config.settings).
     """
     context = get_request_log_context()
     name, typed_name, unresolved = account_fields(username, typed)
@@ -170,7 +169,7 @@ def log_security_event(
         extra[field] = value if isinstance(value, int) else text
 
     who = {"client_ip": loggable((context and context["client_ip"]) or ""), "username": loggable(name)}
-    parts += [f"ip={who['client_ip']}", f"username={who['username']}"]
+    parts += [f"{field}={text}" for field, text in who.items()]
     if typed_name != name:
         who["typed"] = loggable(typed_name)
         parts.append(f"typed={who['typed']}")

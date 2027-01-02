@@ -33,9 +33,9 @@ class JournalRequestContextTests(TestCase):
             [
                 # It names the address itself.
                 "WARNING core.views_auth: Password reset confirm rejected event=astra.security.auth.password_reset.rejected "
-                "reason=bad_link ip=198.51.100.7 username=-",
+                "reason=bad_link client_ip=198.51.100.7 username=-",
                 # Django's own line comes once the request is over.
-                "WARNING django.request: Bad Request: /api/v1/auth/password-reset/confirm [ip=198.51.100.7]",
+                "WARNING django.request: Bad Request: /api/v1/auth/password-reset/confirm [client_ip=198.51.100.7]",
             ],
         )
 
@@ -48,23 +48,23 @@ class JournalRequestContextTests(TestCase):
 
         lines = self._lines()
         self.assertEqual(
-            lines[0], "ERROR core.views_settings.avatar: Failed to delete avatar [ip=198.51.100.7 user=alice]"
+            lines[0], "ERROR core.views_settings.avatar: Failed to delete avatar [client_ip=198.51.100.7 user=alice]"
         )
         self.assertEqual(lines[-1], "ValueError: boom")
 
     def test_a_message_with_the_address_does_not_repeat_it(self) -> None:
         self._serving()
-        logging.getLogger("core.views_auth").warning("Login failed ip=%s username=alice", "198.51.100.7")
+        logging.getLogger("core.views_auth").warning("Login failed client_ip=%s username=alice", "198.51.100.7")
         # Another address in the message, such as one a visitor typed, does not hide the real one.
-        logging.getLogger("core.views_auth").warning("Refused username=%s", "x ip=203.0.113.1")
-        logging.getLogger("core.views_auth").warning("Refused username=%s", "x ip=198.51.100.77")
+        logging.getLogger("core.views_auth").warning("Refused username=%s", "x client_ip=203.0.113.1")
+        logging.getLogger("core.views_auth").warning("Refused username=%s", "x client_ip=198.51.100.77")
 
         self.assertEqual(
             [line.partition(": ")[2] for line in self._lines()],
             [
-                "Login failed ip=198.51.100.7 username=alice",
-                "Refused username=x ip=203.0.113.1 [ip=198.51.100.7]",
-                "Refused username=x ip=198.51.100.77 [ip=198.51.100.7]",
+                "Login failed client_ip=198.51.100.7 username=alice",
+                "Refused username=x client_ip=203.0.113.1 [client_ip=198.51.100.7]",
+                "Refused username=x client_ip=198.51.100.77 [client_ip=198.51.100.7]",
             ],
         )
 
