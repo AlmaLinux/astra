@@ -107,9 +107,9 @@ Block cleared event=astra.security.auth.block_cleared block=account_day blocked=
 | `admin` | Somebody ran `clear_login_block` (WARNING) |
 
 Except with `expired`, `ip=` is the address of whoever ended the block. The `expired` lines are in the journal of
-the hourly job (`astra-manage@operations_hourly`). The `admin` ones are printed to the terminal of whoever runs
-the command, and aren't in the journal. What is on is kept in a table that is only for the log (`ThrottleBlock`):
-emptying it lifts no block.
+the hourly job (`astra-manage@operations_hourly`). The `admin` ones are in the journal under the tag
+`astra-clear_login_block`, if the command was run with `astra-manage.sh`. What is on is kept in a table that is only
+for the log (`ThrottleBlock`): emptying it lifts no block.
 
 Names and addresses are logged as they were typed, in lower case. Inside a value, a space reads `\x20`, an equals
 sign `\x3d` and a line break `\n`, so that nobody can type a field or a line of their own. Somebody who types
@@ -126,6 +126,8 @@ the address comes first on the line.
 sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -E '(^|[ [])ip=203\.0\.113\.5([] ]|$)'
 # Everything that happened to one account.
 sudo journalctl -u astra-app@1 -u astra-app@2 -u astra-manage@operations_hourly --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' username=alice( |$)'
+# The blocks that somebody lifted by hand.
+sudo journalctl -t astra-clear_login_block --since "1 day ago"
 # The blocks that are on, started and not cleared, with who caused them.
 sudo /usr/local/bin/astra-manage.sh shell -v 0 -c 'for b in ThrottleBlock.objects.filter(ends_at__gt=timezone.now()).order_by("started_at"): print(f"{b.started_at:%F %T} until {b.ends_at:%F %T} UTC block={b.block} blocked={b.blocked} ip={b.client_ip} username={b.username}")'
 # Logins that succeeded after at least 10 wrong passwords for the account within a day: maybe a guess that worked.

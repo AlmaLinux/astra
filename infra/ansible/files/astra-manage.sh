@@ -15,6 +15,15 @@ if [[ -z "$container" ]]; then
   exit 1
 fi
 
+# Lifting a block belongs in the security log, and what a person runs here only reaches their terminal.
+if [[ "$1" == clear_login_block ]]; then
+  rc=0
+  output=$(podman exec -i "$container" python astra_app/manage.py "$@" 2>&1) || rc=$?
+  printf '%s\n' "$output"
+  systemd-cat -t astra-clear_login_block <<<"$output" || echo "Could not write this to the journal" >&2
+  exit "$rc"
+fi
+
 # The image's WORKDIR is /app/astra_app, so manage.py is at astra_app/manage.py.
 # -i keeps stdin open for interactive commands such as maintenance_shell; timer units run with it closed.
 exec podman exec -i "$container" python astra_app/manage.py "$@"

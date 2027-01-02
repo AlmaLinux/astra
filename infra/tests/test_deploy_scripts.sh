@@ -54,7 +54,19 @@ case "$1 $2" in
       exit "$(cat "$STUB_STATE/migrate_rc" 2>/dev/null || echo 0)"
     fi ;;
   "inspect "*) exit 1 ;;
+  "exec -i")
+    if [[ "$*" == *clear_login_block* ]]; then
+      echo "Block cleared reason=admin" >&2
+      echo "Login block cleared for alice."
+      exit "$(cat "$STUB_STATE/command_rc" 2>/dev/null || echo 0)"
+    fi ;;
 esac
+EOF
+# Records what reaches the journal; journal_rc is its exit code (default 0).
+cat > "$work/bin/systemd-cat" <<'EOF'
+#!/usr/bin/env bash
+{ echo "systemd-cat $*"; cat; } >> "$STUB_STATE/journal.log"
+exit "$(cat "$STUB_STATE/journal_rc" 2>/dev/null || echo 0)"
 EOF
 for tool in systemctl curl; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_STATE/%s.log"\n' "$tool" "$tool" > "$work/bin/$tool"
@@ -155,6 +167,18 @@ reset
 bash "$files_dir/astra-manage.sh" maintenance_shell >/dev/null 2>&1 || fail "astra-manage.sh exited non-zero"
 grep -q '^podman exec -i astra-app-2 python astra_app/manage.py maintenance_shell$' "$stub_state/podman.log" \
   || fail "astra-manage.sh did not exec -i in the running container"
+[[ -e "$stub_state/journal.log" ]] && fail "a shell session was copied to the journal"
+
+echo "# clearing a login block by hand reaches the terminal and the journal"
+reset
+expected=$'Block cleared reason=admin\nLogin block cleared for alice.'
+expect_eq "terminal" "$(bash "$files_dir/astra-manage.sh" clear_login_block alice 2>&1)" "$expected"
+expect_eq "journal" "$(cat "$stub_state/journal.log" 2>/dev/null)" "systemd-cat -t astra-clear_login_block"$'\n'"$expected"
+echo 1 > "$stub_state/journal_rc"
+bash "$files_dir/astra-manage.sh" clear_login_block alice >/dev/null 2>&1 || fail "a failing journal failed the command"
+echo 3 > "$stub_state/command_rc"
+bash "$files_dir/astra-manage.sh" clear_login_block alice >/dev/null 2>&1
+expect_eq "exit code of a failed command" "$?" "3"
 
 echo "# deploy by digest"
 reset
