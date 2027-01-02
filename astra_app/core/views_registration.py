@@ -28,7 +28,7 @@ from core.freeipa.client import build_freeipa_client, is_freeipa_noop, with_free
 from core.freeipa.stageuser import CREATION_TIME_ATTR, stage_creation_timestamp, stage_user_expires_at
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache, parse_freeipa_datetime
-from core.logging_extras import exception_log_fields
+from core.logging_extras import log_security_event
 from core.middleware import without_django_error_log
 from core.public_urls import build_public_absolute_url
 from core.rate_limit import (
@@ -101,46 +101,27 @@ REGISTRATION_BUSY_MESSAGE = "This registration is being changed. Please try agai
 _MARKER_SESSION_KEY = "_registration_marker"
 
 
-def _registration_freeipa_log_extra(
-    request: HttpRequest,
+def _log_registration(
+    level: int,
+    message: str,
+    kind: str,
     *,
     username: str,
-    freeipa_phase: str,
-    freeipa_exception_class: str,
-    retry_attempted: bool,
-    retry_outcome: str,
-) -> dict[str, str | bool]:
-    log_payload: dict[str, str | bool] = {
-        "event": "astra.registration.freeipa_unauthorized",
-        "component": "registration",
-        "username": username,
-        "freeipa_phase": freeipa_phase,
-        "freeipa_exception_class": freeipa_exception_class,
-        "retry_attempted": retry_attempted,
-        "retry_outcome": retry_outcome,
-    }
-
-    request_id = normalize_str(request.headers.get("X-Request-ID"))
-    if request_id:
-        log_payload["request_id"] = request_id
-
-    return log_payload
-
-
-def _registration_error_log_extra(
-    *,
-    event: str,
-    endpoint: str,
-    username: str,
-    error: BaseException,
-) -> dict[str, str]:
-    return {
-        "event": event,
-        "component": "registration",
-        "outcome": "error",
-        "endpoint": endpoint,
-        "username": username,
-    } | exception_log_fields(error)
+    error: Exception | None = None,
+    traceback: bool = False,
+    **fields: object,
+) -> None:
+    log_security_event(
+        logger,
+        level,
+        message,
+        event=f"astra.security.registration.{kind}",
+        **fields,
+        username=username,
+        error=error,
+        traceback=traceback,
+        stacklevel=2,
+    )
 
 
 def _load_registration_stage_data(
@@ -232,7 +213,9 @@ def _marked_address(request: HttpRequest, username: str) -> str | None:
     try:
         stage_data = _load_marked_stage_data(username, created)
     except Exception as exc:  # noqa: BLE001  logged; the ordinary page needs no directory
-        logger.warning("Registration status lookup failed username=%s", username, extra=exception_log_fields(exc))
+        _log_registration(
+            logging.WARNING, "Registration status lookup failed", "status_lookup_failed", username=username, error=exc
+        )
         return None
     if stage_data is None:
         return None
@@ -303,12 +286,14 @@ def _charge_registration_mail(request: HttpRequest, *, email: str, invited: bool
         )
         # Once per window, so an attack does not flood the alert channel.
         if claim_once("auth.registration_global.alerted", ttl_seconds=global_window_seconds):
-            logger.error(
-                "Site-wide registration cap reached event=astra.security.registration.global_cap_exhausted",
-                extra={
-                    "event": "astra.security.registration.global_cap_exhausted",
-                    "component": "registration",
-                },
+            _log_registration(
+                logging.ERROR,
+                "Block started",
+                "block_started",
+                block="registration_global",
+                blocked="everyone",
+                endpoint=endpoint,
+                username=subject,
             )
         return False
     return True
@@ -519,49 +504,67 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 form.add_error("username", f"The username '{username}' is already taken.")
                 return form_errors_response(form)
             if result is duplicate_stageuser_result:
-                logger.info(
-                    "Registration duplicate entry username=%s email=%s error=%s",
-                    username,
-                    email,
-                    duplicate_entry_error,
+                _log_registration(
+                    logging.INFO,
+                    "Registration duplicate entry",
+                    "duplicate_entry",
+                    email=email,
+                    username=username,
+                    error=duplicate_entry_error,
                 )
                 form.add_error(None, f"The username '{username}' or the email address '{email}' are already taken.")
                 return form_errors_response(form)
         except exceptions.ValidationError as e:
             # FreeIPA often encodes field name inside the message; keep it generic.
-            logger.info("Registration validation error username=%s error=%s", username, e)
+            _log_registration(
+                logging.INFO,
+                "Registration validation error",
+                "validation_error",
+                email=email,
+                username=username,
+                error=e,
+            )
             form.add_error(None, str(e))
             return form_errors_response(form)
         except exceptions.Unauthorized as e:
             retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
-            logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
-            logger.warning(
-                "Registration FreeIPA Unauthorized username=%s",
-                username,
-                extra=_registration_freeipa_log_extra(
-                    request,
-                    username=username,
-                    freeipa_phase=logged_freeipa_phase,
-                    freeipa_exception_class=e.__class__.__name__,
-                    retry_attempted=retry_attempted,
-                    retry_outcome="failed" if retry_attempted else "not_attempted",
-                )
-                | exception_log_fields(e),
+            _log_registration(
+                logging.WARNING,
+                "Registration FreeIPA Unauthorized",
+                "freeipa_unauthorized",
+                email=email,
+                freeipa_phase=last_unauthorized_phase or freeipa_phase,
+                freeipa_exception_class=e.__class__.__name__,
+                retry_attempted=retry_attempted,
+                retry_outcome="failed" if retry_attempted else "not_attempted",
+                username=username,
+                error=e,
             )
             form.add_error(None, REGISTRATION_TEMPORARILY_UNAVAILABLE_MESSAGE)
             return form_errors_response(form)
         except exceptions.FreeIPAError as e:
-            logger.warning("Registration FreeIPA error username=%s error=%s", username, e)
+            _log_registration(
+                logging.WARNING,
+                "Registration FreeIPA error",
+                "freeipa_error",
+                email=email,
+                username=username,
+                error=e,
+            )
             if settings.DEBUG:
                 form.add_error(None, f"An error occurred while creating the account (debug): {e}")
             else:
                 form.add_error(None, "An error occurred while creating the account, please try again.")
             return form_errors_response(form)
-        except Exception as e:
-            logger.exception(
-                "Registration unexpected error username=%s",
-                username,
-                extra=exception_log_fields(e),
+        except Exception as e:  # noqa: BLE001  logged
+            _log_registration(
+                logging.ERROR,
+                "Registration unexpected error",
+                "unexpected_error",
+                email=email,
+                username=username,
+                error=e,
+                traceback=True,
             )
             if settings.DEBUG:
                 form.add_error(None, f"Unable to create account (debug): {e}")
@@ -580,19 +583,18 @@ def register_api(request: HttpRequest) -> HttpResponse:
 
         retry_attempted = get_client_calls > 1 or stageuser_add_calls > 1
         if retry_attempted:
-            logged_freeipa_phase = last_unauthorized_phase or freeipa_phase
-            logger.info(
-                "Registration FreeIPA Unauthorized recovered username=%s",
-                username,
-                extra=_registration_freeipa_log_extra(
-                    request,
-                    username=username,
-                    freeipa_phase=logged_freeipa_phase,
-                    freeipa_exception_class="Unauthorized",
-                    retry_attempted=True,
-                    retry_outcome="recovered",
-                ),
+            _log_registration(
+                logging.INFO,
+                "Registration FreeIPA Unauthorized recovered",
+                "freeipa_unauthorized",
+                email=email,
+                freeipa_phase=last_unauthorized_phase or freeipa_phase,
+                freeipa_exception_class="Unauthorized",
+                retry_attempted=True,
+                retry_outcome="recovered",
+                username=username,
             )
+        _log_registration(logging.INFO, "Registration started", "started", email=email, username=username)
 
         try:
             _send_registration_email(
@@ -604,14 +606,24 @@ def register_api(request: HttpRequest) -> HttpResponse:
                 invitation_token=invitation_token,
             )
         except (ConnectionRefusedError, SMTPRecipientsRefused) as e:
-            logger.error("Registration email send failed username=%s email=%s error=%s", username, email, e)
+            _log_registration(
+                logging.ERROR,
+                "Registration email send failed",
+                "email_send_failed",
+                email=email,
+                username=username,
+                error=e,
+            )
             messages.error(request, "We could not send you the address validation email, please retry later")
-        except Exception as e:
-            logger.exception(
-                "Registration email send unexpected failure username=%s email=%s",
-                username,
-                email,
-                extra=exception_log_fields(e),
+        except Exception as e:  # noqa: BLE001  logged
+            _log_registration(
+                logging.ERROR,
+                "Registration email send unexpected failure",
+                "email_send_failed",
+                email=email,
+                username=username,
+                error=e,
+                traceback=True,
             )
             if settings.DEBUG:
                 messages.error(request, f"We could not send the validation email (debug): {e}")
@@ -667,17 +679,14 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
             if is_freeipa_availability_error(exc):
                 raise
 
-            logger.exception(
-                "Registration confirm verification failed username=%s error_class=%s error=%s",
-                username,
-                exc.__class__.__name__,
-                exc,
-                extra=_registration_error_log_extra(
-                    event="astra.registration.confirm.verification_failed",
-                    endpoint="register-confirm",
-                    username=username,
-                    error=exc,
-                ),
+            _log_registration(
+                logging.ERROR,
+                "Registration confirm verification failed",
+                "confirm.verification_failed",
+                endpoint="register-confirm",
+                username=username,
+                error=exc,
+                traceback=True,
             )
             return json_error(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
 
@@ -693,8 +702,12 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
         # Other stage users may target the same inbox. Answering differently would reveal that
         # a registration is pending, so the send is skipped silently.
         if ttl_seconds <= 0 or not email or not allow_validation_mail_to(email):
-            logger.warning(
-                "Registration resend skipped (expired registration or per-address mail limit) username=%s", username
+            _log_registration(
+                logging.WARNING,
+                "Registration resend skipped (expired registration or per-address mail limit)",
+                "resend_skipped",
+                email=email,
+                username=username,
             )
             messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
             return JsonResponse({"ok": True})
@@ -708,13 +721,18 @@ def confirm_api(request: HttpRequest) -> HttpResponse:
                 ttl_seconds=ttl_seconds,
                 invitation_token=_pending_invitation_token(request),
             )
-        except Exception as e:
-            logger.exception(
-                "Resend registration email failed username=%s",
-                username,
-                extra=exception_log_fields(e),
+        except Exception as e:  # noqa: BLE001  logged
+            _log_registration(
+                logging.ERROR,
+                "Resend registration email failed",
+                "email_send_failed",
+                email=email,
+                username=username,
+                error=e,
+                traceback=True,
             )
             return json_error(REGISTRATION_EMAIL_SEND_FAILED_MESSAGE, status=502)
+        _log_registration(logging.INFO, "Registration link resent", "link_resent", email=email, username=username)
         messages.success(request, REGISTRATION_CONFIRM_RESENT_MESSAGE)
         return JsonResponse({"ok": True})
 
@@ -760,8 +778,14 @@ def _change_marked_address(
     except Exception as exc:
         if is_freeipa_availability_error(exc):
             raise
-        logger.warning("Registration address lookup failed username=%s", username, extra=exception_log_fields(exc))
-        # An error event would carry the request body, with the address.
+        _log_registration(
+            logging.WARNING,
+            "Registration address lookup failed",
+            "address_lookup_failed",
+            email=email,
+            username=username,
+            error=exc,
+        )
         return without_django_error_log(
             json_error(REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
         )
@@ -799,21 +823,27 @@ def _change_marked_address(
         except exceptions.FreeIPAError as refusal:
             if is_freeipa_availability_error(refusal):
                 raise
-            # Returned, as the retry wrapper logs what is raised, message and all.
+            # Returned, as the retry wrapper logs what is raised as an error.
             return refusal
         return None
 
     # FreeIPA refuses a change to what is already there; the link is just sent again.
-    if email != _stage_value(stage_data, "mail").lower():
+    old_email = _stage_value(stage_data, "mail").lower()
+    if email != old_email:
         try:
             refusal = with_freeipa_service_client_retry(FreeIPAUser.get_client, _change_address)
         except Exception as exc:
             _refund_budgets()
             if is_freeipa_availability_error(exc):
                 raise
-            # The type only: the message may name the address.
-            logger.warning(
-                "Registration address change failed username=%s", username, extra={"error_type": type(exc).__name__}
+            _log_registration(
+                logging.WARNING,
+                "Registration address change failed",
+                "address_change_failed",
+                old=old_email,
+                new=email,
+                username=username,
+                error=exc,
             )
             form.add_error(None, REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE)
             return form_errors_response(form)
@@ -824,13 +854,25 @@ def _change_marked_address(
             elif isinstance(refusal, exceptions.ValidationError):
                 form.add_error("email", str(refusal))
             else:
-                logger.warning(
-                    "Registration address change refused username=%s",
-                    username,
-                    extra={"error_type": type(refusal).__name__},
+                _log_registration(
+                    logging.WARNING,
+                    "Registration address change refused",
+                    "address_change_refused",
+                    old=old_email,
+                    new=email,
+                    username=username,
+                    error=refusal,
                 )
                 form.add_error(None, REGISTRATION_ADDRESS_CHANGE_FAILED_MESSAGE)
             return form_errors_response(form)
+        _log_registration(
+            logging.INFO,
+            "Registration address changed",
+            "address_changed",
+            old=old_email,
+            new=email,
+            username=username,
+        )
 
     try:
         _send_registration_email(
@@ -842,14 +884,34 @@ def _change_marked_address(
             invitation_token=invitation_token,
         )
     except Exception as exc:  # noqa: BLE001  the address is changed; "Send it again" can follow
-        # The type only, as a mail error's message names the address. A warning, as an error event
-        # would carry the request body.
-        logger.warning(
-            "Registration address change email failed username=%s", username, extra={"error_type": type(exc).__name__}
+        _log_registration(
+            logging.WARNING,
+            "Registration address change email failed",
+            "email_send_failed",
+            email=email,
+            username=username,
+            error=exc,
         )
         return without_django_error_log(json_error(REGISTRATION_EMAIL_SEND_FAILED_MESSAGE, status=502))
+    if email == old_email:
+        _log_registration(logging.INFO, "Registration link resent", "link_resent", email=email, username=username)
     messages.success(request, REGISTRATION_ADDRESS_CHANGED_MESSAGE)
     return JsonResponse({"ok": True})
+
+
+def _log_rejected_link(
+    reason: str, *, username: str = "", level: int = logging.WARNING, **addresses: str
+) -> None:
+    log_security_event(
+        logger,
+        level,
+        "Registration link rejected",
+        event="astra.security.registration.link_rejected",
+        reason=reason,
+        **addresses,
+        username=username,
+        stacklevel=2,
+    )
 
 
 @json_methods_only("GET", "POST")
@@ -857,13 +919,16 @@ def _change_marked_address(
 def activate_api(request: HttpRequest) -> HttpResponse:
     token_string = normalize_str(request.GET.get("token"))
     if not token_string:
+        _log_rejected_link("missing_token")
         return json_error("No token provided, please check your email validation link.", status=400)
 
     try:
         token = read_registration_activation_token(token_string)
     except signing.SignatureExpired:
+        _log_rejected_link("expired")
         return json_error("This token is no longer valid, please register again.", status=400)
     except signing.BadSignature:
+        _log_rejected_link("bad_link")
         return json_error("The token is invalid, please register again.", status=400)
 
     username = normalize_str(token.get("u"))
@@ -907,21 +972,37 @@ def _secure_activated_address(client: ClientMeta, username: str, proven_email: s
     except Exception as exc:  # noqa: BLE001  the account is disabled instead
         if is_freeipa_noop(exc):
             return True
-        # Types only, here and below: the messages may name the address.
-        logger.error(
-            "Activated account's address could not be written, disabling username=%s",
-            username,
-            extra={"error_type": type(exc).__name__},
+        _log_registration(
+            logging.ERROR,
+            "Activated account's address could not be written, disabling",
+            "address_not_written",
+            email=proven_email,
+            username=username,
+            error=exc,
         )
     try:
         client.user_disable(username)
     except Exception as exc:  # noqa: BLE001  logged for an operator to disable it
-        logger.error(
-            "Activated account could not be disabled username=%s",
-            username,
-            extra={"error_type": type(exc).__name__},
+        _log_registration(
+            logging.ERROR,
+            "Activated account could not be disabled",
+            "disable_failed",
+            email=proven_email,
+            username=username,
+            error=exc,
         )
     return False
+
+
+def _log_address_validated(username: str, proven_email: str) -> None:
+    _log_registration(
+        logging.INFO,
+        "Email address validated",
+        "email_validated",
+        attr="mail",
+        new=proven_email,
+        username=username,
+    )
 
 
 def _activate_registration(
@@ -933,21 +1014,20 @@ def _activate_registration(
         if is_freeipa_availability_error(exc):
             raise
 
-        logger.exception(
-            "Registration activation verification failed username=%s error_class=%s error=%s",
-            username,
-            exc.__class__.__name__,
-            exc,
-            extra=_registration_error_log_extra(
-                event="astra.registration.activate.verification_failed",
-                endpoint="register-activate",
-                username=username,
-                error=exc,
-            ),
+        _log_registration(
+            logging.ERROR,
+            "Registration activation verification failed",
+            "activate.verification_failed",
+            endpoint="register-activate",
+            email=proven_email,
+            username=username,
+            error=exc,
+            traceback=True,
         )
         return json_error(REGISTRATION_ACTIVATION_TEMPORARY_VERIFICATION_FAILURE_MESSAGE, status=503)
 
     if stage_data is None:
+        _log_rejected_link("no_registration", email=proven_email, username=username)
         return json_error("This user cannot be found, please register again.", status=404)
 
     raw = stage_data.get("mail")
@@ -957,7 +1037,13 @@ def _activate_registration(
         user_email = raw
     if normalize_str(user_email).lower() != proven_email.lower():
         # Ordinary: the first link, opened after the address was corrected.
-        logger.info("Registration token email mismatch username=%s", username)
+        _log_rejected_link(
+            "email_changed",
+            level=logging.INFO,
+            token_email=proven_email,
+            user_email=normalize_str(user_email),
+            username=username,
+        )
         return json_error("The username and the email address don't match the token you used, please register again.", status=400)
 
     form = PasswordSetForm(
@@ -971,6 +1057,9 @@ def _activate_registration(
         password = form.cleaned_data["password"]
         try:
             client.stageuser_activate(username)
+            _log_registration(
+                logging.INFO, "Account activated", "activated", email=proven_email, username=username
+            )
             if _marked_creation_time(request, username) is not None:
                 del request.session[_MARKER_SESSION_KEY]
             # A batch lookup made before now may have remembered the username as unknown.
@@ -981,14 +1070,18 @@ def _activate_registration(
             # stage user's may have changed since it was compared.
             try:
                 client.user_mod(username, o_userpassword=password, o_mail=proven_email)
-            except Exception as e:  # noqa: BLE001  logged without its message, which may name the address
+            except Exception as e:  # noqa: BLE001  logged
                 # Activating again cannot work, as the stage user is gone; a password reset does.
-                logger.error(
-                    "Activation succeeded but the password could not be set username=%s",
-                    username,
-                    extra={"error_type": type(e).__name__},
+                _log_registration(
+                    logging.ERROR,
+                    "Activation succeeded but the password could not be set",
+                    "password_not_set",
+                    email=proven_email,
+                    username=username,
+                    error=e,
                 )
                 if _secure_activated_address(client, username, proven_email):
+                    _log_address_validated(username, proven_email)
                     warning = (
                         "Your account has been created, but your password could not be set. "
                         'Use "Forgot password?" to choose one.'
@@ -1000,6 +1093,7 @@ def _activate_registration(
                     )
                 messages.warning(request, warning)
                 return JsonResponse({"ok": True})
+            _log_address_validated(username, proven_email)
 
             # Try to un-expire it by changing it "as the user".
             try:
@@ -1008,14 +1102,28 @@ def _activate_registration(
                 # python-freeipa signature: change_password(username, new_password, old_password, otp=None)
                 c.change_password(username, password, password, otp=None)
             except exceptions.PWChangePolicyError as e:
-                logger.info("Activation succeeded but password policy rejected username=%s error=%s", username, e)
+                _log_registration(
+                    logging.INFO,
+                    "Activation succeeded but password policy rejected",
+                    "password_rejected",
+                    email=proven_email,
+                    username=username,
+                    error=e,
+                )
                 messages.warning(
                     request,
                     "Your account has been created, but the password you chose does not comply with policy and has been set as expired. Please log in and change it.",
                 )
                 return JsonResponse({"ok": True})
             except Exception as e:  # noqa: BLE001  logged; the account exists, so the user is told to change the password after login
-                logger.warning("Activation password unexpire step failed username=%s error=%s", username, e)
+                _log_registration(
+                    logging.WARNING,
+                    "Activation password unexpire step failed",
+                    "password_unexpire_failed",
+                    email=proven_email,
+                    username=username,
+                    error=e,
+                )
                 messages.warning(
                     request,
                     "Your account has been created, but an error occurred while setting your password. You may need to change it after logging in.",
@@ -1023,13 +1131,24 @@ def _activate_registration(
                 return JsonResponse({"ok": True})
 
         except exceptions.FreeIPAError as e:
-            logger.error("Activation failed username=%s error=%s", username, e)
+            _log_registration(
+                logging.ERROR,
+                "Activation failed",
+                "activation_failed",
+                email=proven_email,
+                username=username,
+                error=e,
+            )
             form.add_error(None, "Something went wrong while creating your account, please try again later.")
-        except Exception as e:
-            logger.exception(
-                "Activation failed (unexpected) username=%s",
-                username,
-                extra=exception_log_fields(e),
+        except Exception as e:  # noqa: BLE001  logged
+            _log_registration(
+                logging.ERROR,
+                "Activation failed (unexpected)",
+                "activation_failed",
+                email=proven_email,
+                username=username,
+                error=e,
+                traceback=True,
             )
             if settings.DEBUG:
                 form.add_error(None, f"Something went wrong (debug): {e}")
@@ -1047,18 +1166,16 @@ def _activate_registration(
                             username=username,
                             now=timezone.now(),
                         )
-                except Exception as exc:
-                    logger.exception(
-                        "Registration activation post-success follow-up failed username=%s error_class=%s error=%s",
-                        username,
-                        exc.__class__.__name__,
-                        exc,
-                        extra=_registration_error_log_extra(
-                            event="astra.registration.activate.follow_up_failed",
-                            endpoint="register-activate",
-                            username=username,
-                            error=exc,
-                        ),
+                except Exception as exc:  # noqa: BLE001  logged; the account is active all the same
+                    _log_registration(
+                        logging.ERROR,
+                        "Registration activation post-success follow-up failed",
+                        "activate.follow_up_failed",
+                        endpoint="register-activate",
+                        email=proven_email,
+                        username=username,
+                        error=exc,
+                        traceback=True,
                     )
                     follow_up_warning = REGISTRATION_ACTIVATION_FOLLOW_UP_WARNING_MESSAGE
                     clear_pending_invitation_token = False

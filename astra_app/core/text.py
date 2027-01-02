@@ -1,6 +1,7 @@
 """Text helpers with no Django or app dependencies, importable from any module."""
 
 import datetime
+import unicodedata
 
 
 def format_calendar_date(value: datetime.date, *, with_year: bool = True) -> str:
@@ -19,6 +20,11 @@ def normalize_str(value: object) -> str:
     if value is None:
         return ""
     return str(value).strip()
+
+
+def normalized_identifier(identifier: object) -> str:
+    """A typed username or email address in the one spelling that throttles and logs use for it."""
+    return unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
 
 
 def normalize_email_domain(domain: str) -> str:

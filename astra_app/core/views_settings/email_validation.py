@@ -2,7 +2,8 @@ import hashlib
 import logging
 import time
 from collections.abc import Mapping
-from typing import Final
+from functools import partial
+from typing import Final, Literal
 
 import requests
 from django.conf import settings
@@ -16,8 +17,9 @@ from django.views.decorators.http import require_GET
 
 from core.account_security import send_email_change_notice
 from core.email_context import token_email_context, user_email_context
+from core.freeipa.utils import first_attr_ci
 from core.ipa_user_attrs import _update_user_attrs
-from core.logging_extras import exception_log_fields
+from core.logging_extras import log_security_event
 from core.rate_limit import claim_once, count_untrusted_mail
 from core.templated_email import queue_templated_email
 from core.text import normalize_str
@@ -101,17 +103,44 @@ def _send_email_validation_email(
     count_untrusted_mail()
 
 
+def _log_validation_problem(
+    outcome: Literal["rejected", "failed"],
+    reason: str,
+    *,
+    username: str,
+    level: int = logging.WARNING,
+    error: Exception | None = None,
+    **details: str,
+) -> None:
+    log_security_event(
+        logger,
+        level,
+        f"Email validation {outcome}",
+        event=f"astra.security.auth.email_validation.{outcome}",
+        reason=reason,
+        **details,
+        username=username,
+        error=error,
+        traceback=level == logging.ERROR,
+        stacklevel=2,
+    )
+
+
 def _load_settings_email_validation_state(request: HttpRequest, *, token_string: str) -> dict[str, str] | JsonResponse:
     """Check an email validation token for the viewer, or return the JSON error explaining why it can't be used."""
     username = get_username(request)
+    reject = partial(_log_validation_problem, "rejected", username=username)
     if not token_string:
+        reject("missing_token")
         return json_error("No token provided, please check your email validation link.", status=400)
 
     try:
         token = read_settings_email_validation_token(token_string)
     except signing.SignatureExpired:
+        reject("expired")
         return json_error("This token is no longer valid, please request a new validation email.", status=400)
     except signing.BadSignature:
+        reject("bad_link")
         return json_error("The token is invalid, please request a new validation email.", status=400)
 
     token_user = normalize_str(token.get("u"))
@@ -119,19 +148,22 @@ def _load_settings_email_validation_state(request: HttpRequest, *, token_string:
     value = normalize_str(token.get("v")).lower()
 
     if token_user != username:
+        reject("other_account", attr=attr, new=value, link_username=token_user)
         return json_error("This token does not belong to you.", status=403)
 
     if attr not in {"mail", "fasRHBZEmail"}:
+        reject("bad_link", attr=attr, new=value)
         return json_error("The token is invalid, please request a validation email.", status=400)
 
     # Fail early when FreeIPA can't take the change anyway.
     fu = _settings_user(request)
     if isinstance(fu, JsonResponse):
+        _log_validation_problem("failed", "freeipa_unavailable", username=username, attr=attr, new=value)
         return fu
 
     return {
         "username": username,
-        "old_email": normalize_str(fu.email).lower(),
+        "old_email": normalize_str(first_attr_ci(fu._user_data, attr, "")).lower(),
         "token_string": token_string,
         "attr": attr,
         "value": value,
@@ -174,30 +206,37 @@ def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
     token_digest = hashlib.sha256(state["token_string"].encode("utf-8")).hexdigest()
     token_claim_key = f"astra:settings:email-validation-token-used:{token_digest}"
     if not claim_once(token_claim_key, ttl_seconds=settings.EMAIL_VALIDATION_TOKEN_TTL_SECONDS):
-        logger.warning(
-            "Email validation rejected: token already used username=%s attr=%s",
-            username,
-            attr,
-        )
+        _log_validation_problem("rejected", "already_used", username=username, attr=attr, new=value)
         return json_error("This validation link is no longer valid. Please request a new validation email.", status=400)
 
+    log_failure = partial(_log_validation_problem, "failed", username=username, attr=attr, new=value)
     try:
         if attr == "mail":
-            _update_user_attrs(username, direct_updates={"o_mail": value})
+            applied = _update_user_attrs(username, direct_updates={"o_mail": value})[1]
         else:
-            _update_user_attrs(username, setattrs=[f"fasRHBZEmail={value}"])
-    except requests.exceptions.ConnectionError:
+            applied = _update_user_attrs(username, setattrs=[f"fasRHBZEmail={value}"])[1]
+    except requests.exceptions.ConnectionError as error:
+        log_failure("freeipa_unavailable", error=error)
         return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
-    except Exception as error:
-        logger.exception(
-            "Email validation apply failed username=%s attr=%s",
-            username,
-            attr,
-            extra=exception_log_fields(error),
-        )
+    except Exception as error:  # noqa: BLE001  logged
+        log_failure("unexpected_error", error=error, level=logging.ERROR)
         if settings.DEBUG:
             return json_error(f"Failed to validate email (debug): {error}", status=500)
         return json_error("Failed to validate email due to an internal error.", status=500)
 
+    if applied:
+        log_security_event(
+            logger,
+            logging.INFO,
+            "Email address validated",
+            event="astra.security.auth.email_validation.validated",
+            attr=attr,
+            old=state["old_email"],
+            new=value,
+            username=username,
+        )
+    else:
+        # FreeIPA does not let the attribute be written.
+        log_failure("not_allowed")
     send_email_change_notice(username=username, attr=attr, old=state["old_email"], new=value)
     return JsonResponse({"ok": True})

@@ -1,16 +1,13 @@
 """Every line the app prints while it serves a request says who sent the request."""
 
-import io
 import logging
 from typing import override
-from unittest.mock import patch
 
-from django.conf import settings
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from config.logging_context import RequestLogContext, reset_request_log_context, set_request_log_context
-from core.tokens import make_password_reset_token
+from core.tests.utils_test_data import capture_journal
 
 
 @override_settings(TRUSTED_PROXY_HOPS=0)
@@ -18,10 +15,7 @@ class JournalRequestContextTests(TestCase):
     @override
     def setUp(self) -> None:
         super().setUp()
-        # The configured handler, so that these are the lines production prints.
-        self.journal = io.StringIO()
-        (handler,) = logging.getLogger("core").handlers
-        self.enterContext(patch.object(handler, "stream", self.journal))
+        self._lines = capture_journal(self)
 
     def _serving(self, *, user_id: str | None = None) -> None:
         token = set_request_log_context(
@@ -31,30 +25,18 @@ class JournalRequestContextTests(TestCase):
         )
         self.addCleanup(reset_request_log_context, token)
 
-    def _lines(self) -> list[str]:
-        # Without the time stamp.
-        return [line.partition("] ")[2] or line for line in self.journal.getvalue().splitlines()]
-
     def test_a_refused_reset_link_says_which_address_used_it(self) -> None:
         Client().get(reverse("api-password-reset-confirm"), data={"token": "broken"}, REMOTE_ADDR="198.51.100.7")
 
         self.assertEqual(
             self._lines(),
             [
-                "WARNING core.views_auth: Password reset confirm rejected: invalid token signature [ip=198.51.100.7]",
+                # It names the address itself.
+                "WARNING core.views_auth: Password reset confirm rejected event=astra.security.auth.password_reset.rejected "
+                "reason=bad_link ip=198.51.100.7 username=-",
                 # Django's own line comes once the request is over.
                 "WARNING django.request: Bad Request: /api/v1/auth/password-reset/confirm [ip=198.51.100.7]",
             ],
-        )
-
-    def test_a_worn_out_reset_link_names_its_account(self) -> None:
-        token = make_password_reset_token({"u": "alice", "n": settings.PASSWORD_RESET_MAX_ATTEMPTS})
-        Client().get(reverse("api-password-reset-confirm"), data={"token": token}, REMOTE_ADDR="198.51.100.7")
-
-        self.assertEqual(
-            self._lines()[0],
-            "WARNING core.views_auth: Password reset confirm rejected: attempt limit reached username=alice "
-            "[ip=198.51.100.7]",
         )
 
     def test_a_signed_in_user_is_named_before_the_traceback(self) -> None:
@@ -91,8 +73,10 @@ class JournalRequestContextTests(TestCase):
         for name in ("core.elections_services.emails", "core.views_elections.vote"):
             logging.getLogger(name).warning("Vote receipt not queued: election 5 closed meanwhile")
 
-        self.assertNotIn("voter1", self.journal.getvalue())
-        self.assertNotIn("198.51.100.7", self.journal.getvalue())
+        printed = "\n".join(self._lines())
+        self.assertIn("Vote receipt not queued", printed)
+        self.assertNotIn("voter1", printed)
+        self.assertNotIn("198.51.100.7", printed)
 
     def test_work_outside_a_request_is_logged_as_it_is(self) -> None:
         logging.getLogger("core.mail_runner").warning("Mail run finished")

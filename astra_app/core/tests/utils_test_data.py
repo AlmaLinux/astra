@@ -1,9 +1,11 @@
 import base64
 import datetime
+import io
+import logging
 import re
 import time
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -47,6 +49,24 @@ from core.templated_email import bulk_save_emails, configured_email_template_nam
 FAR_FUTURE = datetime.datetime(2099, 1, 1, tzinfo=datetime.UTC)
 
 _CAMEL_CASE_KEY = re.compile(r"[a-z0-9][A-Z]")
+
+
+def capture_journal(test: SimpleTestCase) -> Callable[[], list[str]]:
+    """Capture what the configured console handler prints, as production does, until the test ends.
+
+    The returned function gives the lines since its last call, without their time stamps.
+    """
+    journal = io.StringIO()
+    (handler,) = logging.getLogger("core").handlers
+    test.enterContext(patch.object(handler, "stream", journal))
+
+    def new_lines() -> list[str]:
+        lines = [line.partition("] ")[2] or line for line in journal.getvalue().splitlines()]
+        journal.seek(0)
+        journal.truncate()
+        return lines
+
+    return new_lines
 
 
 def no_such_user(*args: object, **kwargs: object) -> NoReturn:

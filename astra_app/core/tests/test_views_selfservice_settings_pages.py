@@ -1002,56 +1002,42 @@ class SelfServiceSettingsPagesTests(TestCase):
             {"current_password": "wrongpw", "new_password": "newpw", "confirm_new_password": "newpw"},
         )
         fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
-        invalid_password_error = exceptions.PWChangeInvalidPassword("bad")
 
         with (
             patch_freeipa_users(fake_user),
             patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
-            patch("core.views_settings.password.logger.info") as info_mock,
         ):
             mocked_client = mocked_build.return_value
-            mocked_client.change_password.side_effect = invalid_password_error
+            mocked_client.change_password.side_effect = exceptions.PWChangeInvalidPassword("bad")
 
             response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(_json(response), {"ok": False, "error": "Incorrect current password or OTP."})
-        info_mock.assert_called_once_with(
-            "Password change rejected (invalid current password/OTP) username=%s error=%s",
-            "alice",
-            invalid_password_error,
-        )
 
     @override_settings(
         DEBUG=True,
         FREEIPA_HOST="ipa.test",
         FREEIPA_VERIFY_SSL=False,
     )
-    def test_settings_password_api_unauthorized_logs_exception_object_for_observability(self):
+    def test_settings_password_api_unauthorized_reads_as_a_wrong_password(self) -> None:
         request = self._api_post(
             "/api/v1/settings/password",
             {"current_password": "wrongpw", "new_password": "newpw", "confirm_new_password": "newpw"},
         )
         fake_user = SimpleNamespace(username="alice", _user_data={"fasstatusnote": ["US"]})
-        auth_error = exceptions.Unauthorized("bad credentials")
 
         with (
             patch_freeipa_users(fake_user),
             patch("core.views_settings.password.build_freeipa_client", autospec=True) as mocked_build,
-            patch("core.views_settings.password.logger.info") as info_mock,
         ):
             mocked_client = mocked_build.return_value
-            mocked_client.change_password.side_effect = auth_error
+            mocked_client.change_password.side_effect = exceptions.Unauthorized("bad credentials")
 
             response = settings_password_api(request)
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(_json(response), {"ok": False, "error": "Incorrect current password or OTP."})
-        info_mock.assert_called_once_with(
-            "Password change rejected (bad credentials) username=%s error=%s",
-            "alice",
-            auth_error,
-        )
 
     @override_settings(
         FREEIPA_HOST="ipa.test",

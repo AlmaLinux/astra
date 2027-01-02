@@ -334,8 +334,8 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(statuses, [200, 200, 429, 429])
         self.assertEqual(ipa_client.stageuser_add.call_count, 2)
         self.assertEqual(queue_email_mock.call_count, 2)
-        trips = [r for r in logs.records if r.event == "astra.security.registration.global_cap_exhausted"]
-        self.assertEqual([record.levelname for record in trips], ["ERROR"])
+        trips = [r for r in logs.records if r.event == "astra.security.registration.block_started"]
+        self.assertEqual([(r.levelname, r.block, r.blocked) for r in trips], [("ERROR", "registration_global", "everyone")])
 
     def _register_as(self, username: str, email: str, address: str) -> int:
         return self.client.post(
@@ -727,7 +727,7 @@ class RegistrationFlowTests(TestCase):
                 autospec=True,
                 side_effect=lookup_error,
             ),
-            patch("core.views_registration.logger.exception") as exception_mock,
+            self.assertLogs("core.views_registration", "ERROR") as logs,
         ):
             response = client.post(
                 f'{reverse("api-register-confirm")}?username=alice', data={"username": "alice"}
@@ -738,30 +738,13 @@ class RegistrationFlowTests(TestCase):
             response.json(),
             {"ok": False, "error": REGISTRATION_CONFIRM_TEMPORARY_VERIFICATION_FAILURE_MESSAGE},
         )
-        exception_mock.assert_called_once()
+        (record,) = logs.records
         self.assertEqual(
-            exception_mock.call_args.args,
-            (
-                "Registration confirm verification failed username=%s error_class=%s error=%s",
-                "alice",
-                "Unauthorized",
-                lookup_error,
-            ),
+            record.getMessage(),
+            "Registration confirm verification failed event=astra.security.registration.confirm.verification_failed "
+            "endpoint=register-confirm ip=127.0.0.1 username=alice",
         )
-        self.assertEqual(
-            exception_mock.call_args.kwargs["extra"],
-            {
-                "event": "astra.registration.confirm.verification_failed",
-                "component": "registration",
-                "outcome": "error",
-                "endpoint": "register-confirm",
-                "username": "alice",
-                "error_type": "Unauthorized",
-                "error_message": "confirm lookup boom",
-                "error_repr": "Unauthorized('confirm lookup boom')",
-                "error_args": "('confirm lookup boom',)",
-            },
-        )
+        self.assertEqual((record.exc_info[1], record.error_message), (lookup_error, "confirm lookup boom"))
 
     @override_settings(REGISTRATION_OPEN=True)
     def test_confirm_resend_freeipa_unavailable_reaches_503_middleware(self) -> None:
@@ -986,7 +969,7 @@ class RegistrationFlowTests(TestCase):
                 autospec=True,
                 side_effect=unauthorized_error,
             ),
-            patch("core.views_registration.logger.warning") as warning_mock,
+            self.assertLogs("core.views_registration", "WARNING") as logs,
         ):
             response = client.post(
                 reverse("api-register"),
@@ -997,27 +980,22 @@ class RegistrationFlowTests(TestCase):
                     "email": "alice@example.com",
                     "over_16": "on",
                 },
-                HTTP_X_REQUEST_ID="req-169-service-login",
                 follow=False,
             )
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["errors"], {"__all__": [REGISTRATION_TEMPORARILY_UNAVAILABLE_MESSAGE]})
-        warning_mock.assert_called_once()
-        log_extra = warning_mock.call_args.kwargs["extra"]
-        expected_error_fields = exception_log_fields(unauthorized_error)
-        self.assertEqual(warning_mock.call_args.args, ("Registration FreeIPA Unauthorized username=%s", "alice"))
-        self.assertEqual(log_extra["username"], "alice")
-        self.assertEqual(log_extra["freeipa_phase"], "service_login")
-        self.assertEqual(log_extra["freeipa_exception_class"], "Unauthorized")
-        self.assertEqual(log_extra["error_type"], expected_error_fields["error_type"])
-        self.assertEqual(log_extra["error_message"], expected_error_fields["error_message"])
-        self.assertEqual(log_extra["error_repr"], expected_error_fields["error_repr"])
-        self.assertEqual(log_extra["error_args"], expected_error_fields["error_args"])
-        self.assertTrue(log_extra["retry_attempted"])
-        self.assertEqual(log_extra["retry_outcome"], "failed")
-        self.assertEqual(log_extra["request_id"], "req-169-service-login")
-        self.assertNotIn("alice@example.com", str(log_extra).lower())
+        (record,) = logs.records
+        self.assertEqual(
+            record.getMessage(),
+            "Registration FreeIPA Unauthorized event=astra.security.registration.freeipa_unauthorized "
+            "email=alice@example.com freeipa_phase=service_login freeipa_exception_class=Unauthorized "
+            'retry_attempted=True retry_outcome=failed error="Unauthorized: bad credentials." ip=127.0.0.1 username=alice',
+        )
+        fields = vars(record)
+        for name, value in exception_log_fields(unauthorized_error).items():
+            self.assertEqual(fields[name], value)
+        self.assertIs(fields["retry_attempted"], True)
 
     # Limits of one: the retry must not charge the inbox or the site-wide cap a second time.
     @override_settings(
@@ -1050,8 +1028,7 @@ class RegistrationFlowTests(TestCase):
                 side_effect=[first_client, second_client],
             ) as get_client_mock,
             patch("core.views_registration._send_registration_email", autospec=True) as send_email_mock,
-            patch("core.views_registration.logger.info") as info_mock,
-            patch("core.views_registration.logger.warning") as warning_mock,
+            self.assertLogs("core.views_registration", "INFO") as logs,
         ):
             response = client.post(
                 reverse("api-register"),
@@ -1062,7 +1039,6 @@ class RegistrationFlowTests(TestCase):
                     "email": "alice@example.com",
                     "over_16": "on",
                 },
-                HTTP_X_REQUEST_ID="req-169-stageuser-recovered",
                 follow=False,
             )
 
@@ -1070,19 +1046,13 @@ class RegistrationFlowTests(TestCase):
         self.assertEqual(response.json(), {"ok": True, "username": "alice"})
         self.assertEqual(get_client_mock.call_count, 2)
         send_email_mock.assert_called_once()
-        warning_mock.assert_not_called()
-        info_mock.assert_called_once()
-        log_extra = info_mock.call_args.kwargs["extra"]
+        self.assertEqual([record.levelname for record in logs.records], ["INFO", "INFO"])
         self.assertEqual(
-            info_mock.call_args.args, ("Registration FreeIPA Unauthorized recovered username=%s", "alice")
+            logs.records[0].getMessage(),
+            "Registration FreeIPA Unauthorized recovered event=astra.security.registration.freeipa_unauthorized "
+            "email=alice@example.com freeipa_phase=stageuser_add freeipa_exception_class=Unauthorized "
+            "retry_attempted=True retry_outcome=recovered ip=127.0.0.1 username=alice",
         )
-        self.assertEqual(log_extra["username"], "alice")
-        self.assertEqual(log_extra["freeipa_phase"], "stageuser_add")
-        self.assertEqual(log_extra["freeipa_exception_class"], "Unauthorized")
-        self.assertTrue(log_extra["retry_attempted"])
-        self.assertEqual(log_extra["retry_outcome"], "recovered")
-        self.assertEqual(log_extra["request_id"], "req-169-stageuser-recovered")
-        self.assertNotIn("alice@example.com", str(log_extra).lower())
 
     @override_settings(REGISTRATION_OPEN=True, DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_register_post_duplicate_entry_logs_without_exception(self) -> None:
@@ -1098,7 +1068,7 @@ class RegistrationFlowTests(TestCase):
         with (
             patch("core.views_registration.FreeIPAUser.get_client", autospec=True, return_value=ipa_client),
             patch("core.views_registration._send_registration_email", autospec=True) as send_email_mock,
-            patch("core.views_registration.logger.info") as info_mock,
+            self.assertLogs("core.views_registration", "INFO") as logs,
             patch("core.freeipa.client.logger.exception") as backend_exception_mock,
         ):
             response = client.post(
@@ -1120,16 +1090,9 @@ class RegistrationFlowTests(TestCase):
         )
         send_email_mock.assert_not_called()
         backend_exception_mock.assert_not_called()
-        info_mock.assert_called_once()
-        self.assertEqual(
-            info_mock.call_args.args,
-            (
-                "Registration duplicate entry username=%s email=%s error=%s",
-                "alice",
-                "alice@example.com",
-                duplicate_error,
-            ),
-        )
+        (record,) = logs.records
+        self.assertEqual((record.levelname, record.exc_info), ("INFO", None))
+        self.assertEqual(record.error_message, str(duplicate_error))
 
     @override_settings(
         REGISTRATION_OPEN=True,
@@ -1463,7 +1426,7 @@ class RegistrationFlowTests(TestCase):
                 autospec=True,
                 side_effect=lookup_error,
             ),
-            patch("core.views_registration.logger.exception") as exception_mock,
+            self.assertLogs("core.views_registration", "ERROR") as logs,
         ):
             response = client.post(
                 f'{reverse("api-register-activate")}?token={activation_token}',
@@ -1476,30 +1439,13 @@ class RegistrationFlowTests(TestCase):
             response.json(),
             {"ok": False, "error": REGISTRATION_ACTIVATION_TEMPORARY_VERIFICATION_FAILURE_MESSAGE},
         )
-        exception_mock.assert_called_once()
+        (record,) = logs.records
         self.assertEqual(
-            exception_mock.call_args.args,
-            (
-                "Registration activation verification failed username=%s error_class=%s error=%s",
-                "alice",
-                "Unauthorized",
-                lookup_error,
-            ),
+            record.getMessage(),
+            "Registration activation verification failed event=astra.security.registration.activate.verification_failed "
+            "endpoint=register-activate email=alice@example.com ip=127.0.0.1 username=alice",
         )
-        self.assertEqual(
-            exception_mock.call_args.kwargs["extra"],
-            {
-                "event": "astra.registration.activate.verification_failed",
-                "component": "registration",
-                "outcome": "error",
-                "endpoint": "register-activate",
-                "username": "alice",
-                "error_type": "Unauthorized",
-                "error_message": "activate lookup boom",
-                "error_repr": "Unauthorized('activate lookup boom')",
-                "error_args": "('activate lookup boom',)",
-            },
-        )
+        self.assertEqual((record.exc_info[1], record.error_message), (lookup_error, "activate lookup boom"))
 
     def test_activate_api_rejects_missing_invalid_and_unknown_links(self) -> None:
         unknown_stage_token = make_registration_activation_token({"u": "ghost", "e": "ghost@example.com"})
@@ -1585,7 +1531,7 @@ class RegistrationFlowTests(TestCase):
                 "core.views_registration.reconcile_account_invitation_for_username",
                 side_effect=reconcile_error,
             ),
-            patch("core.views_registration.logger.exception") as registration_exception_mock,
+            self.assertLogs("core.views_registration", "ERROR") as logs,
             patch("django.contrib.auth.forms.authenticate", return_value=user),
             # login() now binds the session from the service-account view of the user.
             patch_freeipa_users(user),
@@ -1608,30 +1554,14 @@ class RegistrationFlowTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"ok": True})
-        registration_exception_mock.assert_called_once()
+        (record,) = logs.records
         self.assertEqual(
-            registration_exception_mock.call_args.args,
-            (
-                "Registration activation post-success follow-up failed username=%s error_class=%s error=%s",
-                "alice",
-                "RuntimeError",
-                reconcile_error,
-            ),
+            record.getMessage(),
+            "Registration activation post-success follow-up failed "
+            "event=astra.security.registration.activate.follow_up_failed "
+            "endpoint=register-activate email=alice@example.com ip=127.0.0.1 username=alice",
         )
-        self.assertEqual(
-            registration_exception_mock.call_args.kwargs["extra"],
-            {
-                "event": "astra.registration.activate.follow_up_failed",
-                "component": "registration",
-                "outcome": "error",
-                "endpoint": "register-activate",
-                "username": "alice",
-                "error_type": "RuntimeError",
-                "error_message": "reconcile boom",
-                "error_repr": "RuntimeError('reconcile boom')",
-                "error_args": "('reconcile boom',)",
-            },
-        )
+        self.assertEqual((record.exc_info[1], record.error_message), (reconcile_error, "reconcile boom"))
         self.assertEqual(login_response.status_code, 302)
         auth_load_mock.assert_called_once_with(invitation_token)
         auth_reconcile_mock.assert_called_once()

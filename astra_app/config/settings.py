@@ -1681,10 +1681,11 @@ LOGGING = {
             'level': 'WARNING',
             'propagate': False,
         },
-        # FreeIPA client libs can be noisy; keep them at INFO by default.
+        # At INFO it reports every password FreeIPA accepts, the service account's included; Astra logs the
+        # sign-ins itself.
         'python_freeipa': {
             'handlers': ['console'],
-            'level': 'INFO',
+            'level': 'WARNING',
             'filters': ['request_context'],
             'propagate': False,
         },

@@ -113,7 +113,7 @@ class PasswordResetFlowTests(TestCase):
         self.assertEqual(resp.json(), {"ok": True})
         queue_email_mock.assert_not_called()
 
-    def test_password_reset_request_logs_structured_extra_when_email_send_fails(self) -> None:
+    def test_password_reset_request_answers_the_same_when_the_email_cannot_be_sent(self) -> None:
         client = Client()
 
         user = SimpleNamespace(
@@ -129,7 +129,6 @@ class PasswordResetFlowTests(TestCase):
         with (
             patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=user),
             patch("core.views_auth.send_password_reset_email", autospec=True, side_effect=RuntimeError("boom")),
-            patch("core.views_auth.logger.exception", autospec=True) as mocked_log,
         ):
             resp = client.post(
                 reverse("api-password-reset-request"),
@@ -139,17 +138,6 @@ class PasswordResetFlowTests(TestCase):
 
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"ok": True})
-        mocked_log.assert_called_once()
-
-        log_kwargs = mocked_log.call_args.kwargs
-        self.assertEqual(log_kwargs["extra"]["event"], "astra.auth.password_reset.email_send_failed")
-        self.assertEqual(log_kwargs["extra"]["component"], "auth")
-        self.assertEqual(log_kwargs["extra"]["outcome"], "error")
-        self.assertEqual(log_kwargs["extra"]["username"], "alice")
-        self.assertEqual(log_kwargs["extra"]["error_type"], "RuntimeError")
-        self.assertEqual(log_kwargs["extra"]["error_message"], "boom")
-        self.assertIn("boom", log_kwargs["extra"]["error_repr"])
-        self.assertEqual(log_kwargs["extra"]["error_args"], "('boom',)")
 
     @override_settings(DEFAULT_FROM_EMAIL="noreply@example.com")
     def test_password_reset_request_embeds_pending_invitation_token_in_reset_token(self) -> None:

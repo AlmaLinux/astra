@@ -11,7 +11,7 @@ from django.utils import timezone
 from core.email_context import token_email_context, user_email_context
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import normalize_freeipa_name
-from core.logging_extras import auth_log_extra, current_exception_log_fields
+from core.logging_extras import log_security_event, remember_recovery_refusal, remember_typed_identifier
 from core.mail_backends import SEND_DESPITE_COMPLAINT_HEADER
 from core.public_urls import build_public_absolute_url
 from core.templated_email import queue_templated_email
@@ -154,22 +154,45 @@ def find_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
     The request, confirm and OTP-retry paths all come through here, so refusing an account here
     also kills links issued before it became ineligible. Admins and the filtered (service) accounts
     recover through another admin: control of one mailbox must not be enough to take them over.
+    `core.logging_extras.recovery_refusal` tells the log which it was when there is none.
     """
-    user = _lookup_user_for_password_reset(identifier)
+    try:
+        user = _lookup_user_for_password_reset(identifier)
+    except Exception as error:  # noqa: BLE001  logged
+        kind = "email" if "@" in identifier else "username"
+        _log_lookup_problem(f"Password reset lookup by {kind} failed", identifier, error=error)
+        remember_recovery_refusal("lookup_failed")
+        return None
+    remember_typed_identifier(identifier, username=None if user is None else user.username)
     if user is None:
+        remember_recovery_refusal("no_account")
         return None
     if user.is_superuser or normalize_freeipa_name(user.username) in settings.FREEIPA_FILTERED_USERNAMES:
-        logger.info(
-            "Password reset refused for ineligible account username=%s",
-            user.username,
-            extra=auth_log_extra(
-                event="astra.auth.password_reset.ineligible_account",
-                outcome="refused",
-                username=user.username,
-            ),
-        )
+        remember_recovery_refusal("ineligible")
         return None
     return user
+
+
+def _log_lookup_problem(
+    message: str,
+    identifier: str,
+    *,
+    username: str = "",
+    reason: str | None = None,
+    error: Exception | None = None,
+) -> None:
+    log_security_event(
+        logger,
+        logging.WARNING if error is None else logging.ERROR,
+        message,
+        event="astra.security.auth.password_reset.lookup_failed",
+        reason=reason,
+        username=username or identifier,
+        typed=identifier,
+        error=error,
+        traceback=error is not None,
+        stacklevel=2,
+    )
 
 
 def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
@@ -183,91 +206,73 @@ def _lookup_user_for_password_reset(identifier: str) -> FreeIPAUser | None:
             "Password reset lookup attempt identifier_type=email identifier=%s",
             value,
         )
-        try:
-            user = FreeIPAUser.find_by_email(value)
-            if user is None:
-                logger.debug(
-                    "Password reset lookup result identifier_type=email identifier=%s result=not_found",
-                    value,
-                )
-                return None
-
-            # Canonicalize through username lookup so request-time lpc matches
-            # the confirm-time source used by password_reset_confirm_api().
-            username = normalize_str(user.username)
-            resolved_email = normalize_str(user.email).lower()
+        user = FreeIPAUser.find_by_email(value)
+        if user is None:
             logger.debug(
-                "Password reset lookup email result identifier=%s resolved_username=%s resolved_email=%s",
+                "Password reset lookup result identifier_type=email identifier=%s result=not_found",
                 value,
-                username,
-                resolved_email,
-            )
-            if not username:
-                logger.warning(
-                    "Password reset lookup canonicalization failed "
-                    "identifier_type=email identifier=%s reason=missing_username",
-                    value,
-                )
-                return None
-
-            # Anonymous request: without this a private user's email would be redacted and the reset mail unsendable.
-            canonical_user = FreeIPAUser.get(username, respect_privacy=False)
-            if canonical_user is None:
-                logger.warning(
-                    "Password reset lookup canonicalization failed "
-                    "identifier_type=email identifier=%s resolved_username=%s reason=canonical_user_missing",
-                    value,
-                    username,
-                )
-                return None
-
-            canonical_username = normalize_str(canonical_user.username)
-            canonical_email = normalize_str(canonical_user.email).lower()
-            logger.debug(
-                "Password reset lookup success identifier_type=email identifier=%s "
-                "resolved_username=%s resolved_email=%s canonical_username=%s canonical_email=%s",
-                value,
-                username,
-                resolved_email,
-                canonical_username,
-                canonical_email,
-            )
-            return canonical_user
-        except Exception:
-            logger.exception(
-                "Password reset lookup by email failed identifier=%s",
-                value,
-                extra=current_exception_log_fields(),
             )
             return None
+
+        # Canonicalize through username lookup so request-time lpc matches
+        # the confirm-time source used by password_reset_confirm_api().
+        username = normalize_str(user.username)
+        resolved_email = normalize_str(user.email).lower()
+        logger.debug(
+            "Password reset lookup email result identifier=%s resolved_username=%s resolved_email=%s",
+            value,
+            username,
+            resolved_email,
+        )
+        if not username:
+            _log_lookup_problem(
+                "Password reset lookup canonicalization failed", value, reason="missing_username"
+            )
+            return None
+
+        # Anonymous request: without this a private user's email would be redacted and the reset mail unsendable.
+        canonical_user = FreeIPAUser.get(username, respect_privacy=False)
+        if canonical_user is None:
+            _log_lookup_problem(
+                "Password reset lookup canonicalization failed",
+                value,
+                username=username,
+                reason="canonical_user_missing",
+            )
+            return None
+
+        canonical_username = normalize_str(canonical_user.username)
+        canonical_email = normalize_str(canonical_user.email).lower()
+        logger.debug(
+            "Password reset lookup success identifier_type=email identifier=%s "
+            "resolved_username=%s resolved_email=%s canonical_username=%s canonical_email=%s",
+            value,
+            username,
+            resolved_email,
+            canonical_username,
+            canonical_email,
+        )
+        return canonical_user
 
     logger.debug(
         "Password reset lookup attempt identifier_type=username identifier=%s",
         value,
     )
-    try:
-        user = FreeIPAUser.get(value, respect_privacy=False)
-        if user is None:
-            logger.debug(
-                "Password reset lookup result identifier_type=username identifier=%s result=not_found",
-                value,
-            )
-            return None
-
-        resolved_username = normalize_str(user.username)
-        resolved_email = normalize_str(user.email).lower()
+    user = FreeIPAUser.get(value, respect_privacy=False)
+    if user is None:
         logger.debug(
-            "Password reset lookup success identifier_type=username identifier=%s "
-            "resolved_username=%s resolved_email=%s",
+            "Password reset lookup result identifier_type=username identifier=%s result=not_found",
             value,
-            resolved_username,
-            resolved_email,
-        )
-        return user
-    except Exception:
-        logger.exception(
-            "Password reset lookup by username failed identifier=%s",
-            value,
-            extra=current_exception_log_fields(),
         )
         return None
+
+    resolved_username = normalize_str(user.username)
+    resolved_email = normalize_str(user.email).lower()
+    logger.debug(
+        "Password reset lookup success identifier_type=username identifier=%s "
+        "resolved_username=%s resolved_email=%s",
+        value,
+        resolved_username,
+        resolved_email,
+    )
+    return user

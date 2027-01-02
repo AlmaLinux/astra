@@ -9,7 +9,7 @@ from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.client import freeipa_user_call, get_freeipa_client
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache
-from core.logging_extras import current_exception_log_fields
+from core.logging_extras import log_security_event
 from core.password_reset import normalize_last_password_change
 
 logger = logging.getLogger("core.backends")
@@ -106,20 +106,37 @@ class FreeIPAAuthBackend(BaseBackend):
                 request._freeipa_guess_failed = True
             return None
         except exceptions.BadRequest as e:
-            logger.warning("authenticate: bad request username=%s error=%s", username, e)
+            log_security_event(
+                logger,
+                logging.WARNING,
+                "authenticate: bad request",
+                event="astra.security.auth.backend_error",
+                username=username,
+                error=e,
+            )
             if request is not None:
                 request._freeipa_auth_error = "Login failed due to a FreeIPA error."
             return None
         except FREEIPA_AVAILABILITY_ERRORS:
-            logger.warning("authenticate: FreeIPA unavailable username=%s", username)
+            log_security_event(
+                logger,
+                logging.WARNING,
+                "authenticate: FreeIPA unavailable",
+                event="astra.security.auth.backend_error",
+                username=username,
+            )
             if request is not None:
                 request._freeipa_auth_error = "We cannot sign you in right now because AlmaLinux Accounts is temporarily unavailable. " "Please try again in a few minutes."
             return None
-        except Exception:
-            logger.exception(
-                "FreeIPA authentication error username=%s",
-                username,
-                extra=current_exception_log_fields(),
+        except Exception as error:  # noqa: BLE001  logged
+            log_security_event(
+                logger,
+                logging.ERROR,
+                "FreeIPA authentication error",
+                event="astra.security.auth.backend_error",
+                username=username,
+                error=error,
+                traceback=True,
             )
             if request is not None:
                 request._freeipa_auth_error = "Login failed due to an internal error."

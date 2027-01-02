@@ -21,6 +21,7 @@ from core.forms_security import (
 )
 from core.freeipa.auth_backend import INVALID_CREDENTIALS_MESSAGE
 from core.freeipa.user import FreeIPAUser
+from core.logging_extras import log_security_event
 from core.text import normalize_str
 
 logger = logging.getLogger(__name__)
@@ -79,8 +80,16 @@ class FreeIPAAuthenticationForm(_StyledFormMixin, AuthenticationForm):
             # the OTP belongs on the password. A failed lookup is treated as "has tokens" (fail closed).
             try:
                 has_tokens = bool(FreeIPAUser.otp_tokens(uid))
-            except Exception:  # noqa: BLE001  logged; fails closed by assuming the account has tokens
-                logger.warning("Login: OTP token lookup failed uid=%s", uid, exc_info=True)
+            except Exception as error:  # noqa: BLE001  logged; fails closed by assuming the account has tokens
+                log_security_event(
+                    logger,
+                    logging.WARNING,
+                    "Login: OTP token lookup failed",
+                    event="astra.security.auth.otp_lookup_failed",
+                    username=uid,
+                    error=error,
+                    traceback=True,
+                )
                 has_tokens = True
             if has_tokens:
                 self.cleaned_data["password"] = f"{password}{otp}"

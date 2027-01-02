@@ -29,6 +29,7 @@ from core.auth_throttle import (
     charge_login_attempt,
     clear_account_block,
     clear_client_attempts,
+    daily_failures,
     emit_rate_limit_denial_log,
     endpoint_name,
     freeipa_cost_budget_error,
@@ -36,7 +37,6 @@ from core.auth_throttle import (
     record_completed_login,
     record_password_failure,
     set_device_cookie,
-    who_log_fields,
 )
 from core.form_payloads import TEXT_INPUT_ATTRS, form_errors, form_errors_response, form_field_payload, form_payload
 from core.freeipa.auth_backend import INVALID_CREDENTIALS_MESSAGE
@@ -51,7 +51,7 @@ from core.freeipa.client import (
 )
 from core.freeipa.user import FreeIPAUser
 from core.freeipa.utils import invalidate_user_cache, invalidate_users_list_cache
-from core.logging_extras import auth_log_extra
+from core.logging_extras import log_security_event, recovery_refusal
 from core.rate_limit import (
     _rate_limit_cache_key,
     allow_request,
@@ -105,76 +105,84 @@ def _serialize_auth_recovery_form(
     return payload
 
 
+def _reject_password_reset_link(message: str, *, reason: str, username: str = "", **details: str) -> JsonResponse:
+    """Log why a link is refused, and answer with `message`."""
+    log_security_event(
+        logger,
+        logging.WARNING,
+        "Password reset confirm rejected",
+        event="astra.security.auth.password_reset.rejected",
+        reason=reason,
+        username=username,
+        stacklevel=2,
+        **details,
+    )
+    return json_error(message, status=400)
+
+
 def _load_password_reset_confirm_state(token_string: str) -> dict[str, object] | JsonResponse:
     """The verified link's details, or the JSON error that rejects it."""
     normalized_token = normalize_str(token_string)
     if not normalized_token:
-        logger.warning("Password reset confirm rejected: missing token")
-        return json_error("No token provided.", status=400)
+        return _reject_password_reset_link("No token provided.", reason="missing_token")
 
     try:
         token = read_password_reset_token(normalized_token)
     except signing.SignatureExpired:
-        logger.warning("Password reset confirm rejected: token expired")
-        return json_error("This password reset link has expired. Please request a new one.", status=400)
+        return _reject_password_reset_link(
+            "This password reset link has expired. Please request a new one.", reason="expired"
+        )
     except signing.BadSignature:
-        logger.warning("Password reset confirm rejected: invalid token signature")
-        return json_error("This password reset link is invalid. Please request a new one.", status=400)
-
-    if token.get("n", 0) >= settings.PASSWORD_RESET_MAX_ATTEMPTS:
-        logger.warning("Password reset confirm rejected: attempt limit reached username=%s", token.get("u"))
-        return json_error("Too many failed attempts with this link. Please request a new one.", status=400)
+        return _reject_password_reset_link(
+            "This password reset link is invalid. Please request a new one.", reason="bad_link"
+        )
 
     username = normalize_str(token.get("u"))
     token_email = normalize_str(token.get("e")).lower()
-    token_lpc = normalize_last_password_change(token.get("lpc"))
-    logger.info(
-        "Password reset confirm token parsed username=%s token_email=%s has_lpc=%s",
-        username,
-        token_email,
-        bool(token_lpc),
-    )
-    if not username:
-        logger.warning(
-            "Password reset confirm rejected: token missing username token_email=%s",
-            token_email,
+    if token.get("n", 0) >= settings.PASSWORD_RESET_MAX_ATTEMPTS:
+        return _reject_password_reset_link(
+            "Too many failed attempts with this link. Please request a new one.",
+            reason="attempt_limit",
+            username=username,
+            token_email=token_email,
         )
-        return json_error("This password reset link is invalid. Please request a new one.", status=400)
+
+    if not username:
+        return _reject_password_reset_link(
+            "This password reset link is invalid. Please request a new one.",
+            reason="missing_username",
+            token_email=token_email,
+        )
 
     user = find_user_for_password_reset(username)
     if user is None:
-        logger.warning(
-            "Password reset confirm rejected: user lookup failed username=%s token_email=%s",
-            username,
-            token_email,
+        return _reject_password_reset_link(
+            "This password reset link is invalid. Please request a new one.",
+            reason=recovery_refusal(),
+            username=username,
+            token_email=token_email,
         )
-        return json_error("This password reset link is invalid. Please request a new one.", status=400)
 
     user_email = normalize_str(user.email).lower()
     mismatch = account_link_mismatch(token, user)
     if mismatch == "email":
-        logger.warning(
-            "Password reset confirm rejected: token/user email mismatch username=%s token_email=%s user_email=%s",
-            username,
-            token_email,
-            user_email,
+        return _reject_password_reset_link(
+            "This password reset link is no longer valid. Please request a new one.",
+            reason="email_changed",
+            username=username,
+            token_email=token_email,
+            user_email=user_email,
         )
-        return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
-    user_lpc = normalize_last_password_change(user.last_password_change)
     if mismatch == "password":
-        logger.warning(
-            "Password reset confirm rejected: token/user lpc mismatch "
-            "username=%s token_email=%s user_email=%s token_lpc=%s user_lpc=%s",
-            username,
-            token_email,
-            user_email,
-            token_lpc,
-            user_lpc,
-        )
-        return json_error(
+        return _reject_password_reset_link(
             "Your password has changed since you requested this link. Please request a new password reset email.",
-            status=400,
+            reason="password_changed",
+            username=username,
+            token_email=token_email,
+            user_email=user_email,
+            token_lpc=normalize_last_password_change(token.get("lpc")),
+            user_lpc=normalize_last_password_change(user.last_password_change),
         )
 
     try:
@@ -346,6 +354,13 @@ def _reissue_password_reset_token(
     if refreshed_lpc == normalize_last_password_change(token.get("lpc")):
         release_claim(token_claim_key)
     else:
+        log_security_event(
+            logger,
+            logging.WARNING,
+            "Password replaced by a failed reset",
+            event="astra.security.auth.password_reset.password_replaced",
+            username=username,
+        )
         _clear_account_mail_cooldowns(username)
         send_account_security_notice(
             username=username,
@@ -392,17 +407,16 @@ class FreeIPALoginView(auth_views.LoginView):
 
         return super().get_success_url()
 
-    def _log_failure(self, outcome: str, *, level: int = logging.WARNING) -> None:
-        who = who_log_fields(
-            client_ip=request_client_ip(self.request), username=self.request.POST.get("username")
-        )
-        logger.log(
+    def _log_failure(self, reason: str, *, level: int = logging.WARNING) -> None:
+        log_security_event(
+            logger,
             level,
-            "Login failed reason=%s ip=%s username=%s",
-            outcome,
-            who["client_ip"],
-            who["username"],
-            extra={**auth_log_extra(event="astra.auth.login.failed", outcome=outcome, endpoint="login"), **who},
+            "Login failed",
+            event="astra.security.auth.login_failed",
+            endpoint="login",
+            reason=reason,
+            username=self.request.POST.get("username"),
+            stacklevel=2,
         )
 
     def form_invalid(self, form) -> HttpResponse:
@@ -437,6 +451,16 @@ class FreeIPALoginView(auth_views.LoginView):
     def form_valid(self, form) -> HttpResponse:
         response = super().form_valid(form)
         user = form.get_user()
+        log_security_event(
+            logger,
+            logging.INFO,
+            "Login succeeded",
+            event="astra.security.auth.login_succeeded",
+            endpoint="login",
+            # Before the next line clears it: a success after many wrong passwords may be a guess that worked.
+            account_day=daily_failures(self.request, user.username),
+            username=user.username,
+        )
         record_completed_login(self.request, user.username)
         set_device_cookie(response, user)
 
@@ -506,37 +530,51 @@ def _account_link_request(
         return json_error(throttled_message, status=429)
 
     if form.is_valid():
+        event_group = f"astra.security.auth.{endpoint.replace('-', '_')}"
         identifier = form.cleaned_data["username_or_email"]
         user = find_user_for_password_reset(identifier)
-        if user is not None:
-            username = normalize_str(user.username)
-            email = normalize_str(user.email)
-            last_password_change = normalize_last_password_change(user.last_password_change)
-            # Per account, whatever name or address reached it. When spent, skip the mail but
-            # answer as usual: a 429 here would tell the sender the account exists.
-            if (
-                username
-                and email
-                and not _account_mail_cooldown_spent(
-                    request, username=username, scope=cooldown_scope, endpoint=endpoint
+        username = identifier if user is None else normalize_str(user.username)
+        email = "" if user is None else normalize_str(user.email)
+        if user is None:
+            outcome = recovery_refusal()
+        elif not username or not email:
+            outcome = "ineligible"
+        # Per account, whatever name or address reached it. When spent, skip the mail but
+        # answer as usual: a 429 here would tell the sender the account exists.
+        elif _account_mail_cooldown_spent(request, username=username, scope=cooldown_scope, endpoint=endpoint):
+            outcome = "cooldown"
+        else:
+            outcome = "mailed"
+            try:
+                send_link(
+                    username=username,
+                    email=email,
+                    last_password_change=normalize_last_password_change(user.last_password_change),
                 )
-            ):
-                try:
-                    send_link(username=username, email=email, last_password_change=last_password_change)
-                    count_untrusted_mail()
-                except Exception as error:
-                    logger.exception(
-                        "Account link email send failed endpoint=%s username=%s",
-                        endpoint,
-                        username,
-                        extra=auth_log_extra(
-                            event=f"astra.auth.{endpoint.replace('-', '_')}.email_send_failed",
-                            outcome="error",
-                            username=username,
-                            endpoint=endpoint,
-                            error=error,
-                        ),
-                    )
+                count_untrusted_mail()
+            except Exception as error:  # noqa: BLE001  logged; the answer must not differ
+                outcome = "mail_failed"
+                log_security_event(
+                    logger,
+                    logging.ERROR,
+                    "Account link email send failed",
+                    event=f"{event_group}.email_send_failed",
+                    endpoint=endpoint,
+                    username=username,
+                    typed=identifier,
+                    error=error,
+                    traceback=True,
+                )
+        log_security_event(
+            logger,
+            logging.INFO,
+            f"{endpoint.replace('-', ' ').capitalize()} requested",
+            event=f"{event_group}.requested",
+            endpoint=endpoint,
+            outcome=outcome,
+            username=username,
+            typed=identifier,
+        )
 
         messages.success(request, success_message)
         return JsonResponse({"ok": True})
@@ -609,24 +647,43 @@ def browser_approval_confirm_api(request: HttpRequest) -> HttpResponse:
     ):
         return json_error("Too many browser approval attempts. Please try again later.", status=429)
 
-    refused = json_error("This link is invalid or has expired. Please request a new one.", status=400)
+    def refuse(reason: str, *, username: str = "") -> JsonResponse:
+        log_security_event(
+            logger,
+            logging.WARNING,
+            "Browser approval refused",
+            event="astra.security.auth.browser_approval.refused",
+            reason=reason,
+            username=username,
+        )
+        return json_error("This link is invalid or has expired. Please request a new one.", status=400)
+
     try:
         token = read_browser_approval_token(token_string)
     except signing.BadSignature:
-        return refused
+        return refuse("bad_link")
 
     username = normalize_str(token.get("u"))
     if request.method == "POST":
         # The cookie is bound to the password date, so a cached one must not decide.
         invalidate_user_cache(username)
     user = find_user_for_password_reset(username)
-    if user is None or account_link_mismatch(token, user) is not None:
-        logger.warning("Browser approval refused: the account no longer matches the link username=%s", username)
-        return refused
+    if user is None:
+        return refuse(recovery_refusal(), username=username)
+    mismatch = account_link_mismatch(token, user)
+    if mismatch is not None:
+        return refuse(f"{mismatch}_changed", username=username)
 
     if request.method == "GET":
         return JsonResponse({"username": user.username})
 
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Browser approved",
+        event="astra.security.auth.browser_approval.approved",
+        username=user.username,
+    )
     response = JsonResponse({"ok": True})
     set_device_cookie(response, user)
     # An owner who mistyped their way to this client's limit could otherwise not use the approval yet.
@@ -634,6 +691,20 @@ def browser_approval_confirm_api(request: HttpRequest) -> HttpResponse:
     send_account_security_notice(username=user.username, change="A browser was approved to sign in to your account.")
     messages.success(request, "This browser is approved. Please log in.")
     return response
+
+
+def _log_password_reset_error(message: str, kind: str, *, username: str, error: Exception) -> None:
+    log_security_event(
+        logger,
+        logging.ERROR,
+        message,
+        event=f"astra.security.auth.password_reset.{kind}",
+        endpoint="password-reset-confirm",
+        username=username,
+        error=error,
+        traceback=True,
+        stacklevel=2,
+    )
 
 
 def _password_reset_confirm_rejection(form: PasswordResetSetForm, *, token_string: str, status: int = 400) -> JsonResponse:
@@ -659,11 +730,14 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
     user_email = str(state["user_email"])
     token_lpc = normalize_last_password_change(token.get("lpc"))
 
-    logger.info(
-        "Password reset confirm accepted username=%s method=%s has_lpc=%s",
-        username,
-        request.method,
-        bool(token_lpc),
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Password reset link accepted",
+        event="astra.security.auth.password_reset.accepted",
+        method=request.method,
+        token_email=normalize_str(token.get("e")).lower(),
+        username=username,
     )
 
     has_otp = bool(state["has_otp"])
@@ -704,11 +778,12 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
         claim_material = f"{username}\0{token_lpc}".encode()
         token_claim_key = f"astra:auth:password-reset-state-used:{hashlib.sha256(claim_material).hexdigest()}"
         if not claim_once(token_claim_key, ttl_seconds=settings.PASSWORD_RESET_TOKEN_TTL_SECONDS):
-            logger.warning(
-                "Password reset confirm rejected: token already used username=%s",
-                username,
+            return _reject_password_reset_link(
+                "This password reset link is no longer valid. Please request a new one.",
+                reason="already_used",
+                username=username,
+                token_email=user_email,
             )
-            return json_error("This password reset link is no longer valid. Please request a new one.", status=400)
 
         try:
             def set_temporary_password(svc: ClientMeta) -> str:
@@ -727,29 +802,11 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
             record_password_failure(request, username)
             form.add_error("otp" if has_otp else None, "Incorrect value.")
         except exceptions.FreeIPAError as error:
-            logger.exception(
-                "Password reset failed username=%s",
-                username,
-                extra=auth_log_extra(
-                    event="astra.auth.password_reset.freeipa_error",
-                    outcome="error",
-                    username=username,
-                    endpoint="password-reset-confirm",
-                    error=error,
-                ),
-            )
+            _log_password_reset_error("Password reset failed", "freeipa_error", username=username, error=error)
             form.add_error(None, "Unable to reset password due to a FreeIPA error.")
-        except Exception as error:
-            logger.exception(
-                "Password reset failed (unexpected) username=%s",
-                username,
-                extra=auth_log_extra(
-                    event="astra.auth.password_reset.unexpected_error",
-                    outcome="error",
-                    username=username,
-                    endpoint="password-reset-confirm",
-                    error=error,
-                ),
+        except Exception as error:  # noqa: BLE001  logged
+            _log_password_reset_error(
+                "Password reset failed (unexpected)", "unexpected_error", username=username, error=error
             )
             if settings.DEBUG:
                 form.add_error(None, f"Unable to reset password (debug): {error}")
@@ -774,42 +831,39 @@ def password_reset_confirm_api(request: HttpRequest) -> HttpResponse:
 
             try:
                 send_password_reset_success_email(username=username, email=user_email)
-            except Exception as error:
-                logger.exception(
-                    "Password reset success email send failed username=%s",
-                    username,
-                    extra=auth_log_extra(
-                        event="astra.auth.password_reset.success_email_send_failed",
-                        outcome="error",
-                        username=username,
-                        endpoint="password-reset-confirm",
-                        error=error,
-                    ),
+            except Exception as error:  # noqa: BLE001  logged; the password is already changed
+                _log_password_reset_error(
+                    "Password reset success email send failed",
+                    "success_email_send_failed",
+                    username=username,
+                    error=error,
                 )
             messages.success(request, "Password updated. Please log in.")
-            logger.info("Password reset confirm completed username=%s", username)
+            log_security_event(
+                logger,
+                logging.INFO,
+                "Password reset completed",
+                event="astra.security.auth.password_reset.completed",
+                email=user_email,
+                username=username,
+            )
 
             # The link proved the mailbox, so strangers' failures no longer hold the owner out. The
             # reset revoked every device cookie; this browser gets a new one so it still gets in
             # if the block is renewed. Only this branch runs it: the link's account, a reset that worked.
-            clear_account_block(username, reason="reset", client_ip=request_client_ip(request))
+            clear_account_block(username, reason="reset")
             clear_client_attempts(request, username)
             _clear_account_mail_cooldowns(username)
             response = JsonResponse({"ok": True})
             try:
                 refreshed = find_user_for_password_reset(username)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001  logged
                 # The password is already changed; the owner just logs in without the cookie.
-                logger.exception(
-                    "Password reset device cookie lookup failed username=%s",
-                    username,
-                    extra=auth_log_extra(
-                        event="astra.auth.password_reset.device_cookie_lookup_failed",
-                        outcome="error",
-                        username=username,
-                        endpoint="password-reset-confirm",
-                        error=error,
-                    ),
+                _log_password_reset_error(
+                    "Password reset device cookie lookup failed",
+                    "device_cookie_lookup_failed",
+                    username=username,
+                    error=error,
                 )
             else:
                 if refreshed is not None:
@@ -838,6 +892,32 @@ def _set_device_cookie_after_change(response: HttpResponse, *, username: str) ->
         set_device_cookie(response, user)
 
 
+def _log_form_failure(
+    message: str,
+    event_group: str,
+    username: str,
+    reason: str,
+    *,
+    endpoint: str,
+    kind: str = "failed",
+    level: int = logging.INFO,
+    error: Exception | None = None,
+) -> None:
+    """Log why an expired-password change or an OTP sync failed."""
+    log_security_event(
+        logger,
+        level,
+        message,
+        event=f"{event_group}.{kind}",
+        endpoint=endpoint,
+        reason=reason,
+        username=username,
+        error=error,
+        traceback=level == logging.ERROR,
+        stacklevel=2,
+    )
+
+
 @json_methods_only("GET", "POST")
 @json_anonymous_only
 def password_expired_api(request: HttpRequest) -> HttpResponse:
@@ -854,31 +934,41 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
 
     form = ExpiredPasswordChangeForm(request_data(request))
     if form.is_valid():
-        username = form.cleaned_data["username"]
+        typed_name = form.cleaned_data["username"]
         current_password = form.cleaned_data["current_password"]
         otp = form.cleaned_data["otp"] or None
         new_password = form.cleaned_data["new_password"]
+        log_failure = partial(
+            _log_form_failure,
+            "Expired password change failed",
+            "astra.security.auth.password_expired",
+            typed_name,
+            endpoint="password-expired",
+        )
 
         cost_error = freeipa_cost_budget_error(
             request,
             endpoint="password-expired",
             message="Too many password change attempts. Please try again later.",
-            typed_name=username,
+            typed_name=typed_name,
         )
         if cost_error is not None:
+            log_failure("rate_limited")
             form.add_error(None, cost_error[1])
             return form_errors_response(form, status=cost_error[0])
 
         username, rate_limit_error = charge_login_attempt(
             request,
-            username,
+            typed_name,
             endpoint="password-expired",
             message="Too many password change attempts. Please try again later.",
         )
         if rate_limit_error is not None:
+            log_failure("rate_limited")
             form.add_error(None, rate_limit_error[1])
             return form_errors_response(form, status=rate_limit_error[0])
         if username is None:
+            log_failure("invalid_credentials")
             form.add_error("current_password", "Current password is incorrect.")
             return form_errors_response(form)
 
@@ -889,6 +979,14 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
                 client.change_password(username, new_password, current_password, otp=otp)
             invalidate_user_cache(username)
             invalidate_users_list_cache()
+            log_security_event(
+                logger,
+                logging.INFO,
+                "Expired password changed",
+                event="astra.security.auth.password_expired.changed",
+                endpoint="password-expired",
+                username=username,
+            )
             send_account_security_notice(username=username, change="Your password was changed.")
 
             request.session.pop("_freeipa_pwexp_username", None)
@@ -897,47 +995,28 @@ def password_expired_api(request: HttpRequest) -> HttpResponse:
             response = JsonResponse({"ok": True})
             _set_device_cookie_after_change(response, username=username)
             return response
-        except exceptions.PWChangePolicyError as e:
-            logger.debug("password_expired: policy error username=%s error=%s", username, e)
+        except exceptions.PWChangePolicyError as error:
+            log_failure("policy", error=error)
             form.add_error(None, "Password change rejected by policy. Please choose a stronger password.")
-        except exceptions.PWChangeInvalidPassword as e:
-            logger.debug("password_expired: invalid password username=%s error=%s", username, e)
+        except exceptions.PWChangeInvalidPassword as error:
             record_password_failure(request, username)
+            log_failure("invalid_credentials", error=error)
             form.add_error("current_password", "Current password is incorrect.")
-        except exceptions.PasswordExpired:
+        except exceptions.PasswordExpired as error:
             # Still expired is fine; user is here to change it.
+            log_failure("password_expired", error=error)
             form.add_error(None, "Password is expired; please change it below.")
-        except exceptions.Unauthorized:
+        except exceptions.Unauthorized as error:
+            log_failure("unauthorized", error=error)
             form.add_error(None, "Unable to change password. Please check your username and current password.")
-        except FREEIPA_AVAILABILITY_ERRORS:
-            logger.warning("password_expired: FreeIPA unavailable username=%s", username)
+        except FREEIPA_AVAILABILITY_ERRORS as error:
+            log_failure("freeipa_unavailable", level=logging.WARNING, error=error)
             form.add_error(None, MSG_SERVICE_UNAVAILABLE)
         except exceptions.FreeIPAError as error:
-            logger.warning(
-                "password_expired: FreeIPA error username=%s error=%s",
-                username,
-                error,
-                extra=auth_log_extra(
-                    event="astra.auth.password_expired.freeipa_error",
-                    outcome="error",
-                    username=username,
-                    endpoint="password-expired",
-                    error=error,
-                ),
-            )
+            log_failure("freeipa_error", kind="freeipa_error", level=logging.WARNING, error=error)
             form.add_error(None, "Unable to change password due to a FreeIPA error.")
-        except Exception as error:
-            logger.exception(
-                "password_expired: unexpected error username=%s",
-                username,
-                extra=auth_log_extra(
-                    event="astra.auth.password_expired.unexpected_error",
-                    outcome="error",
-                    username=username,
-                    endpoint="password-expired",
-                    error=error,
-                ),
-            )
+        except Exception as error:  # noqa: BLE001  logged
+            log_failure("unexpected_error", kind="unexpected_error", level=logging.ERROR, error=error)
             if settings.DEBUG:
                 form.add_error(None, f"Unable to change password (debug): {error}")
             else:
@@ -964,32 +1043,38 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
 
     form = SyncTokenForm(request_data(request))
     if form.is_valid():
-        username = form.cleaned_data["username"]
+        typed_name = form.cleaned_data["username"]
         password = form.cleaned_data["password"]
         first_code = form.cleaned_data["first_code"]
         second_code = form.cleaned_data["second_code"]
         token = form.cleaned_data["token"] or None
+        log_failure = partial(
+            _log_form_failure, "OTP sync failed", "astra.security.auth.otp_sync", typed_name, endpoint="otp-sync"
+        )
 
         cost_error = freeipa_cost_budget_error(
             request,
             endpoint="otp-sync",
             message="Too many OTP sync attempts. Please try again later.",
-            typed_name=username,
+            typed_name=typed_name,
         )
         if cost_error is not None:
+            log_failure("rate_limited")
             form.add_error(None, cost_error[1])
             return form_errors_response(form, status=cost_error[0])
 
         username, rate_limit_error = charge_login_attempt(
             request,
-            username,
+            typed_name,
             endpoint="otp-sync",
             message="Too many OTP sync attempts. Please try again later.",
         )
         if rate_limit_error is not None:
+            log_failure("rate_limited")
             form.add_error(None, rate_limit_error[1])
             return form_errors_response(form, status=rate_limit_error[0])
         if username is None:
+            log_failure("invalid_credentials")
             form.add_error(None, "The username, password or token codes are not correct.")
             return form_errors_response(form)
 
@@ -1015,28 +1100,28 @@ def otp_sync_api(request: HttpRequest) -> HttpResponse:
                     retry_on=is_connect_failure,
                 )
             if response.ok and "Token sync rejected" not in response.text:
+                log_security_event(
+                    logger,
+                    logging.INFO,
+                    "OTP token synced",
+                    event="astra.security.auth.otp_sync.synced",
+                    endpoint="otp-sync",
+                    username=username,
+                )
                 messages.success(request, "Token successfully synchronized")
                 return JsonResponse({"ok": True})
 
             record_password_failure(request, username)
+            log_failure("invalid_credentials")
             form.add_error(None, "The username, password or token codes are not correct.")
-        except FREEIPA_AVAILABILITY_ERRORS:
-            logger.warning("otp_sync: FreeIPA unavailable username=%s", username)
+        except FREEIPA_AVAILABILITY_ERRORS as error:
+            log_failure("freeipa_unavailable", level=logging.WARNING, error=error)
             form.add_error(None, MSG_SERVICE_UNAVAILABLE)
-        except requests.exceptions.RequestException:
+        except requests.exceptions.RequestException as error:
+            log_failure("request_failed", level=logging.WARNING, error=error)
             form.add_error(None, "No IPA server available")
-        except Exception as error:
-            logger.exception(
-                "otp_sync: unexpected error username=%s",
-                username,
-                extra=auth_log_extra(
-                    event="astra.auth.otp_sync.unexpected_error",
-                    outcome="error",
-                    username=username,
-                    endpoint="otp-sync",
-                    error=error,
-                ),
-            )
+        except Exception as error:  # noqa: BLE001  logged
+            log_failure("unexpected_error", kind="unexpected_error", level=logging.ERROR, error=error)
             if settings.DEBUG:
                 form.add_error(None, f"Something went wrong (debug): {error}")
             else:

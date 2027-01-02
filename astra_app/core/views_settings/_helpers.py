@@ -16,7 +16,7 @@ from core.freeipa.circuit_breaker import freeipa_breaker
 from core.freeipa.client import get_freeipa_client
 from core.freeipa.user import DegradedFreeIPAUser, FreeIPAUser
 from core.ipa_user_attrs import _update_user_attrs
-from core.logging_extras import current_exception_log_fields, exception_log_fields
+from core.logging_extras import exception_log_fields, log_security_event
 from core.models import AccountDeletionRequest
 from core.rate_limit import allow_request, request_client_ip
 from core.text import normalize_str
@@ -187,15 +187,40 @@ def _reauthenticate(
     try:
         get_freeipa_client(username, password, first_host=first_host)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
-        logger.info("Reauthentication rejected username=%s error=%s", username, error)
         record_password_failure(request, username)
+        log_security_event(
+            logger,
+            logging.INFO,
+            "Reauthentication rejected",
+            event="astra.security.auth.reauthentication.rejected",
+            endpoint=endpoint_name(request),
+            username=username,
+            error=error,
+        )
         form.add_error(*(rejection or (password_field, "Unable to verify your current password.")))
         return form_errors_response(form)
-    except Exception:
+    except Exception as error:  # noqa: BLE001  logged
         # An outage must not read as a wrong password: the user would retry and burn the guess budget.
-        logger.exception("Reauthentication failed username=%s", username, extra=current_exception_log_fields())
+        log_security_event(
+            logger,
+            logging.ERROR,
+            "Reauthentication failed",
+            event="astra.security.auth.reauthentication.failed",
+            endpoint=endpoint_name(request),
+            username=username,
+            error=error,
+            traceback=True,
+        )
         form.add_error(None, "Unable to verify your current password right now. Please try again later.")
         return form_errors_response(form, status=503)
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Reauthentication succeeded",
+        event="astra.security.auth.reauthentication.succeeded",
+        endpoint=endpoint_name(request),
+        username=username,
+    )
     return None
 
 

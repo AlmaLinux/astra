@@ -2,7 +2,6 @@ import hashlib
 import logging
 import re
 import time
-import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,7 +10,7 @@ from django.core import signing
 from django.http import HttpRequest, HttpResponse
 
 from core.freeipa.user import FreeIPAUser
-from core.logging_extras import current_exception_log_fields
+from core.logging_extras import Count, log_security_event, remember_typed_identifier
 from core.password_reset import normalize_last_password_change
 from core.rate_limit import (
     _rate_limit_cache_key,
@@ -21,11 +20,12 @@ from core.rate_limit import (
     count_request,
     ipv6_network,
     is_claimed,
+    live_count,
     refund_request,
     release_claim,
     request_client_ip,
 )
-from core.text import normalize_str
+from core.text import normalize_str, normalized_identifier
 from core.tokens import make_device_token, read_device_token
 
 logger = logging.getLogger(__name__)
@@ -49,22 +49,8 @@ RATE_LIMITED_ERROR_CODE = "rate_limited"
 _FREEIPA_UID_RE = re.compile(r"[a-z0-9_.][a-z0-9_.-]{0,252}[a-z0-9_.$-]?")
 
 
-def _normalized_identifier(identifier: object) -> str:
-    return unicodedata.normalize("NFKC", normalize_str(identifier)).lower()
-
-
-def _loggable(value: object) -> str:
-    """`value` for a log message: "-" when empty, and never able to forge another line or flood the log."""
-    # Nothing valid is longer: 254 is the most an email address can have, and a uid has less than 256.
-    text = _normalized_identifier(value)[:254]
-    if not text:
-        return "-"
-    return text if text.isprintable() else ascii(text)
-
-
-def who_log_fields(*, client_ip: str, username: object) -> dict[str, str]:
-    """Who a message is about. The journal prints only the message, so put both in its text as well."""
-    return {"client_ip": _loggable(client_ip), "username": _loggable(username)}
+# Marks the throttle subject made of an identifier that names no account.
+_UNKNOWN_SUBJECT_PREFIX = "unknown:"
 
 
 def endpoint_name(request: HttpRequest) -> str:
@@ -72,7 +58,7 @@ def endpoint_name(request: HttpRequest) -> str:
     return request.resolver_match.view_name if request.resolver_match is not None else request.path
 
 
-def canonical_login_uid(identifier: object, *, client_ip: str = "") -> str | None:
+def canonical_login_uid(identifier: object) -> str | None:
     """Return the FreeIPA uid a typed login identifier stands for, or None if it names no account.
 
     FreeIPA accepts several spellings of one account (email addresses are resolved by us, but
@@ -81,29 +67,29 @@ def canonical_login_uid(identifier: object, *, client_ip: str = "") -> str | Non
     email of record: principals are never passed through. The service account is no one's login:
     typing its name would let anyone lock it in FreeIPA, which stops every service call.
     """
-    value = _normalized_identifier(identifier)
+    typed = value = normalized_identifier(identifier)
     if "@" in value:
         try:
             user = FreeIPAUser.find_by_email(value)
-        except Exception:
+        except Exception as error:  # noqa: BLE001  logged
             # Fail closed: an unresolvable identifier is rejected, never sent to FreeIPA as typed.
-            who = who_log_fields(client_ip=client_ip, username=value)
-            logger.exception(
-                "Login identifier email lookup failed ip=%s username=%s",
-                who["client_ip"],
-                who["username"],
-                extra={**who, **current_exception_log_fields()},
+            log_security_event(
+                logger,
+                logging.ERROR,
+                "Login identifier email lookup failed",
+                event="astra.security.auth.identifier_lookup_failed",
+                username=value,
+                error=error,
+                traceback=True,
             )
             return None
-        if user is None:
-            return None
-        value = normalize_str(user.username).lower()
-    if not _FREEIPA_UID_RE.fullmatch(value):
-        return None
+        value = "" if user is None else normalize_str(user.username).lower()
+    uid = value if _FREEIPA_UID_RE.fullmatch(value) else None
     # Not in DEBUG: there the service account is the dev VM's `admin`, which people log in as.
-    if not settings.DEBUG and value == normalize_str(settings.FREEIPA_SERVICE_USER).lower():
-        return None
-    return value
+    if not settings.DEBUG and uid == normalize_str(settings.FREEIPA_SERVICE_USER).lower():
+        uid = None
+    remember_typed_identifier(typed, username=uid)
+    return uid
 
 
 def password_guess_rate_limit_error(
@@ -194,8 +180,8 @@ def charge_login_attempt(
     of a real check, and the caller answers with its ordinary invalid-credentials error.
     """
     started = time.monotonic()
-    uid = canonical_login_uid(identifier, client_ip=request_client_ip(request))
-    subject = uid or f"unknown:{_normalized_identifier(identifier)}"
+    uid = canonical_login_uid(identifier)
+    subject = uid or f"{_UNKNOWN_SUBJECT_PREFIX}{normalized_identifier(identifier)}"
     error = password_guess_rate_limit_error(request, uid=subject, endpoint=endpoint, message=message)
     if error is not None:
         return None, error
@@ -301,16 +287,17 @@ def _blocked_key(scope: str, key: str) -> str:
 
 @dataclass(frozen=True)
 class _FailureBudget:
+    # What the log calls it.
+    name: str
     scope: str
     key: str
     limit: int
     window_seconds: int
-    alert_event: str
     # FreeIPA counts an account's failures in a window that restarts with each one, so budgets
     # protecting it must too, and so must their blocks: a fixed one admits a second burst while
     # FreeIPA is still counting the first.
     sliding: bool = False
-    alert_level: int = logging.WARNING
+    block_level: int = logging.WARNING
 
     def charge(self) -> int:
         return count_request(
@@ -320,10 +307,10 @@ class _FailureBudget:
     def refund(self) -> None:
         refund_request(scope=self.scope, key_parts=[self.key])
 
-    def settle_failure(self, count: int, *, client_ip: str, uid: str) -> None:
+    def settle_failure(self, count: int, *, endpoint: str, uid: str) -> None:
         """Record that the `count`-th charge was a wrong password; at the limit, block for one more window.
 
-        `client_ip` and `uid` are those of this guess, for the log: a client's budget is spent on
+        `endpoint` and `uid` are those of this guess, for the log: a client's budget is spent on
         many accounts and an account's by many clients.
 
         The block starts at the tripping failure, not at the window's start. FreeIPA keeps counting
@@ -346,56 +333,53 @@ class _FailureBudget:
         else:
             newly_blocked = claim_once(marker, ttl_seconds=self.window_seconds)
         if newly_blocked:
-            who = who_log_fields(client_ip=client_ip, username=uid)
-            blocked = _loggable(self.key)
-            logger.log(
-                self.alert_level,
-                # The journal prints only the message: the event tells the budgets apart there.
-                "Password-guess budget exhausted event=%s blocked=%s ip=%s username=%s",
-                self.alert_event,
-                blocked,
-                who["client_ip"],
-                who["username"],
-                extra={"event": self.alert_event, "component": "auth", "blocked": blocked, **who},
+            log_security_event(
+                logger,
+                self.block_level,
+                "Block started",
+                event="astra.security.auth.block_started",
+                block=self.name,
+                blocked=self.key.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
+                endpoint=endpoint,
+                username=uid.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
             )
 
 
 def _client_budgets(request: HttpRequest) -> list[_FailureBudget]:
     """The client's budget (an IPv6 address is bucketed by its /64) and, for IPv6, its /48's."""
     client_ip = request_client_ip(request)
-    common = {
-        "window_seconds": settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS,
-        "alert_event": "astra.security.auth.client_budget_exhausted",
-    }
+    window_seconds = settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_WINDOW_SECONDS
     budgets = [
         _FailureBudget(
+            "client",
             _CLIENT_SCOPE,
             ipv6_network(client_ip, 64) or client_ip,
             limit=settings.AUTH_RATE_LIMIT_CLIENT_FAILURE_LIMIT,
-            **common,
+            window_seconds=window_seconds,
         )
     ]
     site = ipv6_network(client_ip, 48)
     if site is not None:
         budgets.append(
             _FailureBudget(
+                "client_network",
                 f"{_CLIENT_SCOPE}_network",
                 site,
                 limit=settings.AUTH_RATE_LIMIT_CLIENT_NETWORK_FAILURE_LIMIT,
-                **common,
+                window_seconds=window_seconds,
             )
         )
     return budgets
 
 
-def _short_budget(scope: str, uid: str, *, limit: int) -> _FailureBudget:
+def _short_budget(name: str, scope: str, uid: str, *, limit: int) -> _FailureBudget:
     """A budget that keeps the account below FreeIPA's own lockout."""
     return _FailureBudget(
+        name,
         scope,
         uid,
         limit=limit,
         window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_WINDOW_SECONDS,
-        alert_event="astra.security.auth.account_budget_exhausted",
         sliding=True,
     )
 
@@ -403,16 +387,16 @@ def _short_budget(scope: str, uid: str, *, limit: int) -> _FailureBudget:
 def _account_budgets(uid: str) -> list[_FailureBudget]:
     """The account's short and daily budgets."""
     return [
-        _short_budget(_ACCOUNT_SCOPE, uid, limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT),
+        _short_budget("account", _ACCOUNT_SCOPE, uid, limit=settings.AUTH_RATE_LIMIT_ACCOUNT_FAILURE_LIMIT),
         # Fixed window: a sliding one would let occasional typos over a month add up to a block.
         _FailureBudget(
+            "account_day",
             _ACCOUNT_DAILY_SCOPE,
             uid,
             limit=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT,
             window_seconds=settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_WINDOW_SECONDS,
-            alert_event="astra.security.auth.account_daily_budget_exhausted",
             # Someone is being kept out for a day, which typos alone do not cause.
-            alert_level=logging.ERROR,
+            block_level=logging.ERROR,
         ),
     ]
 
@@ -445,7 +429,7 @@ def _reserve_guesses(request: HttpRequest, uid: str, *, mailbox_proven: bool) ->
         elif not _is_trusted_device(request, uid):
             return False
         elif budget.scope == _ACCOUNT_SCOPE:
-            device_budget = _short_budget(_BLOCKED_DEVICE_SCOPE, uid, limit=1)
+            device_budget = _short_budget("device", _BLOCKED_DEVICE_SCOPE, uid, limit=1)
             if is_claimed(_blocked_key(device_budget.scope, device_budget.key)):
                 return False
             budgets.append(device_budget)
@@ -474,31 +458,30 @@ def record_password_failure(request: HttpRequest, uid: str) -> None:
     Settles the charges taken before the check; an account budget that was not charged then (it
     was blocked, or the caller does not pre-check) is charged now.
     """
-    client_ip = request_client_ip(request)
-    who = who_log_fields(client_ip=client_ip, username=uid)
     endpoint = endpoint_name(request)
     # One line for all that spends the budgets, so that the log can tell who spent them.
-    logger.info(
-        "Wrong password counted event=astra.security.auth.wrong_password endpoint=%s ip=%s username=%s",
-        endpoint,
-        who["client_ip"],
-        who["username"],
-        extra={"event": "astra.security.auth.wrong_password", "component": "auth", "endpoint": endpoint, **who},
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Wrong password counted",
+        event="astra.security.auth.wrong_password",
+        endpoint=endpoint,
+        username=uid.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
     )
     for budget in _client_budgets(request):
-        budget.settle_failure(budget.charge(), client_ip=client_ip, uid=uid)
+        budget.settle_failure(budget.charge(), endpoint=endpoint, uid=uid)
     reservations = _reservations(request)
     for budget in _account_budgets(uid):
         reservation = next((r for r in reservations if r.budget == budget), None)
         if reservation is None:
-            budget.settle_failure(budget.charge(), client_ip=client_ip, uid=uid)
+            budget.settle_failure(budget.charge(), endpoint=endpoint, uid=uid)
         else:
             reservations.remove(reservation)
-            budget.settle_failure(reservation.count, client_ip=client_ip, uid=uid)
+            budget.settle_failure(reservation.count, endpoint=endpoint, uid=uid)
     # What is left is a trusted device's charge on a blocked account.
     while reservations:
         reservation = reservations.pop()
-        reservation.budget.settle_failure(reservation.count, client_ip=client_ip, uid=uid)
+        reservation.budget.settle_failure(reservation.count, endpoint=endpoint, uid=uid)
 
 
 def device_cookie_name(uid: str) -> str:
@@ -564,6 +547,15 @@ def clear_client_attempts(request: HttpRequest, uid: str) -> None:
     clear_rate_limit(scope=_LOGIN_SCOPE, key_parts=[request_client_ip(request), uid])
 
 
+def daily_failures(request: HttpRequest, uid: str) -> Count:
+    """The wrong passwords `uid`'s daily count holds, without the charge this request still has reserved."""
+    reserved = any(r.budget.scope == _ACCOUNT_DAILY_SCOPE and r.budget.key == uid for r in _reservations(request))
+    return Count(
+        live_count(scope=_ACCOUNT_DAILY_SCOPE, key_parts=[uid]) - reserved,
+        settings.AUTH_RATE_LIMIT_ACCOUNT_DAILY_FAILURE_LIMIT,
+    )
+
+
 def record_completed_login(request: HttpRequest, uid: str) -> None:
     """Start over what a full login makes moot: this client's attempts and the account's daily count.
 
@@ -574,26 +566,22 @@ def record_completed_login(request: HttpRequest, uid: str) -> None:
     _clear_budget(_ACCOUNT_DAILY_SCOPE, uid)
 
 
-def clear_account_block(uid: str, *, reason: str, client_ip: str = "") -> None:
+def clear_account_block(uid: str, *, reason: str) -> None:
     """Forget `uid`'s failure counts and their blocks.
 
-    For when the owner is known to be at the keyboard (a completed password reset, from
-    `client_ip`) or an admin says so.
+    For when the owner is known to be at the keyboard (a completed password reset) or an admin says so.
     """
     for scope in _ACCOUNT_SCOPES:
         _clear_budget(scope, uid)
-    who = who_log_fields(client_ip=client_ip, username=uid)
-    logger.warning(
-        "Account login block cleared event=astra.security.auth.account_block_cleared reason=%s ip=%s username=%s",
-        reason,
-        who["client_ip"],
-        who["username"],
-        extra={
-            "event": "astra.security.auth.account_block_cleared",
-            "component": "auth",
-            "reason": reason,
-            **who,
-        },
+    log_security_event(
+        logger,
+        logging.WARNING,
+        "Block cleared",
+        event="astra.security.auth.block_cleared",
+        block="account",
+        blocked=uid,
+        reason=reason,
+        username=uid,
     )
 
 
@@ -610,29 +598,13 @@ def emit_rate_limit_denial_log(
     `subject` is the account it was for, or what was typed to name one. It is logged as it is, so
     never pass a secret such as a link's token.
     """
-    who = who_log_fields(client_ip=request_client_ip(request), username=subject)
-
-    log_payload: dict[str, str | int | None] = {
-        **who,
-        "event": "astra.security.rate_limit.denied",
-        "component": "auth",
-        "outcome": "denied",
-        "endpoint": endpoint,
-        "http_method": request.method,
-        "limit": limit,
-        "window_seconds": window_seconds,
-    }
-
-    request_id = normalize_str(request.META.get("HTTP_X_REQUEST_ID"))
-    if not request_id:
-        request_id = normalize_str(request.headers.get("X-Request-ID"))
-    if request_id:
-        log_payload["request_id"] = request_id
-
-    logger.warning(
-        "Rate limit denied event=astra.security.rate_limit.denied endpoint=%s ip=%s username=%s",
-        endpoint,
-        who["client_ip"],
-        who["username"],
-        extra=log_payload,
+    log_security_event(
+        logger,
+        logging.WARNING,
+        "Rate limit denied",
+        event="astra.security.rate_limit.denied",
+        endpoint=endpoint,
+        limit=limit,
+        window=window_seconds,
+        username=subject.removeprefix(_UNKNOWN_SUBJECT_PREFIX),
     )

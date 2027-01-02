@@ -35,23 +35,46 @@ Each message in the app's journal below carries its event name; Sentry also has 
 errors, Logs for everything else: search `event:<name>`). The site-wide events are errors, once per window or
 state change, so they open a Sentry issue.
 
-The password-guess and rate-limit messages end with `ip=` and `username=` (`client_ip` and `username` in Sentry):
-who sent the request, and the account it was for. A name that belongs to no account is logged as it was typed
-(`unknown:...` when it was charged as a guess); `-` means there was none. In `Password-guess budget exhausted`,
-`blocked=` is what is refused from now on (an account, an address, or an IPv6 /64 or /48), and `ip=` and
-`username=` are only those of the last wrong password: others may have contributed. Every wrong password that
-spent a budget, on whichever page, has its own `Wrong password counted ... endpoint=... ip=... username=...`.
-Failed sign-ins also have `Login failed reason=... ip=... username=...`.
+### Security messages
+
+Everything about signing in, recovering or changing an account, signing up and being refused has an event that
+starts with `astra.security.`:
+
+| Event | What it covers |
+| --- | --- |
+| `astra.security.auth.*` | Logins, wrong passwords, reset and approval links, password, address and OTP token changes |
+| `astra.security.registration.*` | Signups, their links and activations |
+| `astra.security.rate_limit.*` | Requests refused because a limit was reached |
+| `astra.security.mail.*` | Mail caused by strangers |
+
+```
+Login failed event=astra.security.auth.login_failed endpoint=login reason=invalid_credentials ip=203.0.113.5 username=alice typed=alice@example.org
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ip=` (`client_ip` in Sentry) | Who sent the request. `-` when a command or a job wrote the line |
+| `username=` | The account it was about: always the account, also when its address was typed. `-` when there was none |
+| `typed=` | What was typed for that account, when it was something else, such as its address |
+| `resolved=no` | `username=` is what was typed, and it names no account: an address of nobody, or a malformed name. A wrong password for a plain name doesn't say this, since Astra doesn't look names up before it checks the password |
+| `user=` | Who was signed in, when that is not the account in `username=`: an administrator |
+| `blocked=` | In `Block started` and `Block cleared`, who is refused: an account, an address, or an IPv6 /64 or /48. `ip=` and `username=` are those of the last attempt; others may have contributed |
+
+Names and addresses are logged as they were typed, in lower case. Inside a value, a space reads `\x20`, an equals
+sign `\x3d` and a line break `\n`, so that nobody can type a field or a line of their own. Somebody who types
+their password into the username field does get it logged: keep the logs private.
+
+In Sentry, search the fields `username` and `typed`: the message text shows addresses as `[email]`.
 
 Every other message logged while serving a request ends with `[ip=... user=...]`: the sender's address, and the
 user when signed in. Messages about elections don't, so that they don't name the voter. In the app's access log
 the address comes first on the line.
 
 ```
-# All the app said about an address.
-sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -wF 'ip=203.0.113.5'
-# The wrong passwords for an account, and where they came from.
-sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'Wrong password counted' | grep -wF 'username=alice'
+# Everything one address did.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -E '(^|[ [])ip=203\.0\.113\.5([] ]|$)'
+# Everything that happened to one account.
+sudo journalctl -u astra-app@1 -u astra-app@2 --since "1 hour ago" -o cat | grep -F 'event=astra.security.' | grep -E ' username=alice( |$)'
 ```
 
 The 503s the app sends on purpose are not errors. All of them are in Caddy's access log. The app's access log has
@@ -61,9 +84,9 @@ shows the page's own status), but not dropped stale requests. Any other 5xx logs
 
 | Case | Journal message (level) | What users see |
 | --- | --- | --- |
-| One account blocked for a day | `Password-guess budget exhausted event=astra.security.auth.account_daily_budget_exhausted` (ERROR) | 429 at login for that account |
-| Short account block or client block | `Password-guess budget exhausted event=astra.security.auth.account_budget_exhausted` or `...client_budget_exhausted` (WARNING) | 429 at login |
-| Signup cap spent | `Site-wide registration cap reached event=astra.security.registration.global_cap_exhausted` (ERROR) | 429 "Too many registration attempts" |
+| One account blocked for a day | `Block started event=astra.security.auth.block_started block=account_day` (ERROR) | 429 at login for that account |
+| Short account block or client block | `Block started event=astra.security.auth.block_started` with `block=account`, `block=client` or `block=client_network` (WARNING) | 429 at login |
+| Signup cap spent | `Block started event=astra.security.registration.block_started block=registration_global` (ERROR) | 429 "Too many registration attempts" |
 | Mail caused by strangers | `High volume of mail caused by untrusted users event=astra.security.mail.untrusted_volume_high` (ERROR) | Nothing |
 | FreeIPA down | `astra.freeipa.circuit_breaker.transition ... from_state=closed to_state=open` (ERROR), `FreeIPA unavailable during request ... event=astra.freeipa.unavailable` | 503 "temporarily unavailable" |
 | FreeIPA slow, or a flood of anonymous logins, signups or resets | `astra.freeipa.anonymous_cap_exhausted` (ERROR once an hour, then WARNING) | Anonymous requests get 503; signed-in users are served |
@@ -133,7 +156,7 @@ spending the failure budgets.
 - The owner's way out, in order: "Email me a link to approve this browser", offered on the refused login (keeps
   the password and other browsers; see [password-reset-security.md](../password-reset-security.md)); a password
   reset (ends the account's blocks); or you run `sudo /usr/local/bin/astra-manage.sh clear_login_block <username>`
-  (logged as `astra.security.auth.account_block_cleared`). Administrators and service accounts get no approval or
+  (logged as `astra.security.auth.block_cleared`). Administrators and service accounts get no approval or
   reset mail, so use the command. No command lifts a client block.
 - A daily block means someone was slowly guessing: tell the account's owner each time.
 - If the guesses keep coming, block the source range.

@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from django.conf import settings
 
 from core.email_context import user_email_context
-from core.logging_extras import current_exception_log_fields
+from core.logging_extras import current_exception_log_fields, log_security_event
 from core.rate_limit import allow_request
 from core.templated_email import queue_templated_email
 
@@ -26,6 +26,16 @@ def send_account_security_notice(
     Password resets no longer reach `replaced_address`, the former primary address, so the copy
     sent there does not advise one.
     """
+    # Before the coalescing, so that every change is logged.
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Account security change",
+        event="astra.security.auth.account_changed",
+        change=change,
+        username=username,
+        stacklevel=2,
+    )
     try:
         if not allow_request(
             scope="mail.security_notice",

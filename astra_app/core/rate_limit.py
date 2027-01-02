@@ -9,6 +9,7 @@ from django.db.models import F
 from django.http import HttpRequest
 from django.utils import timezone
 
+from core.logging_extras import log_security_event
 from core.models import RateLimitCounter
 from core.text import normalize_str
 
@@ -115,13 +116,14 @@ def count_untrusted_mail() -> None:
     threshold = settings.MAIL_UNTRUSTED_VOLUME_ALERT_THRESHOLD
     # The upsert hands each count to one caller, so exactly one of them sees the threshold.
     if count_request(scope="mail.untrusted_volume", key_parts=[], window_seconds=60 * 60) == threshold:
-        logger.error(
-            "High volume of mail caused by untrusted users event=astra.security.mail.untrusted_volume_high",
-            extra={
-                "event": "astra.security.mail.untrusted_volume_high",
-                "component": "email",
-                "mails_in_window": threshold,
-            },
+        log_security_event(
+            logger,
+            logging.ERROR,
+            "High volume of mail caused by untrusted users",
+            event="astra.security.mail.untrusted_volume_high",
+            mails_in_window=threshold,
+            # Many people's doing; the address is only that of the last one.
+            username="",
         )
 
 
@@ -184,6 +186,14 @@ def count_request(*, scope: str, key_parts: list[str], window_seconds: int, slid
         )
         (count,) = cursor.fetchone()
     return count
+
+
+def live_count(*, scope: str, key_parts: list[str]) -> int:
+    """The hits in the live window so far."""
+    counter = RateLimitCounter.objects.filter(
+        key=_rate_limit_cache_key(scope, key_parts), window_ends__gt=timezone.now()
+    ).first()
+    return 0 if counter is None else counter.count
 
 
 def is_claimed(key: str) -> bool:

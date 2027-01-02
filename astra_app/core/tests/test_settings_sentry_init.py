@@ -759,6 +759,60 @@ class TestSettingsSentryInit(unittest.TestCase):
             },
         )
 
+    def test_a_security_message_leaves_with_what_was_typed_as_fields(self) -> None:
+        # Sentry masks the addresses in the text, so the fields are where a typed one can be searched.
+        result = _run_with_sentry_settings(
+            """
+            import json
+            import logging
+
+            from config.logging_context import RequestLogContext, set_request_log_context
+            from core.logging_extras import log_security_event, remember_typed_identifier
+
+            client = sentry_sdk.get_client()
+            sent_logs = []
+            client.transport.capture_envelope = lambda envelope: sent_logs.extend(
+                log
+                for item in envelope.items
+                if item.type == "log"
+                for log in item.payload.json["items"]
+            )
+            set_request_log_context(
+                RequestLogContext(
+                    client_ip="198.51.100.7", user_id=None, request_id=None, request_path="/", request_method="POST"
+                )
+            )
+            remember_typed_identifier("Alice@example.org", username="alice")
+            logger = logging.getLogger("core.auth_throttle")
+            logger.setLevel(logging.INFO)
+            log_security_event(
+                logger,
+                logging.INFO,
+                "Login failed",
+                event="astra.security.auth.login_failed",
+                endpoint="login",
+                reason="invalid_credentials",
+                username="alice",
+            )
+            client.flush()
+            print(json.dumps(sent_logs))
+            """
+        )
+
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        (sent,) = json.loads(result.stdout.strip().splitlines()[-1])
+        expected = {
+            "event": "astra.security.auth.login_failed",
+            "component": "auth",
+            "endpoint": "login",
+            "reason": "invalid_credentials",
+            "client_ip": "198.51.100.7",
+            "username": "alice",
+            "typed": "alice@example.org",
+        }
+        self.assertEqual({name: sent["attributes"][name]["value"] for name in expected}, expected)
+        self.assertTrue(sent["body"].endswith("username=alice typed=alice@example.org"), sent["body"])
+
     def test_client_error_responses_are_not_sentry_logs_but_server_errors_are(self) -> None:
         # Django logs every 404, 403 and 429 as a django.request warning; scanners would fill Sentry Logs.
         result = _run_with_sentry_settings(

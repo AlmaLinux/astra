@@ -3,7 +3,7 @@ from unittest.mock import patch
 import requests
 from django.contrib.messages import get_messages
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from python_freeipa import exceptions
 
@@ -122,70 +122,27 @@ class PasswordExpiredViewTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("current_password", response.json()["errors"])
 
-    def test_freeipa_error_logs_structured_extra(self) -> None:
-        with (
-            patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
-            patch("core.views_auth.logger.warning", autospec=True) as mocked_warning,
-        ):
-            mocked_build.return_value.change_password.side_effect = exceptions.FreeIPAError("service down")
-            response = self._post()
+    def test_a_failure_of_freeipa_is_a_form_error(self) -> None:
+        for error in (exceptions.FreeIPAError("service down"), RuntimeError("boom")):
+            with (
+                self.subTest(error=error),
+                patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
+            ):
+                mocked_build.return_value.change_password.side_effect = error
+                response = self._post()
 
-        self.assertEqual(response.status_code, 400)
-        self.assertTrue(response.json()["errors"])
-        mocked_warning.assert_called_once()
-        log_kwargs = mocked_warning.call_args.kwargs
-        self.assertEqual(log_kwargs["extra"]["event"], "astra.auth.password_expired.freeipa_error")
-        self.assertEqual(log_kwargs["extra"]["component"], "auth")
-        self.assertEqual(log_kwargs["extra"]["outcome"], "error")
-        self.assertEqual(log_kwargs["extra"]["username"], "alice")
-        self.assertEqual(log_kwargs["extra"]["error_type"], "FreeIPAError")
-        self.assertEqual(log_kwargs["extra"]["error_message"], "service down")
-        self.assertIn("service down", log_kwargs["extra"]["error_repr"])
-        self.assertEqual(log_kwargs["extra"]["error_args"], "('service down',)")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("__all__", response.json()["errors"])
 
+    @override_settings(AUTH_RATE_LIMIT_LOGIN_LIMIT=1)
     def test_rate_limit_denial_returns_429_and_skips_freeipa_call(self) -> None:
         with (
-            # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
-            patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
             patch("core.views_auth.build_freeipa_client", autospec=True) as build_client_mock,
-            patch("core.auth_throttle.logger.warning", autospec=True) as warning_mock,
+            patch("core.views_auth.send_account_security_notice", autospec=True),
+            patch("core.views_auth.FreeIPAUser.get", autospec=True, return_value=None),
         ):
-            response = self._post(new="newpw12345", REMOTE_ADDR="198.51.100.41")
+            first, response = (self._post(new="newpw12345") for _ in range(2))
 
-        self.assertEqual(response.status_code, 429)
+        self.assertEqual((first.status_code, response.status_code), (200, 429))
         self.assertIn("Too many password change attempts", response.json()["errors"]["__all__"][0])
-        build_client_mock.assert_not_called()
-        self.assertEqual([call.kwargs["scope"] for call in allow_mock.call_args_list], ["freeipa.anonymous", "auth.login"])
-        warning_mock.assert_called_once()
-
-        allow_kwargs = allow_mock.call_args.kwargs
-        self.assertEqual(allow_kwargs["scope"], "auth.login")
-        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.41", "alice"])
-
-        log_extra = warning_mock.call_args.kwargs["extra"]
-        self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")
-        self.assertEqual(log_extra["component"], "auth")
-        self.assertEqual(log_extra["outcome"], "denied")
-        self.assertEqual(log_extra["http_method"], "POST")
-        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.41", "alice"))
-
-    def test_unexpected_error_logs_structured_extra(self) -> None:
-        with (
-            patch("core.views_auth.build_freeipa_client", autospec=True) as mocked_build,
-            patch("core.views_auth.logger.exception", autospec=True) as mocked_exception,
-        ):
-            mocked_build.return_value.change_password.side_effect = RuntimeError("boom")
-            response = self._post()
-
-        self.assertEqual(response.status_code, 400)
-        self.assertTrue(response.json()["errors"])
-        mocked_exception.assert_called_once()
-        log_kwargs = mocked_exception.call_args.kwargs
-        self.assertEqual(log_kwargs["extra"]["event"], "astra.auth.password_expired.unexpected_error")
-        self.assertEqual(log_kwargs["extra"]["component"], "auth")
-        self.assertEqual(log_kwargs["extra"]["outcome"], "error")
-        self.assertEqual(log_kwargs["extra"]["username"], "alice")
-        self.assertEqual(log_kwargs["extra"]["error_type"], "RuntimeError")
-        self.assertEqual(log_kwargs["extra"]["error_message"], "boom")
-        self.assertIn("boom", log_kwargs["extra"]["error_repr"])
-        self.assertEqual(log_kwargs["extra"]["error_args"], "('boom',)")
+        build_client_mock.assert_called_once()

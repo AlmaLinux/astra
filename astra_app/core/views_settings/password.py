@@ -12,12 +12,26 @@ from core.freeipa.auth_backend import stamp_freeipa_session
 from core.freeipa.circuit_breaker import FREEIPA_AVAILABILITY_ERRORS
 from core.freeipa.client import build_freeipa_client
 from core.freeipa.utils import invalidate_users_list_cache
-from core.logging_extras import current_exception_log_fields
+from core.logging_extras import log_security_event
 from core.text import normalize_str
 from core.views_settings._helpers import _country_code_missing, _password_recheck_throttle_error, _settings_user
 from core.views_utils import MSG_SERVICE_UNAVAILABLE, get_username, json_error, json_post_only
 
 logger = logging.getLogger(__name__)
+
+
+def _log_failure(username: str, reason: str, error: Exception, *, level: int = logging.INFO) -> None:
+    log_security_event(
+        logger,
+        level,
+        "Password change failed",
+        event="astra.security.auth.password_change.failed",
+        reason=reason,
+        username=username,
+        error=error,
+        traceback=level == logging.ERROR,
+        stacklevel=2,
+    )
 
 
 @json_post_only
@@ -48,34 +62,38 @@ def settings_password_api(request: HttpRequest) -> JsonResponse:
             otp=normalize_str(password_form.cleaned_data.get("otp")) or None,
         )
     except exceptions.PWChangePolicyError as error:
-        logger.info("Password change rejected by policy username=%s error=%s", username, error)
+        _log_failure(username, "policy", error)
         return json_error("Password change rejected by policy. Please choose a stronger password.", status=400)
     except exceptions.PWChangeInvalidPassword as error:
         # Most commonly: wrong/missing OTP for OTP-enabled accounts.
-        logger.info("Password change rejected (invalid current password/OTP) username=%s error=%s", username, error)
         record_password_failure(request, username)
+        _log_failure(username, "invalid_credentials", error)
         return json_error("Incorrect current password or OTP.", status=400)
-    except exceptions.PasswordExpired:
+    except exceptions.PasswordExpired as error:
+        _log_failure(username, "password_expired", error)
         return json_error("Password is expired; please change it below.", status=400)
     except (exceptions.InvalidSessionPassword, exceptions.Unauthorized) as error:
         # Treat auth failures as a normal user error, not a crash.
-        logger.info("Password change rejected (bad credentials) username=%s error=%s", username, error)
         record_password_failure(request, username)
+        _log_failure(username, "unauthorized", error)
         return json_error("Incorrect current password or OTP.", status=400)
-    except FREEIPA_AVAILABILITY_ERRORS:
-        logger.warning("Password change failed (FreeIPA unavailable) username=%s", username)
+    except FREEIPA_AVAILABILITY_ERRORS as error:
+        _log_failure(username, "freeipa_unavailable", error, level=logging.WARNING)
         return json_error(MSG_SERVICE_UNAVAILABLE, status=503)
     except exceptions.FreeIPAError as error:
-        logger.warning("Password change failed (FreeIPA error) username=%s error=%s", username, error)
+        _log_failure(username, "freeipa_error", error, level=logging.WARNING)
         return json_error("Unable to change password due to a FreeIPA error.", status=502)
-    except Exception:
-        logger.exception(
-            "Failed to change password username=%s",
-            username,
-            extra=current_exception_log_fields(),
-        )
+    except Exception as error:  # noqa: BLE001  logged
+        _log_failure(username, "unexpected_error", error, level=logging.ERROR)
         return json_error("Failed to change password due to an internal error.", status=500)
 
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Password changed",
+        event="astra.security.auth.password_change.changed",
+        username=username,
+    )
     # The new password date ends every other session; this one keeps working under the new fingerprint.
     # The directory list is dropped so it cannot re-seed the per-user entry with the old date.
     invalidate_users_list_cache()

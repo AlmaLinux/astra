@@ -1,5 +1,11 @@
+import datetime
+import logging
 import re
 import sys
+from typing import NamedTuple
+
+from config.logging_context import get_request_log_context
+from core.text import normalized_identifier
 
 # Bearer secrets that travel in URLs (reset/activation/email-validation tokens, invitations,
 # organization claim links): whoever reads them from a log or error report can use the link.
@@ -32,26 +38,136 @@ def exception_log_fields(error: BaseException) -> dict[str, str]:
     }
 
 
-def auth_log_extra(
+class Count(NamedTuple):
+    """How much of a limit is used; logged as `name=count/limit`."""
+
+    count: int
+    limit: int
+
+
+# Sentences, which the message shows in quotes with their spaces kept.
+_SENTENCE_FIELDS = frozenset({"change", "error"})
+
+
+def _loggable(value: object, *, sentence: bool = False) -> str:
+    """`value` for a log message: "-" when empty, and never able to forge a field or a line or to flood the log."""
+    if isinstance(value, datetime.datetime):
+        return value.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # 254 is the most an email address can have, and a uid has less than 256.
+    text = str(value)[: 1000 if sentence else 254]
+    if not text:
+        return "-"
+    # With neither "=" nor a bare space, no value reads as another `name=value`.
+    special = '="' if sentence else "= "
+    return "".join(
+        rf"\x{ord(char):02x}" if char in special
+        else char if char.isprintable()
+        else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
+def remember_typed_identifier(typed: object, *, username: str | None) -> None:
+    """Note for this request's security messages which account (None: none) a typed name or address stands for."""
+    context = get_request_log_context()
+    if context is not None:
+        context["typed"] = normalized_identifier(typed)
+        context["typed_account"] = username
+
+
+def remember_recovery_refusal(reason: str) -> None:
+    """Note why the account this request looked up gets no recovery link; the visitor is never told."""
+    context = get_request_log_context()
+    if context is not None:
+        context["recovery_refusal"] = reason
+
+
+def recovery_refusal() -> str:
+    context = get_request_log_context()
+    return "no_account" if context is None else context.get("recovery_refusal", "no_account")
+
+
+def _account_fields(username: object, typed: object) -> tuple[str, str, bool]:
+    """The account a message names, what was typed for it, and whether that names no account."""
+    name = normalized_identifier(username)
+    typed_name = normalized_identifier(typed)
+    context = get_request_log_context()
+    if context is not None and "typed" in context and "typed_account" in context:
+        account = context["typed_account"]
+        if name == context["typed"] and account is None:
+            return name, name, True
+        if name in (context["typed"], account):
+            return account or name, typed_name or context["typed"], False
+    return name, typed_name or name, False
+
+
+def log_security_event(
+    logger: logging.Logger,
+    level: int,
+    message: str,
     *,
     event: str,
-    outcome: str,
-    username: str | None = None,
-    endpoint: str | None = None,
+    username: object,
+    typed: object = "",
     error: BaseException | None = None,
-) -> dict[str, str]:
-    payload: dict[str, str] = {
-        "event": event,
-        "component": "auth",
-        "outcome": outcome,
-    }
-    if username:
-        payload["username"] = username
-    if endpoint:
-        payload["endpoint"] = endpoint
-    if error is not None:
-        payload.update(exception_log_fields(error))
-    return payload
+    traceback: bool = False,
+    stacklevel: int = 1,
+    **fields: object,
+) -> None:
+    """Write one security message; nothing else builds these lines.
+
+        Wrong password counted event=astra.security.auth.wrong_password endpoint=login ip=203.0.113.5 username=alice typed=alice@example.org
+
+    The journal prints only the message, so everything is in its text, and again as fields for Sentry.
+    `event` starts with `astra.security.`. `username` is the account, or what was typed to name one;
+    once a request has resolved a typed identifier (`remember_typed_identifier`) every message gives the
+    account and adds `typed=`, or `resolved=no` if it names none. The address comes from the request.
+    A field that is None is left out, and a `Count` reads `account=3/4`. `error` adds its text, or its traceback with `traceback`.
+
+    Never pass a password, OTP code, link token, session key or device cookie. Above all nothing secret
+    under the names event, component, endpoint, reason, block, counter and change: Sentry is told not to
+    filter those.
+    """
+    context = get_request_log_context()
+    name, typed_name, unresolved = _account_fields(username, typed)
+    if error is not None and not traceback:
+        fields["error"] = error
+    if unresolved:
+        fields["resolved"] = "no"
+    user_id = None if context is None else context["user_id"]
+    if user_id is not None and user_id != name:
+        # Somebody else's account: an administrator at work.
+        fields["user"] = user_id
+
+    extra: dict[str, object] = {"event": event, "component": event.split(".")[2]}
+    parts = []
+    for field, value in fields.items():
+        if value is None:
+            continue
+        if isinstance(value, Count):
+            parts.append(f"{field}={value.count}/{value.limit}")
+            extra |= {f"{field}_count": value.count, f"{field}_limit": value.limit}
+            continue
+        sentence = field in _SENTENCE_FIELDS
+        text = _loggable(value, sentence=sentence)
+        parts.append(f'{field}="{text}"' if sentence else f"{field}={text}")
+        extra[field] = value if isinstance(value, int) else text
+
+    who = {"client_ip": _loggable((context and context["client_ip"]) or ""), "username": _loggable(name)}
+    parts += [f"ip={who['client_ip']}", f"username={who['username']}"]
+    if typed_name != name:
+        who["typed"] = _loggable(typed_name)
+        parts.append(f"typed={who['typed']}")
+
+    logger.log(
+        level,
+        # Sentry groups errors by this text, which must not differ between two of the same event.
+        f"{message} event={event} %s",
+        " ".join(parts),
+        extra={**extra, **who, **({} if error is None else exception_log_fields(error))},
+        exc_info=error if traceback else None,
+        stacklevel=stacklevel + 1,
+    )
 
 
 def current_exception_log_fields() -> dict[str, str]:

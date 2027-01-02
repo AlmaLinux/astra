@@ -31,6 +31,7 @@ from core.ipa_user_attrs import (
     split_list_field,
 )
 from core.ipa_utils import bool_from_ipa, bool_to_ipa
+from core.logging_extras import log_security_event
 from core.models import IPAUser
 from core.rate_limit import allow_request, allow_validation_mail_to
 from core.text import normalize_str
@@ -535,6 +536,15 @@ def settings_emails_api(request: HttpRequest) -> JsonResponse:
         for attr, address in pending_validations:
             _send_email_validation_email(
                 username=username, name=fu.full_name, attr=attr, email_to_validate=address,
+            )
+            log_security_event(
+                logger,
+                logging.INFO,
+                "Email validation requested",
+                event="astra.security.auth.email_validation.requested",
+                attr=attr,
+                new=address,
+                username=username,
             )
             remember_pending_email(request.session, username=username, attr=attr, address=address)
     except Exception as error:  # noqa: BLE001  _update_failed_response logs it and answers with an error

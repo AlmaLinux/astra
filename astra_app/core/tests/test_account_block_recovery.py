@@ -117,7 +117,7 @@ class AccountBlockRecoveryTests(TestCase):
             call_command("clear_login_block", "Alice")
 
         self.assertTrue(self._login_succeeds("198.51.100.9"))
-        record = next(r for r in logs.records if getattr(r, "event", "") == "astra.security.auth.account_block_cleared")
+        record = next(r for r in logs.records if r.event == "astra.security.auth.block_cleared")
         self.assertEqual((record.reason, record.username), ("admin", "alice"))
 
     def test_the_management_command_refuses_what_names_no_account(self) -> None:

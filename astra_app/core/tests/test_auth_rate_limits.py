@@ -303,77 +303,36 @@ class AdminLoginTests(TestCase):
 
 class AuthRateLimitEndpointTests(TestCase):
 
-    def test_login_denial_returns_error_and_emits_structured_log(self) -> None:
-        client = Client()
-
-        with (
-            # Only the password-guess budget is spent; the shared FreeIPA cost budget still has room.
-            patch("core.auth_throttle.allow_request", side_effect=lambda **kw: kw["scope"] != "auth.login") as allow_mock,
-            patch("core.auth_throttle.logger.warning") as warning_mock,
-            patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None),
-        ):
-            response = client.post(
-                reverse("login"),
-                data={"username": "Alice", "password": "bad-password"},
-                REMOTE_ADDR="198.51.100.20",
+    @override_settings(AUTH_RATE_LIMIT_LOGIN_LIMIT=1)
+    def test_a_refused_login_is_not_checked(self) -> None:
+        with patch("django.contrib.auth.forms.authenticate", autospec=True, return_value=None) as authenticate:
+            first, refused = (
+                Client().post(reverse("login"), data={"username": typed, "password": "bad-password"})
+                for typed in ("alice", "Alice")
             )
 
-        self.assertEqual(response.status_code, 429)
-        self.assertContains(response, "Too many login attempts", status_code=429)
-        self.assertEqual([call.kwargs["scope"] for call in allow_mock.call_args_list], ["freeipa.anonymous", "auth.login"])
-        warning_mock.assert_called_once()
+        self.assertEqual(first.status_code, 200)
+        self.assertContains(refused, "Too many login attempts", status_code=429)
+        authenticate.assert_called_once()
 
-        allow_kwargs = allow_mock.call_args.kwargs
-        self.assertEqual(allow_kwargs["scope"], "auth.login")
-        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.20", "alice"])
-
-        log_extra = warning_mock.call_args.kwargs["extra"]
-        self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")
-        self.assertEqual(log_extra["component"], "auth")
-        self.assertEqual(log_extra["outcome"], "denied")
-        self.assertEqual(log_extra["http_method"], "POST")
-        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.20", "alice"))
-
-    def test_password_reset_denial_returns_error_and_does_not_send_email(self) -> None:
-        client = Client()
-
-        with (
-            patch("core.views_auth.allow_request", return_value=False, create=True) as allow_mock,
-            patch("core.auth_throttle.logger.warning") as warning_mock,
-            patch("core.password_reset.queue_templated_email", autospec=True) as queue_email_mock,
-        ):
-            response = client.post(
-                reverse("api-password-reset-request"),
-                data={"username_or_email": "alice@example.com"},
-                REMOTE_ADDR="198.51.100.21",
+    @override_settings(AUTH_RATE_LIMIT_PASSWORD_RESET_REQUEST_LIMIT=1)
+    def test_a_refused_reset_request_looks_nobody_up(self) -> None:
+        with patch("core.views_auth.find_user_for_password_reset", autospec=True, return_value=None) as find_user:
+            first, refused = (
+                Client().post(reverse("api-password-reset-request"), data={"username_or_email": typed})
+                for typed in ("alice@example.com", "bob@example.com")
             )
 
-        self.assertEqual(response.status_code, 429)
-        self.assertContains(response, "Too many password reset attempts", status_code=429)
-        queue_email_mock.assert_not_called()
-        allow_mock.assert_called_once()
-        warning_mock.assert_called_once()
+        self.assertEqual(first.status_code, 200)
+        self.assertContains(refused, "Too many password reset attempts", status_code=429)
+        find_user.assert_called_once()
 
-        allow_kwargs = allow_mock.call_args.kwargs
-        self.assertEqual(allow_kwargs["scope"], "auth.password_reset_request")
-        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.21"])
-
-        log_extra = warning_mock.call_args.kwargs["extra"]
-        self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")
-        self.assertEqual(log_extra["component"], "auth")
-        self.assertEqual(log_extra["outcome"], "denied")
-        self.assertEqual(log_extra["http_method"], "POST")
-        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.21", "alice@example.com"))
-
-    def test_registration_denial_returns_error_and_does_not_stage_user(self) -> None:
-        client = Client()
-
-        with (
-            patch("core.views_registration.allow_request", return_value=False, create=True) as allow_mock,
-            patch("core.auth_throttle.logger.warning") as warning_mock,
-            patch("core.views_registration.FreeIPAUser.get_client", autospec=True) as get_client_mock,
-        ):
-            response = client.post(
+    @override_settings(REGISTRATION_OPEN=True, AUTH_RATE_LIMIT_REGISTRATION_LIMIT=1)
+    def test_a_refused_registration_does_not_reach_freeipa(self) -> None:
+        # The first is refused by its form, which counts too.
+        first = Client().post(reverse("api-register"), data={"username": "-"})
+        with patch("core.views_registration.FreeIPAUser.get_client", autospec=True) as get_client:
+            refused = Client().post(
                 reverse("api-register"),
                 data={
                     "username": "alice",
@@ -382,30 +341,13 @@ class AuthRateLimitEndpointTests(TestCase):
                     "email": "alice@example.com",
                     "over_16": "on",
                 },
-                REMOTE_ADDR="198.51.100.22",
             )
 
-        self.assertEqual(response.status_code, 429)
-        self.assertContains(response, "Too many registration attempts", status_code=429)
-        self.assertNotContains(
-            response,
-            "An error occurred while creating the account, please try again.",
-            status_code=429,
-        )
-        get_client_mock.assert_not_called()
-        allow_mock.assert_called_once()
-        warning_mock.assert_called_once()
-
-        allow_kwargs = allow_mock.call_args.kwargs
-        self.assertEqual(allow_kwargs["scope"], "auth.registration_initiation")
-        self.assertEqual(allow_kwargs["key_parts"], ["198.51.100.22"])
-
-        log_extra = warning_mock.call_args.kwargs["extra"]
-        self.assertEqual(log_extra["event"], "astra.security.rate_limit.denied")
-        self.assertEqual(log_extra["component"], "auth")
-        self.assertEqual(log_extra["outcome"], "denied")
-        self.assertEqual(log_extra["http_method"], "POST")
-        self.assertEqual((log_extra["client_ip"], log_extra["username"]), ("198.51.100.22", "alice"))
+        self.assertEqual(first.status_code, 400)
+        self.assertContains(refused, "Too many registration attempts", status_code=429)
+        # Only that: nothing about the form, which would say whether the name is free.
+        self.assertEqual(set(refused.json()), {"ok", "error"})
+        get_client.assert_not_called()
 
     @override_settings(
         REGISTRATION_OPEN=True,
