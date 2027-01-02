@@ -224,19 +224,20 @@ def settings_email_validate_api(request: HttpRequest) -> JsonResponse:
             return json_error(f"Failed to validate email (debug): {error}", status=500)
         return json_error("Failed to validate email due to an internal error.", status=500)
 
-    if applied:
-        log_security_event(
-            logger,
-            logging.INFO,
-            "Email address validated",
-            event="astra.security.auth.email_validation.validated",
-            attr=attr,
-            old=state["old_email"],
-            new=value,
-            username=username,
-        )
-        send_email_change_notice(username=username, attr=attr, old=state["old_email"], new=value)
-    else:
-        # FreeIPA does not let the attribute be written.
+    if not applied:
+        # FreeIPA does not let the attribute be written, which only happens to the Bugzilla address.
         log_failure("not_allowed")
+        return json_error("Your Red Hat Bugzilla email address can't be changed here. Nothing was saved.", status=400)
+
+    log_security_event(
+        logger,
+        logging.INFO,
+        "Email address validated",
+        event="astra.security.auth.email_validation.validated",
+        attr=attr,
+        old=state["old_email"],
+        new=value,
+        username=username,
+    )
+    send_email_change_notice(username=username, attr=attr, old=state["old_email"], new=value)
     return JsonResponse({"ok": True})

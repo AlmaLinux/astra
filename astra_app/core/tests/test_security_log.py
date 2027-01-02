@@ -921,7 +921,8 @@ class SettingsLogTests(AccountLogTestCase):
     def test_an_address_freeipa_does_not_let_us_write_is_not_called_validated_or_changed(self) -> None:
         link = make_settings_email_validation_token({"u": "alice", "a": "fasRHBZEmail", "v": "new@example.org"})
         with patch("core.views_settings.email_validation._update_user_attrs", return_value=(["fasRHBZEmail"], False)):
-            lines = self._validate(link, status=200)
+            # On a 200 the page says "validated".
+            lines = self._validate(link, status=400)
 
         self.assertEqual(
             lines,
